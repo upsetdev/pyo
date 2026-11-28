@@ -587,5 +587,25 @@ check "8000 in use: what Pyo needs" "$out" "8000 for the dashboard" has
 check "8000 in use: 80 and 443 aren't asked for" "$out" "80/443" lacks
 unset -f k3s ss
 
+# registries.yaml on an update: install.sh merges Pyo's entries into the
+# file the server has, and k3s restarts once for it, not on the next run.
+reg=$(mktemp -d)
+printf 'mirrors:\n  "127.0.0.1:5005":\n    endpoint:\n      - "http://100.64.0.1:5006"\nconfigs:\n  "100.64.0.1:5006":\n    auth:\n      username: pyo-cluster\n      password: "ab12"\n' >"$reg/registries.yaml"
+restarts=$(mktemp)
+k3s() { return 0; }
+systemctl() { [ "$1" != restart ] || echo "restart $2" >>"$restarts"; }
+small_machine() { :; }
+k3s_up() { return 0; }
+for run in 1 2; do
+  out=$(REGISTRIES_FILE=$reg/registries.yaml NO_COLOR=1 install_k3s 2>&1)
+done
+check "the login stays" "$(cat "$reg/registries.yaml")" 'password: "ab12"' has
+check "Pyo's fallback is in" "$(cat "$reg/registries.yaml")" '"https://registry-1.docker.io"' has
+check "k3s restarts once, not on the next run" "$(cat "$restarts")" "^restart k3s$" has
+check "once" "$(wc -l <"$restarts")" "^1$" has
+check "and the next run says nothing of it" "$out" "restarts" lacks
+rm -rf "$reg" "$restarts"
+unset -f k3s systemctl small_machine k3s_up
+
 [ "$failed" = 0 ] && echo "install.sh: all checks passed"
 exit "$failed"

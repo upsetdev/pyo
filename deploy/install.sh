@@ -231,7 +231,7 @@ version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ];
 # the script travels as its functions plus the settings it sets outside them
 # (SETTINGS, which CI checks against the script). sudo clears the
 # environment, so every PYO_* variable goes along too.
-SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
+SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG REGISTRIES_FILE REGISTRIES_CHANGED COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
 become_root() {
   [ "$(id -u)" = 0 ] && return 0
   command -v sudo >/dev/null || fail "Run this as root (there's no sudo)."
@@ -670,13 +670,137 @@ k3s_tailnet_config() { # IP [NAME...]
 }
 # <<< pyo:k3s-tailnet
 
+# >>> pyo:registries (the same in deploy/install.sh, connect.sh and join.sh)
+# /etc/rancher/k3s/registries.yaml, the registry mirrors and logins k3s
+# reads when it starts. Pyo keeps its own entries in it and leaves the
+# others as they are:
+# - mirrors "127.0.0.1:5005": the images Pyo builds, from the registry on
+#   this machine or through Pyo's registry door, with the cluster's login
+#   under configs (user pyo-cluster).
+# - mirrors "ghcr.io": Pyo's own images (ghcr.io/upsetdev/pyo and
+#   ghcr.io/upsetdev/pyo-*) from Docker Hub's copy (docker.io/upsetdev/...)
+#   when ghcr.io doesn't answer. Both copies have the same digests and Pyo
+#   pulls by digest, so either gives the same image. The rewrite keeps
+#   every other ghcr.io image off Docker Hub: its name is written twice
+#   ("alice/app" is asked for as "alice/appalice/app"), which no Docker Hub
+#   repository is, and k3s's last try is ghcr.io itself, with its real name.
+#   Someone else's entry for ghcr.io stays as it is, without the fallback.
+# registries_merge [--local | --door ADDRESS TOKEN]: the file with Pyo's
+# entries. --local: the registry on this machine, unless there's an entry
+# for 127.0.0.1:5005 already. --door: Pyo's registry door at ADDRESS, with
+# the cluster's login TOKEN. Sets REGISTRIES_CHANGED when the file
+# changed. On a file it can't read (another layout than k3s's docs show),
+# changes nothing, says what to add, and fails.
+REGISTRIES_FILE=${REGISTRIES_FILE:-/etc/rancher/k3s/registries.yaml}
+REGISTRIES_CHANGED=""
+# registries_yaml MODE ADDRESS TOKEN: stdin's file with Pyo's entries.
+# Exits 3 on a file it can't read ("line N" on stderr), and says "own-ghcr"
+# on stderr when the file's ghcr.io entry isn't Pyo's.
+registries_yaml() {
+  awk -v mode="$1" -v door="$2" -v token="$3" '
+    function pyo_local() {
+      return "  \"127.0.0.1:5005\":\n    endpoint:\n      - \"http://" (mode == "--door" ? door : "127.0.0.1:5005") "\"\n"
+    }
+    function pyo_door() {
+      return "  \"" door "\":\n    auth:\n      username: pyo-cluster\n      password: \"" token "\"\n"
+    }
+    BEGIN {
+      ghcr = "  \"ghcr.io\":\n    endpoint:\n      - \"https://ghcr.io:443\"\n      - \"https://registry-1.docker.io\"\n" \
+        "    rewrite:\n      \"^(upsetdev/pyo(?:-[a-z0-9._-]+)?)$|^(.+)$\": \"${1}${2}${2}\"\n"
+      sec = ""; n = 0; open = 0; bad = 0; head = ""
+    }
+    bad { next }
+    /^[ ]*$/ { next }
+    /^# Pyo:/ { next }
+    /^[ ]*#/ { if (open) etext[n] = etext[n] $0 "\n"; else head = head $0 "\n"; next }
+    /^(mirrors|configs):[ ]*(#.*)?$/ { sec = substr($0, 1, 7); open = 0; next }
+    /^  [^ ]/ {
+      if (sec == "") { bad = NR; next }
+      k = substr($0, 3)
+      q = substr(k, 1, 1)
+      if (q == "\"" || q == "\047") {
+        i = index(substr(k, 2), q)
+        if (!i) { bad = NR; next }
+        key = substr(k, 2, i - 1); rest = substr(k, i + 2)
+      } else if (match(k, /:( |$)/)) {
+        key = substr(k, 1, RSTART - 1); rest = substr(k, RSTART)
+      } else { bad = NR; next }
+      if (rest !~ /^:/) { bad = NR; next }
+      n++; esec[n] = sec; ekey[n] = key; etext[n] = $0 "\n"; open = 1
+      next
+    }
+    /^   / { if (!open) { bad = NR; next } etext[n] = etext[n] $0 "\n"; next }
+    { bad = NR }
+    END {
+      if (bad) { print "line " bad > "/dev/stderr"; exit 3 }
+      loc = 0; gh = 0; dr = 0
+      for (i = 1; i <= n; i++) {
+        if (esec[i] == "mirrors" && ekey[i] == "127.0.0.1:5005" && !loc) loc = i
+        if (esec[i] == "mirrors" && ekey[i] == "ghcr.io" && !gh) gh = i
+        if (mode == "--door" && esec[i] == "configs" && (ekey[i] == door || etext[i] ~ /\n      username: pyo-cluster\n/)) {
+          if (!dr) dr = i; else drop[i] = 1
+        }
+      }
+      if (gh && etext[gh] != ghcr) print "own-ghcr" > "/dev/stderr"
+      printf "%s", head
+      print "# Pyo: keeps its entries here (127.0.0.1:5005, ghcr.io and its registry"
+      print "# Pyo: door'\''s login) and leaves the others as they are."
+      print "mirrors:"
+      for (i = 1; i <= n; i++) {
+        if (esec[i] != "mirrors") continue
+        if (i == loc && mode == "--door") printf "%s", pyo_local()
+        else printf "%s", etext[i]
+      }
+      if (!loc && mode != "") printf "%s", pyo_local()
+      if (!gh) printf "%s", ghcr
+      c = ""
+      for (i = 1; i <= n; i++) {
+        if (esec[i] != "configs" || drop[i]) continue
+        c = c (i == dr ? pyo_door() : etext[i])
+      }
+      if (mode == "--door" && !dr) c = c pyo_door()
+      if (c != "") printf "configs:\n%s", c
+    }
+  '
+}
+registries_merge() {
+  local mode=${1:-} door=${2:-} token=${3:-} file=$REGISTRIES_FILE new why
+  why=$(mktemp)
+  if ! new=$({ cat "$file" 2>/dev/null || true; } | registries_yaml "$mode" "$door" "$token" 2>"$why"); then
+    echo "Pyo can't read $file ($(cat "$why")), so it stays as it is. Add these entries to it, then run this again:" >&2
+    registries_yaml "$mode" "$door" "<the --registry-token of Pyo's command>" </dev/null | grep -v '^# Pyo:' | sed 's/^/  /' >&2
+    rm -f "$why"
+    return 1
+  fi
+  if grep -q own-ghcr "$why"; then
+    echo "$file has its own entry for ghcr.io, which stays. Pyo's images won't come from Docker Hub here when ghcr.io is down." >&2
+  fi
+  rm -f "$why"
+  if [ "$new" != "$(cat "$file" 2>/dev/null)" ]; then
+    mkdir -p "$(dirname "$file")"
+    (umask 077 && printf '%s\n' "$new" > "$file.new") && mv -f "$file.new" "$file"
+    REGISTRIES_CHANGED=1
+  fi
+  chmod 600 "$file"
+}
+# <<< pyo:registries
+
 # k3s with Pyo's settings: Secrets encrypted with secretbox, and containerd
-# pulling Pyo's own registry (127.0.0.1:5005) over HTTP. An existing k3s is
-# used as it is, apart from its memory reserve (k3s_memory_refresh).
+# pulling Pyo's own registry (127.0.0.1:5005) over HTTP, and Pyo's images
+# from Docker Hub when ghcr.io fails (registries.yaml, pyo:registries). An
+# existing k3s is used as it is, apart from its memory reserve
+# (k3s_memory_refresh) and Pyo's entries in registries.yaml. k3s reads both
+# only when it starts, so it restarts once when either changed, and never
+# when they're as they were. Containers keep running meanwhile.
 install_k3s() {
   if command -v k3s >/dev/null; then
     say "Using the k3s that's installed"
-    k3s_memory_refresh
+    k3s_memory_refresh later
+    registries_merge || true
+    if [ -n "$REGISTRIES_CHANGED" ] || [ -n "$K3S_MEMORY_CHANGED" ]; then
+      [ -n "$K3S_MEMORY_CHANGED" ] || echo "k3s restarts briefly. Services keep running."
+      systemctl restart "$K3S_UNIT"
+    fi
   else
     # The release's k3s (release.json's "k3s", from deploy/k3s.env),
     # downloaded and checked before anything changes.
@@ -701,12 +825,7 @@ CONFIG
     ts_name=$(tailscale status --json 2>/dev/null | sed -n '/"Self"/,/}/s/^ *"DNSName": *"\([^"]*\)",*$/\1/p' | head -n1 || true)
     ts_name=${ts_name%.}
     [ -z "$ts_ip" ] || k3s_tailnet_config "$ts_ip" "$ts_ip" ${ts_name:+"$ts_name"} || true
-    cat > /etc/rancher/k3s/registries.yaml <<'REGISTRIES'
-mirrors:
-  "127.0.0.1:5005":
-    endpoint:
-      - "http://127.0.0.1:5005"
-REGISTRIES
+    registries_merge --local || fail "Couldn't set up /etc/rancher/k3s/registries.yaml (see above)."
     small_machine
     # Pyo Gateway takes 80/443, not k3s's Traefik.
     quietly "Installing k3s…" k3s_install "$WORK/k3s" server --disable traefik || fail "k3s didn't install. Run the same command again."

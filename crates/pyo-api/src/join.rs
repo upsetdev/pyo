@@ -945,6 +945,15 @@ mod tests {
             block("tailnet-lock", "connect.sh", CONNECT_SCRIPT),
             "join.sh's tailnet_lock_wait differs from connect.sh's"
         );
+        // Pyo's entries in registries.yaml.
+        let registries = block("registries", "connect.sh", CONNECT_SCRIPT);
+        for (file, script) in [("join.sh", SCRIPT), ("deploy/install.sh", install)] {
+            assert_eq!(
+                block("registries", file, script),
+                registries,
+                "{file}'s registries_merge differs from connect.sh's"
+            );
+        }
         // How connect.sh and the installer find ports 80 and 443 in use.
         assert_eq!(
             block("web-ports", "deploy/install.sh", install),
@@ -1961,7 +1970,7 @@ if apply_agent; then echo "ok after $applies"; else echo "failed after $applies"
             (
                 "deploy/install.sh",
                 include_str!("../../../deploy/install.sh"),
-                "    say \"Using the k3s that's installed\"\n    k3s_memory_refresh\n",
+                "    say \"Using the k3s that's installed\"\n    k3s_memory_refresh later\n    registries_merge || true\n",
             ),
             (
                 "scripts/setup-host.sh",
@@ -1975,8 +1984,36 @@ if apply_agent; then echo "ok after $applies"; else echo "failed after $applies"
             );
         }
         assert!(CONNECT_SCRIPT.contains(
-            "if [ -n \"$REGISTRY_CHANGED\" ] || [ -n \"$LOCAL_REGISTRY_NEW\" ] || [ -n \"$GPU_TOOLKIT_NEW\" ] || [ -n \"$K3S_MEMORY_CHANGED\" ]; then systemctl restart k3s"
+            "if [ -n \"$REGISTRIES_CHANGED\" ] || [ -n \"$GPU_TOOLKIT_NEW\" ] || [ -n \"$K3S_MEMORY_CHANGED\" ]; then systemctl restart k3s"
         ));
+    }
+
+    /// `registries_merge ARGS` (pyo:registries) on a registries.yaml of its
+    /// own in `dir`, with `before` in it first (or none): the file after,
+    /// "changed" or "same", and what it said on stderr.
+    fn registries_run(dir: &std::path::Path, before: Option<&str>, args: &str) -> (String, String, String) {
+        let file = dir.join("registries.yaml");
+        match before {
+            Some(t) => std::fs::write(&file, t).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+        let block = script_block("registries", CONNECT_SCRIPT);
+        let (code, out, err) = bash(&format!(
+            "set -euo pipefail\nREGISTRIES_FILE='{}'\n{block}\nregistries_merge {args}\n\
+             [ -n \"$REGISTRIES_CHANGED\" ] && echo changed || echo same",
+            file.display()
+        ));
+        assert_eq!(code, 0, "{err}");
+        (std::fs::read_to_string(&file).unwrap_or_default(), out.trim().to_owned(), err)
+    }
+
+    fn registries_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pyo-registries-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     /// The connect command with --registry runs on every refresh. k3s reads
@@ -1985,23 +2022,13 @@ if apply_agent; then echo "ok after $applies"; else echo "failed after $applies"
     /// login and not when the file already says the same.
     #[test]
     fn existing_k3s_restarts_only_for_a_new_registry_login() {
-        let dir = std::env::temp_dir().join(format!("pyo-registry-login-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = registries_dir("login");
         let file = dir.join("registries.yaml");
-        let block = script_block("registry-login", CONNECT_SCRIPT).replace(
-            "/etc/rancher/k3s/registries.yaml",
-            &file.display().to_string(),
-        );
-        assert!(!block.contains("/etc/"));
-        // One run of the script: "changed" or "same".
+        let block = script_block("registries", CONNECT_SCRIPT);
+        assert!(block.contains("REGISTRIES_FILE=${REGISTRIES_FILE:-/etc/rancher/k3s/registries.yaml}\n"));
         let run = |registry: &str, token: &str| {
-            let (code, out, err) = bash(&format!(
-                "set -euo pipefail\nREGISTRY='{registry}' REGISTRY_TOKEN='{token}'\n{block}\nregistry_login\n\
-                 [ -n \"$REGISTRY_CHANGED\" ] && echo changed || echo same"
-            ));
-            assert_eq!(code, 0, "{err}");
-            out.trim().to_owned()
+            let now = std::fs::read_to_string(&file).ok();
+            registries_run(&dir, now.as_deref(), &format!("--door '{registry}' '{token}'")).1
         };
         assert_eq!(run("100.64.0.1:5006", "ab12"), "changed");
         let written = std::fs::read_to_string(&file).unwrap();
@@ -2017,13 +2044,143 @@ if apply_agent; then echo "ok after $applies"; else echo "failed after $applies"
         assert_eq!(run("100.64.0.1:5006", "cd34"), "changed");
         assert_eq!(run("100.64.0.1:5006", "cd34"), "same");
         assert_eq!(run("100.64.0.2:5006", "cd34"), "changed");
+        let moved = std::fs::read_to_string(&file).unwrap();
+        assert!(!moved.contains("100.64.0.1"), "the old door's login goes: {moved}");
+        assert_eq!(moved.matches("username: pyo-cluster").count(), 1, "{moved}");
         // A file someone left readable is closed again, without a restart.
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(run("100.64.0.2:5006", "cd34"), "same");
         assert_eq!(mode(&file), 0o600);
         let _ = std::fs::remove_dir_all(&dir);
         // The script writes the login through it, and only with --registry.
-        assert!(CONNECT_SCRIPT.contains("\n[ -z \"$REGISTRY\" ] || registry_login\n"));
+        assert!(CONNECT_SCRIPT.contains(
+            "\nif [ -n \"$REGISTRY\" ]; then\n  registries_merge --door \"$REGISTRY\" \"$REGISTRY_TOKEN\" || exit 1\n"
+        ));
+    }
+
+    /// Pyo's entries go into the registries.yaml a server has, and what
+    /// was there stays: the cluster's registry login that connect.sh and
+    /// join.sh wrote before Pyo 0.52.1, install.sh's own registry, and
+    /// entries of the server's owner. An entry of theirs for ghcr.io
+    /// stays as it is, with a word that Pyo's fallback isn't there.
+    #[test]
+    fn registries_merge_keeps_what_was_there() {
+        let dir = registries_dir("merge");
+        let yaml = |t: &str| -> serde_json::Value { serde_norway::from_str(t).unwrap() };
+        // connect.sh's file, before this release.
+        let old = "mirrors:\n  \"127.0.0.1:5005\":\n    endpoint:\n      - \"http://100.64.0.1:5006\"\nconfigs:\n  \"100.64.0.1:5006\":\n    auth:\n      username: pyo-cluster\n      password: \"ab12\"\n";
+        // An update that runs connect.sh without --registry, and one that runs it with the same.
+        for args in ["", "--door 100.64.0.1:5006 ab12"] {
+            let (text, said, _) = registries_run(&dir, Some(old), args);
+            assert_eq!(said, "changed", "{args}");
+            let v = yaml(&text);
+            assert_eq!(v["mirrors"]["127.0.0.1:5005"]["endpoint"][0], "http://100.64.0.1:5006", "{text}");
+            assert_eq!(v["configs"]["100.64.0.1:5006"]["auth"]["username"], "pyo-cluster", "{text}");
+            assert_eq!(v["configs"]["100.64.0.1:5006"]["auth"]["password"], "ab12", "{text}");
+            assert_eq!(
+                v["mirrors"]["ghcr.io"]["endpoint"],
+                serde_json::json!(["https://ghcr.io:443", "https://registry-1.docker.io"]),
+                "ghcr.io first, then Docker Hub: {text}"
+            );
+            // Again: the same file, no restart.
+            assert_eq!(registries_run(&dir, Some(&text), args).1, "same", "{args}");
+        }
+        // install.sh's file, before this release, with --local (connect.sh on
+        // Pyo's machine): its registry stays.
+        let local = "mirrors:\n  \"127.0.0.1:5005\":\n    endpoint:\n      - \"http://127.0.0.1:5005\"\n";
+        let (text, _, _) = registries_run(&dir, Some(local), "--local");
+        assert_eq!(yaml(&text)["mirrors"]["127.0.0.1:5005"]["endpoint"][0], "http://127.0.0.1:5005");
+        // No file yet: Pyo's entries alone.
+        let (text, _, _) = registries_run(&dir, None, "");
+        let v = yaml(&text);
+        assert_eq!(
+            v["mirrors"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["ghcr.io"],
+            "{text}"
+        );
+        assert!(v.get("configs").is_none(), "{text}");
+        // The owner's entries: a Docker Hub login, a mirror of their own, comments.
+        let theirs = format!(
+            "# Ours.\n{old}  docker.io:\n    auth:\n      username: someone\n      password: \"x\"\n"
+        )
+        .replace("mirrors:\n", "mirrors:\n  registry.example.com:\n    endpoint:\n      - https://registry.example.com:5000\n");
+        let (text, _, _) = registries_run(&dir, Some(&theirs), "--door 100.64.0.2:5006 cd34");
+        let v = yaml(&text);
+        assert!(text.starts_with("# Ours.\n"), "{text}");
+        assert_eq!(v["mirrors"]["registry.example.com"]["endpoint"][0], "https://registry.example.com:5000");
+        assert_eq!(v["configs"]["docker.io"]["auth"]["username"], "someone");
+        assert_eq!(v["mirrors"]["127.0.0.1:5005"]["endpoint"][0], "http://100.64.0.2:5006");
+        assert_eq!(v["configs"]["100.64.0.2:5006"]["auth"]["password"], "cd34");
+        assert!(v["configs"].get("100.64.0.1:5006").is_none(), "{text}");
+        // Their own ghcr.io mirror stays, and they're told.
+        let own = "mirrors:\n  ghcr.io:\n    endpoint:\n      - \"https://mirror.example.com\"\n";
+        let (text, _, err) = registries_run(&dir, Some(own), "");
+        assert_eq!(yaml(&text)["mirrors"]["ghcr.io"]["endpoint"], serde_json::json!(["https://mirror.example.com"]));
+        assert!(err.contains("its own entry for ghcr.io"), "{err}");
+        // A layout it can't read: left as it is, with what to add, never the login.
+        let file = dir.join("registries.yaml");
+        std::fs::write(&file, "mirrors: {}\n").unwrap();
+        let block = script_block("registries", CONNECT_SCRIPT);
+        let (code, _, err) = bash(&format!(
+            "REGISTRIES_FILE='{}'\n{block}\nregistries_merge --door 100.64.0.2:5006 cd34",
+            file.display()
+        ));
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mirrors: {}\n");
+        assert!(err.contains("Add these entries to it") && err.contains("\"https://registry-1.docker.io\""), "{err}");
+        assert!(!err.contains("cd34"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The rewrite in Pyo's ghcr.io entry, as containerd applies it on each
+    /// of the entry's endpoints (k3s's containerd, core/remotes/docker
+    /// resolver.go withRewritesFromHost: Go's RE2 regexp, the first rule
+    /// that changes the name wins). Pyo's own images keep their name, so
+    /// they come from ghcr.io, then from Docker Hub's copy. Every other
+    /// name changes into one with three parts or more, which no Docker Hub
+    /// repository has: those only come from ghcr.io itself, k3s's last try
+    /// (the default endpoint, which gets no rewrite).
+    #[test]
+    fn the_docker_hub_fallback_is_for_pyos_images_only() {
+        let dir = registries_dir("rewrite");
+        let (text, _, _) = registries_run(&dir, None, "");
+        let _ = std::fs::remove_dir_all(&dir);
+        let v: serde_json::Value = serde_norway::from_str(&text).unwrap();
+        let rules = v["mirrors"]["ghcr.io"]["rewrite"].as_object().expect("Pyo's ghcr.io entry has a rewrite");
+        // One rule: with more, containerd picks one in no set order.
+        assert_eq!(rules.len(), 1, "{text}");
+        let (pattern, replace) = rules.iter().next().unwrap();
+        let (pattern, replace) = (pattern.as_str(), replace.as_str().unwrap());
+        assert_eq!(pattern, "^(upsetdev/pyo(?:-[a-z0-9._-]+)?)$|^(.+)$");
+        assert_eq!(replace, "${1}${2}${2}");
+        let re = regex::Regex::new(pattern).unwrap();
+        let rewrite = |repo: &str| re.replace_all(repo, replace).into_owned();
+        for own in ["upsetdev/pyo", "upsetdev/pyo-agent", "upsetdev/pyo-db-controller", "upsetdev/pyo-sandbox-base"] {
+            assert_eq!(rewrite(own), own, "{own} comes from Docker Hub when ghcr.io fails");
+        }
+        for other in [
+            "alice/app",
+            "upsetdev/other",
+            "upsetdev/pyox",
+            "upsetdev/pyo-",
+            "upsetdev/pyo/agent",
+            "upsetdev/pyo-sandbox-images/base",
+            "someone/upsetdev/pyo-agent",
+            "upsetdev/pyo-agent/x",
+        ] {
+            let to = rewrite(other);
+            assert_ne!(to, other);
+            assert!(to.matches('/').count() >= 2, "{other} → {to} could be a Docker Hub repository");
+        }
+        // Each listed in deploy/pyo-images.json is one of Pyo's.
+        let images: serde_json::Value =
+            serde_json::from_str(include_str!("../../../deploy/pyo-images.json")).unwrap();
+        for i in images["images"].as_array().unwrap() {
+            let name = format!("upsetdev/{}", i["name"].as_str().unwrap());
+            assert_eq!(rewrite(&name), name);
+        }
+        // TOML (hosts.toml, where k3s writes it unescaped) and YAML read it as it is.
+        assert!(!pattern.contains(['"', '\\']) && !replace.contains(['"', '\\']));
     }
 
     /// A small machine is set up without a word: compressed swap turns on,

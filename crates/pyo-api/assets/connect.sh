@@ -1626,50 +1626,131 @@ nvidia_gpu
 
 # k3s server, unless this machine already runs k3s.
 mkdir -p /etc/rancher/k3s
-# >>> pyo:registry-login (connect.sh only; join.rs tests it)
-# Images Pyo builds, through its registry door with this cluster's login.
-# k3s reads the file only when it starts. REGISTRY_CHANGED is set when this
-# wrote something else than was there, so a k3s that's running restarts
-# for a new address or login and not on every run.
-REGISTRY_CHANGED=""
-registry_login() {
-  local file=/etc/rancher/k3s/registries.yaml want
-  want=$(cat <<REG
-mirrors:
-  "127.0.0.1:5005":
-    endpoint:
-      - "http://$REGISTRY"
-configs:
-  "$REGISTRY":
-    auth:
-      username: pyo-cluster
-      password: "$REGISTRY_TOKEN"
-REG
-  )
-  if [ "$want" != "$(cat "$file" 2>/dev/null)" ]; then
-    (umask 077 && printf '%s\n' "$want" > "$file")
-    REGISTRY_CHANGED=1
+# >>> pyo:registries (the same in deploy/install.sh, connect.sh and join.sh)
+# /etc/rancher/k3s/registries.yaml, the registry mirrors and logins k3s
+# reads when it starts. Pyo keeps its own entries in it and leaves the
+# others as they are:
+# - mirrors "127.0.0.1:5005": the images Pyo builds, from the registry on
+#   this machine or through Pyo's registry door, with the cluster's login
+#   under configs (user pyo-cluster).
+# - mirrors "ghcr.io": Pyo's own images (ghcr.io/upsetdev/pyo and
+#   ghcr.io/upsetdev/pyo-*) from Docker Hub's copy (docker.io/upsetdev/...)
+#   when ghcr.io doesn't answer. Both copies have the same digests and Pyo
+#   pulls by digest, so either gives the same image. The rewrite keeps
+#   every other ghcr.io image off Docker Hub: its name is written twice
+#   ("alice/app" is asked for as "alice/appalice/app"), which no Docker Hub
+#   repository is, and k3s's last try is ghcr.io itself, with its real name.
+#   Someone else's entry for ghcr.io stays as it is, without the fallback.
+# registries_merge [--local | --door ADDRESS TOKEN]: the file with Pyo's
+# entries. --local: the registry on this machine, unless there's an entry
+# for 127.0.0.1:5005 already. --door: Pyo's registry door at ADDRESS, with
+# the cluster's login TOKEN. Sets REGISTRIES_CHANGED when the file
+# changed. On a file it can't read (another layout than k3s's docs show),
+# changes nothing, says what to add, and fails.
+REGISTRIES_FILE=${REGISTRIES_FILE:-/etc/rancher/k3s/registries.yaml}
+REGISTRIES_CHANGED=""
+# registries_yaml MODE ADDRESS TOKEN: stdin's file with Pyo's entries.
+# Exits 3 on a file it can't read ("line N" on stderr), and says "own-ghcr"
+# on stderr when the file's ghcr.io entry isn't Pyo's.
+registries_yaml() {
+  awk -v mode="$1" -v door="$2" -v token="$3" '
+    function pyo_local() {
+      return "  \"127.0.0.1:5005\":\n    endpoint:\n      - \"http://" (mode == "--door" ? door : "127.0.0.1:5005") "\"\n"
+    }
+    function pyo_door() {
+      return "  \"" door "\":\n    auth:\n      username: pyo-cluster\n      password: \"" token "\"\n"
+    }
+    BEGIN {
+      ghcr = "  \"ghcr.io\":\n    endpoint:\n      - \"https://ghcr.io:443\"\n      - \"https://registry-1.docker.io\"\n" \
+        "    rewrite:\n      \"^(upsetdev/pyo(?:-[a-z0-9._-]+)?)$|^(.+)$\": \"${1}${2}${2}\"\n"
+      sec = ""; n = 0; open = 0; bad = 0; head = ""
+    }
+    bad { next }
+    /^[ ]*$/ { next }
+    /^# Pyo:/ { next }
+    /^[ ]*#/ { if (open) etext[n] = etext[n] $0 "\n"; else head = head $0 "\n"; next }
+    /^(mirrors|configs):[ ]*(#.*)?$/ { sec = substr($0, 1, 7); open = 0; next }
+    /^  [^ ]/ {
+      if (sec == "") { bad = NR; next }
+      k = substr($0, 3)
+      q = substr(k, 1, 1)
+      if (q == "\"" || q == "\047") {
+        i = index(substr(k, 2), q)
+        if (!i) { bad = NR; next }
+        key = substr(k, 2, i - 1); rest = substr(k, i + 2)
+      } else if (match(k, /:( |$)/)) {
+        key = substr(k, 1, RSTART - 1); rest = substr(k, RSTART)
+      } else { bad = NR; next }
+      if (rest !~ /^:/) { bad = NR; next }
+      n++; esec[n] = sec; ekey[n] = key; etext[n] = $0 "\n"; open = 1
+      next
+    }
+    /^   / { if (!open) { bad = NR; next } etext[n] = etext[n] $0 "\n"; next }
+    { bad = NR }
+    END {
+      if (bad) { print "line " bad > "/dev/stderr"; exit 3 }
+      loc = 0; gh = 0; dr = 0
+      for (i = 1; i <= n; i++) {
+        if (esec[i] == "mirrors" && ekey[i] == "127.0.0.1:5005" && !loc) loc = i
+        if (esec[i] == "mirrors" && ekey[i] == "ghcr.io" && !gh) gh = i
+        if (mode == "--door" && esec[i] == "configs" && (ekey[i] == door || etext[i] ~ /\n      username: pyo-cluster\n/)) {
+          if (!dr) dr = i; else drop[i] = 1
+        }
+      }
+      if (gh && etext[gh] != ghcr) print "own-ghcr" > "/dev/stderr"
+      printf "%s", head
+      print "# Pyo: keeps its entries here (127.0.0.1:5005, ghcr.io and its registry"
+      print "# Pyo: door'\''s login) and leaves the others as they are."
+      print "mirrors:"
+      for (i = 1; i <= n; i++) {
+        if (esec[i] != "mirrors") continue
+        if (i == loc && mode == "--door") printf "%s", pyo_local()
+        else printf "%s", etext[i]
+      }
+      if (!loc && mode != "") printf "%s", pyo_local()
+      if (!gh) printf "%s", ghcr
+      c = ""
+      for (i = 1; i <= n; i++) {
+        if (esec[i] != "configs" || drop[i]) continue
+        c = c (i == dr ? pyo_door() : etext[i])
+      }
+      if (mode == "--door" && !dr) c = c pyo_door()
+      if (c != "") printf "configs:\n%s", c
+    }
+  '
+}
+registries_merge() {
+  local mode=${1:-} door=${2:-} token=${3:-} file=$REGISTRIES_FILE new why
+  why=$(mktemp)
+  if ! new=$({ cat "$file" 2>/dev/null || true; } | registries_yaml "$mode" "$door" "$token" 2>"$why"); then
+    echo "Pyo can't read $file ($(cat "$why")), so it stays as it is. Add these entries to it, then run this again:" >&2
+    registries_yaml "$mode" "$door" "<the --registry-token of Pyo's command>" </dev/null | grep -v '^# Pyo:' | sed 's/^/  /' >&2
+    rm -f "$why"
+    return 1
+  fi
+  if grep -q own-ghcr "$why"; then
+    echo "$file has its own entry for ghcr.io, which stays. Pyo's images won't come from Docker Hub here when ghcr.io is down." >&2
+  fi
+  rm -f "$why"
+  if [ "$new" != "$(cat "$file" 2>/dev/null)" ]; then
+    mkdir -p "$(dirname "$file")"
+    (umask 077 && printf '%s\n' "$new" > "$file.new") && mv -f "$file.new" "$file"
+    REGISTRIES_CHANGED=1
   fi
   chmod 600 "$file"
 }
-# <<< pyo:registry-login
-[ -z "$REGISTRY" ] || registry_login
-# Its own registry (--local-registry): this machine pulls the images built
-# here from 127.0.0.1:5005, which pyo-registry-host forwards to the registry.
-LOCAL_REGISTRY_NEW=""
-if [ -n "$LOCAL_REGISTRY" ] && ! grep -qs '"127.0.0.1:5005"' /etc/rancher/k3s/registries.yaml; then
-  if [ -s /etc/rancher/k3s/registries.yaml ]; then
-    echo "/etc/rancher/k3s/registries.yaml has other settings. Add a mirror for 127.0.0.1:5005 (http://127.0.0.1:5005) to it, then run this again." >&2
-    exit 1
-  fi
-  (umask 077 && cat > /etc/rancher/k3s/registries.yaml <<'REG'
-mirrors:
-  "127.0.0.1:5005":
-    endpoint:
-      - "http://127.0.0.1:5005"
-REG
-  )
-  LOCAL_REGISTRY_NEW=1
+# <<< pyo:registries
+# Images Pyo builds: through its registry door with this cluster's login
+# (--registry), or from this machine's own registry (--local-registry),
+# whose builders push to it and pyo-registry-host forwards 127.0.0.1:5005
+# to it. With the fallback for Pyo's own images either way. A k3s that's
+# running restarts below when the file changed, and not on every run.
+if [ -n "$REGISTRY" ]; then
+  registries_merge --door "$REGISTRY" "$REGISTRY_TOKEN" || exit 1
+elif [ -n "$LOCAL_REGISTRY" ]; then
+  registries_merge --local || exit 1
+else
+  registries_merge || true
 fi
 if ! command -v k3s >/dev/null; then
   # Pyo's k3s (deploy/k3s.env), downloaded and checked before it's set up.
@@ -1698,7 +1779,7 @@ else
   k3s_memory_refresh later
   # k3s finds a newly installed NVIDIA toolkit only when it starts, and the
   # registry's login too. It doesn't restart when none of them changed.
-  if [ -n "$REGISTRY_CHANGED" ] || [ -n "$LOCAL_REGISTRY_NEW" ] || [ -n "$GPU_TOOLKIT_NEW" ] || [ -n "$K3S_MEMORY_CHANGED" ]; then systemctl restart k3s 2>/dev/null || true; fi
+  if [ -n "$REGISTRIES_CHANGED" ] || [ -n "$GPU_TOOLKIT_NEW" ] || [ -n "$K3S_MEMORY_CHANGED" ]; then systemctl restart k3s 2>/dev/null || true; fi
 fi
 
 k3s_up() { k3s kubectl get nodes >/dev/null 2>&1; }
