@@ -680,3 +680,34 @@ fn both_paths_stay_until_the_edge_and_resolvers_have_the_new_record() {
     // Records that don't answer for a website don't count.
     assert_eq!(grace_secs(&[kept(false, 3600, "TXT")]), 90);
 }
+
+#[test]
+fn a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow() {
+    let put_back = |proxied: bool| tunnel::Kept {
+        id: "r1".into(),
+        kind: "A".into(),
+        name: "blog.example.com".into(),
+        content: "203.0.113.7".into(),
+        proxied,
+        ttl: 1,
+        comment: None,
+    };
+    // A proxied record put back keeps Cloudflare's addresses: its edge only.
+    assert_eq!(back_grace_secs(&[put_back(true)]), 90);
+    // A DNS-only one (or the cluster's own A record, or none at all):
+    // resolvers keep Cloudflare's answer for the proxied CNAME (TTL 300).
+    assert_eq!(back_grace_secs(&[put_back(false)]), 330);
+    assert_eq!(back_grace_secs(&[put_back(true), put_back(false)]), 330);
+    assert_eq!(back_grace_secs(&[]), 330);
+    // Never shorter than the move to the tunnel waits for the edge.
+    assert!(back_grace_secs(&[put_back(true)]) >= grace_secs(&[]));
+}
+
+#[test]
+fn a_domain_off_the_tunnel_forgets_it_was_leaving() {
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching", "tunnelLeaving": 1, "tlsMode": "custom", "tlsModeBefore": "auto" });
+    leave_tunnel(&mut d);
+    assert!(d.get("tunnel").is_none() && d.get(LEAVING).is_none(), "{d}");
+    assert_eq!(d["tlsMode"], "auto");
+}
+

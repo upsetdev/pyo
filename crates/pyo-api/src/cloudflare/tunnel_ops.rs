@@ -254,6 +254,8 @@ async fn set_tunnel(
                 d["status"] = json!("pending_dns");
                 if let Some(o) = d.as_object_mut() {
                     o.remove("error");
+                    // Asked onto the tunnel again while it was moving off.
+                    o.remove(super::tunnel_loop::LEAVING);
                 }
             }
             None => super::tunnel_loop::leave_tunnel(d),
@@ -672,6 +674,11 @@ pub async fn set_domain(
         )
         .await?;
         return Ok(json!({ "ok": true, "status": "switching" }));
+    }
+    // Its record is back already, and the tunnel still serves the
+    // visitors on their way off it (`tunnel_loop::release`): nothing to do.
+    if d.get(super::tunnel_loop::LEAVING).is_some() {
+        return Ok(json!({ "ok": true, "status": "direct" }));
     }
     // Back. A name under the default domain goes through the tunnel's
     // wildcard whenever it has no record of its own, so moving it back

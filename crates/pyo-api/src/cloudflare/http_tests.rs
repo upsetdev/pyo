@@ -309,6 +309,13 @@ fn the_tunnel_loop_end_to_end() {
         q("UPDATE pyo.dns_records SET status = 'reverting', restore = true, routes_command = NULL WHERE service_id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
         assert!(record(db.clone(), svc.clone()).await.is_none());
+        // The tunnel keeps serving the name until resolvers have the
+        // DNS-only record put back (330 s), with its certificate.
+        let d = domain(&db, &svc).await;
+        assert_eq!((d["tunnel"].as_str(), d["tlsMode"].as_str()), (Some("switching"), Some("custom")), "{d}");
+        assert!(d[tunnel_loop::LEAVING].is_i64(), "{d}");
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&svc).execute(&db).await.unwrap();
+        tunnel_loop::pass(&s).await.unwrap();
         let d = domain(&db, &svc).await;
         assert!(d.get("tunnel").is_none() && d["tlsMode"] == "auto", "{d}");
         let back = cf.records(ZONE);

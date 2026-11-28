@@ -1090,6 +1090,11 @@ export type Domain = {
   dnsRecord?: DnsRecordState;
   /** Through the cluster's Cloudflare Tunnel: "switching" (both ways work) or "on". */
   tunnel?: "switching" | "on";
+  /**
+   * Switched back: its record is back, and the tunnel still serves the
+   * visitors on their way off it until then.
+   */
+  tunnelLeaving?: Timestamp;
   /** The traffic path it takes (not its URL path). */
   trafficPath?: TrafficPath;
   /** False while its path is off on the cluster: it doesn't answer. */

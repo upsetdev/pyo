@@ -362,6 +362,9 @@ pub async fn tunnel_status(api: &Api, team: Option<&str>, cluster: Option<&str>)
             let what = match (state, rec["status"].as_str()) {
                 (_, Some("conflict")) => ui::yellow("waiting for --replace"),
                 (_, Some("reverting")) => ui::dim("switching back"),
+                // Its record is back. The tunnel still serves visitors on
+                // their way off it.
+                _ if d.get("tunnelLeaving").is_some() => ui::dim("switching back"),
                 ("on", _) => ui::green("via Tunnel"),
                 _ => ui::dim("switching"),
             };
