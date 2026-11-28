@@ -799,6 +799,11 @@ check "Pyo's fallback is in" "$(cat "$reg/registries.yaml")" '"https://registry-
 check "k3s restarts once, not on the next run" "$(cat "$restarts")" "^restart k3s$" has
 check "once" "$(wc -l <"$restarts")" "^1$" has
 check "and the next run says nothing of it" "$out" "restarts" lacks
+# In one shell, as a script that calls it twice: the second call says
+# what it did itself.
+REGISTRIES_FILE=$reg/other.yaml registries_merge
+REGISTRIES_FILE=$reg/other.yaml registries_merge
+check "a second call that changes nothing isn't a change" "${REGISTRIES_CHANGED:-unchanged}" "^unchanged$" has
 rm -rf "$reg" "$restarts"
 unset -f k3s systemctl small_machine k3s_up
 

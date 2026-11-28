@@ -1644,8 +1644,8 @@ mkdir -p /etc/rancher/k3s
 # registries_merge [--local | --door ADDRESS TOKEN]: the file with Pyo's
 # entries. --local: the registry on this machine, unless there's an entry
 # for 127.0.0.1:5005 already. --door: Pyo's registry door at ADDRESS, with
-# the cluster's login TOKEN. Sets REGISTRIES_CHANGED when the file
-# changed. On a file it can't read (another layout than k3s's docs show),
+# the cluster's login TOKEN. Sets REGISTRIES_CHANGED when this call
+# changed the file. On a file it can't read (another layout than k3s's docs show),
 # changes nothing, says what to add, and fails.
 REGISTRIES_FILE=${REGISTRIES_FILE:-/etc/rancher/k3s/registries.yaml}
 REGISTRIES_CHANGED=""
@@ -1721,6 +1721,7 @@ registries_yaml() {
 }
 registries_merge() {
   local mode=${1:-} door=${2:-} token=${3:-} file=$REGISTRIES_FILE new why
+  REGISTRIES_CHANGED=""
   why=$(mktemp)
   if ! new=$({ cat "$file" 2>/dev/null || true; } | registries_yaml "$mode" "$door" "$token" 2>"$why"); then
     echo "Pyo can't read $file ($(cat "$why")), so it stays as it is. Add these entries to it, then run this again:" >&2
