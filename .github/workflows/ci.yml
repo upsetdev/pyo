@@ -540,3 +540,21 @@ jobs:
           sudo k3s kubectl get pods -A -o wide || true
           sudo k3s kubectl -n pyo-system logs -l app.kubernetes.io/name=pyo-upgrade --tail=100 || true
           sudo k3s kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+
+  registry-fallback:
+    name: Pyo's images when ghcr.io is down
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # k3s with Pyo's registries.yaml, ghcr.io blocked for a while, and an
+      # update's k3s restart. Images of Pyo's on Docker Hub come with the
+      # first release that copies them there: until then that step skips.
+      - name: The fallback on a real k3s
+        run: sudo bash scripts/registry-fallback-e2e.sh
+      - name: What went wrong
+        if: failure()
+        run: |
+          sudo cat /etc/rancher/k3s/registries.yaml || true
+          sudo cat /var/lib/rancher/k3s/agent/etc/containerd/certs.d/ghcr.io/hosts.toml || true
+          sudo tail -n 80 /var/lib/rancher/k3s/agent/containerd/containerd.log || true
