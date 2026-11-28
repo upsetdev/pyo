@@ -453,6 +453,7 @@ pub fn build_spec(
     Ok(DeploySpec {
         fallback: None,
         resolve_tag: None,
+        pull_always: false,
         pull_login_id: String::new(),
         network_isolation: false,
         firewall: None,
@@ -1036,7 +1037,10 @@ pub async fn create(
     // the exact image it pinned instead, and other sources are built and
     // pushed by digest.
     deploy_spec.resolve_tag = None;
+    deploy_spec.pull_always = false;
     let mut resolved_here = false;
+    // Why the tag couldn't be looked up here, when the servers pull it fresh.
+    let mut unresolved: Option<String> = None;
     if service_kind == "image" && req.rollback_of.is_none() {
         match tag_at(&deploy_spec.image, in_this_cluster) {
             Some(TagAt::Here { repository, tag }) => {
@@ -1052,26 +1056,36 @@ pub async fn create(
                     .unwrap_or(&deploy_spec.image)
                     .to_owned();
                 // Said by the name the team gave it, not the one servers pull.
-                let digest = digest.map_err(|p| {
-                    ApiError::conflict(p.message(
-                        str_at(&spec, &["source", "image"]).trim(),
-                        &tag,
-                        false,
-                    ))
-                })?;
-                // As Pyo pins what ran: the name and the digest.
-                deploy_spec.image = format!("{name}@{digest}");
-                resolved_here = true;
+                let said = str_at(&spec, &["source", "image"]).trim().to_owned();
+                match digest {
+                    Ok(digest) => {
+                        // As Pyo pins what ran: the name and the digest.
+                        deploy_spec.image = format!("{name}@{digest}");
+                        resolved_here = true;
+                    }
+                    // Not reachable from here: the servers pull it fresh,
+                    // as the agent does for other registries.
+                    Err(pyo_proto::TagProblem::Unreachable(why)) => {
+                        deploy_spec.pull_always = true;
+                        unresolved = Some(pyo_proto::TagProblem::pulled_fresh(&said, &tag, &why));
+                    }
+                    Err(p) => return Err(ApiError::conflict(p.message(&said, &tag, false))),
+                }
             }
             Some(TagAt::Agent(l)) => deploy_spec.resolve_tag = Some(l),
             None => {}
         }
     }
     let mut warnings: Vec<String> = vec![];
-    // An agent before 0.52.1 ignores it and runs the tag as a server has
+    // An agent before 0.52.1 ignores both and runs the tag as a server has
     // it. Said, not refused: the deploy goes on.
-    if deploy_spec.resolve_tag.is_some() && agent_predates_tag_lookup(tx, &cluster_id).await? {
+    if (deploy_spec.resolve_tag.is_some() || deploy_spec.pull_always)
+        && agent_predates_tag_lookup(tx, &cluster_id).await?
+    {
         warnings.push(OLD_AGENT_TAG.to_owned());
+    }
+    if let Some(u) = &unresolved {
+        warnings.push(u.clone());
     }
     let mut source = source;
     if let Some(c) = req.commit.filter(|c| !c.is_empty()) {
@@ -1156,6 +1170,10 @@ pub async fn create(
     // What runs, known already (the agent reports it for a tag it looks up).
     if resolved_here {
         data["imageId"] = json!(deploy_spec.image);
+    }
+    // The digest isn't known before the rollout: the pods' own says it.
+    if unresolved.is_some() {
+        data["tagUnresolved"] = json!(true);
     }
     if !warnings.is_empty() {
         data["warnings"] = json!(warnings);
@@ -1547,8 +1565,10 @@ async fn with_fallback(
         prev.fallback = None;
         // Exactly what runs now, even if its tag has moved since: never
         // looked up again.
+        // A tag that was pulled fresh, too: its digest is pinned once it ran.
         if let Some(p) = pinned.filter(|p| !p.is_empty()) {
             prev.image = p;
+            prev.pull_always = false;
         }
         prev.resolve_tag = None;
         // The volumes as they are now, as the rollout has them.
@@ -1632,6 +1652,16 @@ pub async fn apply_progress(
     }
     if let Some(rb) = p.rolled_back {
         data["autoRolledBack"] = json!(rb);
+    }
+    // Its tag couldn't be looked up: pulled fresh, the digest known once
+    // the pods run (`revision`).
+    if let Some(why) = &p.tag_unresolved {
+        data["tagUnresolved"] = json!(true);
+        let mut w: Vec<Value> = data["warnings"].as_array().cloned().unwrap_or_default();
+        if !w.contains(&json!(why)) {
+            w.push(json!(why));
+        }
+        data["warnings"] = Value::Array(w);
     }
 
     // A late report for a rollout that already settled only adds logs.

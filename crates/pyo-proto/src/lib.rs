@@ -591,8 +591,9 @@ pub struct Capabilities {
     #[serde(default)]
     pub tunnel: bool,
     /// The agent looks a deploy's tag up before the rollout
-    /// ([`DeploySpec::resolve_tag`]). From 0.52.1; false from older
-    /// agents, which run the tag as a server has it.
+    /// ([`DeploySpec::resolve_tag`]), and pulls it fresh when the registry
+    /// can't be reached. From 0.52.1; false from older agents, which run
+    /// the tag as a server has it.
     #[serde(default)]
     pub resolve_tag: bool,
     /// Which of Pyo Gateway's rules the agent writes (rules.rs): 1 for
@@ -2204,6 +2205,13 @@ pub struct DeploySpec {
     /// ignores it ([`Capabilities::resolve_tag`] says which do).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolve_tag: Option<TagLookup>,
+    /// The pods pull `image` on every start (`imagePullPolicy: Always`).
+    /// Set by the agent only, when the tag couldn't be looked up because
+    /// its registry couldn't be reached: a server then pulls the tag
+    /// fresh, through its registry mirror when it has one, instead of
+    /// running an older image it has by that tag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pull_always: bool,
 }
 
 /// Where the agent looks a tag up ([`DeploySpec::resolve_tag`]).
@@ -2226,8 +2234,14 @@ pub enum TagProblem {
     NotFound,
     /// The registry refused: no login, or the login's refused.
     Refused,
-    /// The registry couldn't be reached or answered something else.
+    /// The registry, or its token service, couldn't be reached: a
+    /// connection or DNS failure, or no answer in time. A server may still
+    /// pull the tag through a registry mirror, so the deploy goes on with
+    /// [`DeploySpec::pull_always`].
     Unreachable(String),
+    /// The registry answered, but not with a digest: an error status, a
+    /// token service without a token, a manifest too big.
+    Answered(String),
 }
 
 impl TagProblem {
@@ -2235,7 +2249,7 @@ impl TagProblem {
         match self {
             TagProblem::NotFound => "TagNotFound",
             TagProblem::Refused => "TagRefused",
-            TagProblem::Unreachable(_) => "TagLookupFailed",
+            TagProblem::Unreachable(_) | TagProblem::Answered(_) => "TagLookupFailed",
         }
     }
 
@@ -2243,6 +2257,14 @@ impl TagProblem {
     /// version runs as it did.
     pub fn applied_nothing(reason: &str) -> bool {
         matches!(reason, "TagNotFound" | "TagRefused" | "TagLookupFailed")
+    }
+
+    /// What a deploy says when the registry couldn't be reached
+    /// ([`TagProblem::Unreachable`]) and the servers pull the tag fresh.
+    pub fn pulled_fresh(image: &str, tag: &str, why: &str) -> String {
+        format!(
+            "Couldn't ask the registry what tag {tag} of {image} is now ({why}). The servers pull the tag fresh instead, and Pyo records its digest once it runs."
+        )
     }
 
     /// In plain words, for `image` (its name and tag).
@@ -2257,7 +2279,7 @@ impl TagProblem {
             TagProblem::Refused => format!(
                 "The registry refused to say what {image} is without a login. If it's private, add a login for its registry in Integrations, then deploy again."
             ),
-            TagProblem::Unreachable(why) => format!(
+            TagProblem::Unreachable(why) | TagProblem::Answered(why) => format!(
                 "Couldn't ask the registry what tag {tag} of {image} is now ({why}). Deploy again, or deploy a digest."
             ),
         }
@@ -2922,6 +2944,11 @@ pub struct DeploymentProgress {
     /// previous version was put back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rolled_back: Option<bool>,
+    /// The tag couldn't be looked up before the rollout (its registry
+    /// couldn't be reached), so the servers pull it fresh and `revision`
+    /// says its digest once the pods run. Why, in plain words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_unresolved: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -273,7 +273,9 @@ pub async fn run(agent: &Agent, mut spec: DeploySpec) -> CommandResult {
 /// points to now, with the team's login for the registry. The digest is
 /// said in the log and recorded as what runs (`imageId`) straight away.
 /// Never the image a server has cached by that tag: when the registry
-/// can't say, the deploy fails.
+/// can't be reached (a server that pulls through a mirror), the pods pull
+/// the tag fresh ([`DeploySpec::pull_always`]) and the digest is reported
+/// once they run. When it answers without one, the deploy fails.
 async fn resolve_tag(agent: &Agent, spec: &mut DeploySpec, r: &Reporter<'_>) -> Result<(), Failure> {
     let Some(l) = spec.resolve_tag.take() else {
         return Ok(());
@@ -318,6 +320,17 @@ async fn resolve_tag(agent: &Agent, spec: &mut DeploySpec, r: &Reporter<'_>) -> 
             })
             .await;
             spec.image = image;
+            Ok(())
+        }
+        Err(pyo_proto::TagProblem::Unreachable(why)) => {
+            let said = pyo_proto::TagProblem::pulled_fresh(&name, &l.tag, &why);
+            r.send(DeploymentProgress {
+                logs: vec![line("warn", &said)],
+                tag_unresolved: Some(said),
+                ..Default::default()
+            })
+            .await;
+            spec.pull_always = true;
             Ok(())
         }
         Err(p) => Err(failure(p.reason(), p.message(&name, &l.tag, login.is_some()))),
@@ -941,6 +954,11 @@ fn pod_template(spec: &DeploySpec, secret_name: &str) -> Value {
     // A stopping pod keeps serving for a moment while kube-proxy
     // drops it, so rollouts and rollbacks don't fail requests in flight.
     container["lifecycle"] = json!({ "preStop": { "sleep": { "seconds": 5 } } });
+    // A tag that couldn't be looked up: pulled fresh, never a server's
+    // older image by that tag.
+    if spec.pull_always {
+        container["imagePullPolicy"] = json!("Always");
+    }
     // A Compose service's entrypoint, command, working directory and user.
     if let Some(o) = &spec.container {
         if !o.entrypoint.is_empty() {
@@ -3659,5 +3677,38 @@ mod public_cluster_tests {
             "on" | "off" => set_public_ports(&client, step == "on").await.unwrap(),
             other => panic!("{other}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod pull_policy_tests {
+    use super::*;
+    use pyo_proto::DeploySpec;
+
+    fn spec() -> DeploySpec {
+        serde_json::from_value(json!({
+            "deploymentId": "dpl_1", "image": "registry.example.com/acme/web:go", "replicas": 1, "env": [], "ports": [], "domains": [], "volumes": [],
+            "service": { "serviceId": "svc_web", "name": "web", "namespace": "shop", "workloadKind": "Deployment" },
+            "projectId": "prj_1", "timeoutSeconds": 60,
+            "resources": { "cpuRequest": 100, "cpuLimit": 500, "memoryRequest": 64, "memoryLimit": 128 },
+            "healthCheck": { "type": "none", "path": "/", "port": 8080, "command": "", "initialDelaySeconds": 1, "periodSeconds": 1 },
+        }))
+        .unwrap()
+    }
+
+    /// A tag whose registry couldn't be reached is pulled fresh on every
+    /// start, so a server's older image by that tag never runs. Otherwise
+    /// the cluster's default stays (a digest never needs pulling again).
+    #[test]
+    fn an_unresolved_tag_is_pulled_fresh() {
+        let mut s = spec();
+        let c = &pod_template(&s, "env")["spec"]["containers"][0];
+        assert!(c.get("imagePullPolicy").is_none(), "{c}");
+        s.pull_always = true;
+        let c = &pod_template(&s, "env")["spec"]["containers"][0];
+        assert_eq!(c["imagePullPolicy"], "Always");
+        assert_eq!(c["image"], "registry.example.com/acme/web:go");
+        // Never sent by the API: an older agent's spec reads the same.
+        assert!(serde_json::to_value(spec()).unwrap().get("pullAlways").is_none());
     }
 }

@@ -233,7 +233,8 @@ fn shown_status(deployment_id: &str, service_id: &str, status: &str, data: &Valu
         "done": deploy::is_final(status),
         "imageDigest": digest,
         "failure": failure,
-        // What to look out for: a tag an older agent runs as a server has it.
+        // What to look out for: a tag an older agent runs as a server has
+        // it, or one pulled fresh because its registry couldn't be reached.
         "warnings": data["warnings"].as_array().cloned().unwrap_or_default(),
     })
 }
@@ -274,6 +275,15 @@ mod tests {
             v,
             json!({ "deploymentId": "dpl_a", "serviceId": "svc_a", "status": "succeeded", "done": true, "imageDigest": D, "failure": null, "warnings": [] })
         );
+        // Pulled fresh: the digest the pods ran, and why it wasn't known before.
+        let w = "Couldn't ask the registry what tag web of registry.example.com/app is now (it couldn't be reached). The servers pull the tag fresh instead, and Pyo records its digest once it runs.";
+        let v = shown_status(
+            "dpl_a",
+            "svc_a",
+            "succeeded",
+            &json!({ "revision": "registry.example.com/app:web", "imageId": format!("registry.example.com/app@{D}"), "tagUnresolved": true, "warnings": [w] }),
+        );
+        assert_eq!((&v["imageDigest"], &v["warnings"]), (&json!(D), &json!([w])));
         // Still going: no digest yet.
         let v = shown_status("dpl_a", "svc_a", "pulling", &json!({ "revision": "registry.example.com/app:web" }));
         assert_eq!(v["done"], false);
