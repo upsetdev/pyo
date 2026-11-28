@@ -6807,6 +6807,7 @@ async fn apply(
             {
                 wake.push(c);
             }
+            let mut deployed = None;
             if let Some(dep) = deployment_id {
                 client_id(&dep, "dpl")?;
                 let trigger = trigger.unwrap_or_else(|| "config_change".into());
@@ -6826,10 +6827,20 @@ async fn apply(
                 )
                 .await?;
                 wake.push(c);
+                deployed = Some(dep);
             }
+            let said = match &deployed {
+                Some(dep) => deploy::warning_of(tx, dep).await?,
+                None => None,
+            };
             Ok(with_warning(
                 ok,
-                deploy_warning(tx, &id, Some(set_replicas(&old_spec)), confirm).await?,
+                deploy::join_warnings(
+                    deploy_warning(tx, &id, Some(set_replicas(&old_spec)), confirm)
+                        .await?
+                        .into_iter()
+                        .chain(said),
+                ),
             ))
         }
         Op::DeleteService { id, delete_volumes } => {
@@ -6960,10 +6971,15 @@ async fn apply(
             )
             .await?;
             wake.push(c);
-            Ok(with_warning(
-                ok,
-                deploy_warning(tx, &service_id, None, false).await?,
-            ))
+            // Replicas that don't fit, and what the deploy itself says (a
+            // tag an older agent runs as a server has it).
+            let warning = deploy::join_warnings(
+                deploy_warning(tx, &service_id, None, false)
+                    .await?
+                    .into_iter()
+                    .chain(deploy::warning_of(tx, &deployment_id).await?),
+            );
+            Ok(with_warning(ok, warning))
         }
         Op::Cancel { deployment_id } => {
             let team_id = team_of(tx, "deployments", &deployment_id).await?;
@@ -12525,7 +12541,7 @@ mod deploy_reference_tests {
         let (_, r) = call(&app, ip, Method::GET, &format!("{url}/{by_hook}"), None, None).await;
         assert_eq!(
             r,
-            json!({ "deploymentId": by_hook, "serviceId": web, "status": "succeeded", "done": true, "imageDigest": D1, "failure": null })
+            json!({ "deploymentId": by_hook, "serviceId": web, "status": "succeeded", "done": true, "imageDigest": D1, "failure": null, "warnings": [] })
         );
         // Nothing for a wrong token, another hook's token, or a deploy the
         // hook didn't start (even of its own service).

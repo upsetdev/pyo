@@ -590,6 +590,11 @@ pub struct Capabilities {
     /// writes tunnel domains' routes.
     #[serde(default)]
     pub tunnel: bool,
+    /// The agent looks a deploy's tag up before the rollout
+    /// ([`DeploySpec::resolve_tag`]). From 0.52.1; false from older
+    /// agents, which run the tag as a server has it.
+    #[serde(default)]
+    pub resolve_tag: bool,
     /// Which of Pyo Gateway's rules the agent writes (rules.rs): 1 for
     /// redirects and header rules, 2 for paths too. 0 from older agents.
     #[serde(default)]
@@ -2196,7 +2201,7 @@ pub struct DeploySpec {
     /// tag points to now and runs `image@digest`, so a node that has an
     /// older image by that tag can't run it. None: `image` runs as it is
     /// (a digest, or one Pyo resolved itself). An agent before 0.52.1
-    /// ignores it.
+    /// ignores it ([`Capabilities::resolve_tag`] says which do).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolve_tag: Option<TagLookup>,
 }

@@ -13,6 +13,7 @@ import {
   StopCircleIcon,
   StopIcon,
   WarningCircleIcon,
+  WarningIcon,
 } from "@phosphor-icons/react";
 import { Celebration } from "~/components/pyo/Celebration";
 import { copyIdItem } from "~/components/pyo/copyId";
@@ -314,6 +315,17 @@ export function DeploymentDetails({
         olderStillLive={olderStillLive}
         elapsed={elapsed}
       />
+
+      {d.warnings?.length ? (
+        <StatusNote
+          tone="warning"
+          icon={<WarningIcon size={15} />}
+          title="Check the image"
+          label="Warning"
+        >
+          {d.warnings.join(" ")}
+        </StatusNote>
+      ) : null}
 
       <Logs d={d} />
 

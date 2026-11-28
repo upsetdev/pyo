@@ -356,6 +356,8 @@ async fn heartbeat(
         "wafActive": caps.waf_active,
         // It runs a Cloudflare Tunnel connector (cloudflare/tunnel_loop.rs).
         "tunnel": caps.tunnel,
+        // It looks a deploy's tag up before the rollout (deploy.rs `create`).
+        "resolveTag": caps.resolve_tag,
         // Which of Pyo Gateway's rules it writes (routes.rs `rules_ok`).
         "gatewayRules": caps.gateway_rules,
         // It writes the Gateway section's settings, and the gateway's parts

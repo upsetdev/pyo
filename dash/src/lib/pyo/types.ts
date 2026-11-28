@@ -1822,6 +1822,8 @@ export type Deployment = {
   rollbackFrom?: ID | null;
   /** Failed or cancelled, and the agent put the previous version back. */
   autoRolledBack?: boolean;
+  /** What to look out for, in plain words: a tag deploy to an agent older than 0.52.1. */
+  warnings?: string[];
   /** Its image was removed by retention, so it can't be rolled back to. */
   imageExpired?: boolean;
   retryOf?: ID;

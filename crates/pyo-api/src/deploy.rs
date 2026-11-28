@@ -665,6 +665,55 @@ fn tag_at(image: &str, in_this_cluster: bool) -> Option<TagAt> {
     }))
 }
 
+/// A tag deploy to a cluster whose agent doesn't look tags up.
+pub const OLD_AGENT_TAG: &str = "This cluster's agent is older than 0.52.1, so it may run an older image already on the server for this tag. Update the cluster, or deploy a digest.";
+
+/// The cluster's agent has reported, and is older than 0.52.1: it runs a
+/// tag as a server has it ([`pyo_proto::Capabilities::resolve_tag`]). A
+/// cluster that never reported isn't said to be old.
+async fn agent_predates_tag_lookup(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT capabilities IS NOT NULL AND capabilities ? 'ingressController'
+                AND NOT coalesce((capabilities->>'resolveTag')::boolean, false)
+           FROM pyo.clusters WHERE id = $1",
+    )
+    .bind(cluster_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false))
+}
+
+/// What a deployment says to look out for, made by [`create`]: one line,
+/// for an operation's or a hook's `warning`.
+pub async fn warning_of(
+    tx: &mut Transaction<'_, Postgres>,
+    deployment_id: &str,
+) -> ApiResult<Option<String>> {
+    let w: Option<Value> =
+        sqlx::query_scalar::<_, Option<Value>>("SELECT data->'warnings' FROM pyo.deployments WHERE id = $1")
+            .bind(deployment_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+    Ok(join_warnings(
+        w.as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    ))
+}
+
+/// Warnings as one line, or none.
+pub fn join_warnings(w: impl IntoIterator<Item = String>) -> Option<String> {
+    let all: Vec<String> = w.into_iter().filter(|w| !w.is_empty()).collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 /// What a deployment needs of its service: team, project, cluster, spec,
 /// namespace, status, current deployment.
 type ServiceRow = (
@@ -1018,6 +1067,12 @@ pub async fn create(
             None => {}
         }
     }
+    let mut warnings: Vec<String> = vec![];
+    // An agent before 0.52.1 ignores it and runs the tag as a server has
+    // it. Said, not refused: the deploy goes on.
+    if deploy_spec.resolve_tag.is_some() && agent_predates_tag_lookup(tx, &cluster_id).await? {
+        warnings.push(OLD_AGENT_TAG.to_owned());
+    }
     let mut source = source;
     if let Some(c) = req.commit.filter(|c| !c.is_empty()) {
         source["commit"] = json!(c);
@@ -1101,6 +1156,9 @@ pub async fn create(
     // What runs, known already (the agent reports it for a tag it looks up).
     if resolved_here {
         data["imageId"] = json!(deploy_spec.image);
+    }
+    if !warnings.is_empty() {
+        data["warnings"] = json!(warnings);
     }
     // This deploy changed the service's reference: a failure puts the one
     // before back (`settle_service`), so the next plain deploy doesn't
