@@ -971,6 +971,7 @@ async fn start(
             retry_of: None,
             commit: Some(&pull.head_sha),
             upload: None,
+            reference: None,
         },
     )
     .await;

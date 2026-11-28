@@ -2635,6 +2635,9 @@ pub(crate) enum Op {
         /// A folder uploaded with `createSourceUpload` to build and deploy, instead of the service's source. For services built from Git or from a folder.
         #[serde(default)]
         upload_id: Option<String>,
+        /// A tag (`v1.2.3`) or digest (`sha256:` and 64 hex characters) of the service's own image repository, to deploy and keep as its reference. The repository and registry stay as they are. For services that run an image, and not with `rollbackOf`, `retryOf` or `uploadId`. Deploy access is enough.
+        #[serde(default)]
+        reference: Option<String>,
     },
     /// Cancel a deployment that hasn't finished.
     Cancel { deployment_id: String },
@@ -6808,6 +6811,7 @@ async fn apply(
                         retry_of: None,
                         commit: None,
                         upload: None,
+                        reference: None,
                     },
                 )
                 .await?;
@@ -6916,6 +6920,7 @@ async fn apply(
             rollback_of,
             retry_of,
             upload_id,
+            reference,
         } => {
             client_id(&deployment_id, "dpl")?;
             if upload_id.is_some() && (rollback_of.is_some() || retry_of.is_some()) {
@@ -6940,6 +6945,7 @@ async fn apply(
                     retry_of: retry_of.as_deref(),
                     commit: None,
                     upload: upload_id.as_deref(),
+                    reference: reference.as_deref(),
                 },
             )
             .await?;
@@ -10596,6 +10602,7 @@ pub(crate) async fn create_service(
             retry_of: None,
             commit: None,
             upload,
+            reference: None,
         },
     )
     .await?;
@@ -12125,3 +12132,4 @@ mod delete_service_tests {
             .unwrap();
     }
 }
+
