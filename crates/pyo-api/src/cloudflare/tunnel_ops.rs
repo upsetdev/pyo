@@ -256,6 +256,7 @@ async fn set_tunnel(
                     o.remove("error");
                     // Asked onto the tunnel again while it was moving off.
                     o.remove(super::tunnel_loop::LEAVING);
+                    o.remove(super::tunnel_loop::LATE);
                 }
             }
             None => super::tunnel_loop::leave_tunnel(d),

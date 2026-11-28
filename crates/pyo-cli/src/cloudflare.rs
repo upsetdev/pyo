@@ -372,6 +372,10 @@ pub async fn tunnel_status(api: &Api, team: Option<&str>, cluster: Option<&str>)
                 _ => ui::dim("switching"),
             };
             println!("  {host}  {what}");
+            // Cloudflare's edge hasn't followed the move: both paths stay.
+            if let Some(late) = d["tunnelLate"].as_str() {
+                println!("    {}", ui::yellow(late));
+            }
         }
     }
     Ok(())

@@ -123,20 +123,30 @@ export function SwitchBackDialog({
 const lineClass =
   "mt-1.5 inline-flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground";
 
-/**
- * Switching, in the way, failed, or with a Switch back. Nothing for a
- * settled one with nothing to do. `noSwitchBack`: the caller offers Switch
- * back elsewhere, so a settled one shows only its error.
- */
-export function TunnelRecordLine({
-  app,
-  d,
-  noSwitchBack,
-}: {
+type RecordLineProps = {
   app: Application;
   d: Domain;
   noSwitchBack?: boolean;
-}) {
+};
+
+/**
+ * Switching, in the way, failed, or with a Switch back. Nothing for a
+ * settled one with nothing to do. `noSwitchBack`: the caller offers Switch
+ * back elsewhere, so a settled one shows only its error. Under it, when
+ * Cloudflare's edge hasn't followed a move, the loop's line about that.
+ */
+export function TunnelRecordLine(props: RecordLineProps) {
+  return (
+    <>
+      <RecordLine {...props} />
+      {props.d.tunnelLate ? (
+        <p className="mt-1.5 text-[12px] text-warning">{props.d.tunnelLate}</p>
+      ) : null}
+    </>
+  );
+}
+
+function RecordLine({ app, d, noSwitchBack }: RecordLineProps) {
   const s = usePyo();
   const r = d.dnsRecord;
   const admin = isAdmin(roleIn(s));

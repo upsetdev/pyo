@@ -3022,6 +3022,7 @@ export const api = {
       if (opts.on) {
         d.tunnel ??= "switching";
         delete d.tunnelLeaving;
+        delete d.tunnelLate;
       }
       if (d.dnsRecord && (opts.on || d.dnsRecord.via === "tunnel"))
         d.dnsRecord = {

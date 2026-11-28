@@ -705,10 +705,194 @@ fn a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow() {
 
 #[test]
 fn a_domain_off_the_tunnel_forgets_it_was_leaving() {
-    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching", "tunnelLeaving": 1, "tlsMode": "custom", "tlsModeBefore": "auto" });
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching", "tunnelLeaving": 1, "tunnelLate": LATE_OUT, "tlsMode": "custom", "tlsModeBefore": "auto" });
     leave_tunnel(&mut d);
-    assert!(d.get("tunnel").is_none() && d.get(LEAVING).is_none(), "{d}");
+    assert!(d.get("tunnel").is_none() && d.get(LEAVING).is_none() && d.get(LATE).is_none(), "{d}");
     assert_eq!(d["tlsMode"], "auto");
+}
+
+// ── Cloudflare's edge ──────────────────────────────────────────────────────
+
+const HOST: &str = "app.example.com";
+const NONCE: &str = "0123456789abcdef0123456789abcdef";
+
+/// Cloudflare's edge over the fake account. From `follows_at` until
+/// `leaves_at` (seconds after the record moved) it sends the name to the
+/// tunnel, where the connector goes by the routes the fake account keeps
+/// for it: the first rule whose hostname and path match. Before and after,
+/// the old way. `now` is the pass's time. `script`, when set, answers in
+/// turn instead (an edge whose locations disagree for a while).
+struct FakeEdge<'a> {
+    cf: &'a Fake,
+    tunnel: String,
+    follows_at: Option<i64>,
+    leaves_at: Option<i64>,
+    now: std::cell::Cell<i64>,
+    probes: std::cell::Cell<usize>,
+    script: std::cell::RefCell<std::collections::VecDeque<bool>>,
+}
+
+impl Edge for FakeEdge<'_> {
+    async fn through_tunnel(&self, host: &str, nonce: &str) -> bool {
+        self.probes.set(self.probes.get() + 1);
+        if let Some(a) = self.script.borrow_mut().pop_front() {
+            return a;
+        }
+        let now = self.now.get();
+        if !self.follows_at.is_some_and(|t| now >= t) || self.leaves_at.is_some_and(|t| now >= t) {
+            return false;
+        }
+        let config = self.cf.configs.lock().unwrap().get(&self.tunnel).map(|c| c.1.clone()).unwrap_or_default();
+        let path = tunnel::probe_path(nonce);
+        let rule = config["ingress"].as_array().into_iter().flatten().find(|r| {
+            r["hostname"].as_str().is_none_or(|h| h == host)
+                && r["path"].as_str().is_none_or(|p| regex::Regex::new(p).unwrap().is_match(&path))
+        });
+        rule.is_some_and(|r| r["service"] == json!(format!("http_status:{}", tunnel::PROBE_STATUS)))
+    }
+
+    fn gap(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// The fake account with a tunnel routing [`HOST`], its probe rule under `nonce`.
+async fn edge_account(nonce: &str) -> (Fake, String) {
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]);
+    let (t, _) = ensure_tunnel(&cf, &row(), "abc123").await.unwrap();
+    cf.put_config("acct1", &t.id, &tunnel::ingress_with_probe(&[HOST.to_owned()], nonce))
+        .await
+        .unwrap();
+    (cf, t.id)
+}
+
+fn fake_edge(cf: &Fake, tunnel: &str, follows_at: Option<i64>, leaves_at: Option<i64>) -> FakeEdge<'_> {
+    FakeEdge {
+        cf,
+        tunnel: tunnel.to_owned(),
+        follows_at,
+        leaves_at,
+        now: 0.into(),
+        probes: 0.into(),
+        script: Default::default(),
+    }
+}
+
+/// The loop's passes every 30 s from the record's move up to `until`: what
+/// each decided.
+async fn passes(edge: &FakeEdge<'_>, through: bool, floor: i64, until: i64) -> Vec<(i64, EdgeNext)> {
+    let mut out = vec![];
+    for t in (0..=until).step_by(30) {
+        edge.now.set(t);
+        out.push((t, edge_next(edge, HOST, NONCE, through, t, floor).await));
+    }
+    out
+}
+
+fn first(v: &[(i64, EdgeNext)], what: EdgeNext) -> Option<i64> {
+    v.iter().find(|(_, n)| *n == what).map(|(t, _)| *t)
+}
+
+#[tokio::test]
+async fn a_slow_edge_keeps_both_paths_until_it_answers_through_the_tunnel() {
+    // The real test on 2026-11-29: the edge sent visitors through the
+    // tunnel 122 s after the record moved. Closing the direct path at the
+    // 90 s floor gave 2 s of 404.
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, Some(122), None);
+    let v = passes(&edge, true, grace_secs(&[]), 300).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(150), "{v:?}");
+    assert!(v.iter().filter(|(t, _)| *t < 150).all(|(_, n)| *n == EdgeNext::Wait), "{v:?}");
+    assert_eq!(first(&v, EdgeNext::Late), None);
+}
+
+#[tokio::test]
+async fn a_fast_edge_still_waits_for_the_floor() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, Some(5), None);
+    // Nothing is asked before the floor.
+    for t in [0, 30, 60, 89] {
+        assert_eq!(edge_next(&edge, HOST, NONCE, true, t, 90).await, EdgeNext::Wait);
+    }
+    assert_eq!(edge.probes.get(), 0);
+    // At the floor: three probes through the tunnel, then the move ends.
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 90, 90).await, EdgeNext::Go);
+    assert_eq!(edge.probes.get(), PROBES);
+    // A DNS-only record replaced: its resolvers' floor, however fast the edge.
+    let v = passes(&edge, true, 330, 600).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(330), "{v:?}");
+}
+
+#[tokio::test]
+async fn an_edge_that_never_follows_is_said_and_never_cut() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, None, None);
+    let v = passes(&edge, true, 90, 1800).await;
+    assert_eq!(first(&v, EdgeNext::Go), None, "both paths stay: {v:?}");
+    // Said 15 minutes past the floor, and every pass after (once on the domain).
+    assert_eq!(first(&v, EdgeNext::Late), Some(990), "{v:?}");
+    assert!(v.iter().filter(|(t, _)| *t >= 990).all(|(_, n)| *n == EdgeNext::Late));
+    // Following late still ends the move.
+    let late = fake_edge(&cf, &tunnel, Some(1200), None);
+    let v = passes(&late, true, 90, 1800).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(1200), "{v:?}");
+}
+
+#[tokio::test]
+async fn only_this_tunnels_connector_answers_the_probe() {
+    // The edge sends the name to a tunnel whose routes have another
+    // nonce (another Pyo's tunnel, say): that's not this tunnel.
+    let (cf, tunnel) = edge_account("fedcba9876543210fedcba9876543210").await;
+    let edge = fake_edge(&cf, &tunnel, Some(0), None);
+    assert_eq!(first(&passes(&edge, true, 90, 1200).await, EdgeNext::Go), None);
+    // The routes without the probe's rule (no nonce): nothing answers it either.
+    let (cf, tunnel) = edge_account("").await;
+    let edge = fake_edge(&cf, &tunnel, Some(0), None);
+    assert!(!edge.through_tunnel(HOST, NONCE).await);
+}
+
+#[tokio::test]
+async fn one_answer_through_the_tunnel_is_not_enough() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, Some(0), None);
+    // The edge's locations disagree for a moment: the move waits a pass.
+    *edge.script.borrow_mut() = [true, true, false].into();
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 120, 90).await, EdgeNext::Wait);
+    assert_eq!(edge.probes.get(), 3);
+    *edge.script.borrow_mut() = [false].into();
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 150, 90).await, EdgeNext::Wait);
+    assert_eq!(edge.probes.get(), 4, "it stops at the first probe that misses");
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 180, 90).await, EdgeNext::Go);
+}
+
+#[tokio::test]
+async fn without_a_nonce_the_floor_alone_decides() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, None, None);
+    assert_eq!(edge_next(&edge, HOST, "", true, 60, 90).await, EdgeNext::Wait);
+    assert_eq!(edge_next(&edge, HOST, "", true, 90, 90).await, EdgeNext::Go);
+    assert_eq!(edge.probes.get(), 0);
+    assert_eq!(nonce(&Row { probe_nonce: "not hex!".into(), ..row() }), "");
+    assert_eq!(nonce(&Row { probe_nonce: NONCE.into(), ..row() }), NONCE);
+}
+
+#[tokio::test]
+async fn switch_back_keeps_the_tunnel_until_the_edge_has_left() {
+    // `waited` is the time past the fixed wait here: that's over already.
+    let (cf, tunnel) = edge_account(NONCE).await;
+    // The edge still sends the name through the tunnel for 200 s more.
+    let edge = fake_edge(&cf, &tunnel, Some(i64::MIN), Some(200));
+    let v = passes(&edge, false, 0, 600).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(210), "{v:?}");
+    // It left before the wait was over (37 s after the restore in the real
+    // test): the first pass releases it.
+    let gone = fake_edge(&cf, &tunnel, None, None);
+    assert_eq!(first(&passes(&gone, false, 0, 60).await, EdgeNext::Go), Some(0));
+    // It never leaves: said after 15 minutes, and the tunnel keeps serving.
+    let stuck = fake_edge(&cf, &tunnel, Some(i64::MIN), None);
+    let v = passes(&stuck, false, 0, 1500).await;
+    assert_eq!(first(&v, EdgeNext::Go), None);
+    assert_eq!(first(&v, EdgeNext::Late), Some(900));
 }
 
 /// A tunnel in the fake account, by id and name.

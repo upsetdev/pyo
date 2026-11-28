@@ -353,10 +353,14 @@ fn the_tunnel_loop_end_to_end() {
         let d = domain(&db, &svc2).await;
         assert_eq!((d["tunnel"].as_str(), d["status"].as_str()), (Some("on"), Some("active")), "{d}");
         let config = cf.state.lock().unwrap().configs.iter().find(|c| c.0 == tunnel_id).map(|c| c.2.clone()).unwrap();
-        let hosts: Vec<Value> = config["ingress"].as_array().unwrap().iter().map(|r| r["hostname"].clone()).collect();
+        let hosts: Vec<Value> = config["ingress"].as_array().unwrap().iter().filter(|r| r.get("path").is_none()).map(|r| r["hostname"].clone()).collect();
         // The free name is routed by name. The wildcard record has no
         // wildcard route: any other name gets the tunnel's own 404.
         assert_eq!(hosts, [json!(free), Value::Null]);
+        // Each name has the edge probe's rule ahead of its route, with the tunnel's nonce.
+        let nonce: String = sqlx::query_scalar("SELECT probe_nonce FROM pyo.cluster_tunnels WHERE cluster_id = $1").bind(&cluster).fetch_one(&db).await.unwrap();
+        assert_eq!(nonce.len(), 32);
+        assert_eq!(config["ingress"][0], tunnel::probe_rule(&free, &nonce));
         // The free name has no record of its own: the wildcard covers it.
         assert!(cf.records(ZONE).iter().all(|r| r["name"] != json!(free)));
 

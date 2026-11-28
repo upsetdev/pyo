@@ -1097,6 +1097,11 @@ export type Domain = {
    * visitors on their way off it until then.
    */
   tunnelLeaving?: Timestamp;
+  /**
+   * Cloudflare's edge hasn't followed its move in 15 minutes: what to say.
+   * Both paths stay open.
+   */
+  tunnelLate?: string;
   /** The traffic path it takes (not its URL path). */
   trafficPath?: TrafficPath;
   /** False while its path is off on the cluster: it doesn't answer. */
