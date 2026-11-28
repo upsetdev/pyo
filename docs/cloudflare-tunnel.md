@@ -142,6 +142,64 @@ Decisions made while building (not in the first draft):
   goes. A removed tunnel domain's record is otherwise reverted without
   putting back what it replaced.
 
+Decisions after moving a site with paths on 0.52.0 (2026-11-29):
+
+- **Paths of a hostname move with it.** A hostname held by one service
+  (its `/`) can have path entries on other services (gateway-routes.md).
+  Their routes take the holder's tunnel state when they're handed to the
+  agent (`paths::specs`), so they're right only if they're synced each
+  time the holder's state changes. `routes::changed_waiting` now syncs
+  the path entries' services too and returns their commands. The record
+  row keeps them in `dns_records.path_commands`, next to
+  `routes_command`, and the loop moves the record only when every one of
+  them is done (the agent answers once Envoy Gateway accepted the
+  routes). The same holds for Switch back, for the certificate change
+  (`tls_follow`), and for a path entry added or changed while the name is
+  moving: its sync joins the wait (`routes::hold_moves`). Before, only
+  the holder's service was synced. Through the tunnel the paths fell
+  through to the holder's `/` and answered 404.
+- **Switch back keeps the tunnel until the edge has moved.** Once the
+  record is back, the domain stays `tunnel: "switching"` with
+  `tunnelLeaving` (a time in ms) on the domain. Both paths answer, the
+  tunnel keeps its route for the name and its certificate. Then
+  `tunnel_loop::release` takes it off the tunnel. The wait
+  (`back_grace_secs`): 90 s when every record put back is proxied
+  (Cloudflare's addresses stay, only its edge has to follow). Otherwise
+  330 s: Cloudflare answers resolvers for Pyo's proxied CNAME with a TTL
+  of 300, so a DNS-only record put back, the cluster's own A record, or
+  no record reaches them only after that. Before, the route went with the
+  next routes sync, about 7 s after the record moved, and the edge kept
+  sending requests through the tunnel for about 60 s (404 and 502).
+  Asking for Switch back again in that time changes nothing. Asking to
+  switch to the tunnel again starts a new switch. A tunnel turned off
+  waits for these domains before it's removed. Removing the tunnel itself
+  doesn't wait.
+- **The default domain's wildcard is said on its own.** A wildcard record
+  Pyo may not replace goes to `cluster_tunnels.default_error`
+  (`defaultError` on the tunnel, a line under the status), not `error`.
+  The pass goes on: records, `release`, `promote`, public ports. Before,
+  the error stopped every pass before `promote`, so every switched domain
+  on the cluster stayed `"switching"`, and the tunnel's health read
+  "unknown".
+- **Pyo's own stale wildcard is edited in place.** The wildcard is
+  checked against Cloudflare every 2 minutes, so it never stays on an old
+  tunnel. Pyo's own record there is repointed with `PUT`, the same id:
+  - one with this installation's comment (that was already so),
+  - or one with another installation's "Made by Pyo (…)" comment, to a
+    tunnel of the account named for this cluster (`pyo-<cluster>-…`), or
+    to a tunnel that's gone (`own_stale_wildcards`).
+  Anything else is someone else's and is refused as before.
+  How it happened in production, from the code: Pyo refuses only a record
+  without this installation's comment, so the stale wildcard had another
+  comment. Rotation keeps the tunnel id, and a tunnel made again clears
+  `default_record_id`, so the next pass repoints a record with this
+  installation's comment. That leaves two ways: the record was made
+  under another installation id for the same cluster id (the
+  `installation` setting made again while the clusters stayed), or its
+  comment was changed or cleared in Cloudflare (a `PUT` without
+  `comment` clears it, §6.1). Not confirmed against the production
+  record: its comment and the old tunnel's name weren't read.
+
 Decisions after the real-Cloudflare test (2026-11-22):
 
 - **The permission probe is this installation's own.** The probe tunnel
@@ -774,8 +832,9 @@ tasks next to `deploy::dns_watcher` (`deploy.rs:2531`). Per cluster with a
    age (15 years, decision 2).
 5. **Records**, only after step 3 succeeded in this or an earlier pass:
    - Rows `status = 'switching'`, once the service's routes with the
-     domain's `tunnel: "switching"` reached the agent (its applied routes
-     revision is at least the switch's): `cloudflare::ensure`-like with
+     domain's `tunnel: "switching"` reached the agent, and those of every
+     service with paths of the name (`routes_command` and
+     `path_commands`, all done): `cloudflare::ensure`-like with
      `kind = CNAME`, `content = <tunnel_id>.cfargotunnel.com`,
      `proxied = true`, comment `marker(install_id)`. A record already at
      the name is edited into the CNAME in place, the others there are
@@ -788,10 +847,14 @@ tasks next to `deploy::dns_watcher` (`deploy.rs:2531`). Per cluster with a
      CNAME (only if it's still Pyo's, `ours()`) is edited in place into
      one `previous` record as it was, and the other `previous` records
      are created (or it becomes an A record to the public IP, per the op).
-     Then drop `tunnel` from the domain and the route on the next pass
-     (records first, route after: no gap).
-   - The default domain's wildcard: `edgecert::ensure_wildcard`
-     (`sandbox/edgecert.rs:775`) with a CNAME.
+     The domain keeps `tunnel: "switching"` with `tunnelLeaving` until
+     the edge and resolvers have the record (90 s, or 330 s when what's
+     put back isn't proxied). Then `release` drops `tunnel` from it, and
+     its route at the tunnel goes on the next pass (records first, route
+     after: no gap).
+   - The default domain's wildcard: `default_record`, a CNAME, checked
+     every 2 minutes. Pyo's own record there is edited in place. Someone
+     else's is said in `default_error` and holds up nothing else.
 6. **Agent token.** The agent's last report has no tunnel or another
    tunnel id, and `token_sent_at` is older than 5 minutes: `GET …/token`,
    enqueue `Command::TunnelSet { tunnel_id, token }` (§7.1).
@@ -1506,9 +1569,10 @@ when in tunnel mode, warning tone when degraded or down.
 - Per domain: **Switch back**. Records first (kept ones restored, or an A
   record to the public IP on a public-ports cluster, Pyo's CNAME edited
   into it in place), then the route goes.
-  Proxied-to-proxied changes take effect at Cloudflare at once. A
-  DNS-only kept record follows its TTL, while the tunnel route still
-  answers until the next pass, so there's no gap.
+  Proxied-to-proxied changes reach Cloudflare's edge within about half
+  a minute. A DNS-only record reaches resolvers after the proxied
+  CNAME's TTL (300 s). The tunnel's route stays for 90 or 330 s after
+  the record moved, so there's no gap.
 - Per cluster: **Traffic › Public ports**. Envoy's Service goes back to
   LoadBalancer on the next heartbeat. Tunnel domains keep using the tunnel
   until switched back (both paths work at once), so the order is: public
@@ -1661,6 +1725,15 @@ sentences, no semicolons, no dash-joined clauses.
     Switch back with nothing to put back.
   - only records Pyo made are deleted (`ours`), tunnels Pyo didn't make
     are never deleted.
+  - paths of a hostname on another service move with it, there and back
+    (`http_tests::a_hostnames_paths_move_with_it_there_and_back`, and the
+    agent's `gateway::tests::a_hostnames_paths_go_every_way_its_holder_goes`).
+  - Switch back keeps the tunnel's route until the edge moved
+    (`tunnel_loop::tests::a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow`,
+    the loop's end-to-end tests).
+  - the default domain's wildcard: Pyo's own stale one edited in place,
+    someone else's refused and said on its own, never holding up
+    `promote`.
   - recreate after `deleted_at`: records repointed, token resent.
   - removal order: catch-all only, records, agent, connections, tunnel,
     certificate.
@@ -1913,6 +1986,14 @@ route first, then points the name at the tunnel. If Cloudflare already has
 a record for the name, Pyo shows it and asks before replacing it. Pyo keeps
 a copy, so **Switch back** puts it back.
 
+Paths of the domain on other services, like `/api` on an API service,
+move with it. Pyo points the name at the tunnel only once every one of
+them answers through it.
+
+**Switch back** puts the record back first. The tunnel keeps answering
+for the name until Cloudflare and DNS resolvers have the record: 90
+seconds when the record is proxied, 5 and a half minutes when it isn't.
+
 ## Move sites from Traefik with no downtime
 
 1. Connect the server to Pyo. Pick **Cloudflare Tunnel**.
@@ -1977,6 +2058,9 @@ real-Cloudflare test"):
 | The gate opened on a redundant switch | A name already `"on"` stays `"on"` (`tunnel_ops::switch_state`) | `tunnel_ops::tests::a_name_already_on_the_tunnel_stays_gated_while_its_record_is_made` |
 | Rotate gave about 5 s of Cloudflare's 530 (2026-11-27, `update-traffic-e2e.sh`) | The old token's connectors are cut one by one once the new ones are connected, at most 5 minutes later (§6.4) | `tunnel_loop::tests::the_old_connectors_stay_until_the_new_ones_are_connected` and 5 more, `http_tests::a_tunnel_runs_its_course_over_http`, `the_tunnel_loop_end_to_end` (CI) |
 | Two certificate issues within a day left the one before valid | It goes to the leftovers and is revoked in the same pass | `the_tunnel_loop_end_to_end` (CI) |
+| Paths of a hostname on another service stayed off the tunnel and answered from the holder's `/` (404, 0.52.0, 2026-11-29) | Every change to the holder's tunnel state syncs the path entries' services too, and the record waits for all of them (`routes::changed_waiting`, `dns_records.path_commands`, `routes::hold_moves`) | `http_tests::a_hostnames_paths_move_with_it_there_and_back` (CI), `gateway::tests::a_hostnames_paths_go_every_way_its_holder_goes` |
+| Switch back dropped the tunnel's route about 7 s after the record moved, while the edge still sent requests through it for about 60 s (404 and 502) | The domain stays on the tunnel for 90 or 330 s after its record is back (`tunnel_loop::back_grace_secs`, `release`) | `tunnel_loop::tests::a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow`, `a_domain_off_the_tunnel_forgets_it_was_leaving`, `the_tunnel_loop_end_to_end` and `a_hostnames_paths_move_with_it_there_and_back` (CI) |
+| A default wildcard Pyo couldn't replace stopped every pass before `promote`, so every switched domain of the cluster stayed `"switching"` | Said in `default_error` on its own, the pass goes on. Pyo's own stale wildcard is edited in place (`tunnel_loop::wildcard_record`, `own_stale_wildcards`) | `tunnel_loop::tests::pyos_own_stale_wildcard_is_edited_in_place`, `a_wildcard_another_installation_of_pyo_made_for_this_cluster_is_taken_back`, `someone_elses_wildcard_is_refused_and_left_alone`, `a_hostnames_paths_move_with_it_there_and_back` (CI) |
 
 Known limits:
 

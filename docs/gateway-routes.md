@@ -291,6 +291,11 @@ ranges.
   (`tunnel_loop.rs:309`), so only primaries are read there. Switching a
   hostname to the tunnel is a primary action. Path entries follow it by the
   copied `tunnel` field, and their routes join the matching tunnel group.
+  Since 2026-11-29 every change to the primary's tunnel state queues a
+  routes sync for the path entries' services too, and the record moves
+  only once all of them are done (docs/cloudflare-tunnel.md, "Paths of a
+  hostname"). Before, only the primary's service was synced, and the
+  paths answered from the primary's `/` through the tunnel.
 - **Tailnet domains.** Tailscale Service names are deduped by hostname
   already (`tailscale.rs:1743`). Path routes on the tailnet Gateway get the
   same matches.

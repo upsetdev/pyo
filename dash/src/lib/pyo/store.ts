@@ -3019,7 +3019,10 @@ export const api = {
         .find((a) => a.id === serviceId)
         ?.domains.find((x) => x.id === domainId);
       if (!d) return;
-      if (opts.on) d.tunnel ??= "switching";
+      if (opts.on) {
+        d.tunnel ??= "switching";
+        delete d.tunnelLeaving;
+      }
       if (d.dnsRecord && (opts.on || d.dnsRecord.via === "tunnel"))
         d.dnsRecord = {
           ...d.dnsRecord,

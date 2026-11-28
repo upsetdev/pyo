@@ -55,6 +55,7 @@ export function tunnelNote(
   admin: boolean,
 ): { name: string; more?: string } | undefined {
   const r = d.dnsRecord;
+  if (d.tunnelLeaving) return undefined;
   const wildcard = defaultDomainOver(cluster, d.hostname);
   if (!r) return d.tunnel === "on" && wildcard ? { name: `*.${wildcard}` } : undefined;
   if (r.error || (r.status !== "created" && r.status !== "exists")) return undefined;
@@ -70,7 +71,7 @@ export function tunnelNote(
  */
 export function canSwitchBack(d: Domain, cluster: Cluster | undefined, admin: boolean) {
   const r = d.dnsRecord;
-  if (!onTunnel(d) || !r || (r.status !== "created" && r.status !== "exists")) return false;
+  if (d.tunnelLeaving || !onTunnel(d) || !r || (r.status !== "created" && r.status !== "exists")) return false;
   const kept = r.previous?.length ?? 0;
   if (defaultDomainOver(cluster, d.hostname) && !kept) return false;
   return !kept || admin;
@@ -147,7 +148,9 @@ export function TunnelRecordLine({
     await api.setDomainTunnel(app.id, d.id, opts);
     setBusy(false);
   };
-  const back = r?.status === "reverting";
+  // Its record moving back, or back while the tunnel still serves the
+  // visitors on their way off it.
+  const back = r?.status === "reverting" || !!d.tunnelLeaving;
   const wildcard = defaultDomainOver(cluster, d.hostname);
 
   if (r?.status === "conflict")

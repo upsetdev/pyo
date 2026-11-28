@@ -740,7 +740,7 @@ pub async fn forget_removed(
         .unzip();
     sqlx::query(
         "UPDATE pyo.dns_records r SET status = 'reverting', restore = r.status = 'reverting' AND r.restore,
-                routes_command = NULL, updated_at = now()
+                routes_command = NULL, path_commands = '{}', updated_at = now()
           WHERE r.service_id = $1 AND r.via = 'tunnel'
             AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS d(id, host)
                              WHERE d.id = r.domain_id AND d.host = lower(r.hostname))",

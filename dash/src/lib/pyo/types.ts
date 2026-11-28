@@ -668,6 +668,8 @@ export type ClusterTunnel = {
   refused: boolean;
   /** Rotate was asked for, until the old token's connectors are cut. */
   rotating?: boolean;
+  /** Why the default domain has no wildcard record. Other domains aren't held up. */
+  defaultError?: string | null;
   certificate: { id: ID; notAfter: Timestamp } | null;
   checkedAt: Timestamp | null;
 };
@@ -1090,6 +1092,11 @@ export type Domain = {
   dnsRecord?: DnsRecordState;
   /** Through the cluster's Cloudflare Tunnel: "switching" (both ways work) or "on". */
   tunnel?: "switching" | "on";
+  /**
+   * Switched back: its record is back, and the tunnel still serves the
+   * visitors on their way off it until then.
+   */
+  tunnelLeaving?: Timestamp;
   /** The traffic path it takes (not its URL path). */
   trafficPath?: TrafficPath;
   /** False while its path is off on the cluster: it doesn't answer. */

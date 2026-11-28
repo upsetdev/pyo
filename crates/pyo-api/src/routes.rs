@@ -227,7 +227,8 @@ pub async fn changed(
             .execute(&mut **tx)
             .await?;
         if let Some((cluster_id, target)) = target(tx, &other).await? {
-            crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
+            let id = crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
+            hold_moves(tx, &other, &id).await?;
             wake = Some(cluster_id);
         }
     }
@@ -237,27 +238,87 @@ pub async fn changed(
     let Some((cluster_id, target)) = target(tx, service_id).await? else {
         return Ok(wake);
     };
-    crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
+    let id = crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
+    hold_moves(tx, service_id, &id).await?;
     Ok(Some(cluster_id))
 }
 
-/// [`changed`], with the routes sync's command (to wait for the agent to
-/// have it): (cluster, command id). None when nothing was queued (the
-/// service never ran, or is being deleted).
+/// A routes sync of a service with paths of a hostname that's moving to
+/// or from the Cloudflare Tunnel (a path added or changed meanwhile): the
+/// move waits for it too, so no path of the name is left on the old way.
+async fn hold_moves(tx: &mut Transaction<'_, Postgres>, service_id: &str, command: &str) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE pyo.dns_records r SET path_commands = array_append(r.path_commands, $2)
+          WHERE r.status IN ('switching', 'reverting') AND r.service_id <> $1
+            AND lower(r.hostname) IN (SELECT lower(d->>'hostname') FROM pyo.services a,
+                    jsonb_array_elements(CASE WHEN jsonb_typeof(a.spec->'domains') = 'array' THEN a.spec->'domains' ELSE '[]' END) d
+                  WHERE a.id = $1)",
+    )
+    .bind(service_id)
+    .bind(command)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The routes syncs [`changed_waiting`] queued, to wait for the agent to
+/// have them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Queued {
+    pub cluster_id: String,
+    /// The service's own. None when it never ran (or is being deleted).
+    pub command: Option<String>,
+    /// Those of the services with paths of its hostnames: they take its
+    /// tunnel, certificate and HTTPS settings (paths.rs).
+    pub paths: Vec<String>,
+}
+
+/// [`changed`], with the routes syncs' commands. None when nothing was
+/// queued.
 pub async fn changed_waiting(
     tx: &mut Transaction<'_, Postgres>,
     service_id: &str,
-) -> ApiResult<Option<(String, String)>> {
+) -> ApiResult<Option<Queued>> {
     sqlx::query("UPDATE pyo.services SET routes_revision = routes_revision + 1 WHERE id = $1")
         .bind(service_id)
         .execute(&mut **tx)
         .await?;
-    let Some((cluster_id, target)) = target(tx, service_id).await? else {
-        return Ok(None);
+    let mut cluster = None;
+    let mut paths = vec![];
+    for other in crate::paths::sharers(tx, service_id).await? {
+        sqlx::query("UPDATE pyo.services SET routes_revision = routes_revision + 1 WHERE id = $1")
+            .bind(&other)
+            .execute(&mut **tx)
+            .await?;
+        if let Some((cluster_id, target)) = target(tx, &other).await? {
+            let id = crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
+            hold_moves(tx, &other, &id).await?;
+            paths.push(id);
+            cluster = Some(cluster_id);
+        }
+    }
+    let command = match target(tx, service_id).await? {
+        Some((cluster_id, target)) => {
+            let id = crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
+            cluster = Some(cluster_id);
+            Some(id)
+        }
+        None => None,
     };
-    let id = crate::deploy::enqueue(tx, &cluster_id, Command::SyncRoutes(Box::new(target))).await?;
-    Ok(Some((cluster_id, id)))
+    Ok(cluster.map(|cluster_id| Queued {
+        cluster_id,
+        command,
+        paths,
+    }))
 }
+
+/// SQL: the routes syncs a record row (`r`) waits for, the worst first: a
+/// failed one, else one still on its way, else done. NULL with none.
+pub const WAITED_STATUS: &str = "(SELECT c.status FROM pyo.commands c WHERE c.id = ANY(array_append(r.path_commands, r.routes_command))
+     ORDER BY c.status = 'failed' DESC, c.status = 'done' ASC LIMIT 1)";
+/// SQL: why one of them failed.
+pub const WAITED_ERROR: &str = "(SELECT c.result->>'message' FROM pyo.commands c WHERE c.id = ANY(array_append(r.path_commands, r.routes_command))
+     AND c.status = 'failed' LIMIT 1)";
 
 /// What a routes sync applies: the live deployment's service and ports (or,
 /// before its first rollout is done, that rollout's), its domains, firewall

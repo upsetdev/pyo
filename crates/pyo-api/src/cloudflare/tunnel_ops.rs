@@ -208,7 +208,7 @@ async fn begin_switch(
         "INSERT INTO pyo.dns_records (service_id, domain_id, team_id, hostname, zone_id, zone_name, type, status, replace, routes_command)
          VALUES ($1, $2, $3, $4, $5, $6, 'CNAME', 'switching', $7, NULL)
          ON CONFLICT (service_id, domain_id) DO UPDATE SET hostname = $4, zone_id = $5, zone_name = $6, status = 'switching',
-           replace = $7, error = NULL, existing = '[]', routes_command = NULL, updated_at = now()",
+           replace = $7, error = NULL, existing = '[]', routes_command = NULL, path_commands = '{}', updated_at = now()",
     )
     .bind(service_id)
     .bind(domain_id)
@@ -254,6 +254,8 @@ async fn set_tunnel(
                 d["status"] = json!("pending_dns");
                 if let Some(o) = d.as_object_mut() {
                     o.remove("error");
+                    // Asked onto the tunnel again while it was moving off.
+                    o.remove(super::tunnel_loop::LEAVING);
                 }
             }
             None => super::tunnel_loop::leave_tunnel(d),
@@ -267,21 +269,24 @@ async fn set_tunnel(
     Ok(())
 }
 
-/// The service's routes follow, and its waiting rows wait for that sync.
+/// The service's routes follow, with those of the services that route
+/// paths of its hostnames, and its waiting rows wait for all those syncs:
+/// a record moves only once every path of the name answers both ways.
 async fn sync(
     tx: &mut Transaction<'_, Postgres>,
     service_id: &str,
     wake: &mut Vec<String>,
 ) -> ApiResult<()> {
-    if let Some((cluster, command)) = crate::routes::changed_waiting(tx, service_id).await? {
+    if let Some(q) = crate::routes::changed_waiting(tx, service_id).await? {
         sqlx::query(
-            "UPDATE pyo.dns_records SET routes_command = $2 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
+            "UPDATE pyo.dns_records SET routes_command = $2, path_commands = $3 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
         )
         .bind(service_id)
-        .bind(&command)
+        .bind(&q.command)
+        .bind(&q.paths)
         .execute(&mut **tx)
         .await?;
-        wake.push(cluster);
+        wake.push(q.cluster_id);
     }
     Ok(())
 }
@@ -487,6 +492,7 @@ pub(crate) async fn upsert_tunnel(
             sqlx::query(
                 "UPDATE pyo.cluster_tunnels SET default_domain = $2, default_zone_id = $3,
                         default_record_id = CASE WHEN default_domain IS DISTINCT FROM $2 THEN NULL ELSE default_record_id END,
+                        default_error = CASE WHEN default_domain IS DISTINCT FROM $2 THEN NULL ELSE default_error END,
                         ports_public = coalesce($4, ports_public), remove_when_back = NULL, updated_at = now()
                   WHERE cluster_id = $1",
             )
@@ -669,6 +675,11 @@ pub async fn set_domain(
         )
         .await?;
         return Ok(json!({ "ok": true, "status": "switching" }));
+    }
+    // Its record is back already, and the tunnel still serves the
+    // visitors on their way off it (`tunnel_loop::release`): nothing to do.
+    if d.get(super::tunnel_loop::LEAVING).is_some() {
+        return Ok(json!({ "ok": true, "status": "direct" }));
     }
     // Back. A name under the default domain goes through the tunnel's
     // wildcard whenever it has no record of its own, so moving it back
