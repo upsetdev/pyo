@@ -1230,6 +1230,15 @@ fn the_traffic_paths_end_to_end() {
         assert_eq!((state.0.as_str(), state.1), ("ready", true), "kept until its domains are back");
         agent_done(db.clone(), cluster.clone()).await;
         tunnel_loop::pass(&s).await.unwrap();
+        // Its record is back. The tunnel keeps serving it until the edge
+        // and resolvers have the record, and is removed only after.
+        let d = domain(&db, &svc).await;
+        assert!(d[tunnel_loop::LEAVING].is_i64(), "still on the tunnel for visitors on their way: {d}");
+        let state: String = sqlx::query_scalar("SELECT state FROM pyo.cluster_tunnels WHERE cluster_id = $1")
+            .bind(&cluster).fetch_one(&db).await.unwrap();
+        assert_eq!(state, "ready", "kept while its domain leaves");
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&svc).execute(&db).await.unwrap();
+        tunnel_loop::pass(&s).await.unwrap();
         assert!(domain(&db, &svc).await.get("tunnel").is_none(), "back on public ports");
         let state: String = sqlx::query_scalar("SELECT state FROM pyo.cluster_tunnels WHERE cluster_id = $1")
             .bind(&cluster).fetch_one(&db).await.unwrap();
