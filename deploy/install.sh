@@ -231,7 +231,7 @@ version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ];
 # the script travels as its functions plus the settings it sets outside them
 # (SETTINGS, which CI checks against the script). sudo clears the
 # environment, so every PYO_* variable goes along too.
-SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG REGISTRIES_FILE REGISTRIES_CHANGED COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
+SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG REGISTRIES_FILE REGISTRIES_CHANGED REGISTRY_DOWN COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
 become_root() {
   [ "$(id -u)" = 0 ] && return 0
   command -v sudo >/dev/null || fail "Run this as root (there's no sudo)."
@@ -1049,6 +1049,182 @@ check_update() {
     fi
   fi
   return 0
+}
+
+# ── The release's images, here before anything changes ─────────────────────
+
+# Each image the release starts is pulled by digest before the upgrader
+# applies anything, so an update never stops halfway for an image this
+# machine can't download. Pyo's own images come from ghcr.io, or else from
+# Docker Hub's copy (docker.io/upsetdev/..., the same digest), the others
+# from Docker Hub. k3s pulls them itself, through registries.yaml, which
+# falls back the same way (pyo:registries). Each registry is asked first,
+# with an anonymous token and a HEAD request (which Docker Hub doesn't
+# count against its pull limit), so the line says where an image came
+# from and why the other registry didn't give it. 3 tries per registry,
+# 2, 4 and 8 seconds apart, or as long as Docker Hub's Retry-After says
+# (a minute at most). A registry that didn't answer for one image gets
+# one try for the next ones.
+
+# The images to pull: each one the manifests run, once. Not ClickHouse
+# when it stays stopped: on a new small server the upgrader creates it
+# stopped (upgrade.rs created_stopped), and on a server where it's off it
+# stays off.
+release_images() {
+  local skip=""
+  ! clickhouse_off || skip=docker.io/clickhouse/clickhouse-server:
+  sed -n '/^  "manifests": {/,/^  }/s/^ *"image": "\([^"]*\)",*$/\1/p' "$WORK/release.json" |
+    awk -v skip="$skip" '!seen[$0]++ && (skip == "" || index($0, skip) != 1)'
+}
+clickhouse_off() {
+  local replicas mem
+  if replicas=$(kc -n "$NS" get statefulset pyo-clickhouse -o jsonpath='{.spec.replicas}' 2>/dev/null); then
+    [ "$replicas" = 0 ]
+    return
+  fi
+  mem=$(awk '/^MemTotal:/ { print int($2 / 1024) }' "${PYO_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
+  [ "${mem:-0}" -gt 0 ] && [ "$mem" -lt 3584 ]
+}
+
+# registry_check REGISTRY REPOSITORY DIGEST: whether REGISTRY (ghcr.io or
+# docker.io) has it. Sets CHECK: ok, missing (not there, or not public),
+# limit (Docker Hub's pull limit, RETRY_AFTER its seconds when it says) or
+# down (no answer, or a server error).
+registry_check() {
+  local realm api token code hdr
+  case $1 in
+    ghcr.io) realm="https://ghcr.io/token?scope=repository:$2:pull" api=https://ghcr.io ;;
+    *) realm="https://auth.docker.io/token?service=registry.docker.io&scope=repository:$2:pull" api=https://registry-1.docker.io ;;
+  esac
+  CHECK=down RETRY_AFTER=""
+  token=$(curl -fsS --proto '=https' --connect-timeout 10 --max-time 20 "$realm" 2>/dev/null | sed -n 's/.*"token": *"\([^"]*\)".*/\1/p') || true
+  hdr=$(mktemp)
+  code=$(curl -sS --proto '=https' --connect-timeout 10 --max-time 30 -I -o /dev/null -D "$hdr" -w '%{http_code}' \
+    ${token:+-H "Authorization: Bearer $token"} \
+    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "$api/v2/$2/manifests/$3" 2>/dev/null) || code=000
+  case $code in
+    200) CHECK=ok ;;
+    401 | 403 | 404) CHECK=missing ;;
+    429)
+      CHECK=limit
+      RETRY_AFTER=$(sed -n 's/^[Rr]etry-[Aa]fter: *\([0-9][0-9]*\).*/\1/p' "$hdr" | head -n1)
+      ;;
+  esac
+  rm -f "$hdr"
+}
+
+# Docker Hub's limit, as k3s says it when a pull hits it.
+hub_limit_said() { grep -qiE 'toomanyrequests|429 Too Many Requests|pull rate limit' "$1"; }
+
+# crictl_pull REF LOG: k3s pulls REF (through registries.yaml), the
+# progress line ticking meanwhile. Its output goes to LOG.
+crictl_pull() {
+  local pid rc=0
+  timeout 900 k3s crictl pull "$1" >"$2" 2>&1 </dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    progress_tick
+  done
+  wait "$pid" || rc=$?
+  return "$rc"
+}
+
+# pull_wait SECONDS, the progress line ticking.
+pull_wait() {
+  local t
+  for t in $(seq "$1"); do
+    sleep 1
+    progress_tick
+  done
+}
+
+# pull_image REF: REF on this machine, with one line of progress, or a
+# failure that says why. Nothing when it's here already.
+REGISTRY_DOWN=""
+pull_image() {
+  local ref=$1 repo digest name sources reg path try tries pause label log why="" said="" reasons="" limit="" hub_wait=""
+  k3s crictl inspecti "$ref" >/dev/null 2>&1 && return 0
+  digest=${ref##*@} repo=${ref%@*}
+  repo=${repo%:*}
+  name=${repo##*/}
+  name=${name#pyo-}
+  case $repo in
+    ghcr.io/*)
+      sources=ghcr.io path=${repo#ghcr.io/}
+      # Pyo's own, by their flat names (registries.yaml's rewrite): Docker
+      # Hub has a copy. Not the old nested names (upsetdev/pyo/agent).
+      case $path in
+        upsetdev/pyo | upsetdev/pyo-*) [[ $path == */*/* ]] || sources="ghcr.io docker.io" ;;
+      esac
+      ;;
+    docker.io/*) sources=docker.io path=${repo#docker.io/} ;;
+    *) sources=other path=$repo ;;
+  esac
+  log=$(mktemp)
+  progress_start "Pulling $name…"
+  for reg in $sources; do
+    tries=3
+    case " $REGISTRY_DOWN " in *" $reg "*) tries=1 ;; esac
+    for try in $(seq "$tries"); do
+      if [ "$reg" = other ]; then CHECK=ok; else registry_check "$reg" "$path" "$digest"; fi
+      # Limited without a login: k3s may have one (registries.yaml).
+      if [ "$CHECK" = ok ] || [ "$CHECK" = limit ]; then
+        if crictl_pull "$ref" "$log"; then
+          rm -f "$log"
+          if [ -n "$said" ]; then progress_end ok "Pulled $name from Docker Hub ($said)"; else progress_end ok "Pulled $name"; fi
+          return 0
+        fi
+        if [ "$CHECK" = ok ] && ! hub_limit_said "$log"; then CHECK=failed; else CHECK=limit; fi
+      fi
+      [ "$CHECK" != missing ] || break
+      [ "$CHECK" != limit ] || { limit=1 hub_wait=$RETRY_AFTER; }
+      # Docker Hub's wait, when it's longer than ours, up to a minute.
+      pause=$((2 ** try))
+      [ "$CHECK" != limit ] || [ -z "$RETRY_AFTER" ] || [ "$RETRY_AFTER" -le "$pause" ] || pause=$RETRY_AFTER
+      [ "$pause" -le 60 ] || break
+      [ "$try" = "$tries" ] && [ "$reg" = "${sources##* }" ] && break
+      pull_wait "$pause"
+    done
+    case $reg in docker.io) label="Docker Hub" ;; other) label="its registry" ;; *) label=$reg ;; esac
+    case $CHECK in
+      down) why="$label didn't answer" REGISTRY_DOWN="$REGISTRY_DOWN $reg" ;;
+      missing) why="$label doesn't have it" ;;
+      limit) why="Docker Hub's pull limit is used up" ;;
+      *) why="the download from $label failed" ;;
+    esac
+    [ "$reg" != ghcr.io ] || said=$why
+    reasons="${reasons:+$reasons, and }$why"
+  done
+  progress_end fail
+  if [ -n "$limit" ]; then
+    rm -f "$log"
+    pull_limit_fail "$name" "$hub_wait"
+  fi
+  tail -n 3 "$log" | sed 's/^/    /' >&2
+  rm -f "$log"
+  fail "Couldn't download $name ($repo): $reasons. Check this machine's internet connection, then run the same command again. Pyo wasn't changed."
+}
+
+# Docker Hub limits how many images an address pulls without a login. $1:
+# the image, $2: Docker Hub's Retry-After in seconds, when it said.
+pull_limit_fail() {
+  local when="Wait a while"
+  [ -z "${2:-}" ] || when="Wait $(( ($2 + 59) / 60 )) minutes"
+  fail "Docker Hub's pull limit for this machine's address is used up, so $1 couldn't be downloaded. $when and run the same command again, or add a Docker Hub login to this server's registries.yaml (see Pyo's install docs). Pyo wasn't changed."
+}
+
+containerd_up() { k3s crictl info >/dev/null 2>&1; }
+
+# Every image of the release, before the upgrader runs.
+pull_release_images() {
+  local ref
+  wait_until -f "Starting k3s…" 120 containerd_up ||
+    fail "k3s didn't start. Restart this machine, then run the same command again."
+  while read -r ref; do
+    [ -z "$ref" ] || pull_image "$ref"
+  done < <(release_images)
 }
 
 # ── Applying it ─────────────────────────────────────────────────────────────
@@ -2231,6 +2407,7 @@ main() {
     say "Installing Pyo $R_VERSION"
   fi
   install_k3s
+  pull_release_images
   host_units
   ADMIN_PASSWORD=""
   run_upgrader "$fresh"
