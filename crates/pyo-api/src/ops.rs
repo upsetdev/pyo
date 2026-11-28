@@ -12593,4 +12593,212 @@ mod deploy_reference_tests {
         q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
         q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
     }
+    /// The edges of a tag deploy: an agent before 0.52.1 (said, not
+    /// refused), a registry that can't be reached (pulled fresh, pinned
+    /// once it runs), and a deploy with a new reference that doesn't
+    /// succeed (the one before comes back).
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::deploy_reference_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn tag_deploys_warn_pull_fresh_and_put_the_reference_back() {
+        run_big(edges());
+    }
+
+    async fn edges() {
+        use pyo_proto::DeploymentProgress;
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let state = crate::sandbox::e2e::test_state(db.clone());
+        let app = Router::new()
+            .nest("/api/hooks", crate::hooks::routes())
+            .nest("/api/v1", crate::ops::routes())
+            .layer(axum::middleware::from_fn(crate::audit::middleware))
+            .with_state(state.clone());
+        let ip = fresh_ip();
+        let run = new_id("t");
+        let label = run.replace('_', "-");
+        let (user, team, cluster, project, web) = (
+            format!("usr_{run}"),
+            format!("team_{run}"),
+            format!("cl_{run}"),
+            format!("prj_{run}"),
+            format!("svc_w{run}"),
+        );
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@edge.test', 'ci', '')")
+            .bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@edge.test', 'developer', 'active')")
+            .bind(format!("mem_{run}")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        // An agent before 0.52.1: it reports, without resolveTag.
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at, capabilities) VALUES ($1, $2, $1, $1, 'connected', now(), '{\"ingressController\": \"envoy\", \"tunnel\": true}')")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project).bind(&team).bind(format!("shop-{label}")).execute(&db).await.unwrap();
+        let spec = json!({
+            "id": web, "projectId": project, "clusterId": cluster, "name": "web",
+            "source": { "type": "image", "image": REPO, "reference": "v1" },
+            "replicas": 1, "env": [], "ports": [{ "id": "port_1", "name": "http", "protocol": "HTTP", "containerPort": 80, "exposure": "internal" }],
+            "domains": [], "resources": {}, "healthCheck": { "type": "none" },
+        });
+        q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, 'web', $5, 'running')")
+            .bind(&web).bind(&team).bind(&project).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+        let k = format!("pyo_deploy{run}");
+        q("INSERT INTO pyo.api_tokens (id, user_id, name, prefix, token_hash, access) VALUES ($1, $2, 'deploy', 'pyo_', $3, 'deploy')")
+            .bind(format!("tok_{run}")).bind(&user).bind(sha256_hex(&k)).execute(&db).await.unwrap();
+        let deploy = |extra: Value| {
+            let mut op = json!({ "op": "deploy", "serviceId": web, "deploymentId": new_id("dpl"), "trigger": "manual" });
+            for (k, v) in extra.as_object().unwrap() {
+                op[k] = v.clone();
+            }
+            let dep = op["deploymentId"].as_str().unwrap().to_owned();
+            let (app, k) = (app.clone(), k.clone());
+            async move {
+                let (st, r) = call(&app, ip, Method::POST, "/api/v1/ops", Some(&k), Some(op.to_string())).await;
+                assert_eq!(st, StatusCode::OK, "{r}");
+                (dep, r)
+            }
+        };
+        let reference = || {
+            let (db, web) = (db.clone(), web.clone());
+            async move {
+                sqlx::query_scalar::<_, Option<String>>("SELECT spec->'source'->>'reference' FROM pyo.services WHERE id = $1")
+                    .bind(web).fetch_one(&db).await.unwrap()
+            }
+        };
+        let data = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Value>("SELECT data FROM pyo.deployments WHERE id = $1")
+                    .bind(dep).fetch_one(&db).await.unwrap()
+            }
+        };
+        let command = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Value>("SELECT command FROM pyo.commands WHERE command->>'kind' = 'deploy' AND command->>'deploymentId' = $1")
+                    .bind(dep).fetch_one(&db).await.unwrap()
+            }
+        };
+        // What the agent reports.
+        let report = |dep: String, p: DeploymentProgress| {
+            let (state, cluster) = (state.clone(), cluster.clone());
+            async move { crate::deploy::apply_progress(&state, &cluster, &dep, p).await.unwrap() }
+        };
+        let end = |status: &str, rolled_back: Option<bool>| DeploymentProgress {
+            status: status.into(),
+            failure: (status == "failed").then(|| pyo_proto::Failure {
+                stage: "pulling".into(),
+                reason: "ImagePullBackOff".into(),
+                message: "The image couldn't be pulled.".into(),
+            }),
+            rolled_back,
+            ..Default::default()
+        };
+        let ran = |digest: &str| DeploymentProgress {
+            status: "succeeded".into(),
+            revision: Some(format!("{REPO}@{digest}")),
+            ..Default::default()
+        };
+
+        // 1. An agent before 0.52.1: the tag deploy goes ahead, and says so.
+        let (old, r) = deploy(json!({ "reference": "v2" })).await;
+        assert_eq!(r["warning"], crate::deploy::OLD_AGENT_TAG, "{r}");
+        assert_eq!(data(old.clone()).await["warnings"], json!([crate::deploy::OLD_AGENT_TAG]));
+        assert!(command(old.clone()).await["resolveTag"].is_object());
+        report(old.clone(), ran(D1)).await;
+        assert_eq!(reference().await.as_deref(), Some("v2"));
+        // A digest runs what it names on any agent: nothing to say.
+        let (by_digest, r) = deploy(json!({ "reference": D2 })).await;
+        assert!(r.get("warning").is_none(), "{r}");
+        assert!(data(by_digest.clone()).await.get("warnings").is_none());
+        report(by_digest, ran(D2)).await;
+        // Through a hook, the same words with the deploy it started.
+        let token = format!("dh_{}", crate::ids::secret_token());
+        q("INSERT INTO pyo.deploy_hooks (id, team_id, project_id, service_id, name, token_hash, token_sealed, created_by) VALUES ($1, $2, $3, $4, 'ci', $5, 'sealed', 'ci')")
+            .bind(format!("hook_{run}")).bind(&team).bind(&project).bind(&web).bind(sha256_hex(&token)).execute(&db).await.unwrap();
+        let (st, r) = call(&app, ip, Method::POST, &format!("/api/hooks/deploy/{token}"), None, Some(json!({ "reference": "v2" }).to_string())).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+        assert_eq!(r["deployments"][0]["warning"], crate::deploy::OLD_AGENT_TAG, "{r}");
+        let by_hook = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
+        let (_, s) = call(&app, ip, Method::GET, &format!("/api/hooks/deploy/{token}/{by_hook}"), None, None).await;
+        assert_eq!(s["warnings"], json!([crate::deploy::OLD_AGENT_TAG]), "{s}");
+        report(by_hook, ran(D1)).await;
+
+        // Updated to 0.52.1: nothing to say.
+        q("UPDATE pyo.clusters SET capabilities = capabilities || '{\"resolveTag\": true}' WHERE id = $1")
+            .bind(&cluster).execute(&db).await.unwrap();
+        let (new_agent, r) = deploy(json!({ "reference": "v2" })).await;
+        assert!(r.get("warning").is_none(), "{r}");
+
+        // 2. The registry couldn't be reached from the agent: it goes on,
+        // pulls the tag fresh, and the digest is recorded once it runs.
+        let why = pyo_proto::TagProblem::pulled_fresh(REPO, "v2", "it couldn't be reached");
+        report(new_agent.clone(), DeploymentProgress { tag_unresolved: Some(why.clone()), ..Default::default() }).await;
+        let d = data(new_agent.clone()).await;
+        assert_eq!((&d["tagUnresolved"], &d["warnings"]), (&json!(true), &json!([why])));
+        assert!(d.get("imageId").is_none(), "{d}");
+        report(new_agent.clone(), ran(D2)).await;
+        let d = data(new_agent.clone()).await;
+        // Pinned to what the pods run, so a rollback and the next deploy's
+        // fallback are exact.
+        assert_eq!(d["pinnedImage"], format!("{REPO}@{D2}"));
+        let (next, _) = deploy(json!({})).await;
+        let c = command(next.clone()).await;
+        assert_eq!(c["fallback"]["image"], format!("{REPO}@{D2}"));
+        assert!(c["fallback"].get("pullAlways").is_none(), "{c}");
+        // From the API, a lookup never pulls fresh: that's the agent's call.
+        assert!(c.get("pullAlways").is_none(), "{c}");
+        report(next, ran(D2)).await;
+
+        // 3. A new reference that doesn't succeed puts the one before back:
+        // failed, rolled back by the agent, or cancelled.
+        for (tried, outcome) in [
+            ("v3", end("failed", None)),
+            ("v4", end("failed", Some(true))),
+            ("v5", end("cancelled", None)),
+        ] {
+            let (dep, _) = deploy(json!({ "reference": tried })).await;
+            assert_eq!(reference().await.as_deref(), Some(tried));
+            report(dep.clone(), outcome).await;
+            assert_eq!(reference().await.as_deref(), Some("v2"), "after {tried}");
+            let logs: Vec<String> = sqlx::query_scalar("SELECT message FROM pyo.deployment_logs WHERE deployment_id = $1")
+                .bind(&dep).fetch_all(&db).await.unwrap();
+            assert!(
+                logs.contains(&format!("web is set back to tag v2. The next deploy runs it, not tag {tried}.")),
+                "{logs:?}"
+            );
+        }
+        // Changed again while it ran (in the dashboard): that one stays.
+        let (dep, _) = deploy(json!({ "reference": "v6" })).await;
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{source,reference}', '\"v7\"') WHERE id = $1")
+            .bind(&web).execute(&db).await.unwrap();
+        report(dep, end("failed", None)).await;
+        assert_eq!(reference().await.as_deref(), Some("v7"));
+        // A plain deploy that fails changes nothing.
+        let (dep, _) = deploy(json!({})).await;
+        assert!(data(dep.clone()).await.get("referenceBefore").is_none());
+        report(dep, end("failed", None)).await;
+        assert_eq!(reference().await.as_deref(), Some("v7"));
+        // From none: back to none.
+        q("UPDATE pyo.services SET spec = spec #- '{source,reference}' WHERE id = $1")
+            .bind(&web).execute(&db).await.unwrap();
+        let (dep, _) = deploy(json!({ "reference": "v8" })).await;
+        report(dep, end("failed", None)).await;
+        assert_eq!(reference().await, None);
+        // A success keeps the new one.
+        let (dep, _) = deploy(json!({ "reference": "v9" })).await;
+        report(dep, ran(D1)).await;
+        assert_eq!(reference().await.as_deref(), Some("v9"));
+
+        q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
+    }
 }
