@@ -12133,3 +12133,318 @@ mod delete_service_tests {
     }
 }
 
+#[cfg(test)]
+mod deploy_reference_tests {
+    use std::net::SocketAddr;
+
+    use axum::{
+        Router,
+        body::Body,
+        extract::ConnectInfo,
+        http::{Method, Request, StatusCode, header},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    use crate::ids::{new_id, sha256_hex};
+    use crate::teamsec_tests::{fresh_ip, run_big};
+
+    const D1: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const D2: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    const REPO: &str = "registry.example.com/app";
+
+    /// One request, as a script sends it: a key or no credential at all.
+    async fn call(
+        app: &Router,
+        ip: &str,
+        method: Method,
+        path: &str,
+        key: Option<&str>,
+        body: Option<String>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(k) = key {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {k}"));
+        }
+        let mut req = match body {
+            Some(b) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b))
+                .unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        req.extensions_mut()
+            .insert(ConnectInfo(format!("{ip}:4000").parse::<SocketAddr>().unwrap()));
+        let res = app.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (st, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Deploys with a tag or digest, through the API with a deploy key and
+    /// through a service's hook, with the hook's status, the checks that
+    /// keep the service on its own repository, and a rollback after.
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::deploy_reference_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn references_deploy_only_the_services_own_image() {
+        run_big(references());
+    }
+
+    async fn references() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let state = crate::sandbox::e2e::test_state(db.clone());
+        let app = Router::new()
+            .nest("/api/hooks", crate::hooks::routes())
+            .nest("/api/v1", crate::ops::routes())
+            .layer(axum::middleware::from_fn(crate::audit::middleware))
+            .with_state(state);
+        let ip = fresh_ip();
+        let run = new_id("t");
+        let label = run.replace('_', "-");
+        let (user, team, cluster, project) = (
+            format!("usr_{run}"),
+            format!("team_{run}"),
+            format!("cl_{run}"),
+            format!("prj_{run}"),
+        );
+        let (web, site) = (format!("svc_w{run}"), format!("svc_s{run}"));
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@ref.test', 'ci', '')")
+            .bind(&user)
+            .execute(&db)
+            .await
+            .unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+            .bind(&team)
+            .execute(&db)
+            .await
+            .unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@ref.test', 'developer', 'active')")
+            .bind(format!("mem_{run}")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at) VALUES ($1, $2, $1, $1, 'connected', now())")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project)
+            .bind(&team)
+            .bind(format!("shop-{label}"))
+            .execute(&db)
+            .await
+            .unwrap();
+        let spec = |id: &str, name: &str, source: Value| {
+            json!({
+                "id": id, "projectId": project, "clusterId": cluster, "name": name, "source": source,
+                "replicas": 1, "env": [], "ports": [{ "id": "port_1", "name": "http", "protocol": "HTTP", "containerPort": 80, "exposure": "internal" }],
+                "domains": [], "resources": {}, "healthCheck": { "type": "none" },
+            })
+        };
+        for (id, name, source) in [
+            (&web, "web", json!({ "type": "image", "image": REPO, "reference": "v1" })),
+            (&site, "site", json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main" })),
+        ] {
+            q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, $5, $6, 'running')")
+                .bind(id).bind(&team).bind(&project).bind(&cluster).bind(name).bind(spec(id, name, source)).execute(&db).await.unwrap();
+        }
+        let key = |access: &'static str| {
+            let (db, user, run) = (db.clone(), user.clone(), run.clone());
+            async move {
+                let k = format!("pyo_{access}{run}");
+                sqlx::query("INSERT INTO pyo.api_tokens (id, user_id, name, prefix, token_hash, access) VALUES ($1, $2, $3, 'pyo_', $4, $3)")
+                    .bind(format!("tok_{access}{run}"))
+                    .bind(&user)
+                    .bind(access)
+                    .bind(sha256_hex(&k))
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                k
+            }
+        };
+        let (deploy_key, read_key) = (key("deploy").await, key("read").await);
+        let hook = |id: &str, service: Option<&str>| {
+            let (db, team, project) = (db.clone(), team.clone(), project.clone());
+            let (id, service) = (id.to_owned(), service.map(str::to_owned));
+            async move {
+                let token = format!("dh_{}", crate::ids::secret_token());
+                sqlx::query("INSERT INTO pyo.deploy_hooks (id, team_id, project_id, service_id, name, token_hash, token_sealed, created_by) VALUES ($1, $2, $3, $4, 'ci', $5, 'sealed', 'ci')")
+                    .bind(&id).bind(&team).bind(&project).bind(&service).bind(sha256_hex(&token)).execute(&db).await.unwrap();
+                token
+            }
+        };
+        let deploy = |service: &str, extra: Value| {
+            let mut op = json!({ "op": "deploy", "serviceId": service, "deploymentId": new_id("dpl"), "trigger": "manual" });
+            for (k, v) in extra.as_object().unwrap() {
+                op[k] = v.clone();
+            }
+            (op["deploymentId"].as_str().unwrap().to_owned(), op.to_string())
+        };
+        let reference = || {
+            let (db, web) = (db.clone(), web.clone());
+            async move {
+                sqlx::query_scalar::<_, String>("SELECT spec->'source'->>'reference' FROM pyo.services WHERE id = $1")
+                    .bind(web)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+        let deployed = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_as::<_, (String, Value)>("SELECT spec->>'image', data FROM pyo.deployments WHERE id = $1")
+                    .bind(dep)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+        // What the agent would report: live, pinned to what it pulled.
+        let settle = |dep: String, digest: &'static str| {
+            let (db, web) = (db.clone(), web.clone());
+            async move {
+                sqlx::query("UPDATE pyo.deployments SET status = 'succeeded', data = data || jsonb_build_object('pinnedImage', $2::text, 'imageId', $2::text) WHERE id = $1")
+                    .bind(&dep)
+                    .bind(format!("{REPO}@{digest}"))
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                sqlx::query("UPDATE pyo.services SET status = 'running', current_deployment_id = $2 WHERE id = $1")
+                    .bind(&web)
+                    .bind(&dep)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+        };
+        let ops = |key: &str, body: String| {
+            let (app, key) = (app.clone(), key.to_owned());
+            async move { call(&app, ip, Method::POST, "/api/v1/ops", Some(&key), Some(body)).await }
+        };
+
+        // A tag, with a deploy key: that tag of the service's repository, kept.
+        let (tagged, body) = deploy(&web, json!({ "reference": "v2" }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(reference().await, "v2");
+        let (image, data) = deployed(tagged.clone()).await;
+        assert_eq!(image, format!("{REPO}:v2"));
+        assert_eq!(data["source"]["reference"], "v2");
+        assert_eq!(data["revisionLabel"], "v2");
+        // Named in the activity and the audit log, as the key's.
+        let audited: Vec<(String, String)> = sqlx::query_as("SELECT title, via FROM pyo.audit_events WHERE team_id = $1 AND action = 'deployment.started' ORDER BY at")
+            .bind(&team)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(audited, [("Deploying web with tag v2".to_owned(), "api".to_owned())]);
+        settle(tagged.clone(), D1).await;
+
+        // A digest.
+        let (pinned, body) = deploy(&web, json!({ "reference": D2 }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(reference().await, D2);
+        assert_eq!(deployed(pinned.clone()).await.0, format!("{REPO}@{D2}"));
+        settle(pinned.clone(), D2).await;
+
+        // Refused, and nothing changes: not a reference, another repository,
+        // a service that doesn't run an image, a read key, with a rollback.
+        for (service, extra, key, status, says) in [
+            (&web, json!({ "reference": "v2 beta" }), &deploy_key, StatusCode::BAD_REQUEST, "A tag is"),
+            (&web, json!({ "reference": "sha256:abc" }), &deploy_key, StatusCode::BAD_REQUEST, "A digest is"),
+            (&web, json!({ "reference": "registry.example.com/other:v1" }), &deploy_key, StatusCode::BAD_REQUEST, "can't change the service's image repository"),
+            (&web, json!({ "reference": format!("other@{D1}") }), &deploy_key, StatusCode::BAD_REQUEST, "can't change the service's image repository"),
+            (&site, json!({ "reference": "v1" }), &deploy_key, StatusCode::BAD_REQUEST, "Only a service that runs an image"),
+            (&web, json!({ "reference": "v3" }), &read_key, StatusCode::FORBIDDEN, "only read"),
+            (&web, json!({ "reference": "v3", "rollbackOf": tagged }), &deploy_key, StatusCode::BAD_REQUEST, "deploys on its own"),
+        ] {
+            let (dep, body) = deploy(service, extra);
+            let (st, r) = ops(key, body).await;
+            assert_eq!(st, status, "{r}");
+            assert!(r["error"].as_str().unwrap_or("").contains(says), "{r}");
+            let made: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pyo.deployments WHERE id = $1)")
+                .bind(&dep)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            assert!(!made, "{r}");
+        }
+        assert_eq!(reference().await, D2);
+
+        // A rollback after them: the first one's image, as it ran.
+        let (back, body) = deploy(&web, json!({ "trigger": "rollback", "rollbackOf": tagged }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(deployed(back.clone()).await.0, format!("{REPO}@{D1}"));
+        settle(back.clone(), D1).await;
+
+        // A service's hook, with a tag.
+        let token = hook(&format!("hook_w{run}"), Some(web.as_str())).await;
+        let url = format!("/api/hooks/deploy/{token}");
+        let (st, r) = call(&app, ip, Method::POST, &url, None, Some(json!({ "reference": "v3" }).to_string())).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+        let by_hook = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
+        assert_eq!(reference().await, "v3");
+        assert_eq!(deployed(by_hook.clone()).await.0, format!("{REPO}:v3"));
+        let titles: Vec<String> = sqlx::query_scalar("SELECT data->>'title' FROM pyo.activity WHERE team_id = $1 AND data->>'type' = 'deployment.started' ORDER BY at, id")
+            .bind(&team)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert!(titles.contains(&"Deploy hook \"ci\" started 1 of the service's deploys with tag v3".to_owned()), "{titles:?}");
+
+        // Its status, with its own token.
+        let (st, r) = call(&app, ip, Method::GET, &format!("{url}/{by_hook}"), None, None).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!((r["status"].as_str(), r["done"].as_bool()), (Some("queued"), Some(false)));
+        settle(by_hook.clone(), D1).await;
+        let (_, r) = call(&app, ip, Method::GET, &format!("{url}/{by_hook}"), None, None).await;
+        assert_eq!(
+            r,
+            json!({ "deploymentId": by_hook, "serviceId": web, "status": "succeeded", "done": true, "imageDigest": D1, "failure": null })
+        );
+        // Nothing for a wrong token, another hook's token, or a deploy the
+        // hook didn't start (even of its own service).
+        let other = hook(&format!("hook_p{run}"), None).await;
+        for path in [
+            format!("/api/hooks/deploy/dh_wrong{run}/{by_hook}"),
+            format!("/api/hooks/deploy/{other}/{by_hook}"),
+            format!("{url}/{tagged}"),
+            format!("{url}/dpl_none{run}"),
+        ] {
+            let (st, r) = call(&app, ip, Method::GET, &path, None, None).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "{path}: {r}");
+            assert!(r.get("status").is_none(), "{r}");
+        }
+
+        // A hook refuses what isn't a reference of the service's own image.
+        let site_hook = hook(&format!("hook_s{run}"), Some(site.as_str())).await;
+        for (token, body, says) in [
+            (&token, json!({ "reference": "../other" }), "can't change the service's image repository"),
+            (&token, json!({ "reference": "v4", "image": "registry.example.com/other" }), "only a reference"),
+            (&other, json!({ "reference": "v4" }), "deploys a whole project"),
+            (&site_hook, json!({ "reference": "v4" }), "Only a service that runs an image"),
+        ] {
+            let (st, r) = call(&app, ip, Method::POST, &format!("/api/hooks/deploy/{token}"), None, Some(body.to_string())).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+            assert!(r["error"].as_str().unwrap_or("").contains(says), "{r}");
+        }
+        assert_eq!(reference().await, "v3");
+        // And without one, as before: the service's current reference.
+        let (st, r) = call(&app, ip, Method::POST, &url, None, None).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+        let plain = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
+        assert_eq!(deployed(plain).await.0, format!("{REPO}:v3"));
+
+        q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
+    }
+}
