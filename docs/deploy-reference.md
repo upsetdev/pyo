@@ -24,6 +24,7 @@ could change an image service's tag, and it needs a full-access key.
 | Deploy hook body, `reference` | anyone with a service's hook URL | pyo-api, self-hosted and Pyo Cloud |
 | Hook status, `GET /api/hooks/deploy/{token}/{deploymentId}` | anyone with the hook URL | pyo-api, self-hosted and Pyo Cloud |
 | `pyo deploy --ref` | CLI users and CI | the user's machine |
+| MCP `deploy_service`, `reference` | assistants with a deploy or full-access key | pyo-api's MCP endpoint, self-hosted and Pyo Cloud |
 | Hook panel example | developers of the team | dashboard |
 | Tag lookup before a rollout | every deploy of an image service by a tag, with or without `reference` | pyo-api and pyo-agent, self-hosted and Pyo Cloud |
 
@@ -48,6 +49,9 @@ are built by Pyo and have no reference to set. Template services are
 refused too: they move through the template's own upgrade path.
 
 A reference doesn't go with `rollbackOf`, `retryOf` or `uploadId`.
+
+MCP's `deploy_service` takes an optional `reference` and passes it to the
+`deploy` operation, so the same checks and messages apply.
 
 `deploy::create` checks it, sets `spec.source.reference` on the service
 with `jsonb_set` (env values stay sealed), and builds the deployment from
@@ -171,7 +175,6 @@ status isn't readable this way.
 
 ## Not done
 
-- MCP's `deploy_service` tool doesn't take a reference yet.
 - `saveService` still doesn't check a reference's grammar.
 - The hook endpoints aren't in the OpenAPI spec, which covers API-key
   endpoints only. The `reference` field of `deploy` is.

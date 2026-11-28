@@ -12205,7 +12205,7 @@ mod deploy_reference_tests {
             .nest("/api/hooks", crate::hooks::routes())
             .nest("/api/v1", crate::ops::routes())
             .layer(axum::middleware::from_fn(crate::audit::middleware))
-            .with_state(state);
+            .with_state(state.clone());
         let ip = fresh_ip();
         let run = new_id("t");
         let label = run.replace('_', "-");
@@ -12416,6 +12416,32 @@ mod deploy_reference_tests {
         assert_eq!(st, StatusCode::OK, "{r}");
         assert_eq!(deployed(again.clone()).await.0, format!("{REPO}:v2"));
         settle(again.clone(), D1).await;
+
+        // MCP's deploy_service, with a deploy key: the same rules.
+        let as_key = crate::auth::User {
+            id: user.clone(),
+            name: "ci".into(),
+            email: format!("{user}@ref.test"),
+            timezone: "UTC".into(),
+            is_admin: false,
+            must_set_up: false,
+            key: Some(crate::auth::KeyScope { access: crate::auth::KeyAccess::Deploy, teams: None }),
+        };
+        let e = crate::mcp::run_tool(&state, &as_key, "deploy_service", &json!({ "service_id": web, "reference": "../other" }))
+            .await
+            .unwrap_err();
+        assert!(e.contains("can't change the service's image repository"), "{e}");
+        let e = crate::mcp::run_tool(&state, &as_key, "deploy_service", &json!({ "service_id": site, "reference": "v1" }))
+            .await
+            .unwrap_err();
+        assert!(e.contains("Only a service that runs an image"), "{e}");
+        let r = crate::mcp::run_tool(&state, &as_key, "deploy_service", &json!({ "service_id": web, "reference": "v2.1" }))
+            .await
+            .unwrap();
+        let by_mcp = r["deploymentId"].as_str().unwrap().to_owned();
+        assert_eq!(reference().await, "v2.1");
+        assert_eq!(deployed(by_mcp.clone()).await.0, format!("{REPO}:v2.1"));
+        settle(by_mcp, D1).await;
 
         // A service's hook, with a tag.
         let token = hook(&format!("hook_w{run}"), Some(web.as_str())).await;
