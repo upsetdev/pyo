@@ -932,14 +932,17 @@ async fn records<C: Cloudflare + TunnelApi>(
     zones: &[super::Zone],
     mark: &str,
 ) -> Result<(), Step> {
-    let waiting: Vec<Waiting> = sqlx::query_as(
+    // Every service on the name: its own routes and those of the services
+    // with paths of it (`path_commands`). The SQL is Pyo's own constants.
+    let waiting: Vec<Waiting> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT r.service_id, r.domain_id, r.hostname, r.zone_id, r.record_id, r.status, r.previous, r.replace, r.restore,
-                c.status AS routes, c.result->>'message' AS routes_error
+                {} AS routes, {} AS routes_error
            FROM pyo.dns_records r JOIN pyo.services a ON a.id = r.service_id
-           LEFT JOIN pyo.commands c ON c.id = r.routes_command
           WHERE a.cluster_id = $1 AND NOT a.deleting AND r.status IN ('switching', 'reverting')
           ORDER BY r.hostname LIMIT 50",
-    )
+        crate::routes::WAITED_STATUS,
+        crate::routes::WAITED_ERROR,
+    )))
     .bind(&row.cluster_id)
     .fetch_all(&s.db)
     .await?;
@@ -1509,16 +1512,17 @@ async fn tls_follow(s: &AppState, cluster_id: &str, certificate_id: &str) -> Api
             .bind(&domains)
             .execute(&mut *tx)
             .await?;
-        if let Some((cluster, command)) = crate::routes::changed_waiting(&mut tx, &service_id).await? {
+        if let Some(q) = crate::routes::changed_waiting(&mut tx, &service_id).await? {
             sqlx::query(
-                "UPDATE pyo.dns_records SET routes_command = $2 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
+                "UPDATE pyo.dns_records SET routes_command = $2, path_commands = $3 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
             )
             .bind(&service_id)
-            .bind(&command)
+            .bind(&q.command)
+            .bind(&q.paths)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            s.wake(&cluster).await;
+            s.wake(&q.cluster_id).await;
         } else {
             tx.commit().await?;
         }

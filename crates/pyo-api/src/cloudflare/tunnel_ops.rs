@@ -208,7 +208,7 @@ async fn begin_switch(
         "INSERT INTO pyo.dns_records (service_id, domain_id, team_id, hostname, zone_id, zone_name, type, status, replace, routes_command)
          VALUES ($1, $2, $3, $4, $5, $6, 'CNAME', 'switching', $7, NULL)
          ON CONFLICT (service_id, domain_id) DO UPDATE SET hostname = $4, zone_id = $5, zone_name = $6, status = 'switching',
-           replace = $7, error = NULL, existing = '[]', routes_command = NULL, updated_at = now()",
+           replace = $7, error = NULL, existing = '[]', routes_command = NULL, path_commands = '{}', updated_at = now()",
     )
     .bind(service_id)
     .bind(domain_id)
@@ -267,21 +267,24 @@ async fn set_tunnel(
     Ok(())
 }
 
-/// The service's routes follow, and its waiting rows wait for that sync.
+/// The service's routes follow, with those of the services that route
+/// paths of its hostnames, and its waiting rows wait for all those syncs:
+/// a record moves only once every path of the name answers both ways.
 async fn sync(
     tx: &mut Transaction<'_, Postgres>,
     service_id: &str,
     wake: &mut Vec<String>,
 ) -> ApiResult<()> {
-    if let Some((cluster, command)) = crate::routes::changed_waiting(tx, service_id).await? {
+    if let Some(q) = crate::routes::changed_waiting(tx, service_id).await? {
         sqlx::query(
-            "UPDATE pyo.dns_records SET routes_command = $2 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
+            "UPDATE pyo.dns_records SET routes_command = $2, path_commands = $3 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
         )
         .bind(service_id)
-        .bind(&command)
+        .bind(&q.command)
+        .bind(&q.paths)
         .execute(&mut **tx)
         .await?;
-        wake.push(cluster);
+        wake.push(q.cluster_id);
     }
     Ok(())
 }

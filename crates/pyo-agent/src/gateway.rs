@@ -3548,6 +3548,95 @@ mod tests {
         assert_eq!(find(&r, "HTTPRoute", "shop-web-redirect")["spec"]["hostnames"], json!(["example.com"]));
     }
 
+    /// A hostname on two services (web holds it at "/", go routes paths of
+    /// it) moving to the Cloudflare Tunnel and back: at every step go's
+    /// paths are on each way web's "/" is (the tunnel's and the direct
+    /// HTTPS listener, plain HTTP), with the same gate. A path missing on a
+    /// way would fall through to web's "/" there and answer from the wrong
+    /// service (404, as seen on 0.52.0).
+    #[test]
+    fn a_hostnames_paths_go_every_way_its_holder_goes() {
+        // What a path takes from the entry that holds its hostname
+        // (pyo-api's `paths::specs`).
+        let path_of = |holder: &DomainSpec, path: &str| DomainSpec {
+            path: path.into(),
+            primary_of: "shop-web".into(),
+            tls: holder.tls.clone(),
+            certificate_id: holder.certificate_id.clone(),
+            redirect_https: holder.redirect_https,
+            tunnel: holder.tunnel.clone(),
+            ..domain(&holder.hostname, "http", "", false)
+        };
+        // The ways a service's routes answer: (listener, kind), with the
+        // policy each route gets.
+        let ways = |r: &Routes, base: &str| -> std::collections::BTreeSet<(String, String, String)> {
+            r.objects
+                .iter()
+                .filter(|o| o["kind"] == "HTTPRoute" && reaches_service(o))
+                .map(|o| {
+                    let name = o["metadata"]["name"].as_str().unwrap();
+                    let kind = ["https", "switching", "tunnel", "http"]
+                        .into_iter()
+                        .find(|k| name.starts_with(&format!("{base}-{k}-")))
+                        .unwrap_or_else(|| panic!("{name}"));
+                    let p = &o["spec"]["parentRefs"][0];
+                    let section = p["sectionName"].as_str().map_or_else(|| format!("h-{}", host_hash("app.example.com")), str::to_owned);
+                    let policy = find(r, "SecurityPolicy", name)["spec"]["authorization"].to_string();
+                    (format!("{}/{section}", p["name"].as_str().unwrap()), kind.to_owned(), policy)
+                })
+                .collect()
+        };
+        let go_spec = |domains: Vec<DomainSpec>| {
+            let mut s = spec(domains);
+            s.service.service_id = "svc_go".into();
+            s.service.name = "go".into();
+            s
+        };
+        let fw = Firewall::default();
+        let gate = json!(pyo_proto::firewall::tunnel_authorization(&fw)).to_string();
+        let open = json!(pyo_proto::firewall::web_authorization(&fw, Entry::Https).unwrap_or_else(pyo_proto::firewall::open_web_authorization)).to_string();
+        // Direct, switching to the tunnel, only through it, switching back, direct.
+        let steps = [
+            ("", "letsencrypt"),
+            (pyo_proto::TUNNEL_SWITCHING, "custom"),
+            (pyo_proto::TUNNEL_ON, "custom"),
+            (pyo_proto::TUNNEL_SWITCHING, "custom"),
+            ("", "letsencrypt"),
+        ];
+        for (state, tls) in steps {
+            let web = DomainSpec { tunnel: state.into(), ..domain("app.example.com", "http", tls, false) };
+            let paths = vec![path_of(&web, "/api/check"), path_of(&web, "/api/ip"), path_of(&web, "/api")];
+            let a = route_objects(&spec(vec![web.clone()]));
+            let b = route_objects(&go_spec(paths));
+            let (wa, wb) = (ways(&a, "shop-web"), ways(&b, "shop-go"));
+            let kinds = |w: &std::collections::BTreeSet<(String, String, String)>| w.iter().map(|(l, k, _)| (l.clone(), k.clone())).collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(kinds(&wb), kinds(&wa), "go's paths go every way web's / goes, in state {state:?}");
+            // The same gate on each way: open while both paths answer, only
+            // the tunnel's connectors once it's on.
+            for (_, kind, policy) in wa.iter().chain(&wb) {
+                let want = if kind == "tunnel" { &gate } else if kind == "http" { policy } else { &open };
+                assert_eq!(policy, want, "{kind} in state {state:?}");
+            }
+            // On HTTPS, through the tunnel while it's moving or on, and the
+            // service sees the visitor, on every path.
+            for o in b.objects.iter().filter(|o| o["kind"] == "HTTPRoute" && reaches_service(o)) {
+                let name = o["metadata"]["name"].as_str().unwrap();
+                assert!(o["spec"]["rules"].to_string().contains("/api"), "{o}");
+                if name.starts_with("shop-go-http-") {
+                    continue;
+                }
+                let through = name.starts_with("shop-go-switching-") || name.starts_with("shop-go-tunnel-");
+                assert_eq!(through, !state.is_empty(), "{name} in state {state:?}");
+                if through {
+                    assert!(o["spec"]["rules"].to_string().contains("%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"), "{o}");
+                }
+            }
+            // Plain HTTP while both paths answer, none once only the tunnel does.
+            let plain = |w: &std::collections::BTreeSet<(String, String, String)>| w.iter().any(|(_, k, _)| k == "http");
+            assert_eq!((plain(&wa), plain(&wb)), (state != pyo_proto::TUNNEL_ON, state != pyo_proto::TUNNEL_ON), "{state:?}");
+        }
+    }
+
     /// Header rules: the domain gets routes of its own (`-r<hash>`), with
     /// its filters, everywhere it's reached; the others stay as they were.
     #[test]
