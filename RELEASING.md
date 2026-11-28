@@ -851,9 +851,10 @@ while they differ). So a new image of Pyo's needs its name to be
 restarts k3s once on each server where a script writes it: say so first
 in its notes.
 
-It logs in as the organization `upsetdev` with an organization access
-token, the secret `DOCKERHUB_TOKEN` of the GitHub environment `release`.
-The token needs read and write on the organization's repositories. Each
+It logs in as a member of the organization `upsetdev`: the variable
+`DOCKERHUB_USERNAME` (their Docker ID) and the secret `DOCKERHUB_TOKEN`
+(their personal access token) of the GitHub environment `release`. The
+token needs read and write on the organization's repositories. Each
 image needs a public repository on Docker Hub: `pyo`, `pyo-agent`,
 `pyo-builder`, `pyo-flows`, `pyo-waf`, `pyo-geoip`, `pyo-db-controller`,
 `pyo-kv`, `pyo-static`, `pyo-postgres`, `pyo-mysql-operator`,

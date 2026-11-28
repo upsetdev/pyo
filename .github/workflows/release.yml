@@ -350,10 +350,10 @@ jobs:
   # the release before it's published. Run again, it copies only what's
   # missing.
   #
-  # It logs in as the Docker Hub organization upsetdev with an
-  # organization access token, the secret DOCKERHUB_TOKEN of the
-  # environment `release`. The token needs read and write on the
-  # organization's repositories (RELEASING.md, Docker Hub).
+  # It logs in to Docker Hub as DOCKERHUB_USERNAME, a variable of the
+  # environment `release`, with the secret DOCKERHUB_TOKEN there: a
+  # personal access token of a member of the organization upsetdev, with
+  # read and write on its repositories (RELEASING.md, Docker Hub).
   dockerhub:
     name: Copy to Docker Hub
     needs: [verify, images]
@@ -373,18 +373,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: The Docker Hub token is set
+      - name: The Docker Hub login is set
         env:
+          USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::error::The secret DOCKERHUB_TOKEN isn't set in the environment release, so the images can't be copied to Docker Hub. Make an organization access token for upsetdev on Docker Hub with read and write on its repositories, save it as DOCKERHUB_TOKEN in Settings > Environments > release, and run this job again."
+          if [ -z "$USERNAME" ] || [ -z "$TOKEN" ]; then
+            echo "::error::The environment release needs the variable DOCKERHUB_USERNAME (a Docker ID in the organization upsetdev) and the secret DOCKERHUB_TOKEN (that account's personal access token, with read and write). Set them in Settings > Environments > release, and run this job again."
             exit 1
           fi
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: docker.io
-          username: upsetdev
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Copy and check them
         env:
