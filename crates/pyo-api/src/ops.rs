@@ -1717,6 +1717,16 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
         require_location(l)?;
     }
     deploy::image_ref(&spec["source"])?;
+    // An image's tag or digest, by a deploy's rules: a deploy can't take
+    // what a save could.
+    if spec["source"]["type"] == json!("image")
+        && let Some(r) = spec["source"]["reference"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+    {
+        deploy::check_saved_reference(r)?;
+    }
     crate::template_source::check(&spec["source"])?;
     check_health(&spec["healthCheck"])?;
     check_build_args(&spec["source"]["buildArgs"])?;
@@ -12130,6 +12140,40 @@ mod delete_service_tests {
             .execute(&db)
             .await
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod saved_reference_tests {
+    use serde_json::json;
+
+    fn saved(source: serde_json::Value) -> Result<(), String> {
+        let mut spec = json!({ "name": "web", "replicas": 1, "source": source });
+        match super::validate_service_spec(&mut spec) {
+            Err(e) if e.message.contains("tag") || e.message.contains("digest") => Err(e.message),
+            _ => Ok(()),
+        }
+    }
+
+    #[test]
+    fn an_image_services_tag_is_checked() {
+        let image = |r: &str| json!({ "type": "image", "image": "registry.example.com/app", "reference": r });
+        assert_eq!(saved(image("v1.2.3")), Ok(()));
+        assert_eq!(saved(image("")), Ok(()));
+        assert_eq!(
+            saved(image("v1 beta")),
+            Err("A tag is up to 128 letters, digits, '_', '.' or '-', and doesn't start with '.' or '-'.".into())
+        );
+        assert_eq!(saved(image("sha256:abc")), Err("A digest is sha256: and 64 lowercase hex characters.".into()));
+        assert_eq!(
+            saved(image("other/app:v1")),
+            Err("The tag takes only a tag or a digest. Put the registry and repository in the image.".into())
+        );
+        // Other sources keep what they have.
+        assert_eq!(
+            saved(json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main", "reference": "x y" })),
+            Ok(())
+        );
     }
 }
 

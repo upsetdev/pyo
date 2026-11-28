@@ -50,6 +50,12 @@ refused too: they move through the template's own upgrade path.
 
 A reference doesn't go with `rollbackOf`, `retryOf` or `uploadId`.
 
+`saveService` and `createService` hold an image service's saved
+reference to the same grammar. A repository in the tag field gets "The
+tag takes only a tag or a digest. Put the registry and repository in the
+image." Before 0.52.1 a save took any text there, and the deploy failed
+at the pull.
+
 MCP's `deploy_service` takes an optional `reference` and passes it to the
 `deploy` operation, so the same checks and messages apply.
 
@@ -175,6 +181,5 @@ status isn't readable this way.
 
 ## Not done
 
-- `saveService` still doesn't check a reference's grammar.
 - The hook endpoints aren't in the OpenAPI spec, which covers API-key
   endpoints only. The `reference` field of `deploy` is.

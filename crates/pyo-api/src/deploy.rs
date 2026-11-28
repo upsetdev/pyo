@@ -574,6 +574,22 @@ pub struct DeployRequest<'a> {
 /// lowercase hex). Nothing else, so it can't name another repository or
 /// registry.
 pub fn check_reference(r: &str) -> ApiResult<()> {
+    check_reference_or(
+        r,
+        "Send only a tag or a digest. A deploy can't change the service's image repository.",
+    )
+}
+
+/// [`check_reference`] for a service's saved tag or digest (`saveService`,
+/// `createService`): the same rules, said for the setting.
+pub fn check_saved_reference(r: &str) -> ApiResult<()> {
+    check_reference_or(
+        r,
+        "The tag takes only a tag or a digest. Put the registry and repository in the image.",
+    )
+}
+
+fn check_reference_or(r: &str, other_repository: &'static str) -> ApiResult<()> {
     if let Some(hex) = r.strip_prefix("sha256:") {
         if hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Ok(());
@@ -583,9 +599,7 @@ pub fn check_reference(r: &str) -> ApiResult<()> {
         ));
     }
     if r.contains(['/', '@', ':']) {
-        return Err(ApiError::bad_request(
-            "Send only a tag or a digest. A deploy can't change the service's image repository.",
-        ));
+        return Err(ApiError::bad_request(other_repository));
     }
     let mut chars = r.chars();
     let tag_ok = chars
@@ -2785,6 +2799,20 @@ mod reference_tests {
             let e = check_reference(r).unwrap_err();
             assert!(e.message.contains("can't change the service's image repository"), "{r}: {}", e.message);
         }
+    }
+
+    #[test]
+    fn a_saved_reference_is_held_to_the_same() {
+        use super::check_saved_reference;
+        for r in ["v1.2.3", "latest", D] {
+            assert!(check_saved_reference(r).is_ok(), "{r}");
+        }
+        assert!(check_saved_reference("v1 2").unwrap_err().message.starts_with("A tag is"));
+        assert!(check_saved_reference("sha256:abc").unwrap_err().message.starts_with("A digest is"));
+        assert_eq!(
+            check_saved_reference("ghcr.io/acme/web:v1").unwrap_err().message,
+            "The tag takes only a tag or a digest. Put the registry and repository in the image."
+        );
     }
 
     #[test]
