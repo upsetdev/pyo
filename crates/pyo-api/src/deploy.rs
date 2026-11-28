@@ -724,6 +724,9 @@ pub async fn create(
     // changes: the repository and registry stay the service's, so a deploy
     // key or a hook can't point it at another image. Kept on the service,
     // so the next deploy and the dashboard have it.
+    // The service's reference before this deploy, for when it fails
+    // (`settle_service`).
+    let reference_before = str_at(&spec, &["source", "reference"]).trim().to_owned();
     if let Some(r) = req.reference {
         if req.rollback_of.is_some() || req.retry_of.is_some() || req.upload.is_some() {
             return Err(ApiError::bad_request(
@@ -1098,6 +1101,13 @@ pub async fn create(
     // What runs, known already (the agent reports it for a tag it looks up).
     if resolved_here {
         data["imageId"] = json!(deploy_spec.image);
+    }
+    // This deploy changed the service's reference: a failure puts the one
+    // before back (`settle_service`), so the next plain deploy doesn't
+    // retry it.
+    let reference_now = str_at(&spec, &["source", "reference"]).trim().to_owned();
+    if service_kind == "image" && reference_now != reference_before {
+        data["referenceBefore"] = json!(reference_before);
     }
     sqlx::query("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7)")
         .bind(req.deployment_id)
@@ -1758,6 +1768,7 @@ async fn settle_service(
                 ctx,
             )
             .await?;
+            restore_reference(tx, service_id, deployment_id, &name, data).await?;
         }
         _ => {
             let prev = data["prevServiceStatus"].as_str().unwrap_or("stopped");
@@ -1788,10 +1799,54 @@ async fn settle_service(
                 ctx,
             )
             .await?;
+            restore_reference(tx, service_id, deployment_id, &name, data).await?;
         }
     }
     crate::sites::sync(tx, &cluster_id).await?;
     Ok(vec![])
+}
+
+/// A deploy that set a new reference and didn't succeed (failed, rolled
+/// back by the agent, or cancelled): the service gets the one before
+/// back, so its next plain deploy doesn't try the failed one again. Not
+/// when the reference was changed again since (in the dashboard, by
+/// another deploy): that one stays.
+async fn restore_reference(
+    tx: &mut Transaction<'_, Postgres>,
+    service_id: &str,
+    deployment_id: &str,
+    name: &str,
+    data: &Value,
+) -> ApiResult<()> {
+    let Some(before) = data.get("referenceBefore").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let tried = str_at(data, &["source", "reference"]).trim();
+    let restored = sqlx::query(
+        "UPDATE pyo.services SET spec = CASE WHEN $2 = '' THEN spec #- '{source,reference}'
+                                             ELSE jsonb_set(spec, '{source,reference}', to_jsonb($2::text)) END
+          WHERE id = $1 AND coalesce(trim(spec->'source'->>'reference'), '') = $3",
+    )
+    .bind(service_id)
+    .bind(before)
+    .bind(tried)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if restored {
+        let label = |r: &str| reference_label(if r.is_empty() { "latest" } else { r });
+        sqlx::query("INSERT INTO pyo.deployment_logs (deployment_id, at, level, source, message) VALUES ($1, now(), 'info', 'pyo', $2)")
+            .bind(deployment_id)
+            .bind(format!(
+                "{name} is set back to {}. The next deploy runs it, not {}.",
+                label(before),
+                label(tried)
+            ))
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// "nginx:1.27-alpine" + "docker.io/library/nginx@sha256:ab…" ->
