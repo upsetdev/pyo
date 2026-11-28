@@ -736,6 +736,20 @@ pub async fn create(
             ));
         }
         check_reference(r)?;
+        // Made from a Compose file, and not synced since 0.52.1: it doesn't
+        // remember the file's image yet (compose_sync.rs). Its image was
+        // the file's until now, so a sync of the same file keeps this one.
+        if spec["compose"].is_object() && spec["compose"].get("image").is_none() {
+            let file_image = crate::compose::image_words(
+                str_at(&spec, &["source", "image"]).trim(),
+                str_at(&spec, &["source", "reference"]),
+            );
+            sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{compose,image}', to_jsonb($2::text)) WHERE id = $1")
+                .bind(req.service_id)
+                .bind(file_image)
+                .execute(&mut **tx)
+                .await?;
+        }
         spec["source"]["reference"] = json!(r);
         sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{source,reference}', to_jsonb($2::text)) WHERE id = $1")
             .bind(req.service_id)

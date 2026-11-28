@@ -176,8 +176,25 @@ status isn't readable this way.
 - A version deployed without a reference puts the service back to none
   (`latest`).
 - Previews copy Git services only, so a reference never applies to them.
-- A Compose sync sets the reference from the file. A service managed by a
-  Compose file gets the file's tag back on the next sync.
+
+## Compose sync
+
+- **2026-11-29.** A Compose sync applies the file's image and tag only
+  when the file changed them since the last sync. A tag a deploy set, or
+  one set in Pyo, stays while the file still names the image it named
+  then. Before, every sync put the file's tag back.
+- A service remembers the image the file named at the last sync, in
+  `spec.compose.image` ("ghcr.io/acme/web:v1"). The import and every sync
+  write it.
+- The plan lists a kept tag as a note, not a change: "It stays
+  ghcr.io/acme/web:v2, set by a deploy or in Pyo. The file still names
+  ghcr.io/acme/web:v1, as at the last sync." Nothing is deployed for it.
+- When the file names another tag or image, that one applies and is
+  deployed, as before.
+- A service synced before 0.52.1 doesn't remember the file's image. Its
+  first deploy with a reference writes the image it ran until then, which
+  was the file's after that sync. Without a reference deploy, its next
+  sync applies the file's image as before, and remembers it from then on.
 
 ## Not done
 

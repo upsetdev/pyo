@@ -120,7 +120,7 @@ fn an_import_records_the_file_and_makes_what_x_pyo_says() {
     let api = &ex[0].spec;
     assert_eq!(
         api["compose"],
-        json!({ "file": "compose.yaml", "service": "cloud-api" })
+        json!({ "file": "compose.yaml", "service": "cloud-api", "image": "ghcr.io/acme/cloud-api:1.2" })
     );
     assert_eq!(api["domains"][0]["hostname"], "cloud.example.com");
     assert_eq!(api["domains"].as_array().unwrap().len(), 1);
@@ -457,4 +457,56 @@ fn secrets_go_back_blank() {
     assert_eq!(volume_label("db", "db-data"), "data");
     assert_eq!(volume_label("db", "uploads"), "uploads");
     let _ = Value::Null;
+}
+
+/// A tag a deploy set stays while the file still names the image it named
+/// at the last sync. A new tag in the file applies again.
+#[test]
+fn a_deploys_tag_stays_until_the_file_changes_it() {
+    let mut ex = imported(FILE);
+    ex[0].spec["source"]["reference"] = json!("1.2.9");
+    let p = sync(FILE, &ex);
+    let api = service(&p, "cloud-api");
+    assert_eq!(api.status, "unchanged", "{:?}", api.changes);
+    assert!(!api.deploy);
+    assert_eq!(
+        api.notes[0],
+        SyncNote {
+            field: "image".into(),
+            message: "It stays ghcr.io/acme/cloud-api:1.2.9, set by a deploy or in Pyo. The file still names ghcr.io/acme/cloud-api:1.2, as at the last sync.".into(),
+        }
+    );
+    let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
+    assert_eq!(m.spec["source"]["reference"], "1.2.9");
+    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cloud-api:1.2");
+
+    let next = FILE.replace("cloud-api:1.2", "cloud-api:1.3");
+    let p = sync(&next, &ex);
+    let api = service(&p, "cloud-api");
+    assert_eq!(
+        api.changes,
+        vec![SyncChange {
+            field: "image".into(),
+            from: Some("ghcr.io/acme/cloud-api:1.2.9".into()),
+            to: Some("ghcr.io/acme/cloud-api:1.3".into()),
+        }]
+    );
+    assert!(api.deploy);
+    let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
+    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cloud-api:1.3");
+}
+
+/// Synced before 0.52.1, nothing remembers the file's image: the file's
+/// applies, as it did then, and is remembered from now on.
+#[test]
+fn without_the_files_image_remembered_the_file_applies() {
+    let mut ex = imported(FILE);
+    ex[0].spec["compose"].as_object_mut().unwrap().remove("image");
+    ex[0].spec["source"]["reference"] = json!("1.2.9");
+    let p = sync(FILE, &ex);
+    let api = service(&p, "cloud-api");
+    assert_eq!(fields(api), vec!["image"]);
+    let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
+    assert_eq!(m.spec["source"]["reference"], "1.2");
+    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cloud-api:1.2");
 }

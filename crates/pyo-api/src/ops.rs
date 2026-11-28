@@ -3144,7 +3144,7 @@ pub(crate) enum Op {
         project_id: Option<String>,
         plan: crate::compose::ComposePlan,
     },
-    /// Bring a project in line with a Docker Compose file: `file` from `POST /compose/sync-plan`, which shows what this does. Only what the file says differently changes, so settings changed in Pyo that the file doesn't mention stay, and a secret's value is never changed. Services whose settings change are deployed. What can't change in place (a volume that would move, another kind of source) is left as it is.
+    /// Bring a project in line with a Docker Compose file: `file` from `POST /compose/sync-plan`, which shows what this does. Only what the file says differently changes, so settings changed in Pyo that the file doesn't mention stay, and a secret's value is never changed. An image's tag or digest follows the file only when the file changed it since the last sync, so one a deploy set stays. Services whose settings change are deployed. What can't change in place (a volume that would move, another kind of source) is left as it is.
     /// A service no longer in the file stays, unless `prune`.
     SyncCompose {
         project_id: String,
@@ -12383,11 +12383,26 @@ mod deploy_reference_tests {
             }
         };
 
+        // Made from a Compose file synced before 0.52.1: it doesn't
+        // remember the file's image yet.
+        q("UPDATE pyo.services SET spec = spec || '{\"compose\": {\"file\": \"compose.yaml\", \"service\": \"web\"}}' WHERE id = $1")
+            .bind(&web)
+            .execute(&db)
+            .await
+            .unwrap();
         // A tag, with a deploy key: that tag of the service's repository, kept.
         let (tagged, body) = deploy(&web, json!({ "reference": "v2" }));
         let (st, r) = ops(&deploy_key, body).await;
         assert_eq!(st, StatusCode::OK, "{r}");
         assert_eq!(reference().await, "v2");
+        // What the file named is the image it had until now, so a sync of
+        // the same file keeps v2.
+        let file_image: String = sqlx::query_scalar("SELECT spec->'compose'->>'image' FROM pyo.services WHERE id = $1")
+            .bind(&web)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(file_image, format!("{REPO}:v1"));
         let (image, data) = deployed(tagged.clone()).await;
         assert_eq!(image, format!("{REPO}:v2"));
         assert_eq!(data["source"]["reference"], "v2");

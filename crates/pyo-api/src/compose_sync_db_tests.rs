@@ -405,7 +405,7 @@ fn the_first_apply_makes_the_services_and_the_second_changes_nothing() {
         assert_eq!(w.names(&project).await, ["api", "worker"]);
 
         let (api, spec, cdn, _) = w.get(&project, "api").await;
-        assert_eq!(spec["compose"], json!({ "file": "compose.yaml", "service": "api" }));
+        assert_eq!(spec["compose"], json!({ "file": "compose.yaml", "service": "api", "image": "ghcr.io/acme/api:1.2" }));
         assert_eq!(spec["replicas"], 2);
         assert_eq!(spec["healthCheck"]["path"], "/readyz");
         assert_eq!(hostnames(&spec), [format!("api-{}.example.com", w.run)]);
