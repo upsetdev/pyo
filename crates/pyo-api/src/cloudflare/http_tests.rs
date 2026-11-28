@@ -881,7 +881,7 @@ fn a_hostnames_paths_move_with_it_there_and_back() {
         tunnel_loop::pass(&s).await.unwrap();
         let (go_cmd, _) = go_sync(db.clone(), go.clone(), holder.clone()).await;
         let (_, _, own, paths) = row(db.clone(), web.clone()).await.unwrap();
-        assert_eq!(paths, [go_cmd.clone()]);
+        assert_eq!(paths, std::slice::from_ref(&go_cmd));
         done(db.clone(), vec![own.expect("web's own sync")]).await;
         tunnel_loop::pass(&s).await.unwrap();
         assert_eq!(row(db.clone(), web.clone()).await.unwrap().0, "switching", "go's routes aren't in yet");
@@ -907,7 +907,7 @@ fn a_hostnames_paths_move_with_it_there_and_back() {
         let (go_cmd, tunnels) = go_sync(db.clone(), go.clone(), holder.clone()).await;
         assert_eq!(tunnels, [Some("switching".to_owned()), Some("switching".to_owned())]);
         let (_, _, own, paths) = row(db.clone(), web.clone()).await.unwrap();
-        assert_eq!(paths, [go_cmd.clone()]);
+        assert_eq!(paths, std::slice::from_ref(&go_cmd));
         done(db.clone(), vec![own.unwrap()]).await;
         tunnel_loop::pass(&s).await.unwrap();
         assert!(cf.records(ZONE).iter().any(|r| r["name"] == json!(host)), "go's routes aren't in yet");

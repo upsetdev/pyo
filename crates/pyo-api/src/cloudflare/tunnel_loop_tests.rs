@@ -789,7 +789,7 @@ async fn someone_elses_wildcard_is_refused_and_left_alone() {
         let out = wildcard_record(&cf, &row(), "z1", "*.example.com", TARGET, MARK).await.unwrap();
         let said = out.expect_err("refused");
         assert!(said.starts_with("Cloudflare has a record for *.example.com ("), "{said}");
-        assert_eq!(cf.at("z1"), [old.clone()], "untouched");
+        assert_eq!(cf.at("z1"), std::slice::from_ref(&old), "untouched");
         assert!(writes(&cf).is_empty(), "{:?}", writes(&cf));
     }
 }
