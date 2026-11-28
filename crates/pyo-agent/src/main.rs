@@ -43,6 +43,7 @@ mod runs;
 mod scope;
 mod sites;
 mod tailnet;
+mod tags;
 mod tailscale;
 mod terminal;
 mod tls;

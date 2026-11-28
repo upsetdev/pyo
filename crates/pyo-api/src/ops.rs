@@ -12327,6 +12327,17 @@ mod deploy_reference_tests {
             let (app, key) = (app.clone(), key.to_owned());
             async move { call(&app, ip, Method::POST, "/api/v1/ops", Some(&key), Some(body)).await }
         };
+        // The command the agent gets for a deployment.
+        let command = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Value>("SELECT command FROM pyo.commands WHERE command->>'kind' = 'deploy' AND command->>'deploymentId' = $1")
+                    .bind(dep)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
 
         // A tag, with a deploy key: that tag of the service's repository, kept.
         let (tagged, body) = deploy(&web, json!({ "reference": "v2" }));
@@ -12344,6 +12355,12 @@ mod deploy_reference_tests {
             .await
             .unwrap();
         assert_eq!(audited, [("Deploying web with tag v2".to_owned(), "api".to_owned())]);
+        // The agent asks the registry what v2 is now and runs that digest,
+        // never an older image a server has by the same tag.
+        assert_eq!(
+            command(tagged.clone()).await["resolveTag"],
+            json!({ "registry": "https://registry.example.com", "repository": "app", "tag": "v2" })
+        );
         settle(tagged.clone(), D1).await;
 
         // A digest.
@@ -12352,6 +12369,12 @@ mod deploy_reference_tests {
         assert_eq!(st, StatusCode::OK, "{r}");
         assert_eq!(reference().await, D2);
         assert_eq!(deployed(pinned.clone()).await.0, format!("{REPO}@{D2}"));
+        // A digest isn't looked up. What it falls back to is what ran: v2's
+        // digest then, even if v2 has moved since.
+        let c = command(pinned.clone()).await;
+        assert!(c.get("resolveTag").is_none(), "{c}");
+        assert_eq!(c["fallback"]["image"], format!("{REPO}@{D1}"));
+        assert!(c["fallback"].get("resolveTag").is_none(), "{c}");
         settle(pinned.clone(), D2).await;
 
         // Refused, and nothing changes: not a reference, another repository,
@@ -12383,6 +12406,7 @@ mod deploy_reference_tests {
         let (st, r) = ops(&deploy_key, body).await;
         assert_eq!(st, StatusCode::OK, "{r}");
         assert_eq!(deployed(back.clone()).await.0, format!("{REPO}@{D1}"));
+        assert!(command(back.clone()).await.get("resolveTag").is_none());
         settle(back.clone(), D1).await;
 
         // A service's hook, with a tag.

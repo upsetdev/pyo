@@ -25,8 +25,10 @@ could change an image service's tag, and it needs a full-access key.
 | Hook status, `GET /api/hooks/deploy/{token}/{deploymentId}` | anyone with the hook URL | pyo-api, self-hosted and Pyo Cloud |
 | `pyo deploy --ref` | CLI users and CI | the user's machine |
 | Hook panel example | developers of the team | dashboard |
+| Tag lookup before a rollout | every deploy of an image service by a tag, with or without `reference` | pyo-api and pyo-agent, self-hosted and Pyo Cloud |
 
-Nothing changes for a deploy without a reference.
+A deploy without a reference changes only in one way: a tag is looked up
+before the rollout (see "A tag runs what it points to now").
 
 ## The reference
 
@@ -52,6 +54,57 @@ with `jsonb_set` (env values stay sealed), and builds the deployment from
 that. The deployment records it like any deploy: `data.source.reference`
 and `revisionLabel`. The activity and audit entry say it in full:
 "Deploying web with tag v1.2.3" or "… with digest sha256:…".
+
+## A tag runs what it points to now
+
+Found on Pyo Cloud 0.52.0 (2026-11-29). A service went from a digest to
+the tag `go` and was deployed. It ran an old image. The server already had
+an older `…:go` image, and the pod asked for the tag with Kubernetes'
+default pull policy (`IfNotPresent`), so nothing was pulled.
+
+- **2026-11-29.** A deploy of an image service by a tag looks the tag up
+  in its registry first. The pods run `image@digest`, never the tag.
+
+| Image | Who looks it up | How |
+|---|---|---|
+| Pyo registry, on the cluster Pyo runs on or one that pulls through its door | pyo-api, in `deploy::create` | `HEAD` of the manifest at the registry in Pyo's cluster, no login |
+| The cluster's own registry (Pyo Cloud) | the agent | `HEAD` at `pyo-registry.pyo-system.svc.cluster.local:5000` |
+| Any other registry | the agent | `HEAD` at the registry, with the team's login for its host |
+
+- The agent reaches what the servers reach and already fetches the team's
+  login for the pull secret. The API sends where to look in the
+  deployment's `resolveTag` (registry, repository, tag).
+- `HEAD` first, as `install.sh` does: Docker Hub doesn't count it against
+  its pull limit. A registry that sends no `Docker-Content-Digest` gets a
+  `GET`, and the manifest is hashed.
+- A login goes to a token service over https only.
+- The log says "Tag go of ghcr.io/acme/web is sha256:…". The digest is
+  recorded as `imageId` straight away, so the hook status has
+  `imageDigest` before the rollout ends.
+- When the registry can't say, the deploy fails and nothing is applied.
+  The live version keeps running, and the service stays `running`. It
+  never falls back to an image a server has by that tag. The messages:
+  - "The registry has no tag go for ghcr.io/acme/web. Push it, or deploy
+    another tag."
+  - "The registry refused to say what ghcr.io/acme/web is without a
+    login. If it's private, add a login for its registry in Integrations,
+    then deploy again."
+  - "Couldn't ask the registry what tag go of ghcr.io/acme/web is now (it
+    couldn't be reached). Deploy again, or deploy a digest."
+- A digest isn't looked up. Git and folder services are pushed and run by
+  digest already.
+- A failed rollout puts back exactly what ran (`pinnedImage`), not the
+  tag again. Before, the fallback used the tag.
+- A restart or a new replica runs the same digest, because the pod spec
+  has it.
+
+Why a digest and not `imagePullPolicy: Always`: the digest makes rollback
+exact, it's what `imageId` records, and a restart doesn't go to the
+registry. With `Always`, a replica started after the tag moved would run
+the new image next to the old ones.
+
+An agent before 0.52.1 ignores `resolveTag` and runs the tag as before.
+A cluster gets the new agent with its next update.
 
 ## Why this is safe for a deploy credential
 

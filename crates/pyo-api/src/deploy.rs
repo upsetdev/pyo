@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use pyo_proto::{
     BuildResult, Command, DeploySpec, DeploymentProgress, EnvVar, HealthCheck, PortSpec, Resources,
-    ServiceRef, VolumeSpec, now_ms,
+    ServiceRef, TagLookup, VolumeSpec, now_ms,
 };
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -452,6 +452,7 @@ pub fn build_spec(
     let h = &spec["healthCheck"];
     Ok(DeploySpec {
         fallback: None,
+        resolve_tag: None,
         pull_login_id: String::new(),
         network_isolation: false,
         firewall: None,
@@ -608,6 +609,46 @@ pub fn reference_label(r: &str) -> String {
     } else {
         format!("tag {r}")
     }
+}
+
+/// Where a deploy's tag is looked up, so it runs what the tag points to
+/// now and never an older image a server has by the same tag.
+#[derive(Debug, PartialEq)]
+enum TagAt {
+    /// An image of Pyo's own registry: by this API, from the registry
+    /// itself ([`Registry::internal`]).
+    Here { repository: String, tag: String },
+    /// Anywhere else, the cluster's own registry on Pyo Cloud included: by
+    /// the agent, which reaches what the servers reach and has the team's
+    /// login ([`DeploySpec::resolve_tag`]).
+    Agent(TagLookup),
+}
+
+/// [`TagAt`] for a deploy's image, as servers pull it. None for a digest.
+fn tag_at(image: &str, in_this_cluster: bool) -> Option<TagAt> {
+    if image.is_empty() || image.contains('@') {
+        return None;
+    }
+    let pull = &registry().pull;
+    if image.starts_with(&format!("{pull}/")) {
+        let (repository, tag) = crate::registry::repo_and_reference(image, pull)?;
+        return Some(if in_this_cluster {
+            TagAt::Agent(TagLookup {
+                registry: format!("http://{INTERNAL_DEFAULT}"),
+                repository,
+                tag,
+            })
+        } else {
+            TagAt::Here { repository, tag }
+        });
+    }
+    let host = crate::registry::image_host(image);
+    let (repository, tag) = crate::registry::repo_and_reference(image, &host)?;
+    Some(TagAt::Agent(TagLookup {
+        registry: crate::registry::api_base(&host),
+        repository,
+        tag,
+    }))
 }
 
 /// What a deployment needs of its service: team, project, cluster, spec,
@@ -887,6 +928,41 @@ pub async fn create(
         .await?
         .unwrap_or_default();
     }
+    // A tag of an image service: what it points to now. A rollback runs
+    // the exact image it pinned instead, and other sources are built and
+    // pushed by digest.
+    deploy_spec.resolve_tag = None;
+    let mut resolved_here = false;
+    if service_kind == "image" && req.rollback_of.is_none() {
+        match tag_at(&deploy_spec.image, in_this_cluster) {
+            Some(TagAt::Here { repository, tag }) => {
+                let digest = crate::registry::tag_digest(
+                    &format!("http://{}", registry().internal),
+                    &repository,
+                    &tag,
+                )
+                .await;
+                let name = deploy_spec
+                    .image
+                    .strip_suffix(&format!(":{tag}"))
+                    .unwrap_or(&deploy_spec.image)
+                    .to_owned();
+                // Said by the name the team gave it, not the one servers pull.
+                let digest = digest.map_err(|p| {
+                    ApiError::conflict(p.message(
+                        str_at(&spec, &["source", "image"]).trim(),
+                        &tag,
+                        false,
+                    ))
+                })?;
+                // As Pyo pins what ran: the name and the digest.
+                deploy_spec.image = format!("{name}@{digest}");
+                resolved_here = true;
+            }
+            Some(TagAt::Agent(l)) => deploy_spec.resolve_tag = Some(l),
+            None => {}
+        }
+    }
     let mut source = source;
     if let Some(c) = req.commit.filter(|c| !c.is_empty()) {
         source["commit"] = json!(c);
@@ -947,7 +1023,7 @@ pub async fn create(
         }
     };
     let stages: &[&str] = if needs_build { &GIT_STAGES } else { &STAGES };
-    let data = json!({
+    let mut data = json!({
         "source": source,
         "revision": deploy_spec.image,
         "revisionLabel": revision_label,
@@ -967,6 +1043,10 @@ pub async fn create(
             "envKeys": deploy_spec.env.iter().map(|e| e.key.clone()).collect::<Vec<_>>(),
         },
     });
+    // What runs, known already (the agent reports it for a tag it looks up).
+    if resolved_here {
+        data["imageId"] = json!(deploy_spec.image);
+    }
     sqlx::query("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7)")
         .bind(req.deployment_id)
         .bind(&team_id)
@@ -1325,8 +1405,8 @@ async fn with_fallback(
     if service_status == "stopped" {
         return Ok(spec);
     }
-    let live: Option<(Value, Value)> = sqlx::query_as(
-        "SELECT coalesce(a.spec->'autoRollback', 'true'), d.spec FROM pyo.services a JOIN pyo.deployments d ON d.id = a.current_deployment_id
+    let live: Option<(Value, Value, Option<String>)> = sqlx::query_as(
+        "SELECT coalesce(a.spec->'autoRollback', 'true'), d.spec, d.data->>'pinnedImage' FROM pyo.services a JOIN pyo.deployments d ON d.id = a.current_deployment_id
           WHERE a.id = $1 AND d.status = 'succeeded' AND d.id <> $2",
     )
     .bind(service_id)
@@ -1334,17 +1414,23 @@ async fn with_fallback(
     .fetch_optional(&mut **tx)
     .await?;
     let live = match live {
-        Some((auto, mut prev)) => {
+        Some((auto, mut prev, pinned)) => {
             crate::vault::get().open_env(&mut prev).await?;
-            Some((auto, prev))
+            Some((auto, prev, pinned))
         }
         None => None,
     };
-    if let Some((auto, prev)) = live
+    if let Some((auto, prev, pinned)) = live
         && auto != json!(false)
         && let Ok(mut prev) = serde_json::from_value::<DeploySpec>(prev)
     {
         prev.fallback = None;
+        // Exactly what runs now, even if its tag has moved since: never
+        // looked up again.
+        if let Some(p) = pinned.filter(|p| !p.is_empty()) {
+            prev.image = p;
+        }
+        prev.resolve_tag = None;
         // The volumes as they are now, as the rollout has them.
         prev.volumes = spec.volumes.clone();
         spec.fallback = Some(Box::new(prev));
@@ -1582,11 +1668,16 @@ async fn settle_service(
         }
         "failed" => {
             let rolled_back = data["autoRolledBack"] == json!(true);
+            // Nothing applied (a tag the registry couldn't say): the live
+            // version runs as it did.
+            let untouched = pyo_proto::TagProblem::applied_nothing(
+                data["failure"]["reason"].as_str().unwrap_or(""),
+            );
             // Rolled back: the previous version serves again. Otherwise a
             // failed rolling update still keeps the previous pods serving.
             let status = if current.is_none() {
                 "failed"
-            } else if rolled_back {
+            } else if rolled_back || untouched {
                 "running"
             } else {
                 "degraded"
@@ -2676,6 +2767,44 @@ mod reference_tests {
     fn logs_name_it_in_full() {
         assert_eq!(reference_label("v1.2.3"), "tag v1.2.3");
         assert_eq!(reference_label(D), format!("digest {D}"));
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::{TagAt, tag_at};
+    use pyo_proto::TagLookup;
+
+    fn agent(registry: &str, repository: &str, tag: &str) -> Option<TagAt> {
+        Some(TagAt::Agent(TagLookup { registry: registry.into(), repository: repository.into(), tag: tag.into() }))
+    }
+
+    #[test]
+    fn tags_are_looked_up_where_servers_pull_them() {
+        assert_eq!(tag_at("ghcr.io/acme/web:go", false), agent("https://ghcr.io", "acme/web", "go"));
+        assert_eq!(tag_at("nginx:1.27", false), agent("https://registry-1.docker.io", "library/nginx", "1.27"));
+        assert_eq!(tag_at("acme/api", false), agent("https://registry-1.docker.io", "acme/api", "latest"));
+        assert_eq!(
+            tag_at("registry.example.com:5000/team/web:v1", false),
+            agent("https://registry.example.com:5000", "team/web", "v1")
+        );
+        // Pyo's registry: here, or by the agent when it's the cluster's own.
+        assert_eq!(
+            tag_at("127.0.0.1:5005/acme/shop/web:v2", false),
+            Some(TagAt::Here { repository: "acme/shop/web".into(), tag: "v2".into() })
+        );
+        assert_eq!(
+            tag_at("127.0.0.1:5005/acme/shop/web:v2", true),
+            agent("http://pyo-registry.pyo-system.svc.cluster.local:5000", "acme/shop/web", "v2")
+        );
+    }
+
+    #[test]
+    fn digests_arent() {
+        let d = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert_eq!(tag_at(&format!("ghcr.io/acme/web@{d}"), false), None);
+        assert_eq!(tag_at(&format!("ghcr.io/acme/web:go@{d}"), false), None);
+        assert_eq!(tag_at("", false), None);
     }
 }
 
