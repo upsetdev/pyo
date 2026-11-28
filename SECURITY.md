@@ -16,6 +16,28 @@ This covers Pyo, its CLI, its install scripts and its images, listed in
 [upsetdev/pyo-sandbox-images](https://github.com/upsetdev/pyo-sandbox-images),
 and you can report those here too.
 
+## Where images come from
+
+- **Pyo's own images.** They're on ghcr.io and Docker Hub, under the same
+  names (`upsetdev/pyo-agent`). Servers pull them from ghcr.io, and from
+  Docker Hub when ghcr.io fails. Pyo pulls them by digest, and the
+  release workflow checks that Docker Hub's copy has ghcr.io's digest. So
+  a copy changed on Docker Hub doesn't run: its digest wouldn't match.
+  What Docker Hub can do is refuse to serve one.
+- **Only Pyo's.** The fallback covers `ghcr.io/upsetdev/pyo` and
+  `ghcr.io/upsetdev/pyo-*` alone. Any other ghcr.io image, like an app
+  you deploy from there, only ever comes from ghcr.io. Otherwise a pull of
+  `ghcr.io/alice/app:latest` during an outage could get whoever owns
+  `alice/app` on Docker Hub.
+- **Third-party images.** They come from Docker Hub, pinned by digest.
+- **The list.** [IMAGES.md](IMAGES.md) has every image.
+- **Peer to peer.** k3s's embedded registry (Spegel), which would let a
+  cluster's servers pull images from each other, is off. Turned on, every
+  server would trust every other server's images by digest.
+- **Settings on the server.** Pyo writes its entries in
+  `/etc/rancher/k3s/registries.yaml` (mode 600, it holds the cluster's
+  registry login) and keeps yours.
+
 ## Supported versions
 
 | Version | Security fixes |

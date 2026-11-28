@@ -736,9 +736,15 @@ releases every 10 minutes). `install.sh`, the dashboard's update check and
 signature is checked the same way, so the copy can't change what's
 installed. With `PYO_UPDATE_SOURCE` set, only the mirror is asked.
 
+Pyo's images come from Docker Hub's copy when ghcr.io fails. Each server's
+`/etc/rancher/k3s/registries.yaml` sends pulls of `ghcr.io/upsetdev/pyo*`
+there, and `install.sh` pulls every image the release starts before it
+applies anything, with 3 tries per registry. How it works, and what it
+leaves out: `docs/registry-fallback.md`.
+
 Not covered yet: a fresh install and a join still download k3s, cosign
-(when it isn't installed) and `pyo-verify` from GitHub, and Pyo's images
-come from ghcr.io.
+(when it isn't installed) and `pyo-verify` from GitHub. Servers joined
+before 0.52.1 pull Pyo's images from ghcr.io only.
 
 From a repo copy, `scripts/pyo-up.sh --release 0.1.0` checks the signature of
 the release's `release.json` and of every image in it with `cosign`, and then
@@ -833,6 +839,17 @@ release is made:
 - Then it checks anyone can pull it.
 - Any failure stops the release before it's published. Run the job
   again: it copies only what's missing.
+
+Servers use the copy through `registries.yaml`: its `ghcr.io` entry lists
+`https://ghcr.io:443`, then `https://registry-1.docker.io`, with a rewrite
+that keeps every other ghcr.io image off Docker Hub. The scripts write it
+with `registries_merge` (the `pyo:registries` block in `install.sh`,
+`connect.sh` and `join.sh`; `cargo test -p pyo-api --lib join::` fails
+while they differ). So a new image of Pyo's needs its name to be
+`upsetdev/pyo-<name>` on both registries, and nothing else under
+`upsetdev/pyo-` may be on Docker Hub. A release that changes the entry
+restarts k3s once on each server where a script writes it: say so first
+in its notes.
 
 It logs in as the organization `upsetdev` with an organization access
 token, the secret `DOCKERHUB_TOKEN` of the GitHub environment `release`.
@@ -1016,8 +1033,11 @@ anywhere.
   and runs that rule. It runs with `cargo test` in CI and in the release
   workflow's first job, before anything is published.
 - Docker Hub limits anonymous pulls. An install on a shared address (an
-  office, a cloud NAT, CI) can hit the limit. If that comes back, the
-  next step is a Docker Hub login in Settings.
+  office, a cloud NAT, CI) can hit the limit. `install.sh` and the
+  upgrader then say so in plain words: wait, or add a Docker Hub login to
+  the server's `registries.yaml` (a `configs` entry for `docker.io`,
+  which Pyo keeps). A login in Settings that Pyo writes there is the next
+  step if it comes back often.
 
 Pyo 0.52.0 used copies at `ghcr.io/upsetdev/pyo-mirror`. Those packages
 stay on ghcr.io: clusters on 0.52.0 still pull from them, and Envoy
