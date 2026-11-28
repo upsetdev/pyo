@@ -40,10 +40,16 @@ miss() { printf '✗ %s\n' "$*" >&2; failed=1; }
 block_ghcr() { printf '127.0.0.1 ghcr.io # pyo-e2e\n::1 ghcr.io # pyo-e2e\n' >>/etc/hosts; }
 unblock_ghcr() { sed -i '/# pyo-e2e$/d' /etc/hosts; }
 cleanup() {
+  if [ "$failed" != 0 ]; then
+    echo "registries.yaml, the hosts.toml k3s made of it, and containerd's last lines:" >&2
+    cat /etc/rancher/k3s/registries.yaml /var/lib/rancher/k3s/agent/etc/containerd/certs.d/ghcr.io/hosts.toml >&2 || true
+    tail -n 40 /var/lib/rancher/k3s/agent/containerd/containerd.log >&2 || true
+  fi
   unblock_ghcr
   [ ! -x /usr/local/bin/k3s-uninstall.sh ] || /usr/local/bin/k3s-uninstall.sh >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
+trap 'failed=1; exit 1' ERR
 trap cleanup EXIT
 socat=$(grep -m1 '^docker.io/alpine/socat:' deploy/mirrors.txt)
 # The same name on ghcr.io, by tag: Docker Hub has alpine/socat.
@@ -121,6 +127,9 @@ fi
 unblock_ghcr
 
 say "5. An update on a server with the old registries.yaml"
+# A k3s that just started makes the default ServiceAccount a little later.
+default_sa() { k3s kubectl -n default get serviceaccount default >/dev/null 2>&1; }
+wait_until -f "Waiting for the default ServiceAccount…" 120 default_sa
 k3s kubectl run pyo-e2e-keep --image="$socat" --restart=Never --command -- sleep 3600 >/dev/null
 k3s kubectl wait --for=condition=Ready pod/pyo-e2e-keep --timeout=120s >/dev/null
 before=$(k3s kubectl get pod pyo-e2e-keep -o jsonpath='{.status.containerStatuses[0].containerID}')

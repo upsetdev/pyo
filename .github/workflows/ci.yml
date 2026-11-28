@@ -550,11 +550,6 @@ jobs:
       # k3s with Pyo's registries.yaml, ghcr.io blocked for a while, and an
       # update's k3s restart. Images of Pyo's on Docker Hub come with the
       # first release that copies them there: until then that step skips.
+      # It says what went wrong itself, before it removes k3s.
       - name: The fallback on a real k3s
         run: sudo bash scripts/registry-fallback-e2e.sh
-      - name: What went wrong
-        if: failure()
-        run: |
-          sudo cat /etc/rancher/k3s/registries.yaml || true
-          sudo cat /var/lib/rancher/k3s/agent/etc/containerd/certs.d/ghcr.io/hosts.toml || true
-          sudo tail -n 80 /var/lib/rancher/k3s/agent/containerd/containerd.log || true
