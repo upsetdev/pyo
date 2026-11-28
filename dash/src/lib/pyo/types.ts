@@ -668,6 +668,8 @@ export type ClusterTunnel = {
   refused: boolean;
   /** Rotate was asked for, until the old token's connectors are cut. */
   rotating?: boolean;
+  /** Why the default domain has no wildcard record. Other domains aren't held up. */
+  defaultError?: string | null;
   certificate: { id: ID; notAfter: Timestamp } | null;
   checkedAt: Timestamp | null;
 };

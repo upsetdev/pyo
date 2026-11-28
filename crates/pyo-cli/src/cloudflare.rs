@@ -333,6 +333,9 @@ pub async fn tunnel_status(api: &Api, team: Option<&str>, cluster: Option<&str>)
     if let Some(e) = t["error"].as_str() {
         println!("{}", ui::yellow(e));
     }
+    if let Some(e) = t["defaultError"].as_str() {
+        println!("{}", ui::yellow(e));
+    }
     if t["refused"] == json!(true) {
         println!(
             "{}",

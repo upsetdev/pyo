@@ -711,3 +711,85 @@ fn a_domain_off_the_tunnel_forgets_it_was_leaving() {
     assert_eq!(d["tlsMode"], "auto");
 }
 
+/// A tunnel in the fake account, by id and name.
+fn put_tunnel(cf: &Fake, id: &str, name: &str, deleted: bool) {
+    cf.tunnels.lock().unwrap().push((
+        "acct1".into(),
+        tunnel::Tunnel {
+            id: id.into(),
+            name: name.into(),
+            status: "inactive".into(),
+            deleted,
+            ..Default::default()
+        },
+    ));
+}
+
+const OLD_TUNNEL: &str = "00000000-0000-4000-8000-0000000000aa";
+
+fn proxied(mut r: Record) -> Record {
+    r.proxied = true;
+    r
+}
+
+#[tokio::test]
+async fn pyos_own_stale_wildcard_is_edited_in_place() {
+    // This installation's wildcard, left on an older tunnel of the cluster
+    // (rotated or made again): repointed, same id, never deleted.
+    let old = proxied(rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), Some(MARK)));
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", old);
+    let r = row();
+    let made = wildcard_record(&cf, &r, "z1", "*.example.com", TARGET, MARK).await.unwrap();
+    assert_eq!(made.map(|m| m.id), Ok("w1".to_owned()));
+    let now = cf.at("z1");
+    assert_eq!((now.len(), now[0].content.as_str(), now[0].id.as_str()), (1, TARGET, "w1"));
+    assert!(cf.emptied().is_empty());
+    assert!(!writes(&cf).iter().any(|c| c.starts_with("delete") || c.starts_with("create")), "{:?}", writes(&cf));
+}
+
+#[tokio::test]
+async fn a_wildcard_another_installation_of_pyo_made_for_this_cluster_is_taken_back() {
+    // Made with another installation id (a database set up again) for an
+    // older tunnel of this cluster, live or deleted, or for one that's gone.
+    for (tunnel_name, deleted, listed) in [
+        ("pyo-cl_1-zzz999", false, true),
+        ("pyo-cl_1-zzz999", true, true),
+        ("", false, false),
+    ] {
+        let old = proxied(rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), Some("Made by Pyo (zzz999)")));
+        let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", old);
+        if listed {
+            put_tunnel(&cf, OLD_TUNNEL, tunnel_name, deleted);
+        }
+        let made = wildcard_record(&cf, &row(), "z1", "*.example.com", TARGET, MARK).await.unwrap();
+        assert_eq!(made.map(|m| m.id), Ok("w1".to_owned()), "{tunnel_name} deleted={deleted} listed={listed}");
+        let now = cf.at("z1");
+        assert_eq!(now.len(), 1);
+        assert_eq!((now[0].content.as_str(), now[0].comment.as_deref()), (TARGET, Some(MARK)));
+        assert!(cf.emptied().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn someone_elses_wildcard_is_refused_and_left_alone() {
+    let live_other = "00000000-0000-4000-8000-0000000000bb";
+    let cases = [
+        // By hand, or a tool's.
+        rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), None),
+        rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), Some("by hand")),
+        rec("w1", "A", "*.example.com", "198.51.100.9", Some("Made by Pyo (zzz999)")),
+        // Another installation's, for a live tunnel of another cluster.
+        rec("w1", "CNAME", "*.example.com", &format!("{live_other}.cfargotunnel.com"), Some("Made by Pyo (zzz999)")),
+        // Not a tunnel.
+        rec("w1", "CNAME", "*.example.com", "lb.example.net", Some("Made by Pyo (zzz999)")),
+    ];
+    for old in cases {
+        let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", old.clone());
+        put_tunnel(&cf, live_other, "pyo-cl_other-zzz999", false);
+        let out = wildcard_record(&cf, &row(), "z1", "*.example.com", TARGET, MARK).await.unwrap();
+        let said = out.expect_err("refused");
+        assert!(said.starts_with("Cloudflare has a record for *.example.com ("), "{said}");
+        assert_eq!(cf.at("z1"), [old.clone()], "untouched");
+        assert!(writes(&cf).is_empty(), "{:?}", writes(&cf));
+    }
+}

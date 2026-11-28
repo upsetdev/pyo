@@ -74,6 +74,7 @@ export function TunnelStatus({ c }: { c: Cluster }) {
       : !cloudflareIn(s, c.teamId)
         ? "Connect Cloudflare again to change the tunnel."
         : null,
+    t.defaultError ?? null,
     t.refused
       ? "Run the command under Refresh this cluster."
       : null,

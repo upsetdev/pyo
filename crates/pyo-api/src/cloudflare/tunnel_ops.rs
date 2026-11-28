@@ -492,6 +492,7 @@ pub(crate) async fn upsert_tunnel(
             sqlx::query(
                 "UPDATE pyo.cluster_tunnels SET default_domain = $2, default_zone_id = $3,
                         default_record_id = CASE WHEN default_domain IS DISTINCT FROM $2 THEN NULL ELSE default_record_id END,
+                        default_error = CASE WHEN default_domain IS DISTINCT FROM $2 THEN NULL ELSE default_error END,
                         ports_public = coalesce($4, ports_public), remove_when_back = NULL, updated_at = now()
                   WHERE cluster_id = $1",
             )
