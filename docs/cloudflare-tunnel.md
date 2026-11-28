@@ -200,6 +200,71 @@ Decisions after moving a site with paths on 0.52.0 (2026-11-29):
   `comment` clears it, §6.1). Not confirmed against the production
   record: its comment and the old tunnel's name weren't read.
 
+Decisions after a real-Cloudflare test of Replace and switch (2026-11-29):
+
+- **Promote once the edge follows.** A domain that moved to the tunnel
+  closed its direct path once a fixed wait was over (`grace_secs`: 90 s
+  for a proxied record, the TTL plus 30 s for a DNS-only one). The wait
+  assumed the edge follows a proxied record within 35 s. In the test it
+  took 122 s for a proxied CNAME moving from another tunnel to Pyo's: the
+  record moved at +37 s, Pyo closed the direct path at +153 s, and the
+  first request came through Pyo's tunnel at +158.8 s. Every path got 404
+  for 2 s. Now `promote` also asks Cloudflare's edge first:
+  - **The probe.** Each tunnel has a nonce (`cluster_tunnels.probe_nonce`,
+    32 hex). Its routes have a rule ahead of each hostname's route:
+    path `^/\.well-known/pyo-tunnel/<nonce>$`, service `http_status:204`
+    (`tunnel::probe_rule`). The connector answers it itself. It never
+    reaches the Gateway or a service, so it's never in their logs or
+    analytics. A 204 on that path means the request came through this
+    tunnel: no other tunnel has the rule with this nonce, another Pyo's
+    included. An old origin would have to answer 204 on a random path it
+    has never seen. A visitor can't change what the probe gets.
+    The Gateway's tunnel listener and its trust gate don't take part: a
+    marker there would need a new route kind, an admission policy change
+    and the connect command on every cluster.
+  - **Where it runs.** From the API (`tunnel_loop::HttpEdge`):
+    `GET https://<name>/.well-known/pyo-tunnel/<nonce>?n=<random>` through
+    the public DNS and Cloudflare's edge, like a visitor. The query is new
+    each time, so no cache answers it. No redirects, 5 s limit, never a
+    private or reserved address (`outbound::client`), user agent
+    `Pyo tunnel check`. The agent wasn't picked: it would need a protocol
+    change, and older agents (N-1) wouldn't run it.
+  - **When.** Never before the fixed wait, which stays as the floor.
+    After it, each pass (every 30 s) probes the domains due, all at once.
+    3 probes 5 s apart must all get the 204. The first miss ends the check
+    until the next pass.
+  - **Never cut.** If the edge hasn't followed 15 minutes after the floor
+    (`EDGE_LATE_SECS`), both paths stay open and the domain says "Cloudflare
+    is still sending visitors the old way. Pyo keeps both paths open."
+    (`tunnelLate` on the domain, under its tunnel line in the dashboard
+    and in `pyo tunnel status`, and once in the activity). Pyo keeps
+    asking every pass. Public ports waiting for the cluster's domains stay
+    open meanwhile (`close_public`).
+  - **Before the edge follows** the probe goes the old way, like a
+    visitor: to the origin the replaced record pointed at, or, when that
+    was another tunnel forwarding to this Gateway's direct listener, to
+    the service. It's one request per pass per domain (the check stops at
+    the first miss), only after the floor, to a path no app has.
+  - **What the API sees** is one resolver and one Cloudflare location.
+    Visitors elsewhere can follow a few seconds later. The 3 probes over
+    10 s and the floor cover that. It's not proof for every location.
+- **Switch back waits for the edge to leave.** The same probe in reverse:
+  once the fixed wait (`back_grace_secs`, 90 s or 330 s) is over,
+  `release` takes the domain off the tunnel only after 3 probes in a row
+  don't get the tunnel's 204. In the same test the edge left 37 s after
+  the restore, within the 90 s. It took 122 s on the way in, so the way
+  out can be as slow. Here any answer but the 204 counts as gone: a
+  timeout, a refused connection, a certificate error (a DNS-only record
+  put back reaches the Gateway, which still has the tunnel's Origin CA
+  certificate) or no address. Only the tunnel's connector gives the 204,
+  so a domain can't stay on the tunnel while the tunnel isn't serving it.
+  If the API's own network is down, the release happens at the fixed
+  wait, as before. Still on the tunnel 15 minutes after the wait: "Cloudflare
+  is still sending visitors through the tunnel. Pyo keeps both paths
+  open." The tunnel keeps the route.
+- **Every tunnel's routes change once** with this release (the probe
+  rules), on the first pass after the update, like any route change.
+
 Decisions after the real-Cloudflare test (2026-11-22):
 
 - **The permission probe is this installation's own.** The probe tunnel
@@ -785,8 +850,14 @@ Tunnel ids are UUIDs: `id_ok` gains `-`, or a separate `uuid_ok`.
 ```json
 { "config": { "ingress": [
   { "hostname": "blog.example.com",
+    "path": "^/\\.well-known/pyo-tunnel/<nonce>$",
+    "service": "http_status:204" },
+  { "hostname": "blog.example.com",
     "service": "https://pyo-tunnel-origin.pyo-gateway.svc.cluster.local:443",
     "originRequest": { "matchSNItoHost": true, "connectTimeout": 10, "keepAliveTimeout": 90 } },
+  { "hostname": "web-shop.example.com",
+    "path": "^/\\.well-known/pyo-tunnel/<nonce>$",
+    "service": "http_status:204" },
   { "hostname": "web-shop.example.com",
     "service": "https://pyo-tunnel-origin.pyo-gateway.svc.cluster.local:443",
     "originRequest": { "matchSNItoHost": true, "connectTimeout": 10, "keepAliveTimeout": 90 } },
@@ -796,6 +867,9 @@ Tunnel ids are UUIDs: `id_ok` gains `-`, or a separate `uuid_ok`.
 
 - Sorted: longest name first, then the catch-all. cloudflared matches top
   down.
+- Each name's first rule is the edge probe's, with the tunnel's nonce
+  (see "Promote once the edge follows" in Decisions). The connector
+  answers it with 204 and sends nothing on.
 - No wildcard route for the default domain (see Decisions). Each free name
   under it has its own rule, and any other name gets the catch-all's 404.
   A connector that just started goes by its local config until these
@@ -839,9 +913,12 @@ tasks next to `deploy::dns_watcher` (`deploy.rs:2531`). Per cluster with a
      `proxied = true`, comment `marker(install_id)`. A record already at
      the name is edited into the CNAME in place, the others there are
      deleted first ("Changing a name's records", §6.1). Replaced records go to
-     `previous` (only when the op said `replace`). Then `status = 'created'`,
-     the domain's `tunnel = "on"` (gate on, :80 route gone) and its
-     `status = 'active'`.
+     `previous` (only when the op said `replace`). Then `status = 'created'`
+     and the domain's `status = 'active'`. It stays `tunnel = "switching"`
+     (both paths) for `grace_secs` at least, and until Cloudflare's edge
+     answers the probe through the tunnel 3 times in a row. Then `promote`
+     sets `tunnel = "on"` (gate on, :80 route gone). The edge not there
+     15 minutes after the wait: `tunnelLate` on the domain, both paths stay.
    - Rows `status = 'reverting'`: the domain goes back to
      `tunnel: "switching"` first. Once that reached the agent: Pyo's
      CNAME (only if it's still Pyo's, `ours()`) is edited in place into
@@ -849,7 +926,8 @@ tasks next to `deploy::dns_watcher` (`deploy.rs:2531`). Per cluster with a
      are created (or it becomes an A record to the public IP, per the op).
      The domain keeps `tunnel: "switching"` with `tunnelLeaving` until
      the edge and resolvers have the record (90 s, or 330 s when what's
-     put back isn't proxied). Then `release` drops `tunnel` from it, and
+     put back isn't proxied, and then until 3 probes in a row no longer
+     come through the tunnel). Then `release` drops `tunnel` from it, and
      its route at the tunnel goes on the next pass (records first, route
      after: no gap).
    - The default domain's wildcard: `default_record`, a CNAME, checked
@@ -1990,9 +2068,20 @@ Paths of the domain on other services, like `/api` on an API service,
 move with it. Pyo points the name at the tunnel only once every one of
 them answers through it.
 
+After the record moves, the old way keeps working until Cloudflare sends
+visitors through the tunnel. Pyo waits at least 90 seconds, or the old
+record's TTL plus 30 seconds when it wasn't proxied. Then it checks that
+a request to the name arrives through the tunnel, 3 times in a row.
+Through the tunnel the connector answers the check itself, so it never
+reaches your service. Until then it goes the old way, like a visitor, to
+`/.well-known/pyo-tunnel/…`. If Cloudflare still sends visitors the old way after 15
+more minutes, the domain says so, and both ways stay open.
+
 **Switch back** puts the record back first. The tunnel keeps answering
 for the name until Cloudflare and DNS resolvers have the record: 90
 seconds when the record is proxied, 5 and a half minutes when it isn't.
+After that, Pyo also waits until requests to the name no longer arrive
+through the tunnel.
 
 ## Move sites from Traefik with no downtime
 
