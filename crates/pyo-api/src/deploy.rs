@@ -746,6 +746,30 @@ pub async fn create(
                 "That version's image was cleaned up to save space, so it can't be rolled back to. Pick a newer deployment.",
             ));
         }
+        // A rollback of an image service takes its reference back too, so
+        // the next plain deploy runs the version rolled back to, not the
+        // newer one. Only within the same repository: a reference of
+        // another one would name an image the service never had.
+        if req.rollback_of.is_some() && service_kind == "image" {
+            let then = str_at(&prev_data, &["source", "reference"]).trim().to_owned();
+            let same_repo = str_at(&prev_data, &["source", "image"]).trim()
+                == str_at(&spec, &["source", "image"]).trim();
+            if same_repo && then != str_at(&spec, &["source", "reference"]).trim() {
+                if then.is_empty() {
+                    sqlx::query("UPDATE pyo.services SET spec = spec #- '{source,reference}' WHERE id = $1")
+                        .bind(req.service_id)
+                        .execute(&mut **tx)
+                        .await?;
+                } else {
+                    sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{source,reference}', to_jsonb($2::text)) WHERE id = $1")
+                        .bind(req.service_id)
+                        .bind(&then)
+                        .execute(&mut **tx)
+                        .await?;
+                }
+                spec["source"]["reference"] = json!(then);
+            }
+        }
         let mut prev_spec = prev_spec;
         crate::vault::get().open_env(&mut prev_spec).await?;
         let mut s: DeploySpec = serde_json::from_value(prev_spec).map_err(anyhow::Error::from)?;

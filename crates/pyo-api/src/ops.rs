@@ -12407,7 +12407,15 @@ mod deploy_reference_tests {
         assert_eq!(st, StatusCode::OK, "{r}");
         assert_eq!(deployed(back.clone()).await.0, format!("{REPO}@{D1}"));
         assert!(command(back.clone()).await.get("resolveTag").is_none());
+        // And the reference it ran with, so the next plain deploy runs v2
+        // again, not the digest rolled back from.
+        assert_eq!(reference().await, "v2");
         settle(back.clone(), D1).await;
+        let (again, body) = deploy(&web, json!({}));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(deployed(again.clone()).await.0, format!("{REPO}:v2"));
+        settle(again.clone(), D1).await;
 
         // A service's hook, with a tag.
         let token = hook(&format!("hook_w{run}"), Some(web.as_str())).await;
@@ -12465,7 +12473,20 @@ mod deploy_reference_tests {
         let (st, r) = call(&app, ip, Method::POST, &url, None, None).await;
         assert_eq!(st, StatusCode::ACCEPTED, "{r}");
         let plain = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
-        assert_eq!(deployed(plain).await.0, format!("{REPO}:v3"));
+        assert_eq!(deployed(plain.clone()).await.0, format!("{REPO}:v3"));
+        settle(plain, D2).await;
+
+        // A rollback to a version of another repository leaves the
+        // reference: it would name an image the service never had.
+        q("UPDATE pyo.services SET spec = jsonb_set(jsonb_set(spec, '{source,image}', '\"registry.example.com/other\"'), '{source,reference}', '\"x1\"') WHERE id = $1")
+            .bind(&web)
+            .execute(&db)
+            .await
+            .unwrap();
+        let (_, body) = deploy(&web, json!({ "trigger": "rollback", "rollbackOf": tagged }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(reference().await, "x1");
 
         q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
         q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();

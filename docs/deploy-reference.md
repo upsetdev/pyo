@@ -155,9 +155,16 @@ status isn't readable this way.
 - A rollback still uses the earlier deployment's pinned image
   (`data.pinnedImage`, or the digest it was deployed with). A reference
   deploy is pinned the same way when it succeeds.
-- A rollback doesn't change `spec.source.reference`. After rolling back
-  from `v2` to `v1`, the service still says `v2`, and the next plain deploy
-  runs `v2`. This was already so for tags changed with `saveService`.
+- **2026-11-29.** A rollback of an image service also puts back the
+  reference that version ran with. After rolling back from `v2` to `v1`,
+  the service says `v1`, and the next plain deploy runs `v1` (its digest
+  now). Before 0.52.1 the service kept `v2`, and the next plain deploy ran
+  `v2` again.
+- Only within the same repository. When the image was changed since that
+  version, the rollback still runs that version's pinned image, and the
+  service keeps its reference.
+- A version deployed without a reference puts the service back to none
+  (`latest`).
 - Previews copy Git services only, so a reference never applies to them.
 - A Compose sync sets the reference from the file. A service managed by a
   Compose file gets the file's tag back on the next sync.
