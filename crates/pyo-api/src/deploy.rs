@@ -563,6 +563,51 @@ pub struct DeployRequest<'a> {
     /// Build this uploaded folder (source_uploads.rs) instead of the
     /// service's source.
     pub upload: Option<&'a str>,
+    /// Run this tag or digest of the service's own image repository, and
+    /// keep it as the service's reference ([`check_reference`]).
+    pub reference: Option<&'a str>,
+}
+
+/// A deploy's `reference`: a tag (the OCI distribution spec's grammar,
+/// `[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}`) or a digest (`sha256:` and 64
+/// lowercase hex). Nothing else, so it can't name another repository or
+/// registry.
+pub fn check_reference(r: &str) -> ApiResult<()> {
+    if let Some(hex) = r.strip_prefix("sha256:") {
+        if hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Ok(());
+        }
+        return Err(ApiError::bad_request(
+            "A digest is sha256: and 64 lowercase hex characters.",
+        ));
+    }
+    if r.contains(['/', '@', ':']) {
+        return Err(ApiError::bad_request(
+            "Send only a tag or a digest. A deploy can't change the service's image repository.",
+        ));
+    }
+    let mut chars = r.chars();
+    let tag_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && r.len() <= 128
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    if !tag_ok {
+        return Err(ApiError::bad_request(
+            "A tag is up to 128 letters, digits, '_', '.' or '-', and doesn't start with '.' or '-'.",
+        ));
+    }
+    Ok(())
+}
+
+/// A reference as the activity and audit log say it, in full: the audit
+/// log has only the title.
+pub fn reference_label(r: &str) -> String {
+    if r.starts_with("sha256:") {
+        format!("digest {r}")
+    } else {
+        format!("tag {r}")
+    }
 }
 
 /// What a deployment needs of its service: team, project, cluster, spec,
@@ -619,6 +664,30 @@ pub async fn create(
         }
         None => None,
     };
+
+    // A new tag or digest of the service's own image. Only the reference
+    // changes: the repository and registry stay the service's, so a deploy
+    // key or a hook can't point it at another image. Kept on the service,
+    // so the next deploy and the dashboard have it.
+    if let Some(r) = req.reference {
+        if req.rollback_of.is_some() || req.retry_of.is_some() || req.upload.is_some() {
+            return Err(ApiError::bad_request(
+                "A reference deploys on its own, not with a rollback, retry or upload.",
+            ));
+        }
+        if service_kind != "image" {
+            return Err(ApiError::bad_request(
+                "Only a service that runs an image takes a reference. Deploy this one without it.",
+            ));
+        }
+        check_reference(r)?;
+        spec["source"]["reference"] = json!(r);
+        sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{source,reference}', to_jsonb($2::text)) WHERE id = $1")
+            .bind(req.service_id)
+            .bind(r)
+            .execute(&mut **tx)
+            .await?;
+    }
 
     // Rollbacks and retries reuse the exact spec of an earlier deployment.
     let earlier = req.rollback_of.or(req.retry_of);
@@ -949,9 +1018,19 @@ pub async fn create(
         req.actor,
         "deployment.started",
         "info",
-        &format!("Deploying {label}"),
+        &match req.reference {
+            Some(r) => format!("Deploying {label} with {}", reference_label(r)),
+            None => format!("Deploying {label}"),
+        },
         json!({ "kind": "deployment", "id": req.deployment_id, "label": req.deployment_id }),
-        json!({ "projectId": project_id, "serviceId": req.service_id, "clusterId": cluster_id }),
+        match req.reference {
+            Some(r) => {
+                json!({ "projectId": project_id, "serviceId": req.service_id, "clusterId": cluster_id, "reference": r })
+            }
+            None => {
+                json!({ "projectId": project_id, "serviceId": req.service_id, "clusterId": cluster_id })
+            }
+        },
     )
     .await?;
     Ok(cluster_id)
@@ -2540,6 +2619,63 @@ mod registry_name_tests {
         assert_eq!(p("library/nginx"), None);
         assert_eq!(p("nginx:1.27"), None);
         assert_eq!(p("registry.example.com:5005/x"), None);
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::{check_reference, image_ref, reference_label};
+    use serde_json::json;
+
+    const D: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn tags_and_digests_are_taken() {
+        for r in ["web", "v1.2.3", "latest", "_x", "1.27-alpine", "a".repeat(128).as_str(), D] {
+            assert!(check_reference(r).is_ok(), "{r}");
+        }
+        // They name the service's own repository.
+        let source = |r: &str| json!({ "type": "image", "image": "registry.example.com/app", "reference": r });
+        assert_eq!(image_ref(&source("v1.2.3")).unwrap(), "registry.example.com/app:v1.2.3");
+        assert_eq!(image_ref(&source(D)).unwrap(), format!("registry.example.com/app@{D}"));
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for r in [
+            "",
+            ".hidden",
+            "-x",
+            "v1 2",
+            "v1+build",
+            "ü",
+            "a".repeat(129).as_str(),
+            "sha256:abc",
+            "sha256:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef",
+            "sha512:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        ] {
+            assert!(check_reference(r).is_err(), "{r}");
+        }
+    }
+
+    #[test]
+    fn a_reference_cant_name_another_repository() {
+        for r in [
+            "registry.example.com/other:v1",
+            "other:v1",
+            "../other",
+            &format!("other@{D}"),
+            "registry.example.com:5000/app",
+        ] {
+            let e = check_reference(r).unwrap_err();
+            assert!(e.message.contains("can't change the service's image repository"), "{r}: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn logs_name_it_in_full() {
+        assert_eq!(reference_label("v1.2.3"), "tag v1.2.3");
+        assert_eq!(reference_label(D), format!("digest {D}"));
     }
 }
 

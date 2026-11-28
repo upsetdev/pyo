@@ -779,6 +779,7 @@ mod tests {
                     retry_of: None,
                     commit: None,
                     upload: Some(&up),
+                    reference: None,
                 },
             )
             .await
@@ -898,6 +899,7 @@ mod tests {
                     retry_of: None,
                     commit: None,
                     upload: None,
+                    reference: None,
                 },
             )
             .await

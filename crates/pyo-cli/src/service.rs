@@ -202,6 +202,7 @@ pub async fn deploy(
     service: Option<&str>,
     detach: bool,
     yes: bool,
+    reference: Option<&str>,
     folder: Folder,
 ) -> Result<()> {
     // A folder that isn't linked yet: a new service from it.
@@ -211,6 +212,9 @@ pub async fn deploy(
             Some(p) => config::load(p)?.service.is_some(),
             None => false,
         };
+        if !linked && reference.is_some() {
+            bail!("Say which service to deploy: pyo deploy --service shop/web --ref <tag>");
+        }
         if !linked {
             return create_from_folder(api, file, detach, yes, folder).await;
         }
@@ -221,6 +225,9 @@ pub async fn deploy(
     let name = service["name"].as_str().unwrap_or("").to_owned();
     if folder.local && !matches!(kind.as_str(), "git" | "upload") {
         bail!("{name} runs an image, so it isn't built from a folder.");
+    }
+    if reference.is_some() && kind != "image" {
+        bail!("{name} doesn't run an image, so it takes no --ref. Deploy it without one.");
     }
     // This folder belongs to another service (its pyo.jsonc says so): its
     // settings stay out, and its files never go to this one.
@@ -261,6 +268,16 @@ pub async fn deploy(
         api.op(
             "deploy",
             json!({ "serviceId": t.id, "deploymentId": dep, "trigger": "manual", "uploadId": upload }),
+        )
+        .await?
+    } else if let Some(r) = reference {
+        // pyo.jsonc's settings first, then this tag or digest.
+        if !changes.is_empty() {
+            confirmed_op(api, "saveService", json!({ "service": service }), yes).await?;
+        }
+        api.op(
+            "deploy",
+            json!({ "serviceId": t.id, "deploymentId": dep, "trigger": "manual", "reference": r }),
         )
         .await?
     } else if changes.is_empty() {

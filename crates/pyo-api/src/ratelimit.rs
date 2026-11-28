@@ -194,6 +194,14 @@ pub const DEPLOY_HOOK_CALLS: Limit = Limit {
     window_secs: HOUR,
     backoff_cap_secs: 0,
 };
+/// Status reads through one deploy hook: CI waiting on its deploys, one
+/// read every 5 seconds.
+pub const DEPLOY_HOOK_STATUS: Limit = Limit {
+    scope: "deploy-hook-status:hook",
+    max: 720,
+    window_secs: HOUR,
+    backoff_cap_secs: 0,
+};
 /// Git webhook deliveries (GitHub, GitLab) whose signature or secret is
 /// wrong, per address.
 pub const GIT_WEBHOOK_WRONG_IP: Limit = Limit {
@@ -415,9 +423,12 @@ pub fn ip_key(ip: &str) -> String {
 /// The 429 for `limit`: what there were too many of, and when to try again.
 pub fn too_many_for(limit: &Limit, retry_secs: i64) -> ApiError {
     let what = match limit.scope {
-        "api-key:key" | "ops:user" | "ops:team" | "deploy-hook:hook" | "git-webhook:source" => {
-            "requests"
-        }
+        "api-key:key"
+        | "ops:user"
+        | "ops:team"
+        | "deploy-hook:hook"
+        | "deploy-hook-status:hook"
+        | "git-webhook:source" => "requests",
         "invite:team" => "invites",
         "signup:ip" => "sign-ups",
         _ => "attempts",
@@ -676,6 +687,7 @@ mod tests {
             INVITES_TEAM,
             DEPLOY_HOOK_WRONG_IP,
             DEPLOY_HOOK_CALLS,
+            DEPLOY_HOOK_STATUS,
             GIT_WEBHOOK_WRONG_IP,
             GIT_WEBHOOK_CALLS,
         ];

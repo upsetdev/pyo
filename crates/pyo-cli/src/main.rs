@@ -156,6 +156,10 @@ enum Command {
         /// go ahead with a very large replica change.
         #[arg(long, short = 'y')]
         yes: bool,
+        /// For a service that runs an image: deploy this tag (v1.2.3) or
+        /// digest (sha256:…) of its image, and keep it as the service's.
+        #[arg(long = "ref", value_name = "TAG|DIGEST", conflicts_with_all = ["file", "local", "include_env", "name"])]
+        reference: Option<String>,
     },
     /// The service's state, live version and domains.
     Status {
@@ -1002,6 +1006,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             project,
             team,
             cluster,
+            reference,
             ..
         } => {
             service::deploy(
@@ -1009,6 +1014,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                 which.service.as_deref(),
                 detach,
                 yes,
+                reference.as_deref(),
                 service::Folder {
                     local,
                     with_env: include_env,
@@ -1540,6 +1546,13 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            parse(&["pyo", "deploy", "-s", "shop/web", "--ref", "v1.2.3"]),
+            Ok(Command::Deploy { reference: Some(r), .. }) if r == "v1.2.3"
+        ));
+        // A reference is for an image: not with a folder or a Compose file.
+        assert!(parse(&["pyo", "deploy", "--ref", "v1", "--local"]).is_err());
+        assert!(parse(&["pyo", "deploy", "--ref", "v1", "-f", "compose.yml"]).is_err());
         // Planning and pruning are for a Compose file.
         assert!(parse(&["pyo", "deploy", "--dry-run"]).is_err());
         assert!(parse(&["pyo", "deploy", "--prune"]).is_err());

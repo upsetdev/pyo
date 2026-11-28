@@ -1148,6 +1148,7 @@ pub async fn deploy_push(
                 retry_of: None,
                 commit: Some(sha),
                 upload: None,
+                reference: None,
             },
         )
         .await
