@@ -136,9 +136,42 @@ Containers keep running while k3s restarts (k3s's unit kills only its own
 process). Each script restarts only the machine it runs on. A cluster's
 servers are never restarted together.
 
-Not covered: servers that joined a cluster before 0.52.1. Nothing runs on
-them after `join.sh`, so they keep pulling Pyo's images from ghcr.io only,
-until they're joined again.
+### Servers joined before 0.52.1
+
+Nothing of Pyo's runs on a joined server after `join.sh`, so these servers
+keep pulling Pyo's images from ghcr.io only. Neither command in the
+dashboard fixes that:
+
+- **Refresh this cluster** runs `connect.sh` on the cluster's first server
+  only. It doesn't reach joined servers.
+- **Add server** refuses a name the cluster already has ("server-2 is
+  already a server in this cluster."). Joining again means removing the
+  server first, and its workloads move.
+
+Instead, run this as root on each such server. It adds Pyo's `ghcr.io`
+entry, exactly as `join.sh` writes it, unless the file has a `ghcr.io`
+entry already. Then k3s-agent restarts once, and containers keep running.
+
+```sh
+F=/etc/rancher/k3s/registries.yaml
+if grep -qs '"ghcr.io"' "$F"; then echo "ghcr.io is there already"; else
+  grep -qs '^mirrors:' "$F" || echo 'mirrors:' >> "$F"
+  sed -i '/^mirrors:/a\
+  "ghcr.io":\
+    endpoint:\
+      - "https://ghcr.io:443"\
+      - "https://registry-1.docker.io"\
+    rewrite:\
+      "^(upsetdev/pyo(?:-[a-z0-9._-]+)?)$|^(.+)$": "${1}${2}${2}"' "$F"
+  chmod 600 "$F"
+  systemctl restart k3s-agent
+fi
+```
+
+The same `registries_merge` that a later `join.sh` runs reads that entry
+as Pyo's, so it's never added twice. Checked on copies of the file
+`join.sh` wrote before 0.52.1, a file with only the door's login, and no
+file. Not run on a real joined server yet.
 
 ## Embedded registry
 

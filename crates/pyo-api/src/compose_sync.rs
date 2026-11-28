@@ -10,6 +10,9 @@
 //! - Variables, ports, domains and volumes the file lists are added or
 //!   changed. Ones it doesn't list stay.
 //! - A secret keeps its value in Pyo, whatever the file says.
+//! - An image's tag or digest follows the file only when the file changed
+//!   it since the last sync (`compose.image`). One a deploy set, or one set
+//!   in Pyo, stays while the file still names the same image.
 //! - What can't change in place (a volume that would move, another kind of
 //!   source) is a manual step: listed, and left as it is.
 //! - A service no longer in the file is only listed. With `prune` it's
@@ -20,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 
-use crate::compose::{self, ComposePlan, PlanService, PlanVolume, PlanWarning};
+use crate::compose::{self, ComposePlan, PlanService, PlanVolume, PlanWarning, image_words};
 use crate::error::{ApiError, ApiResult};
 
 /// What a sync would change.
@@ -145,14 +148,6 @@ fn note(field: impl Into<String>, message: impl Into<String>) -> SyncNote {
     }
 }
 
-fn image_words(image: &str, reference: &str) -> String {
-    if reference.starts_with("sha256:") {
-        format!("{image}@{reference}")
-    } else {
-        format!("{image}:{reference}")
-    }
-}
-
 fn source_words(kind: &str) -> String {
     match kind {
         "image" => "deployed from an image".into(),
@@ -255,7 +250,15 @@ pub fn merge(
                 src["reference"].as_str().unwrap_or(""),
             );
             let to = image_words(&want.source.image, &want.source.reference);
-            if from != to {
+            // What the file named at the last sync. None: synced before
+            // 0.52.1, and the file's image applies as it did then.
+            let file_had = old.spec["compose"]["image"].as_str();
+            if from != to && file_had.is_some_and(|had| had == to) {
+                m.notes.push(note(
+                    "image",
+                    format!("It stays {from}, set by a deploy or in Pyo. The file still names {to}, as at the last sync."),
+                ));
+            } else if from != to {
                 src["image"] = json!(want.source.image);
                 src["reference"] = json!(want.source.reference);
                 m.change("image", Some(from), Some(to));
@@ -732,7 +735,7 @@ pub fn merge(
     }
 
     // What it remembers of the file.
-    let record = compose::record(file, &want.compose_name);
+    let record = compose::record_for(file, want);
     if spec.get("compose") != Some(&record) {
         spec["compose"] = record;
         m.record_only = m.changes.is_empty();
@@ -980,6 +983,7 @@ pub struct SyncBody {
 /// service by service: added, changed (and what), unchanged, or not in the
 /// file. Only what the file sets is compared, so settings changed in Pyo
 /// that the file doesn't mention stay. A secret's value is never changed.
+/// An image's tag follows the file only when the file changed it.
 /// What can't change in place is listed under `manual` and left as it is.
 /// Nothing changes. Pass `file` to the `syncCompose` operation to apply it,
 /// or to `importCompose` when there's no `project` yet.

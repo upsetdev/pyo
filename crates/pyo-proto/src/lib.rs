@@ -2192,6 +2192,71 @@ pub struct DeploySpec {
     /// instead of a workload of its own (site.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<site::SiteSpec>,
+    /// `image` names a tag: the agent asks the registry for the digest the
+    /// tag points to now and runs `image@digest`, so a node that has an
+    /// older image by that tag can't run it. None: `image` runs as it is
+    /// (a digest, or one Pyo resolved itself). An agent before 0.52.1
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_tag: Option<TagLookup>,
+}
+
+/// Where the agent looks a tag up ([`DeploySpec::resolve_tag`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagLookup {
+    /// The registry's API, without `/v2`: `https://ghcr.io`,
+    /// `https://registry-1.docker.io`, or a registry in the cluster over
+    /// plain HTTP.
+    pub registry: String,
+    /// The repository on that registry: `acme/web`, `library/nginx`.
+    pub repository: String,
+    pub tag: String,
+}
+
+/// Why a tag couldn't be looked up, as the deploy's failure says it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TagProblem {
+    /// The registry has no such tag.
+    NotFound,
+    /// The registry refused: no login, or the login's refused.
+    Refused,
+    /// The registry couldn't be reached or answered something else.
+    Unreachable(String),
+}
+
+impl TagProblem {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            TagProblem::NotFound => "TagNotFound",
+            TagProblem::Refused => "TagRefused",
+            TagProblem::Unreachable(_) => "TagLookupFailed",
+        }
+    }
+
+    /// A rollout that failed for this reason applied nothing: the live
+    /// version runs as it did.
+    pub fn applied_nothing(reason: &str) -> bool {
+        matches!(reason, "TagNotFound" | "TagRefused" | "TagLookupFailed")
+    }
+
+    /// In plain words, for `image` (its name and tag).
+    pub fn message(&self, image: &str, tag: &str, with_login: bool) -> String {
+        match self {
+            TagProblem::NotFound => format!(
+                "The registry has no tag {tag} for {image}. Push it, or deploy another tag."
+            ),
+            TagProblem::Refused if with_login => format!(
+                "The registry refused the team's login for {image}. Check the username and token in Integrations, then deploy again."
+            ),
+            TagProblem::Refused => format!(
+                "The registry refused to say what {image} is without a login. If it's private, add a login for its registry in Integrations, then deploy again."
+            ),
+            TagProblem::Unreachable(why) => format!(
+                "Couldn't ask the registry what tag {tag} of {image} is now ({why}). Deploy again, or deploy a digest."
+            ),
+        }
+    }
 }
 
 /// The web application firewall for one service: the OWASP rules'

@@ -138,7 +138,7 @@ fn line(level: &str, message: &str) -> LogLine {
     }
 }
 
-pub async fn run(agent: &Agent, spec: DeploySpec) -> CommandResult {
+pub async fn run(agent: &Agent, mut spec: DeploySpec) -> CommandResult {
     // Its gateway objects aren't leftovers while this runs (gateway.rs
     // `collect`), the rollback included.
     let _deploying = agent.deploying.start(&spec.service.service_id);
@@ -154,6 +154,20 @@ pub async fn run(agent: &Agent, spec: DeploySpec) -> CommandResult {
         stage: "queued".into(),
         pinned: false,
     };
+    // A tag: what it points to now. Nothing is applied when that can't be
+    // found out, so the live version keeps running as it is.
+    if let Err(failure) = resolve_tag(agent, &mut spec, &r).await {
+        agent.cancels.lock().unwrap().remove(&spec.deployment_id);
+        let message = failure.message.clone();
+        r.send(DeploymentProgress {
+            status: "failed".into(),
+            logs: vec![line("error", &message)],
+            failure: Some(failure),
+            ..Default::default()
+        })
+        .await;
+        return crate::failed(message);
+    }
     let result = match &spec.site {
         // A static site: its folder, served by the cluster's pyo-static.
         Some(site) => apply_site(agent, &spec, site, &mut r).await,
@@ -252,6 +266,61 @@ pub async fn run(agent: &Agent, spec: DeploySpec) -> CommandResult {
         crate::ok(&message)
     } else {
         crate::failed(message)
+    }
+}
+
+/// [`DeploySpec::resolve_tag`]: `spec.image` pinned to the digest its tag
+/// points to now, with the team's login for the registry. The digest is
+/// said in the log and recorded as what runs (`imageId`) straight away.
+/// Never the image a server has cached by that tag: when the registry
+/// can't say, the deploy fails.
+async fn resolve_tag(agent: &Agent, spec: &mut DeploySpec, r: &Reporter<'_>) -> Result<(), Failure> {
+    let Some(l) = spec.resolve_tag.take() else {
+        return Ok(());
+    };
+    if spec.image.contains('@') {
+        return Ok(());
+    }
+    let failure = |reason: &str, message: String| Failure {
+        stage: "applying".into(),
+        reason: reason.into(),
+        message,
+    };
+    let login = if spec.pull_login_id.is_empty() {
+        None
+    } else {
+        Some(
+            agent
+                .api
+                .registry_login(&spec.pull_login_id)
+                .await
+                .map_err(|e| {
+                    failure(
+                        "TagLookupFailed",
+                        format!("Couldn't get the login for the image's registry: {e}"),
+                    )
+                })?,
+        )
+    };
+    // The image by its name only: "ghcr.io/acme/web:go" says "ghcr.io/acme/web".
+    let name = spec
+        .image
+        .strip_suffix(&format!(":{}", l.tag))
+        .unwrap_or(&spec.image)
+        .to_owned();
+    match crate::tags::digest(&l, login.as_ref()).await {
+        Ok(digest) => {
+            let image = crate::tags::pinned(&spec.image, &l.tag, &digest);
+            r.send(DeploymentProgress {
+                revision: Some(image.clone()),
+                logs: vec![line("info", &format!("Tag {} of {name} is {digest}", l.tag))],
+                ..Default::default()
+            })
+            .await;
+            spec.image = image;
+            Ok(())
+        }
+        Err(p) => Err(failure(p.reason(), p.message(&name, &l.tag, login.is_some()))),
     }
 }
 
