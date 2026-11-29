@@ -844,6 +844,22 @@ esac
 command -v curl >/dev/null || { echo "curl is missing. Install it and run this again." >&2; exit 1; }
 [ -n "$TAILNET_ONLY" ] || case "$TOKEN" in *[!0-9a-fA-F]* | "") echo "That token doesn't look like one from Pyo (letters a-f and digits only)." >&2; exit 2 ;; esac
 
+# >>> pyo:sandbox-server (the same in deploy/install.sh, connect.sh and join.sh)
+# A sandbox server (deploy/sandbox.sh: its config, or its unit) runs nothing
+# else, so k3s isn't put beside it: one machine is one kind of server. Run
+# before anything changes. sandbox.sh --uninstall takes both away.
+refuse_sandbox_server() {
+  local f
+  for f in "${SANDBOX_CONFIG:-/etc/pyo-sandbox/config.json}" "${SANDBOX_UNIT:-/etc/systemd/system/pyo-sandbox.service}"; do
+    if [ -e "$f" ]; then
+      echo "This machine is a sandbox server. Sandbox servers run nothing else: use another machine, or take it off first with sandbox.sh --uninstall." >&2
+      exit 1
+    fi
+  done
+}
+# <<< pyo:sandbox-server
+refuse_sandbox_server
+
 # >>> pyo:k3s-pin (deploy/k3s.env)
 PYO_K3S_VERSION=v1.37.2+k3s1
 PYO_K3S_INSTALLER_SHA256=ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b

@@ -1024,6 +1024,15 @@ mod tests {
             block("become-root", "connect.sh", CONNECT_SCRIPT),
             "join.sh's become_root differs from connect.sh's"
         );
+        // How they refuse a sandbox server.
+        let sandbox = block("sandbox-server", "connect.sh", CONNECT_SCRIPT);
+        for (file, script) in [("join.sh", SCRIPT), ("deploy/install.sh", install)] {
+            assert_eq!(
+                block("sandbox-server", file, script),
+                sandbox,
+                "{file}'s refuse_sandbox_server differs from connect.sh's"
+            );
+        }
         // How they run the release --version names (release.yml writes
         // each one's release on its pyo:release-version line).
         let release = block("release", "connect.sh", CONNECT_SCRIPT);
@@ -1665,6 +1674,43 @@ echo "this one runs"
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
+    }
+
+    /// join.sh and connect.sh refuse a sandbox server (its config or its
+    /// unit, as deploy/sandbox.sh makes them) with one line, before k3s or
+    /// anything else goes on it.
+    #[test]
+    fn a_sandbox_server_gets_no_k3s() {
+        for (file, script) in [("join.sh", SCRIPT), ("connect.sh", CONNECT_SCRIPT)] {
+            let call = script
+                .find("# <<< pyo:sandbox-server\nrefuse_sandbox_server\n")
+                .unwrap_or_else(|| panic!("{file} doesn't call refuse_sandbox_server"));
+            let k3s = script.find("\n# >>> pyo:k3s-pin ").unwrap();
+            assert!(call < k3s, "{file} refuses a sandbox server after k3s");
+            for marker in ["", "config.json", "pyo-sandbox.service"] {
+                let block = script_block("sandbox-server", script);
+                let (code, out, err) = bash(&format!(
+                    r#"set -euo pipefail
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+[ -z "{marker}" ] || touch "$d/{marker}"
+export SANDBOX_CONFIG=$d/config.json SANDBOX_UNIT=$d/pyo-sandbox.service
+{block}
+refuse_sandbox_server
+echo goes on"#
+                ));
+                if marker.is_empty() {
+                    assert_eq!((code, out.as_str()), (0, "goes on\n"), "{file}: {err}");
+                } else {
+                    assert_eq!(code, 1, "{file} with {marker}: {out}");
+                    assert_eq!(
+                        err,
+                        "This machine is a sandbox server. Sandbox servers run nothing else: use another machine, or take it off first with sandbox.sh --uninstall.\n",
+                        "{file} with {marker}"
+                    );
+                }
+            }
+        }
     }
 
     /// connect.sh's web_ports_busy with k3s and ss stubbed (`stubs` sets
