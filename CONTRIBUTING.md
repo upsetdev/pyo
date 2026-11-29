@@ -235,6 +235,32 @@ PYO_WAF_CONFIG=/tmp/waf.json cargo test -p pyo-api waf_harness_config -- --ignor
 waf/test/rules.sh /tmp/waf.json <GeoLite2-Country.mmdb>
 ```
 
+## Build with little memory
+
+`cargo test` builds with the `dev` profile, which writes full debug info.
+Building `pyo-api`'s tests that way can take more memory than a small
+machine has. The `local` profile in `Cargo.toml` leaves out debug info
+and incremental state, and keeps codegen units small. With one build job
+it's made to fit in about 4 GB:
+
+```bash
+CARGO_BUILD_JOBS=1 cargo test --profile local --locked -p pyo-proto
+```
+
+To hold a build to a memory limit, run it in a systemd scope without swap.
+A build that goes over the limit is stopped, not the machine: the kernel
+kills rustc, and cargo reports `signal: 9, SIGKILL`.
+
+```bash
+systemd-run --user --scope -p MemoryMax=5G -p MemorySwapMax=0 \
+  env CARGO_BUILD_JOBS=1 cargo test --profile local --locked -p pyo-api
+```
+
+The profile builds into `target/local/`, beside `dev`'s `target/debug/`,
+so switching between them rebuilds neither. Its backtraces name
+functions but have no line numbers. Use `dev` to debug. CI and the images
+don't use it.
+
 ## Database migrations
 
 Migrations run while the previous release is still serving, so the previous
