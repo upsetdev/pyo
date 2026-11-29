@@ -1919,6 +1919,11 @@ YAML
           fi
           ;;
       esac
+      # No room for it on this server: waiting won't help.
+      if [ "$i" -gt 24 ] && [ "$(kc -n "$NS" get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}' 2>/dev/null || true)" = Unschedulable ]; then
+        kc -n "$NS" delete job "$name" --wait=false >/dev/null 2>&1 || true
+        fail "This server has too little free CPU or memory to start Pyo $R_VERSION. Free some up or use a bigger server, then run the same command again."
+      fi
     fi
     for _ in 1 2 3 4 5; do
       sleep 1
