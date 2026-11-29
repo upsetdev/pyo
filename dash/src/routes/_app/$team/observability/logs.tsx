@@ -33,6 +33,7 @@ import {
   type AccessLogSummary,
 } from "~/lib/pyo/backend";
 import { useQuery } from "~/lib/pyo/query";
+import { oneByHostname } from "~/lib/pyo/hosts";
 import { servicesIn, usePyo } from "~/lib/pyo/store";
 import type { TimeRange } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -71,8 +72,10 @@ function LogsPage() {
   const s = usePyo();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const sites = servicesIn(s).flatMap((a) =>
-    a.domains.map((d) => ({ id: d.id, host: d.hostname })),
+  const sites = oneByHostname(
+    servicesIn(s).flatMap((a) =>
+      a.domains.map((d) => ({ id: d.id, host: d.hostname, primary: d.primary })),
+    ),
   );
   const site = sites.some((x) => x.id === search.site) ? search.site! : "all";
   const range = search.range ?? "24h";
@@ -406,6 +409,9 @@ function Tail({
   const fromBottom = useRef(0);
   const shown = frozen ?? logs;
   const lines = useMemo(() => [...shown].reverse(), [shown]);
+  // The host column is as wide as the longest host shown, up to 28
+  // characters, so a short one leaves no gap before the message.
+  const hostWidth = `${Math.min(28, Math.max(8, ...lines.map((l) => l.host.length)))}ch`;
   const waiting = frozen ? Math.max(0, logs.length - frozen.length) : 0;
 
   // Keep to the bottom (the newest line) unless you've scrolled up; then
@@ -547,7 +553,8 @@ function Tail({
                           e.stopPropagation();
                           onSearch(l.host);
                         }}
-                        className={`hidden w-56 shrink-0 truncate text-left sm:inline hover:opacity-70 ${senderColor(l.host)}`}
+                        className={`hidden shrink-0 truncate text-left sm:inline hover:opacity-70 ${senderColor(l.host)}`}
+                        style={{ width: hostWidth }}
                       >
                         {l.host}
                       </button>
