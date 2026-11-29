@@ -113,7 +113,9 @@ function SandboxesPage() {
       ? [{ label: "Add server", icon: <HardDrivesIcon size={14} />, href: "/sandboxes/servers/new" }]
       : []),
   ];
-  const newMenu = newItems.length ? <NewButton width="w-48" items={newItems} /> : undefined;
+  const newMenu = newItems.length ? (
+    <NewButton width="w-48" variant="secondary" caret items={newItems} />
+  ) : undefined;
 
   // Nothing yet: the same empty state as the databases'.
   if (!servers.length && (q.status !== "success" || !all.length))
