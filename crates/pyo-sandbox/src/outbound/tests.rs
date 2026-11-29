@@ -1281,14 +1281,11 @@ async fn a_call_ends_when_pyo_closes_it_or_its_time_is_over() {
     let (c, store) = daemon("relay-ends", &fake, &s, &tokens, true, quick).await;
     let mut calls = Calls::new(&fake, s);
     let run = tokio::spawn(c.clone().run());
-    let next = |ws: &mut WebSocket| {
-        let m = ws.recv();
-        async move {
-            tokio::time::timeout(Duration::from_secs(10), m)
-                .await
-                .expect("a message from the daemon")
-        }
-    };
+    async fn next(ws: &mut WebSocket) -> Option<Result<WsMessage, axum::Error>> {
+        tokio::time::timeout(Duration::from_secs(10), ws.recv())
+            .await
+            .expect("a message from the daemon")
+    }
 
     let mut ws = calls.open().await;
     until("the call to open", || c.calls_open() == 1).await;
