@@ -256,6 +256,7 @@ async fn set_tunnel(
                     o.remove("error");
                     // Asked onto the tunnel again while it was moving off.
                     o.remove(super::tunnel_loop::LEAVING);
+                    o.remove(super::tunnel_loop::LATE);
                 }
             }
             None => super::tunnel_loop::leave_tunnel(d),
@@ -546,6 +547,7 @@ pub async fn set_domain(
     domain_id: &str,
     on: bool,
     replace: bool,
+    finish: bool,
     restore: bool,
     wake: &mut Vec<String>,
 ) -> ApiResult<Value> {
@@ -573,8 +575,10 @@ pub async fn set_domain(
     let kept = row
         .as_ref()
         .is_some_and(|r| r.3.as_array().is_some_and(|a| !a.is_empty()));
-    // Replacing someone's record, or putting one back: owners and admins.
-    let action = if replace || (!on && restore && kept) {
+    // Replacing someone's record, putting one back, or closing the direct
+    // path before Cloudflare's edge follows: owners and admins.
+    let finish = on && finish;
+    let action = if replace || finish || (!on && restore && kept) {
         Action::ReplaceRecord
     } else {
         Action::CreateRecord
@@ -595,6 +599,24 @@ pub async fn set_domain(
         .is_some_and(|dd| super::tunnel_loop::under_default(&host, dd));
     let status = row.as_ref().map(|r| r.0.as_str()).unwrap_or("");
     let via = row.as_ref().map(|r| r.1.as_str()).unwrap_or("direct");
+    // Finish now: the record is on the tunnel, and both paths wait for
+    // Cloudflare's edge (tunnel_loop::promote). They stop waiting.
+    if finish {
+        if d["tunnel"] == json!(pyo_proto::TUNNEL_ON) && via == "tunnel" {
+            return Ok(json!({ "ok": true, "status": "active" }));
+        }
+        if !super::tunnel_loop::can_finish(&d, via, status) {
+            return Err(bad(format!(
+                "{host} isn't waiting for Cloudflare. Finish now works once its record is on the tunnel."
+            )));
+        }
+        if let Some(c) =
+            super::tunnel_loop::only_through_tunnel(tx, &team_id, &user.name, service_id, domain_id, &host).await?
+        {
+            wake.push(c);
+        }
+        return Ok(json!({ "ok": true, "status": "active" }));
+    }
     if on {
         let a = account(s, tx, &team_id)
             .await?

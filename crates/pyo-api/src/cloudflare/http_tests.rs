@@ -310,9 +310,14 @@ fn the_tunnel_loop_end_to_end() {
         tunnel_loop::pass(&s).await.unwrap();
         assert!(record(db.clone(), svc.clone()).await.is_none());
         // The tunnel keeps serving the name until resolvers have the
-        // DNS-only record put back (330 s), with its certificate.
+        // DNS-only record put back (330 s). The domain's own certificate
+        // comes back at once, for the visitors DNS already sends direct.
         let d = domain(&db, &svc).await;
-        assert_eq!((d["tunnel"].as_str(), d["tlsMode"].as_str()), (Some("switching"), Some("custom")), "{d}");
+        assert_eq!((d["tunnel"].as_str(), d["tlsMode"].as_str()), (Some("switching"), Some("auto")), "{d}");
+        assert!(d.get("tlsModeBefore").is_none(), "{d}");
+        // The next pass doesn't take the tunnel's certificate again.
+        tunnel_loop::pass(&s).await.unwrap();
+        assert_eq!(domain(&db, &svc).await["tlsMode"], "auto");
         assert!(d[tunnel_loop::LEAVING].is_i64(), "{d}");
         q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
@@ -353,10 +358,14 @@ fn the_tunnel_loop_end_to_end() {
         let d = domain(&db, &svc2).await;
         assert_eq!((d["tunnel"].as_str(), d["status"].as_str()), (Some("on"), Some("active")), "{d}");
         let config = cf.state.lock().unwrap().configs.iter().find(|c| c.0 == tunnel_id).map(|c| c.2.clone()).unwrap();
-        let hosts: Vec<Value> = config["ingress"].as_array().unwrap().iter().map(|r| r["hostname"].clone()).collect();
+        let hosts: Vec<Value> = config["ingress"].as_array().unwrap().iter().filter(|r| r.get("path").is_none()).map(|r| r["hostname"].clone()).collect();
         // The free name is routed by name. The wildcard record has no
         // wildcard route: any other name gets the tunnel's own 404.
         assert_eq!(hosts, [json!(free), Value::Null]);
+        // Each name has the edge probe's rule ahead of its route, with the tunnel's nonce.
+        let nonce: String = sqlx::query_scalar("SELECT probe_nonce FROM pyo.cluster_tunnels WHERE cluster_id = $1").bind(&cluster).fetch_one(&db).await.unwrap();
+        assert_eq!(nonce.len(), 32);
+        assert_eq!(config["ingress"][0], tunnel::probe_rule(&free, &nonce));
         // The free name has no record of its own: the wildcard covers it.
         assert!(cf.records(ZONE).iter().all(|r| r["name"] != json!(free)));
 
@@ -1205,6 +1214,22 @@ fn the_traffic_paths_end_to_end() {
         // Cloudflare's edge has it.
         assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
         assert_eq!(traffic(db.clone(), cluster.clone()).await.0, "public", "the ports wait for the edge");
+        // Finish now on a domain that isn't waiting: refused, in plain words.
+        let finish = |id: &str| json!({ "op": "setDomainTunnel", "serviceId": svc, "domainId": id, "on": true, "finish": true });
+        let e = crate::ops::run_json(&s, admin, finish("dom_other")).await.unwrap_err();
+        assert!(e.message.contains("isn't waiting for Cloudflare"), "{}", e.message);
+        assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
+        // Owners and admins only: it closes the direct path early.
+        assert!(crate::ops::run_json(&s, viewer, finish("dom_shop")).await.is_err());
+        assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
+        // Finish now: only through the tunnel at once, without the edge.
+        let r = crate::ops::run_json(&s, admin, finish("dom_shop")).await.unwrap();
+        assert_eq!(r["status"], "active", "{r}");
+        assert_eq!(domain(&db, &svc).await["tunnel"], "on");
+        assert!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pyo.activity WHERE team_id = $1 AND data->>'title' LIKE '%goes only through the Cloudflare Tunnel'")
+            .bind(&team).fetch_one(&db).await.unwrap() >= 1);
+        // Asked again: nothing to do.
+        assert_eq!(crate::ops::run_json(&s, admin, finish("dom_shop")).await.unwrap()["status"], "active");
         q("UPDATE pyo.dns_records SET updated_at = now() - interval '91 seconds' WHERE service_id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
         assert_eq!(domain(&db, &svc).await["tunnel"], "on");

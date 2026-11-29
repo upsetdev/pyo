@@ -164,6 +164,38 @@ impl FakeCf {
     }
 }
 
+/// Cloudflare's edge for a request to `host` at `path`, following the
+/// account at once: a proxied CNAME to a tunnel goes by that tunnel's
+/// routes, as its connector matches them (first rule whose hostname and
+/// path match). An `http_status:` route answers that status, any other
+/// route 200 (the origin). A name with no such record answers 404 (the
+/// way it went before, wherever that is).
+fn edge(a: &Account, host: &str, path: &str) -> u16 {
+    let Some(tunnel) = a.records.iter().find_map(|(_, r)| {
+        if r["name"] != host || r["type"] != "CNAME" || r["proxied"] != json!(true) {
+            return None;
+        }
+        r["content"].as_str()?.strip_suffix(".cfargotunnel.com")
+    }) else {
+        return 404;
+    };
+    let Some((_, _, config)) = a.configs.iter().find(|c| c.0 == tunnel) else {
+        return 404;
+    };
+    let rule = config["ingress"].as_array().into_iter().flatten().find(|r| {
+        r["hostname"].as_str().is_none_or(|h| h == host)
+            && r["path"]
+                .as_str()
+                .is_none_or(|p| regex::Regex::new(p).is_ok_and(|re| re.is_match(path)))
+    });
+    match rule.and_then(|r| r["service"].as_str()) {
+        Some(s) => s
+            .strip_prefix("http_status:")
+            .map_or(200, |c| c.parse().unwrap_or(500)),
+        None => 404,
+    }
+}
+
 /// A uuid-shaped id, as Cloudflare makes for tunnels.
 fn uuid(n: u64) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
@@ -191,6 +223,12 @@ async fn handle(
     body: Bytes,
 ) -> Response {
     let mut a = s.lock().unwrap();
+    if let Some(rest) = uri.path().strip_prefix("/edge/") {
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let status = edge(&a, host, &format!("/{path}"));
+        a.calls.push(format!("EDGE {host}"));
+        return StatusCode::from_u16(status).unwrap_or(StatusCode::NOT_FOUND).into_response();
+    }
     let path = uri.path().trim_start_matches("/client/v4").to_owned();
     a.calls.push(format!("{method} {path}"));
     let bearer = headers

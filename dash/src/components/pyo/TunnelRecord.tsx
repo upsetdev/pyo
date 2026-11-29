@@ -123,20 +123,76 @@ export function SwitchBackDialog({
 const lineClass =
   "mt-1.5 inline-flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground";
 
-/**
- * Switching, in the way, failed, or with a Switch back. Nothing for a
- * settled one with nothing to do. `noSwitchBack`: the caller offers Switch
- * back elsewhere, so a settled one shows only its error.
- */
-export function TunnelRecordLine({
-  app,
-  d,
-  noSwitchBack,
-}: {
+type RecordLineProps = {
   app: Application;
   d: Domain;
   noSwitchBack?: boolean;
-}) {
+};
+
+/**
+ * Switching, in the way, failed, or with a Switch back. Nothing for a
+ * settled one with nothing to do. `noSwitchBack`: the caller offers Switch
+ * back elsewhere, so a settled one shows only its error. Under it, when
+ * Cloudflare's edge hasn't followed a move, the loop's line about that.
+ */
+export function TunnelRecordLine(props: RecordLineProps) {
+  return (
+    <>
+      <RecordLine {...props} />
+      <LateLine app={props.app} d={props.d} />
+    </>
+  );
+}
+
+/**
+ * Cloudflare's edge hasn't followed the move. On the way in, owners and
+ * admins can Finish now: the direct path closes at once.
+ */
+function LateLine({ app, d }: { app: Application; d: Domain }) {
+  const s = usePyo();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!d.tunnelLate) return null;
+  const canFinish =
+    isAdmin(roleIn(s)) &&
+    d.tunnel === "switching" &&
+    !d.tunnelLeaving &&
+    d.dnsRecord?.via === "tunnel" &&
+    d.dnsRecord.status === "created";
+  return (
+    <>
+      <p className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 text-[12px] text-warning">
+        {d.tunnelLate}
+        {canFinish ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="-my-1"
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+          >
+            Finish now
+          </Button>
+        ) : null}
+      </p>
+      <ConfirmDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        tone="primary"
+        title={`Finish switching ${d.hostname} now?`}
+        description="Pyo closes the old way now. Visitors Cloudflare still sends the old way get 404."
+        confirmLabel="Finish now"
+        onConfirm={async () => {
+          setBusy(true);
+          await api.setDomainTunnel(app.id, d.id, { on: true, finish: true });
+          setBusy(false);
+        }}
+      />
+    </>
+  );
+}
+
+function RecordLine({ app, d, noSwitchBack }: RecordLineProps) {
   const s = usePyo();
   const r = d.dnsRecord;
   const admin = isAdmin(roleIn(s));

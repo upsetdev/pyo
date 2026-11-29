@@ -523,7 +523,7 @@ pub async fn set(
             .filter(|l| l.path == Path::Tunnel && l.outcome == "moves")
             .collect();
         for l in &back {
-            tunnel_ops::set_domain(s, tx, user, &l.service_id, &l.domain_id, false, false, restore, wake).await?;
+            tunnel_ops::set_domain(s, tx, user, &l.service_id, &l.domain_id, false, false, false, restore, wake).await?;
         }
         if want.public && !back.is_empty() {
             sqlx::query("UPDATE pyo.cluster_tunnels SET remove_when_back = now(), restore_records = $2 WHERE cluster_id = $1")

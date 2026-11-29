@@ -467,7 +467,7 @@ async fn after_add(
         && cluster_ip(t, "freeDomainSuffix")
             .is_some_and(|s| host.strip_suffix(&format!(".{s}")).is_some_and(|l| !l.contains('.')));
     let made = if tunnel && in_cloudflare && dns.cloudflare {
-        crate::cloudflare::domain_tunnel(api, Some(&t.id), &host, true, false, true)
+        crate::cloudflare::domain_tunnel(api, Some(&t.id), &host, true, false, false, true)
             .await
             .map_err(|e| eprintln!("{}", ui::red(&e.to_string())))
             .is_ok()
