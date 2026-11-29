@@ -283,7 +283,7 @@ pub async fn add_on_server(
 ) -> ApiResult<()> {
     let registry_host = registry_for(&mut **tx, cluster_id).await?;
     let (token, hash) = door_login(&registry_host);
-    sqlx::query("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, info) VALUES ($1, $2, $3, 'cluster', $4, $5, $6, jsonb_build_object('specVersion', $7::int, 'image', $8::text, 'agentVersion', (SELECT agent_version FROM pyo.clusters WHERE id = $4))))")
+    sqlx::query("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, info) VALUES ($1, $2, $3, 'cluster', $4, $5, $6, jsonb_build_object('specVersion', $7::int, 'image', $8::text, 'agentVersion', (SELECT agent_version FROM pyo.clusters WHERE id = $4)))")
         .bind(id)
         .bind(team_id)
         .bind(name)
