@@ -1,15 +1,28 @@
 // Pyo Sandbox in the dashboard: the control plane's API (crates/pyo-api/src/sandbox)
 // and the sandbox server's daemon (crates/pyo-sandbox), which the browser
 // calls directly with the client token Pyo signs. The daemon answers only on
-// the tailnet, so its calls need the browser to be on the tailnet too. Open
-// ports are served on the server's edge proxy instead.
+// the tailnet, so its calls need the browser to be on the tailnet too. A
+// server that joined without Tailscale is called through Pyo instead, at
+// the same paths under the connection's `url`. Open ports are served on the
+// server's edge proxy.
 
 import { request } from "./backend";
-import { BASE_TEMPLATE, OFF_TEAM_TAILNET, desktopBlocked, desktopUrl, type DesktopApp } from "./sandboxTemplates";
+import {
+  BASE_TEMPLATE,
+  DESKTOP_NEEDS_TAILSCALE,
+  OFF_TAILNET,
+  OFF_TEAM_TAILNET,
+  callError,
+  desktopBlocked,
+  desktopUrl,
+  offTailnet,
+  type DesktopApp,
+} from "./sandboxTemplates";
 import { toast } from "./toast";
 import type { CloudServerState } from "./types";
 
 export {
+  addServerBlock,
   BASE_TEMPLATE,
   DESKTOP_MIN,
   DESKTOP_PORT,
@@ -27,8 +40,12 @@ export {
   isDesktop,
   isPyos,
   minSize,
+  joinsWithoutTailscale,
+  NEEDS_TAILSCALE,
   NEEDS_UPDATE,
+  OFF_TAILNET,
   OFF_TEAM_TAILNET,
+  offTailnet,
   overallPercent,
   pyosFirst,
   serverProgress,
@@ -39,6 +56,7 @@ export {
   templateProgress,
   templateStatus,
   tailnetUrl,
+  THROUGH_PYO,
   usable,
   type Progress,
 } from "./sandboxTemplates";
@@ -78,9 +96,13 @@ export type Sandbox = {
   pauseWhenIdleSecs: number | null;
   /** Names only: Pyo never keeps the values. */
   env: string[];
-  /** Its server's daemon, `https://<server>.<tailnet>.ts.net:7443`. Null
-   * while its server needs an update. */
+  /** Its server's daemon, `https://<server>.<tailnet>.ts.net:7443`. Through
+   * Pyo (`throughPyo`): `<origin>/api/sandbox-relay`. Null while its server
+   * needs an update. */
   url: string | null;
+  /** Its server joined without Tailscale: calls go through Pyo, and the
+   * desktop and web pages don't open. */
+  throughPyo?: boolean;
   /** Its server joined before 0.52.0 and takes no commands until it's updated. */
   serverNeedsUpdate?: boolean;
   /** Its server's edge proxy, where open ports are served. */
@@ -117,13 +139,18 @@ export type SandboxInUse = {
 };
 
 export type Connection = {
+  /** Where the sandbox's calls go: its server's tailnet name, or through
+   * Pyo (`throughPyo`). Calls append `/v1/sandboxes/{id}/…` either way. */
   url: string;
   sandboxId: string;
   token: string;
   /** Milliseconds since 1970. */
   expiresAt: number;
-  /** Sandboxes' web pages over HTTPS on the tailnet: the same as `url`. */
+  /** Sandboxes' web pages over HTTPS on the tailnet: the same as `url`.
+   * Missing through Pyo, which never serves them. */
   webUrl?: string;
+  /** The server joined without Tailscale: `url` is Pyo's own. */
+  throughPyo?: boolean;
 };
 
 export type SandboxCapability = {
@@ -213,13 +240,36 @@ export type SandboxServer = {
   outbound?: boolean;
   /** It joined before 0.52.0 and takes no commands until its Update command runs there. */
   needsUpdate?: boolean;
-  /** Its name on the team's tailnet ("sbx-1.tail1234.ts.net"), once it joined over HTTPS. */
+  /** It joined without Tailscale: its terminal and files go through Pyo. */
+  relay?: boolean;
+  /** Its name on the team's tailnet ("sbx-1.tail1234.ts.net"), once it
+   * joined over HTTPS. Null for one that joined without Tailscale. */
   tailnetName?: string | null;
   joinedAt?: number | null;
 };
 
 /** A command that makes a machine a sandbox server, and when its code runs out. */
 export type JoinCommand = { server: SandboxServer | null; command: string; expiresAt: number };
+
+/** A join command on its way to a server: which server, and when its code runs out. */
+export type Joining = {
+  id: string;
+  name: string;
+  command: string;
+  expiresAt: number;
+  /** When the server joined before, to tell a new join from that one. */
+  joinedAt: number | null;
+};
+
+export function joiningOf(r: JoinCommand, name: string): Joining {
+  return {
+    id: r.server?.id ?? "",
+    name: r.server?.name ?? name,
+    command: r.command,
+    expiresAt: r.expiresAt,
+    joinedAt: r.server?.joinedAt ?? null,
+  };
+}
 
 export type SandboxServerCloud = {
   /** The cloud server's id, `cs_…`. */
@@ -355,13 +405,13 @@ export const sandboxApi = {
     request<{ servers: SandboxServer[] }>(
       `/api/v1/sandbox-servers?${new URLSearchParams({ team })}`,
     ),
-  addServer: (body: { teamId?: string; name: string; edgeDomain?: string }) =>
-    request<{ server: SandboxServer | null; command: string; expiresAt: number }>(
-      "/api/v1/sandbox-servers",
-      { method: "POST", body },
-    ),
-  /** Pyo Cloud's add: the server joins the team's tailnet, then Pyo over HTTPS. */
-  createJoinCode: (body: { teamId: string; name: string; edgeDomain?: string }) =>
+  /** Self-hosted. `id`: a server id made here (`newId("sbs")`). One that
+   * hasn't joined is replaced under it: renamed, with a new code. */
+  addServer: (body: { id?: string; teamId?: string; name: string; edgeDomain?: string }) =>
+    request<JoinCommand>("/api/v1/sandbox-servers", { method: "POST", body }),
+  /** Pyo Cloud's add: the server joins the team's tailnet when there is
+   * one, then Pyo over HTTPS. `id` as for `addServer`. */
+  createJoinCode: (body: { id?: string; teamId: string; name: string; edgeDomain?: string }) =>
     request<JoinCommand>("/api/v1/sandbox-servers/join-codes", { method: "POST", body }),
   /** The server's key stops working, and a new command joins it again. On a server that needs an update: the command that updates it. */
   resetAccess: (id: string) =>
@@ -402,6 +452,29 @@ export const sandboxApi = {
     }),
 };
 
+/**
+ * Take back the server an add form made (`useSandboxServerDraft`). Pyo
+ * removes it only if it never joined. `keepalive` lets it finish after the
+ * page is gone, and nothing fails on it: a server left behind is removed by
+ * Pyo's own cleanup.
+ */
+export function discardServerDraft(id: string): Promise<void> {
+  try {
+    return fetch(`/api/v1/sandbox-servers/${enc(id)}?draft=true`, {
+      method: "DELETE",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "x-pyo-csrf": "1" },
+    }).then(
+      () => undefined,
+      () => undefined,
+    );
+  } catch {
+    // Too late to send.
+    return Promise.resolve();
+  }
+}
+
 // ── Client tokens ──────────────────────────────────────────────────────────
 
 const tokens = new Map<string, Connection>();
@@ -431,20 +504,12 @@ export class DaemonError extends Error {
   }
 }
 
-/** The daemon answers only on the tailnet for now. */
-export const OFF_TAILNET =
-  "Can't reach the sandbox server. It answers only on your tailnet for now.";
-
-/** Why the daemon at `url` didn't answer: Pyo Cloud's servers (HTTPS on
- * their tailnet name) open from the team's tailnet only. */
-export const offTailnet = (url: string | null | undefined) =>
-  url?.startsWith("https:") ? OFF_TEAM_TAILNET : OFF_TAILNET;
-
 const reach = new Map<string, { at: number; ok: Promise<boolean> }>();
 
 /** Whether this browser reaches a Pyo Cloud sandbox server at `url`
  * (https://<name>:7443): a tailnet name answers only from devices on the
- * tailnet. Asked again after 30 seconds. */
+ * tailnet. Asked again after 30 seconds. Not for a connection through Pyo:
+ * Pyo answers that one itself, whatever the server does. */
 export function reachable(url: string): Promise<boolean> {
   const had = reach.get(url);
   if (had && Date.now() - had.at < 30_000) return had.ok;
@@ -475,14 +540,10 @@ async function daemon<T>(
       body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
     });
   } catch {
-    throw new DaemonError(offTailnet(c.url), 0);
+    throw new DaemonError(offTailnet(c), 0);
   }
   if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    throw new DaemonError(
-      data?.error?.message ?? `The sandbox server answered ${res.status}.`,
-      res.status,
-    );
+    throw new DaemonError(callError(await res.json().catch(() => null), res.status), res.status);
   }
   return (init.raw ? res.blob() : res.json()) as Promise<T>;
 }
@@ -703,12 +764,15 @@ export function sdkSnippet(b: Omit<CreateSandbox, "teamId">) {
 }
 
 /** The desktop's screen in a new tab, over HTTPS on the sandbox server's
- * tailnet name. The tab opens at once, so browsers don't block it. */
+ * tailnet name. The tab opens at once, so browsers don't block it. A
+ * server without Tailscale has no such page. */
 export async function openDesktop(id: string, opts: { app?: DesktopApp; name?: string } = {}) {
   const tab = window.open("about:blank", "_blank");
   if (tab) tab.opener = null;
   try {
     let c = await connectionFor(id);
+    // Through Pyo there's no web URL to wait for.
+    if (c.throughPyo) throw new Error(DESKTOP_NEEDS_TAILSCALE);
     // A token from before the tailnet name was ready: a fresh one has it.
     if (!c.webUrl) {
       tokens.delete(id);

@@ -20,6 +20,11 @@ pub struct Config {
     /// :7443 (`tailnet_https` may say otherwise), so it never faces the
     /// internet. Its port is no longer used: until 0.52.0 the API answered
     /// plain HTTP there for Pyo's own calls.
+    ///
+    /// A server with no tailnet (`outbound.relay`) has no address and
+    /// listens nowhere for its API. Left out, or with no address in it
+    /// (`":7070"`), it reads as no address ([`no_listen`]).
+    #[serde(default = "no_listen", deserialize_with = "read_listen")]
     pub listen: SocketAddr,
     /// The storage pool. See `storage` for the layout.
     #[serde(default = "default_root")]
@@ -79,6 +84,23 @@ pub struct Config {
     /// HTTPS on the tailnet name, for an outbound server. See `tailnet`.
     #[serde(default)]
     pub tailnet_https: Option<crate::tailnet::TailnetHttps>,
+}
+
+/// No address to listen on: the unspecified one, which `serve` takes
+/// only from a server with no tailnet.
+pub fn no_listen() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], 0))
+}
+
+/// `listen` as Pyo writes it. With no tailnet address for the server
+/// there's nothing before the port, or no `listen` at all.
+fn read_listen<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SocketAddr, D::Error> {
+    let s = Option::<String>::deserialize(d)?.unwrap_or_default();
+    let s = s.trim();
+    if s.is_empty() || s.starts_with(':') {
+        return Ok(no_listen());
+    }
+    s.parse().map_err(serde::de::Error::custom)
 }
 
 fn default_root() -> PathBuf {
@@ -176,6 +198,55 @@ mod tests {
         assert!(!c.dev);
         assert_eq!(c.reserve_bytes(30 << 30), 3 << 30);
         assert_eq!(c.reserve_bytes(1 << 30), 512 << 20);
+    }
+
+    #[test]
+    fn a_server_with_no_tailnet_has_no_address() {
+        let with = |listen: Option<&str>| {
+            let mut v = serde_json::to_value(minimal()).unwrap();
+            match listen {
+                Some(l) => v["listen"] = l.into(),
+                None => {
+                    v.as_object_mut().unwrap().remove("listen");
+                }
+            }
+            v["outbound"] = serde_json::json!({
+                "pyoUrl": "https://pyo.example", "teamId": "team_1", "tailnetName": "", "relay": true,
+            });
+            serde_json::from_value::<Config>(v)
+        };
+        // As Pyo writes it with no tailnet address, or leaves it out.
+        for l in [Some(":7070"), Some(""), None] {
+            let c = with(l).unwrap();
+            assert_eq!(c.listen, no_listen(), "{l:?}");
+            assert!(c.listen.ip().is_unspecified());
+            let o = c.outbound.unwrap();
+            assert!(o.relay);
+            assert_eq!(o.tailnet_name, "");
+        }
+        assert_eq!(
+            with(Some("100.64.0.1:7070")).unwrap().listen,
+            "100.64.0.1:7070".parse().unwrap()
+        );
+        assert_eq!(
+            with(Some("[fd7a:115c:a1e0::1]:7070")).unwrap().listen,
+            "[fd7a:115c:a1e0::1]:7070".parse().unwrap()
+        );
+        assert!(with(Some("not an address")).is_err());
+        // A config from before: no `relay`, and it isn't written back.
+        let old: crate::outbound::OutboundConfig = serde_json::from_value(serde_json::json!({
+            "pyoUrl": "https://pyo.example", "teamId": "team_1", "tailnetName": "sbx-1.tail1234.ts.net",
+        }))
+        .unwrap();
+        assert!(!old.relay);
+        assert!(serde_json::to_value(&old).unwrap().get("relay").is_none());
+        let new: crate::outbound::OutboundConfig = serde_json::from_value(serde_json::json!({
+            "pyoUrl": "https://pyo.example", "teamId": "team_1", "relay": true,
+        }))
+        .unwrap();
+        assert!(new.relay);
+        assert_eq!(new.tailnet_name, "");
+        assert_eq!(serde_json::to_value(&new).unwrap()["relay"], true);
     }
 
     #[test]

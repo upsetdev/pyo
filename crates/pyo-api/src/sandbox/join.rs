@@ -129,7 +129,9 @@ pub fn tailnet_address(a: &str) -> bool {
 }
 
 /// The daemon's config, as `pyo-sandbox serve` reads it
-/// (crates/pyo-sandbox/src/config.rs).
+/// (crates/pyo-sandbox/src/config.rs). A server with no tailnet has no
+/// `address`: its `listen` is `":7070"`, which the daemon reads as
+/// nowhere. Its clients come through Pyo (`super::relay`).
 pub fn daemon_config(
     server_id: &str,
     address: &str,
@@ -204,6 +206,7 @@ mod tests {
                 name: "sbx".into(),
                 code: "abc".into(),
                 tailscale_key: "tskey-auth-1".into(),
+                relay: false,
                 command_keys: "KEY1".into(),
                 pyo_url: "https://pyo.tail1234.ts.net".into(),
                 edge_domain: None,
@@ -245,6 +248,7 @@ mod tests {
                 name: "sbx".into(),
                 code: "abc".into(),
                 tailscale_key: "tskey-auth-1".into(),
+                relay: false,
                 command_keys: "KEY1".into(),
                 pyo_url: "https://pyo.tail1234.ts.net".into(),
                 edge_domain: None,

@@ -66,10 +66,14 @@ pub(super) fn found() -> Found {
         tailnet_team: Some("team_one".into()),
         suffix: Some("tail1234.ts.net".into()),
         machines: Some(json!([{ "nodeId": "n1", "hostname": "sbx-1" }])),
+        relay: Some(false),
+        draft: Some(false),
+        name: Some("sbx-1".into()),
+        created_by: Some("admin".into()),
     }
 }
 
-pub(super) fn ask(server: &str, code: &str, public_key: &str, hostname: &str, tailnet_name: &str) -> wire::JoinRequest {
+pub(crate) fn ask(server: &str, code: &str, public_key: &str, hostname: &str, tailnet_name: &str) -> wire::JoinRequest {
     wire::JoinRequest {
         server_id: server.into(),
         code: code.into(),
@@ -158,6 +162,7 @@ fn the_command_quotes_everything() {
         name: "it's sbx".into(),
         code: "abc".into(),
         tailscale_key: "tskey-auth-1".into(),
+        relay: false,
         command_keys: "KEY1,KEY2".into(),
         pyo_url: "https://agent.example.com".into(),
         edge_domain: None,
@@ -177,6 +182,14 @@ fn the_command_quotes_everything() {
     let j = Joining { edge_domain: Some("sbx.example.com".into()), ..j };
     assert!(j.command("https://s.example.com", SandboxFiles::Release("0.51.1")).ends_with(" --edge-domain 'sbx.example.com'"));
     assert!(j.command("https://s.example.com", SandboxFiles::Dev(commit)).ends_with(" --edge-domain 'sbx.example.com'"));
+    // Without Tailscale: the flag for it, and never a key. sandbox.sh
+    // refuses the two together.
+    let j = Joining { relay: true, tailscale_key: String::new(), edge_domain: None, ..j };
+    assert_eq!(
+        j.command("https://scripts.example.com", SandboxFiles::Release("0.52.1")),
+        "curl -fsSL https://scripts.example.com/sandbox.sh | bash -s -- --pyo-url 'https://agent.example.com' --server 'sbs_one' --name 'it'\\''s sbx' --code 'abc' --no-tailscale --command-key 'KEY1,KEY2' --version '0.52.1'"
+    );
+    assert!(!j.command("https://s.example.com", SandboxFiles::Dev(commit)).contains("--tailscale-key"));
 }
 
 #[test]
@@ -210,9 +223,12 @@ fn sandboxes_on_it_open_on_its_tailnet_name() {
         let c = crate::sandbox::connection(&s, &id, &t.id, &j.server_id).await.unwrap();
         assert_eq!(c.url, want);
         assert_eq!(c.web_url.as_deref(), Some(want.as_str()));
+        assert!(!c.through_pyo);
+        assert!(serde_json::to_value(&c).unwrap().get("throughPyo").is_none());
         let v = crate::sandbox::sandbox_views(&s.db, std::slice::from_ref(&t.id), Some(id.as_str()), false).await.unwrap();
         assert_eq!(v[0]["url"], want);
         assert!(v[0].get("tailnetUrl").is_none());
+        assert!(v[0].get("throughPyo").is_none(), "only said for a server without Tailscale");
     })
 }
 
@@ -412,7 +428,7 @@ pub(crate) async fn code_for(s: &AppState, signer: &Local, t: &Team, name: &str)
         s,
         signer,
         &t.admin,
-        CreateJoinCode { team_id: t.id.clone(), name: name.into(), edge_domain: None },
+        CreateJoinCode { team_id: t.id.clone(), name: name.into(), edge_domain: None, id: None },
     )
     .await;
     agent.abort();
@@ -473,7 +489,7 @@ pub(super) async fn call(app: &Router, method: Method, path: &str, key: Option<&
     call_at(app, method, path, key, body, None, &[]).await
 }
 
-pub(super) fn report_of(server: &str) -> Vec<u8> {
+pub(crate) fn report_of(server: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "protocol": 1, "daemonVersion": "0.51.1", "serverId": server,
         "capability": capability(pyo_proto::sandbox::Runtime::Firecracker),
@@ -496,13 +512,15 @@ fn join_codes_work_once_for_a_while() {
         let none = team(&s.db, false).await;
 
         // Who may make one.
-        let req = |team: &str| CreateJoinCode { team_id: team.into(), name: "sbx-a".into(), edge_domain: None };
+        let req = |team: &str| CreateJoinCode { team_id: team.into(), name: "sbx-a".into(), edge_domain: None, id: None };
         let e = create_join_code(&s, &signer, &t.developer, req(&t.id)).await.unwrap_err();
         assert_eq!(e.status, StatusCode::FORBIDDEN);
         let e = create_join_code(&s, &signer, &none.admin, req(&t.id)).await.unwrap_err();
         assert!(matches!(e.status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND), "{}", e.message);
-        let e = create_join_code(&s, &signer, &none.admin, req(&none.id)).await.unwrap_err();
-        assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_REQUEST, TAILSCALE_NEEDED));
+        // A team with no Tailscale gets a server that joins without
+        // (relay::tests covers it).
+        let j = create_join_code(&s, &signer, &none.admin, req(&none.id)).await.unwrap();
+        assert!(j.relay && j.tailscale_key.is_empty());
 
         // Made, with a key from the holder, kept only as its hash.
         let j = code_for(&s, &signer, &t, "sbx-a").await;
@@ -594,7 +612,7 @@ fn join_codes_work_once_for_a_while() {
         for _ in 0..CODES_PER_TEAM.max {
             ratelimit::take_after(&s.db, &CODES_PER_TEAM, &t.id).await;
         }
-        let e = create_join_code(&s, &signer, &t.admin, CreateJoinCode { team_id: t.id.clone(), name: "sbx-c".into(), edge_domain: None })
+        let e = create_join_code(&s, &signer, &t.admin, CreateJoinCode { team_id: t.id.clone(), name: "sbx-c".into(), edge_domain: None, id: None })
             .await
             .unwrap_err();
         assert_eq!(e.status, StatusCode::TOO_MANY_REQUESTS);
@@ -651,6 +669,8 @@ fn a_join_registers_the_servers_key() {
         assert_eq!(answer.config["listen"], "100.64.0.20:7070");
         assert_eq!(answer.config["outbound"]["pyoUrl"], "https://agent.example.com");
         assert_eq!(answer.config["outbound"]["teamId"], json!(t.id));
+        assert_eq!(answer.config["outbound"]["tailnetName"], json!(format!("sbx-2.{}", t.suffix)));
+        assert!(answer.config["outbound"].get("relay").is_none(), "only said for a server without Tailscale");
         assert!(answer.config["keys"][0]["publicKey"].is_string());
         let (pk, team_id): (String, String) =
             sqlx::query_as("SELECT public_key, team_id FROM pyo.sandbox_server_keys WHERE id = $1 AND revoked_at IS NULL")
@@ -1040,7 +1060,7 @@ fn keys_renew_and_are_revoked() {
         assert_eq!(call(&app, Method::GET, poll, Some(&k3), b"").await.0, StatusCode::OK);
 
         // Removed: its keys go with it.
-        crate::sandbox::remove_server(&s, &t.admin, &j.server_id, false).await.unwrap();
+        crate::sandbox::remove_server(&s, &t.admin, &j.server_id, false, false).await.unwrap();
         assert_eq!(call(&app, Method::GET, poll, Some(&k3), b"").await.0, StatusCode::UNAUTHORIZED);
         let keys: i64 = sqlx::query_scalar("SELECT count(*) FROM pyo.sandbox_server_keys WHERE server_id = $1")
             .bind(&j.server_id)

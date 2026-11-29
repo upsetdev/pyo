@@ -202,19 +202,19 @@ fn a_teams_server_joins_over_the_tailnet() {
         let at = on_tailnet_of(&t);
 
         // Developers can't add one.
-        let e = add(&s, signer.as_ref(), &t.developer, Some(&t.id), "sbx-a", None, &at).await.unwrap_err();
+        let e = add(&s, signer.as_ref(), &t.developer, Add { team: Some(&t.id), name: "sbx-a", edge: None, id: None }, &at).await.unwrap_err();
         assert_eq!(e.status, StatusCode::FORBIDDEN);
         // A team on another tailnet with no public address: refused, plainly.
         let elsewhere = Where { pyo_name: Some("pyo.tail0000.ts.net".into()), ..on_tailnet_of(&t) };
-        let e = add(&s, signer.as_ref(), &t.admin, Some(&t.id), "sbx-a", None, &elsewhere).await.unwrap_err();
+        let e = add(&s, signer.as_ref(), &t.admin, Add { team: Some(&t.id), name: "sbx-a", edge: None, id: None }, &elsewhere).await.unwrap_err();
         assert_eq!((e.status, e.message.as_str()), (StatusCode::CONFLICT, NOT_REACHABLE));
         // With one, that's where it goes.
         let agent = holder_agent(s.db.clone(), t.holder.clone());
         let public = Where { public: Some("https://pyo.example.com".into()), ..elsewhere };
-        let j = add(&s, signer.as_ref(), &t.admin, Some(&t.id), "sbx-p", None, &public).await;
+        let j = add(&s, signer.as_ref(), &t.admin, Add { team: Some(&t.id), name: "sbx-p", edge: None, id: None }, &public).await;
         assert_eq!(j.unwrap().pyo_url, "https://pyo.example.com");
 
-        let j = add(&s, signer.as_ref(), &t.admin, Some(&t.id), "sbx-a", None, &at).await;
+        let j = add(&s, signer.as_ref(), &t.admin, Add { team: Some(&t.id), name: "sbx-a", edge: None, id: None }, &at).await;
         agent.abort();
         let j = j.unwrap();
         assert_eq!(j.pyo_url, format!("https://pyo.{}", t.suffix));

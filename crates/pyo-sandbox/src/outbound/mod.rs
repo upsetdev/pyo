@@ -14,17 +14,22 @@
 //!   refused and answered as `forbidden`.
 //! - It runs commands through the daemon's own handlers (`api::run`), each
 //!   in its own task, and posts each one's result.
-//! - It posts its report every 15 seconds.
+//! - It posts its report every 15 seconds, and notes the first one Pyo
+//!   takes ([`store`]).
 //! - It renews its key at half its life.
 //! - When Pyo says its key is unknown, expired or revoked (Reset access,
 //!   or the server was removed), it stops calling Pyo and logs that it
 //!   needs a new join command. The sandboxes keep running.
 //!
 //! Browsers and SDKs on the tailnet reach the daemon's API over HTTPS on
-//! its tailnet name ([`crate::tailnet`]).
+//! its tailnet name ([`crate::tailnet`]). A server with no tailnet
+//! (`relay` in its config) has nothing they can call: their calls come
+//! through Pyo, each over a WebSocket the daemon dials when Pyo's `relay`
+//! command asks for it ([`relay`]).
 
 pub mod http;
 pub mod join;
+pub mod relay;
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -53,13 +58,23 @@ pub struct OutboundConfig {
     pub pyo_url: String,
     pub team_id: String,
     /// The server's full name on the tailnet, like `sbx-1.tail1234.ts.net`.
+    /// Empty for a server with no tailnet.
+    #[serde(default)]
     pub tailnet_name: String,
+    /// A server with no tailnet: nothing listens for browsers and SDKs,
+    /// and their calls come through Pyo ([`relay`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relay: bool,
 }
 
 /// What commands ask for: the daemon's own handlers.
 pub trait Work: Send + Sync + 'static {
     fn run(&self, cmd: DaemonCommand) -> BoxFuture<'_, DaemonResult>;
     fn report(&self) -> ServerReport;
+    /// The client API a call through Pyo gets, when there is one.
+    fn calls(self: &Arc<Self>) -> Option<axum::Router> {
+        None
+    }
 }
 
 impl Work for crate::api::AppState {
@@ -75,6 +90,10 @@ impl Work for crate::api::AppState {
     fn report(&self) -> ServerReport {
         self.mgr.report()
     }
+
+    fn calls(self: &Arc<Self>) -> Option<axum::Router> {
+        Some(crate::api::tunnel_router(self.clone()))
+    }
 }
 
 /// How often things happen. Shorter in tests.
@@ -86,6 +105,10 @@ pub struct Timing {
     /// The longest wait between tries after a failure (from a second).
     pub backoff_max: Duration,
     pub backoff_min: Duration,
+    /// How often a call through Pyo pings its socket.
+    pub relay_ping: Duration,
+    /// The longest a call through Pyo stays open.
+    pub relay_life: Duration,
 }
 
 impl Default for Timing {
@@ -95,6 +118,8 @@ impl Default for Timing {
             report_every: Duration::from_secs(15),
             backoff_max: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
+            relay_ping: relay::KEEPALIVE,
+            relay_life: Duration::from_secs(wire::RELAY_SOCKET_SECS),
         }
     }
 }
@@ -113,10 +138,20 @@ struct Current {
     key: Arc<RequestKey>,
 }
 
+/// Calls through Pyo, on a server with no tailnet.
+struct Calls {
+    /// The client API each call gets.
+    app: axum::Router,
+    /// One permit a call that's open, [`wire::RELAY_MAX_OPEN`] in all.
+    open: Arc<tokio::sync::Semaphore>,
+}
+
 /// The outbound client of one daemon.
 pub struct Client<W: Work> {
     http: Http,
     work: Arc<W>,
+    /// None on a server browsers and SDKs call on the tailnet.
+    calls: Option<Calls>,
     store: Store,
     server_id: String,
     team_id: String,
@@ -240,9 +275,19 @@ impl<W: Work> Client<W> {
             .map_err(|e| anyhow::anyhow!("The command keys kept at join can't be read: {e}"))?;
         let request_key = key.request_key()?;
         let (stop, _) = watch::channel(false);
+        // Only a server with no tailnet takes calls through Pyo.
+        let calls = cfg
+            .relay
+            .then(|| work.calls())
+            .flatten()
+            .map(|app| Calls {
+                app,
+                open: Arc::new(tokio::sync::Semaphore::new(wire::RELAY_MAX_OPEN)),
+            });
         Ok(Arc::new(Client {
             http: Http::new(&cfg.pyo_url)?,
             work,
+            calls,
             store,
             server_id: state.server_id,
             team_id: state.team_id,
@@ -267,6 +312,13 @@ impl<W: Work> Client<W> {
     /// The id of the key in use.
     pub fn key_id(&self) -> String {
         self.current().0
+    }
+
+    /// How many calls through Pyo are open.
+    pub fn calls_open(&self) -> usize {
+        self.calls.as_ref().map_or(0, |c| {
+            wire::RELAY_MAX_OPEN.saturating_sub(c.open.available_permits())
+        })
     }
 
     fn current(&self) -> (String, Arc<RequestKey>, i64, i64) {
@@ -295,6 +347,28 @@ impl<W: Work> Client<W> {
         }
     }
 
+    /// The headers that sign one request to `full`, a full path
+    /// ([`Http::path`]), with the key in use now.
+    fn sign(
+        &self,
+        method: &Method,
+        full: &str,
+        body: &[u8],
+    ) -> Result<Vec<(&'static str, String)>, Failed> {
+        if self.stopped() {
+            return Err(Failed::Gone);
+        }
+        let (key_id, key, _, not_after) = self.current();
+        if now_ms() >= not_after {
+            self.gone();
+            return Err(Failed::Gone);
+        }
+        Ok(key
+            .sign(&key_id, method.as_str(), full, body, now_ms() / 1000)
+            .into_iter()
+            .collect())
+    }
+
     /// One request signed with the server's key.
     async fn signed(
         &self,
@@ -305,20 +379,8 @@ impl<W: Work> Client<W> {
         timeout: Duration,
     ) -> Result<(StatusCode, Vec<u8>), Failed> {
         let mut stop = self.stop.subscribe();
-        if *stop.borrow() {
-            return Err(Failed::Gone);
-        }
-        let (key_id, key, _, not_after) = self.current();
-        if now_ms() >= not_after {
-            self.gone();
-            return Err(Failed::Gone);
-        }
         let full = self.http.path(path);
-        let t = now_ms() / 1000;
-        let mut headers: Vec<(&str, String)> = key
-            .sign(&key_id, method.as_str(), &full, &body, t)
-            .into_iter()
-            .collect();
+        let mut headers: Vec<(&str, String)> = self.sign(&method, &full, &body)?;
         headers.extend(extra.iter().cloned());
         let sent = tokio::select! {
             r = self.http.send(method, &full, &headers, body, timeout) => r,
@@ -462,10 +524,73 @@ impl<W: Work> Client<W> {
                 "The sandbox is for another team than this server's.",
             );
         }
+        if let DaemonCommand::Relay { session } = &cmd {
+            return self.relay(session).await;
+        }
         limit(&mut cmd);
         let mut r = self.work.run(cmd).await;
         trim(&mut r);
         r
+    }
+
+    /// One client call through Pyo: dials Pyo's end of it, then serves the
+    /// call on that socket in a task of its own ([`relay::serve`]).
+    ///
+    /// The answer comes once the socket is open, not before: a command
+    /// has one answer, so a dial that fails is its `error`, and `relaying`
+    /// says the call is on its way. Pyo waits for the socket, not for the
+    /// answer, and every command runs in its own task, so nothing waits on
+    /// the dial.
+    async fn relay(&self, session: &str) -> DaemonResult {
+        let Some(calls) = &self.calls else {
+            return error_result(ErrorCode::Forbidden, relay::REFUSED);
+        };
+        if !relay::valid_session(session) {
+            return error_result(ErrorCode::InvalidSpec, "The call's id isn't valid.");
+        }
+        // Held until the call ends.
+        let Ok(permit) = calls.open.clone().try_acquire_owned() else {
+            return error_result(ErrorCode::NoCapacity, relay::TOO_MANY);
+        };
+        let full = self
+            .http
+            .path(&format!("{}/{session}", wire::RELAY_PATH));
+        let failed = |why: String| {
+            tracing::warn!(call = %session, "couldn't open a call through Pyo: {why}");
+            error_result(
+                ErrorCode::Runtime,
+                format!("The sandbox server couldn't open the call at Pyo. {why}"),
+            )
+        };
+        let headers = match self.sign(&Method::GET, &full, b"") {
+            Ok(h) => h,
+            Err(_) => return failed("Pyo no longer takes this server's key.".into()),
+        };
+        let dialed = self
+            .http
+            .socket(&full, &headers, Duration::from_secs(wire::RELAY_DIAL_SECS))
+            .await;
+        let ws = match dialed {
+            Ok(Ok(ws)) => ws,
+            Ok(Err((status, body))) => {
+                let why = message(&body);
+                if status == StatusCode::UNAUTHORIZED && why == wire::KEY_GONE {
+                    self.gone();
+                }
+                return failed(format!("Pyo answered {status}: {why}"));
+            }
+            Err(e) => return failed(format!("{e:#}")),
+        };
+        let (app, ping, life) = (
+            calls.app.clone(),
+            self.timing.relay_ping,
+            self.timing.relay_life,
+        );
+        tokio::spawn(async move {
+            relay::serve(ws, app, ping, life).await;
+            drop(permit);
+        });
+        DaemonResult::Relaying
     }
 
     /// Posts a command's result, a few times while Pyo can't be reached.
@@ -510,6 +635,7 @@ impl<W: Work> Client<W> {
 
     async fn report_loop(self: &Arc<Self>) {
         let mut stop = self.stop.subscribe();
+        let mut reported = false;
         while !self.stopped() {
             let body = serde_json::to_vec(&self.work.report()).unwrap_or_default();
             match self
@@ -522,7 +648,16 @@ impl<W: Work> Client<W> {
                 )
                 .await
             {
-                Ok((s, _)) if s.is_success() => {}
+                Ok((s, _)) if s.is_success() => {
+                    // Once: sandbox.sh waits for it after it starts the
+                    // daemon on a server with no tailnet to ask it over.
+                    if !reported {
+                        reported = true;
+                        if let Err(e) = self.store.save_reported() {
+                            tracing::warn!(error = %format!("{e:#}"), "couldn't note that Pyo took the report");
+                        }
+                    }
+                }
                 Ok((s, b)) => {
                     tracing::warn!(status = %s, "Pyo didn't take the report: {}", message(&b))
                 }
