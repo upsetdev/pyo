@@ -252,17 +252,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           [ "$tag" != "$VERSIONED" ] || exit 0
           # The digest of $1:$tag, empty when it isn't published.
-          published() {
-            local out digest
-            if out=$(docker buildx imagetools inspect "$1:$tag" --format '{{json .Manifest}}' 2>&1); then
-              digest=$(jq -r .digest <<<"$out")
-              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Couldn't read the digest of $1:$tag: $out" >&2; return 1; }
-              echo "$digest"
-            elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
-              echo "::error::Couldn't tell whether $1:$tag is published: $out" >&2
-              return 1
-            fi
-          }
+          published() { .github/scripts/published.sh "$1:$tag"; }
           digest=$(published "$REPO")
           if [ -z "$digest" ]; then
             digest=$(published "$OLD")

@@ -141,9 +141,8 @@ jobs:
           esac
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
           echo "source=$PREFIX$key" >> "$GITHUB_OUTPUT"
-          if out=$(docker buildx imagetools inspect "$REPO:$PREFIX$key" --format '{{json .Manifest}}' 2>&1); then
-            digest=$(jq -r .digest <<<"$out")
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Couldn't read the digest of $REPO:$PREFIX$key: $out"; exit 1; }
+          digest=$(.github/scripts/published.sh --denied-is-missing "$REPO:$PREFIX$key")
+          if [ -n "$digest" ]; then
             if cosign verify "$REPO@$digest" --certificate-identity "$DEV_SIGNER" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
               echo "published=$digest" >> "$GITHUB_OUTPUT"
@@ -151,9 +150,6 @@ jobs:
               exit 0
             fi
             echo "::warning::$REPO:$PREFIX$key isn't signed by this workflow on dev. Building it again."
-          elif ! grep -qiE 'not found|manifest unknown|denied|unauthorized' <<<"$out"; then
-            echo "::error::Couldn't tell whether $REPO:$PREFIX$key is published: $out"
-            exit 1
           fi
           echo "$IMAGE:$PREFIX$key isn't published yet. Building it."
       - name: Build and push
