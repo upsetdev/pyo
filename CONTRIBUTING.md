@@ -261,6 +261,29 @@ so switching between them rebuilds neither. Its backtraces name
 functions but have no line numbers. Use `dev` to debug. CI and the images
 don't use it.
 
+### Target directories
+
+Each worktree builds into its own `target/`, cargo's default. Don't point
+`CARGO_TARGET_DIR` at a directory other worktrees use. Their builds wait
+on each other's lock, and the binaries cargo writes to
+`target/debug/<name>` are whichever branch built last.
+`.cargo/config.toml` can't prevent it: `CARGO_TARGET_DIR` takes precedence
+over it.
+
+Each `target/` holds its own copy of the dependencies, several GB. To free
+disk, `scripts/clean-targets.sh` removes the `target/` of each worktree
+whose branch is merged into `origin/dev`:
+
+```bash
+git fetch origin
+scripts/clean-targets.sh           # lists them with their size, removes nothing
+scripts/clean-targets.sh --delete  # removes them
+```
+
+It keeps a `target/` that changed in the last 2 days (`--days`): a branch
+just made from `dev` looks merged too. `--base origin/main` compares with
+`main` instead.
+
 ## Database migrations
 
 Migrations run while the previous release is still serving, so the previous
