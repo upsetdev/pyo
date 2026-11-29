@@ -243,12 +243,16 @@ export function CertificatesList() {
   const [uploading, setUploading] = useState(false);
   const [replacing, setReplacing] = useState<Certificate | null>(null);
   const [removing, setRemoving] = useState<Certificate | null>(null);
-  const usedBy = (c: Certificate) =>
-    s.services.flatMap((a) =>
-      a.domains
-        .filter((d) => d.tlsMode === "custom" && d.certificateId === c.id)
-        .map((d) => d.hostname),
-    );
+  // Each hostname once: a hostname's paths share its certificate.
+  const usedBy = (c: Certificate) => [
+    ...new Set(
+      s.services.flatMap((a) =>
+        a.domains
+          .filter((d) => d.tlsMode === "custom" && d.certificateId === c.id)
+          .map((d) => d.hostname),
+      ),
+    ),
+  ];
 
   const upload = () => setUploading(true);
 
