@@ -104,7 +104,8 @@ function SandboxesPage() {
       matches(x, query),
   );
 
-  // Add server is for owners and admins. A viewer gets no New button.
+  // Add server is for owners and admins. A viewer gets no New button. Everyone
+  // else gets New sandbox, so the button can be named after it.
   const newItems = [
     ...(canUse
       ? [{ label: "New sandbox", icon: <CubeIcon size={14} />, href: "/sandboxes/new" }]
@@ -114,7 +115,7 @@ function SandboxesPage() {
       : []),
   ];
   const newMenu = newItems.length ? (
-    <NewButton width="w-48" variant="secondary" items={newItems} />
+    <NewButton label="New sandbox" width="w-48" variant="secondary" items={newItems} />
   ) : undefined;
 
   // Nothing yet: the same empty state as the databases'.
