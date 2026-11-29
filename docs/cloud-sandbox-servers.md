@@ -2,7 +2,7 @@
 
 Design for 0.51.1. Status: approved 2026-11-24. Stages 1 to 3 (the API, the daemon, sandbox.sh and the dashboard) are built. Stage 4 (Pyo Cloud's signer, then end to end on staging) is next. The chosen approach is (b): the sandbox server calls out to Pyo Cloud.
 
-Self-hosted Pyo moves to the same channel in 0.51.1 too (decided 2026-11-24). See [Self-hosted](#self-hosted) at the end. Pyo's direct path to sandbox servers is gone in 0.52.0 (decided 2026-11-27). See [Removing the direct path](#removing-the-direct-path-0520).
+Self-hosted Pyo moves to the same channel in 0.51.1 too (decided 2026-11-24). See [Self-hosted](#self-hosted) at the end. Pyo's direct path to sandbox servers is gone in 0.52.0 (decided 2026-11-27). See [Removing the direct path](#removing-the-direct-path-0520). Tailscale becomes optional for a sandbox server (decided 2026-11-29, being built). See [Without Tailscale](#without-tailscale).
 
 ## Goal
 
@@ -359,3 +359,217 @@ Decided 2026-11-27: 0.52.0 removes the direct path. There was no 0.51.1 release,
 
 None. No column or table is used only by the direct path, so nothing is dropped, and the release before keeps working against the schema during an update.
 
+## Without Tailscale
+
+Status: decided 2026-11-29. The wire types (pyo-proto) are built. The API, the daemon, sandbox.sh and the dashboard are next.
+
+Decided 2026-11-29: Tailscale becomes optional for a sandbox server. A server without it joins with its one-time code only, and the terminal, exec, files and ports calls of its sandboxes go through Pyo.
+
+### Goal
+
+- A team adds a sandbox server with no Tailscale and no cluster.
+- With Tailscale, nothing changes. The server joins the tailnet, and browsers and SDKs call its daemon at `https://<name>.<tailnet>.ts.net:7443`.
+- Without Tailscale, the daemon dials a WebSocket to Pyo for each client call, the way a cluster's agent does for the service terminal (`crates/pyo-api/src/terminal.rs`, `crates/pyo-agent/src/terminal.rs`).
+
+Not in this version:
+
+- **The desktop and private port web pages** (`/v1/sandboxes/{id}/web/{port}/`) without Tailscale. They still need Tailscale. Pyo never serves a sandbox's web pages from its own origin.
+- **Hetzner sandbox servers without Tailscale.** `add_cloud_server` is unchanged and still needs Tailscale.
+
+Costs accepted with the decision:
+
+- Terminal and file bytes pass through Pyo for these servers.
+- The join is guarded by the one-time code alone (15 minutes, one use, kept as its hash). That's the same trust as a cluster's connect command.
+
+### Words
+
+- In code, the database and this design: `relay`. A relay server is one whose clients go through Pyo.
+- In anything a user reads (the dashboard, script output, errors, the user docs): "through Pyo" or "without Tailscale". Never "relay".
+
+### How it works
+
+```text
+ sandbox server, no tailnet                     Pyo (public HTTPS)
+ ┌──────────────────────────┐                   ┌─────────────────────────────┐
+ │ pyo-sandbox daemon       │  1 long poll      │ /api/sandbox-agent/v1       │
+ │  (its own key) ──────────┼──────────────────▶│   /commands                 │
+ │                          │◀─ 2 signed relay ─│                             │
+ │  3 one WebSocket a call ─┼──────────────────▶│   /relay/{session}          │
+ │  serves its client API   │◀═ 4 HTTP/1.1 ═════│ /api/sandbox-relay/v1/…     │
+ └──────────────────────────┘                   └──────────────▲──────────────┘
+                                                               │ terminal, exec, files, ports
+                                                               │ (sandbox token from Pyo)
+                                                     browsers and SDKs, anywhere
+```
+
+1. The daemon long-polls for its commands, as every outbound server does.
+2. A client calls `<Pyo>/api/sandbox-relay/v1/sandboxes/{id}/…` with its sandbox token. Pyo checks the token, makes a session and queues a signed `relay` command for the sandbox's server.
+3. The daemon dials `GET /api/sandbox-agent/v1/relay/{session}` (WebSocket), signed like its other requests.
+4. Pyo speaks HTTP/1.1 to the daemon over that socket and passes the answer back to the client.
+
+One socket carries one client call. Everything Pyo itself does over the channel (create, delete, pause, resume, MCP and API exec, files up to 2 MiB, ports, templates, edge certificates) already works without a tailnet and doesn't change.
+
+### The four contexts
+
+| | Self-hosted | Pyo Cloud |
+|---|---|---|
+| **Team** | The team's Tailscale, or Pyo's own, is used when there is one: unchanged. With neither, the server joins without Tailscale and reaches Pyo at its public HTTPS address. Clients go through Pyo | With the team's Tailscale: unchanged. Without: the server joins with the code only, reaches Pyo at `PYO_AGENT_API_URL`, and clients go through Pyo Cloud |
+| **Global** | The installation's own servers (no team): the same rule, by whether Pyo's own cluster has Tailscale. Only the installation's admin adds them | None. Each team has only its own |
+
+Who decides: nobody picks a mode. Pyo picks it each time it makes a join command (add, **Reset access**, **Update**): Tailscale when the server's tailnet is there, else without. A team that sets up Tailscale later presses **Reset access** on a server to move it onto the tailnet.
+
+Pyo doesn't fall back when Tailscale is set up but broken (the holder is gone, the holder isn't connected, the tailnet isn't read yet). Those keep today's errors.
+
+This replaces two earlier points of this document. A Pyo Cloud team without Tailscale no longer gets "Set up Tailscale on Integrations" or a 400 from `createSandboxJoinCode`. On self-hosted, a team with no tailnet and no public address for Pyo gets the 409 below instead of "Pyo isn't reachable from your team's tailnet".
+
+### Database
+
+One migration:
+
+```sql
+-- A sandbox server with no tailnet: its clients go through Pyo.
+ALTER TABLE pyo.sandbox_servers ADD COLUMN relay boolean NOT NULL DEFAULT false;
+
+-- A client call waiting for its server's socket (sandbox/relay.rs).
+CREATE TABLE pyo.sandbox_relay_sessions (
+  id         text PRIMARY KEY,           -- sbr_…
+  server_id  text NOT NULL REFERENCES pyo.sandbox_servers (id) ON DELETE CASCADE,
+  team_id    text,                       -- NULL: the installation's server
+  relay      text,                       -- the replica holding the client (config.relay_addr)
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+```
+
+- Row security like the other team tables.
+- Session rows are short-lived. A row is deleted when its call ends, and swept after a few minutes.
+- A relay server has `tailnet_name` NULL, no tailnet address and `via_cluster` NULL.
+
+### Wire types (pyo-proto)
+
+In `sandbox::outbound`:
+
+- `JoinRequest`: `address`, `hostname` and `tailnetName` may be left out. A server without Tailscale sends them empty. An older Pyo still gets them from a tailnet server.
+- `RELAY_PATH` (`/relay`): the daemon's end of a call, `GET <pyoUrl>/api/sandbox-agent/v1/relay/{session}`.
+- `CLIENT_PREFIX` (`/api/sandbox-relay`): what a client's `connection.url` ends in for such a server. Clients add `/v1/sandboxes/{id}/…` as they do to a daemon's URL.
+- The limits, used by both sides:
+
+  | Constant | Value | What |
+  |---|---|---|
+  | `RELAY_BODY_CAP` | 64 MiB | The largest request or response body |
+  | `RELAY_HTTP_SECS` | 600 | The longest plain call |
+  | `RELAY_SOCKET_SECS` | 14400 (4 hours) | The longest WebSocket |
+  | `RELAY_DIAL_SECS` | 20 | How long Pyo waits for the daemon's socket |
+  | `RELAY_MAX_OPEN` | 64 | Calls open at once per server |
+
+In `sandbox`, the commands:
+
+- `DaemonCommand::Relay`, on the wire `{"type": "relay", "session": "sbr_…"}`. It's about no sandbox (`sandbox_id()` is None).
+- `DaemonResult::Relaying`, on the wire `{"type": "relaying"}`: the daemon started dialing. A failure to dial is the usual `error` result.
+
+The daemon's config: its `outbound` part gets `relay` (boolean, false when left out, left out when false). With `relay: true`, `tailnetName` is empty.
+
+### The tunnel
+
+- Each binary WebSocket message is the next bytes of one HTTP/1.1 connection, in either direction. Text messages are ignored. A close ends the connection.
+- Each hop answers its own pings and pongs and never passes them on. Both ends ping every 30 seconds (`KEEPALIVE` in terminal.rs).
+- Pyo is the HTTP client on the tunnel. The daemon is the HTTP server. It serves its client API router on it, with the same routes and the same token checks as on :7443. The exception is the web pages routes (`/v1/sandboxes/{id}/web/…`), which a tunnel never serves (404).
+- A client's WebSocket (`…/connect`): Pyo upgrades the client, opens a WebSocket to the daemon over the tunnel with the same subprotocols, and passes messages both ways. Close codes and reasons pass too. The daemon refuses with 4000 plus the HTTP status, and clients read that.
+
+### Pyo's side
+
+#### The client route
+
+`ANY /api/sandbox-relay/v1/sandboxes/{id}` and `ANY /api/sandbox-relay/v1/sandboxes/{id}/{*rest}`. Also `GET /api/sandbox-relay/v1/health`: 200, answered by Pyo itself, no token. The dashboard and SDKs probe `<url>/v1/health`.
+
+1. **No cookie and no API key is read.** The only credential is the sandbox token, as the daemon takes it: `Authorization: Bearer <token>`, the WebSocket subprotocol `pyo.token.<token>`, or `?token=`.
+2. **Pyo checks the token itself, before anything else:** its signature with Pyo's sandbox token key, that it hasn't run out, that it's for this sandbox, and that it's a client token. No valid token: 401 in the daemon's error shape (`{"type":"error","error":{"code","message"}}`), and nothing is queued. A WebSocket is refused the way the daemon does it: accepted, then closed with 4401.
+3. **The sandbox's server must be a relay server that joined** (`relay AND outbound AND state = 'ready'`). A tailnet server answers 409 "This sandbox's server answers on your tailnet." A sandbox that ended or whose server is gone answers 404 or 409 as `getSandbox` words it.
+4. **`rest` starting with `web/` is refused:** 404 "Web pages open on your tailnet." Anything that isn't under the sandbox in the token is refused.
+5. **Rate limits** (ratelimit.rs, its conventions): calls per sandbox and per server per minute, and at most `RELAY_MAX_OPEN` open per server. Over a limit: 429 with a plain message.
+6. **The session.** Pyo makes a session (`sbr_…`), registers the waiter (the `Waiting` map in `AppState`, shared with terminals), writes the session row with this replica's `relay_addr`, queues `DaemonCommand::Relay { session }` on the server's channel and wakes its long poll. The command is signed when the server takes it, as every command is.
+7. **The wait.** Pyo waits up to `RELAY_DIAL_SECS` for the daemon's socket. None: 504 "The sandbox server didn't answer. Is it online?"
+8. **The request.** Pyo speaks HTTP/1.1 over the tunnel. It sends the client's method, the path `/v1/sandboxes/{id}/{rest}` with its query, and only these request headers: `authorization`, `content-type`, `content-length`, and for a WebSocket the token subprotocol. The body is streamed and capped at `RELAY_BODY_CAP` (413, plain message).
+9. **The answer.** The status, and the body streamed with the same cap. Response headers are rebuilt, never copied through:
+   - `content-type` is `application/json` when the daemon said so, else `application/octet-stream`.
+   - Always `x-content-type-options: nosniff`, `cache-control: no-store` and `content-security-policy: sandbox; default-src 'none'`.
+   - `content-disposition: attachment` when it isn't JSON.
+   - Never a `set-cookie`.
+
+   A sandbox controls these bytes, and they come from Pyo's own origin. The browser must never render or run them.
+10. **Time limits.** `RELAY_HTTP_SECS` for a call, `RELAY_SOCKET_SECS` for a WebSocket. The session row goes when the call ends.
+
+#### The daemon's end
+
+`GET /api/sandbox-agent/v1/relay/{session}` (WebSocket), behind the channel's `verify` (the server's signed request). The session must be this server's, and less than a minute old. Then `terminal::hand_over`: this replica's waiter takes the socket, or it's passed on to the replica that holds the client, with a relay ticket. `hand_over`, `relayed` and `relay_tickets` are reused as they are.
+
+#### Joining and adding
+
+- **The join** (`outbound::join`). A relay server (the row's `relay`) skips the tailnet checks: the tailnet address, the suffix, `tag:pyo`, the holder's list. The code, the key and the runtime are checked as before. Pyo stores no tailnet name or address. The answer's config has `outbound.relay: true` and an empty `tailnetName`. A tailnet server's join is unchanged, down to its refusals.
+- **Hosted** `createSandboxJoinCode` and `resetSandboxServerAccess`. A team with no Tailscale gets a relay server: no Tailscale key is asked for, `via_cluster` is NULL, and `pyo_url` is `PYO_AGENT_API_URL`. A team with Tailscale: unchanged, errors included.
+- **Self-hosted** `addSandboxServer` and `resetSandboxServerAccess` (**Update** too). When there's no Tailscale for the server (the team has none and Pyo's own cluster has none), it's a relay server and `pyo_url` is Pyo's public HTTPS address. No such address: 409 "Pyo has no HTTPS address this server can reach. Open the public dashboard or set up Tailscale, then add the server again."
+- **The command.** For a relay server it has `--no-tailscale` and no `--tailscale-key`. Everything else is the same.
+- **Each new join command sets the row's `relay` again.** So **Reset access** moves a server onto the tailnet once the team has Tailscale, and back.
+
+#### What the API shows
+
+- `listSandboxServers`: `relay` (boolean) on each server. `tailnetName` is null for a relay server.
+- `connection` (`createSandbox`, `getSandbox`, `createSandboxToken`): for a relay server `url` is `<origin>/api/sandbox-relay`. `<origin>` is the scheme and host the caller reached Pyo at, falling back to Pyo's public URL. `webUrl` is left out. A new field `throughPyo: true`, left out when false.
+- `listSandboxes` and `getSandbox`: `url` the same way, and `throughPyo: true`.
+- Opening the desktop or a web page on such a sandbox, wherever the API or MCP hands out a web URL: a plain refusal, "The desktop opens on your tailnet. Set up Tailscale, then press Reset access on the server."
+- OpenAPI descriptions and MCP tool texts that say "on your tailnet" say both ways.
+
+### The daemon
+
+- **`outbound.relay: true` in its config:** no HTTPS listener on a tailnet name, and no `tailscale` lookups anywhere. The edge proxy on 80 and 443 is unchanged.
+- **`pyo-sandbox join`:** the join file may carry `"relay": true`, and then no `address`, `hostname` or `tailnetName`. It never calls `tailscale` then.
+- **`DaemonCommand::Relay { session }`** comes only from Pyo, over the channel, as every command does. The daemon answers `Relaying`. In its own task it dials `wss://…/api/sandbox-agent/v1/relay/{session}` with the signed headers, then serves one HTTP/1.1 connection with upgrades on it, with the client router and no web pages routes. The tunnel ends when the connection does, or after `RELAY_SOCKET_SECS`.
+- **At most `RELAY_MAX_OPEN` at once.** Over that: an `error` result with a plain message.
+- **A daemon that isn't a relay server** refuses the command (`forbidden`).
+- **A client call over a tunnel is checked exactly like one on :7443:** the sandbox token, its scopes, its sandbox. Pyo's check doesn't replace the daemon's.
+- CORS and Private Network Access headers aren't needed on a tunnel.
+
+### sandbox.sh
+
+- **`--no-tailscale`.** No Tailscale install, no `tailscale up`, no tag check, no certificate and no certificate timer. The join file has `"relay": true` and no tailnet fields. On a run without a code the mode is read back from `/etc/pyo-sandbox/config.json`, as `outbound` is.
+- `--tailscale-key` and `--no-tailscale` together: it stops with a plain message.
+- **Firewall** (ufw active): 80 and 443 for the edge only. Nothing for 7443.
+- **Its health check** after the join can't call HTTPS on a tailnet name. It waits for the daemon to be running and joined instead.
+- **A server that moves between modes** (**Reset access** with the other kind of command) ends up clean. Moving off the tailnet removes the certificate timer and its files but leaves Tailscale itself alone. Moving onto the tailnet sets them up.
+- **Output** stays short and plain, with live progress. Without Tailscale its last lines say "The terminal and files open in Pyo." and nothing about a tailnet.
+- `scripts/sandbox.test.sh` covers the new flag and both mode moves.
+
+### The dashboard
+
+- **Add sandbox server.** No "set up Tailscale first" block when there's no Tailscale. On Pyo Cloud the form shows for every team. On self-hosted it shows too, and the API's 409 (no HTTPS address) is shown as it is. The block for a team with Tailscale whose Pyo isn't on Tailscale stays.
+- **One line on the add form** when the server will join without Tailscale: "Without Tailscale, the terminal and files go through Pyo. The desktop needs Tailscale." with the existing Set up Tailscale link.
+- **Server list.** Where a tailnet name shows, a relay server shows "Through Pyo".
+- **Terminal, exec and files** build every call from `connection.url`, so they work unchanged. For a `throughPyo` connection the "reachable" probe and the "answers only on your tailnet" messages don't show. It says "Can't reach the sandbox server. Is it online?" instead.
+- **Desktop and web page buttons** on a `throughPyo` sandbox are off, with "Needs Tailscale" as the reason. Nothing flashes while the connection loads.
+
+### The SDK
+
+No change is needed: it builds every call from `connection.url`. One message says "It answers on your tailnet only." and gets wording that reads right for both kinds of server. A test covers a `/api/sandbox-relay` URL.
+
+### Pyo Cloud's signer
+
+- Pyo Cloud's signer signs only the command kinds on its list. It needs `relay` there.
+- Until a signer with it is deployed, a Cloud relay server's calls through Pyo fail. The join and Pyo's own commands still work.
+- The self-hosted local signer (`sandbox/outbound/signer.rs`) gets `relay` too if it filters kinds.
+
+### Compatibility
+
+- A daemon from before this never gets a `relay` command. A relay server only exists once it joined with the new script and daemon, and the join command pins the version.
+- A new daemon on an older Pyo: nothing changes for it. It only joins without Tailscale when its command says `--no-tailscale`.
+- The schema change is additive, so the release before keeps working against it during an update.
+
+### Security notes
+
+- **A breached cloud-api.** It could already queue signed exec commands for any sandbox. Now it also carries terminal and file bytes in flight for servers without Tailscale. Teams that want Pyo out of that path set up Tailscale.
+- **A breached sandbox server.** Nothing new. It still holds only its own channel key.
+- **A stolen join code** for a relay server lets someone register their own key before the real server does, as before the `tag:pyo` check existed. The real server's join then fails, the team sees it, and **Reset access** fixes it. With Tailscale the `tag:pyo` check still applies.
+- **The client route** takes sandbox tokens only, checks them before anything is queued, never reads cookies, and rebuilds response headers. Nothing from a sandbox renders or runs on Pyo's origin.
+
+### What building it settled
+
+- **The daemon's config type** (`OutboundConfig`) lives in `crates/pyo-sandbox`, not pyo-proto. Its `relay` field is added there.
+- **The limits' types.** `RELAY_BODY_CAP` and `RELAY_MAX_OPEN` are `usize`, like the channel's other caps. The three times are `u64` seconds.
