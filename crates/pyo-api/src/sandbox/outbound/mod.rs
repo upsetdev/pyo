@@ -127,17 +127,22 @@ fn q(s: &str) -> String {
 
 impl Joining {
     /// The command that makes a machine this sandbox server (sandbox.sh's
-    /// outbound mode: `--pyo-url` instead of `--pyo`).
-    pub fn command(&self, base: &str, version: &str) -> String {
+    /// outbound mode: `--pyo-url` instead of `--pyo`), with `files`' flag:
+    /// a release's `--version`, or a development build's `--dev-commit`.
+    /// `base` is where the other scripts come from: a development build's
+    /// sandbox.sh may come from elsewhere ([`crate::join::SandboxFiles::script_base`]).
+    pub fn command(&self, base: &str, files: crate::join::SandboxFiles) -> String {
+        let (flag, value) = files.arg();
         let mut c = format!(
-            "curl -fsSL {base}/sandbox.sh | bash -s -- --pyo-url {} --server {} --name {} --code {} --tailscale-key {} --command-key {} --version {}",
+            "curl -fsSL {}/sandbox.sh | bash -s -- --pyo-url {} --server {} --name {} --code {} --tailscale-key {} --command-key {} {flag} {}",
+            files.script_base(base.to_owned()),
             q(&self.pyo_url),
             q(&self.server_id),
             q(&self.name),
             q(&self.code),
             q(&self.tailscale_key),
             q(&self.command_keys),
-            q(version),
+            q(&value),
         );
         if let Some(d) = &self.edge_domain {
             c.push_str(&format!(" --edge-domain {}", q(d)));

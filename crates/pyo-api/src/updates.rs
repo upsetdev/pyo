@@ -75,6 +75,18 @@ pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// The commit a development build was made from: `PYO_DEV_COMMIT` when it
+/// was compiled, a full commit hash. CI's dev images
+/// (.github/workflows/dev-images.yml) and scripts/pyo-up.sh set it. A
+/// release is built without it, so this is None there.
+pub fn dev_commit() -> Option<&'static str> {
+    dev_commit_of(option_env!("PYO_DEV_COMMIT"))
+}
+
+fn dev_commit_of(value: Option<&'static str>) -> Option<&'static str> {
+    value.filter(|c| c.len() == 40 && c.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 /// Whether version `a` is later than `b`. A release candidate compares as
 /// its release does, and comes just before it (`pyo_proto::version_order`).
 fn newer(a: &str, b: &str) -> bool {
@@ -1527,6 +1539,18 @@ async fn advance_agents(s: &AppState, u: &UpdateRow) -> ApiResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A development build is marked with its full commit hash. Anything
+    /// else (unset, empty as release.yml builds it, a short or odd value)
+    /// is a release build.
+    #[test]
+    fn a_development_build_names_its_commit() {
+        let c = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(dev_commit_of(Some(c)), Some(c));
+        for v in [None, Some(""), Some("0123456"), Some("0123456789ABCDEF0123456789ABCDEF01234567"), Some("dev")] {
+            assert_eq!(dev_commit_of(v), None, "{v:?}");
+        }
+    }
 
     #[test]
     fn agents_move_to_the_new_image_after_their_install() {

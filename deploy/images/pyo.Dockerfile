@@ -37,6 +37,10 @@ COPY crates ./crates
 COPY deploy/sandbox.sh ./deploy/sandbox.sh
 COPY deploy/install.sh ./deploy/install.sh
 ARG CARGO_PROFILE=release
+# A development build's commit (40 hex): pyo-api then gives sandbox servers
+# the files CI published for it (.github/workflows/dev-images.yml), not a
+# release's. Releases leave it empty.
+ARG PYO_DEV_COMMIT=
 # Static (musl): pyo-builder (it also runs on any Linux VM), pyo-flows and
 # pyo-static (scratch images), the CLI and the verifier (it runs on a
 # customer's server, outside any image). The two builds run side by side, each in its

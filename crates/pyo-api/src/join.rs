@@ -58,6 +58,62 @@ pub const fn is_release_candidate(version: &str) -> bool {
     true
 }
 
+/// Where a development build's sandbox.sh comes from: its own commit's, in
+/// Pyo's repository (`<url>/<commit>/deploy/sandbox.sh`). pyo.dev has only
+/// releases' scripts.
+pub const DEV_SCRIPTS_URL: &str = "https://raw.githubusercontent.com/upsetdev/pyo";
+
+/// Which sandbox server files a sandbox server's command installs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxFiles<'a> {
+    /// A release's (sandbox.sh `--version`), from its GitHub release.
+    Release(&'a str),
+    /// A development build's: the ones CI published for its commit
+    /// (sandbox.sh `--dev-commit`, .github/workflows/dev-images.yml).
+    Dev(&'a str),
+}
+
+impl SandboxFiles<'static> {
+    /// This build's: its commit's on a development build
+    /// ([`crate::updates::dev_commit`]), else this release's.
+    pub fn current() -> Self {
+        match crate::updates::dev_commit() {
+            Some(commit) => Self::Dev(commit),
+            None => Self::Release(env!("CARGO_PKG_VERSION")),
+        }
+    }
+}
+
+impl SandboxFiles<'_> {
+    /// sandbox.sh's flag and its value.
+    pub fn arg(&self) -> (&'static str, String) {
+        match self {
+            Self::Release(version) => ("--version", (*version).to_owned()),
+            Self::Dev(commit) => ("--dev-commit", (*commit).to_owned()),
+        }
+    }
+
+    /// Where sandbox.sh comes from, given where the other scripts would
+    /// (`base`). A development build's never comes from a release
+    /// (pyo.dev, GitHub's releases): that sandbox.sh doesn't know
+    /// `--dev-commit`. It comes from its commit instead. Pyo's own copy
+    /// (`/install`) or a mirror is used as it is.
+    pub fn script_base(&self, base: String) -> String {
+        match self {
+            Self::Dev(commit) if published(&base) => format!("{DEV_SCRIPTS_URL}/{commit}/deploy"),
+            _ => base,
+        }
+    }
+}
+
+/// A release's published scripts: pyo.dev's, or a GitHub release's.
+fn published(base: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    base == PUBLISHED_SCRIPTS_URL
+        || base.starts_with(&format!("{PUBLISHED_SCRIPTS_URL}/"))
+        || base.starts_with(&format!("{RELEASES_URL}/"))
+}
+
 /// Where the commands for other machines fetch their scripts from, first
 /// of:
 /// 1. `PYO_SCRIPTS_URL`, when set (a mirror, or pyo.dev);
@@ -110,7 +166,9 @@ fn pick_scripts_url(configured: Option<&str>, pyo: &[Option<&str>]) -> String {
 ///
 /// A dev build's version may not be a published release, so pyo.dev has no
 /// scripts for it: dev builds set `PYO_SCRIPTS_URL` (to a mirror, or a Pyo
-/// the new machine can reach).
+/// the new machine can reach). Sandbox servers' commands take sandbox.sh
+/// from [`SandboxFiles::script_base`], which gives a development build its
+/// own commit's.
 ///
 /// Commands for machines already on the tailnet use [`scripts_url`].
 pub fn scripts_url_before_tailnet() -> String {

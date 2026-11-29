@@ -1362,7 +1362,7 @@ pub async fn add_server(s: &AppState, user: &User, req: AddServer) -> ApiResult<
     let at = outbound::Where::now();
     let j = outbound::add(s, signer.as_ref(), user, req.team_id.as_deref(), &req.name, edge, &at).await?;
     let base = crate::join::scripts_url_before_tailnet();
-    let command = j.command(&base, env!("CARGO_PKG_VERSION"));
+    let command = j.command(&base, crate::join::SandboxFiles::current());
     let teams: Vec<String> = req.team_id.iter().cloned().collect();
     let server = server_views(&mut *s.db.acquire().await?, &teams, Some(&j.server_id))
         .await?
@@ -1584,13 +1584,16 @@ pub async fn add_cloud_server(s: &AppState, user: &User, req: AddCloudServer) ->
     .await?;
     // It's on the tailnet before it asks. Its join code comes with the
     // details, made when it asks (cloud/bootstrap.rs).
-    let base = crate::join::scripts_url(Some(&crate::join::friendly(&api)));
+    // A development build's sandbox.sh and files are its commit's.
+    let files = crate::join::SandboxFiles::current();
+    let base = files.script_base(crate::join::scripts_url(Some(&crate::join::friendly(&api))));
+    let (flag, value) = files.arg();
     let mut args: Vec<(&str, Option<String>)> = vec![
         ("--pyo-url", Some(pyo_url)),
         ("--command-key", Some(command_keys)),
         ("--server", Some(id.clone())),
         ("--name", Some(req.name.clone())),
-        ("--version", Some(env!("CARGO_PKG_VERSION").into())),
+        (flag, Some(value)),
     ];
     if let Some(d) = &edge {
         args.push(("--edge-domain", Some(d.clone())));

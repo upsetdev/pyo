@@ -163,12 +163,20 @@ fn the_command_quotes_everything() {
         edge_domain: None,
         expires_at: 0,
     };
+    use crate::join::SandboxFiles;
     assert_eq!(
-        j.command("https://scripts.example.com", "0.51.1"),
+        j.command("https://scripts.example.com", SandboxFiles::Release("0.51.1")),
         "curl -fsSL https://scripts.example.com/sandbox.sh | bash -s -- --pyo-url 'https://agent.example.com' --server 'sbs_one' --name 'it'\\''s sbx' --code 'abc' --tailscale-key 'tskey-auth-1' --command-key 'KEY1,KEY2' --version '0.51.1'"
     );
+    // A development build: its commit's sandbox.sh and files.
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(
+        j.command("https://pyo.dev/v/0.52.0", SandboxFiles::Dev(commit)),
+        format!("curl -fsSL https://raw.githubusercontent.com/upsetdev/pyo/{commit}/deploy/sandbox.sh | bash -s -- --pyo-url 'https://agent.example.com' --server 'sbs_one' --name 'it'\\''s sbx' --code 'abc' --tailscale-key 'tskey-auth-1' --command-key 'KEY1,KEY2' --dev-commit '{commit}'")
+    );
     let j = Joining { edge_domain: Some("sbx.example.com".into()), ..j };
-    assert!(j.command("https://s.example.com", "0.51.1").ends_with(" --edge-domain 'sbx.example.com'"));
+    assert!(j.command("https://s.example.com", SandboxFiles::Release("0.51.1")).ends_with(" --edge-domain 'sbx.example.com'"));
+    assert!(j.command("https://s.example.com", SandboxFiles::Dev(commit)).ends_with(" --edge-domain 'sbx.example.com'"));
 }
 
 #[test]
