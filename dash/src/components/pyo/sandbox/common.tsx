@@ -1,7 +1,7 @@
 import { CheckCircleIcon, CircleNotchIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { useHosted } from "~/components/pyo/Managed";
-import { NeedsTailscale, SetUpTailscaleLink, teamTailscale } from "~/components/pyo/Tailscale";
+import { SetUpTailscaleLink, teamTailscale } from "~/components/pyo/Tailscale";
 import { TailnetLockWait } from "~/components/pyo/TailnetLock";
 import { AppLink } from "~/components/ui/AppLink";
 import { LiveCommand } from "~/components/pyo/LiveCommand";
@@ -11,14 +11,16 @@ import { Field, Input } from "~/components/ui/Field";
 import { Callout } from "~/components/ui/Panel";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { DNS_LABEL } from "~/lib/pyo/format";
-import { addServerBlock } from "~/lib/pyo/sandboxTemplates";
 import {
+  NEEDS_TAILSCALE,
   OFF_TEAM_TAILNET,
   RUNTIME_LABEL,
   SANDBOX_STATE,
   SERVER_STATE,
   desktopBlocked,
+  addServerBlock,
   gettingReady,
+  joinsWithoutTailscale,
   reachable,
   sandboxApi,
   tailnetUrl,
@@ -66,7 +68,9 @@ function useReach(urls: string[]) {
 /**
  * Why each sandbox's desktop can't open, or null when it can. On Pyo Cloud
  * it opens on its server's tailnet name, so only from devices on the team's
- * tailnet: a browser that doesn't reach the server gets that note. `list`:
+ * tailnet: a browser that doesn't reach the server gets that note. On a
+ * server without Tailscale it never opens, and the sandbox says so itself
+ * (`throughPyo`), so the note is there as soon as the button is. `list`:
  * the sandboxes that show a desktop button.
  */
 export function useDesktopNotes(list: Sandbox[]) {
@@ -74,6 +78,7 @@ export function useDesktopNotes(list: Sandbox[]) {
   const serverOf = (x: Sandbox) => s.sandboxServers.find((v) => v.id === x.serverId);
   const ok = useReach(list.flatMap((x) => tailnetUrl(serverOf(x)) ?? []));
   return (x: Sandbox) => {
+    if (x.throughPyo) return NEEDS_TAILSCALE;
     const server = serverOf(x);
     const url = tailnetUrl(server);
     return desktopBlocked(server) ?? (url && ok[url] === false ? OFF_TEAM_TAILNET : null);
@@ -247,7 +252,8 @@ export function JoinCommandView({
 }
 
 /** Add a sandbox server: your own, with a one-time code in one command.
- * On Pyo Cloud it joins the team's tailnet, then Pyo over HTTPS. */
+ * It joins the tailnet when there's one, then Pyo over HTTPS. With no
+ * Tailscale it joins with the code alone, and says what that means. */
 export function AddSandboxServer({ onDone }: { onDone?: () => void }) {
   const s = usePyo();
   const role = roleIn(s);
@@ -283,7 +289,8 @@ export function AddSandboxServer({ onDone }: { onDone?: () => void }) {
 
   // Wait for what decides the form: self-hosted or Pyo Cloud.
   if (hosted === undefined) return null;
-  const block = addServerBlock({ hosted, pyoTailnet: !!s.tailscale, teamTailscale: !!teamTailscale(s) });
+  const tailscale = { hosted, pyoTailnet: !!s.tailscale, teamTailscale: !!teamTailscale(s) };
+  const block = addServerBlock(tailscale);
 
   if (!canManage)
     return (
@@ -292,16 +299,8 @@ export function AddSandboxServer({ onDone }: { onDone?: () => void }) {
       </p>
     );
 
-  if (hosted && block === "tailscale")
-    return (
-      <p className="text-[13px] text-muted-foreground">
-        Sandbox servers join your team's tailnet. <SetUpTailscaleLink /> in Integrations first.
-      </p>
-    );
-
   return (
     <div className="space-y-4">
-      {hosted ? null : <NeedsTailscale />}
       {result ? (
         <JoinCommandView
           joining={result}
@@ -357,7 +356,13 @@ export function AddSandboxServer({ onDone }: { onDone?: () => void }) {
               )}
             </Callout>
           ) : null}
-          {/* The team has Tailscale, so NeedsTailscale above shows nothing: the reason the button is off goes here. */}
+          {joinsWithoutTailscale(tailscale) ? (
+            <p className="text-[12px] text-muted-foreground">
+              Without Tailscale, the terminal and files go through Pyo. The desktop needs Tailscale.{" "}
+              <SetUpTailscaleLink />
+            </p>
+          ) : null}
+          {/* Why the button is off. */}
           {block === "pyo" ? (
             <Callout tone="warning">
               {s.user.isAdmin

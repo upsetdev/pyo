@@ -4,9 +4,18 @@
 import { expect, test } from "bun:test";
 import {
   addServerBlock,
+  callError,
   defaultTemplate,
   desktopBlocked,
+  DESKTOP_NEEDS_TAILSCALE,
+  joinsWithoutTailscale,
+  NEEDS_TAILSCALE,
   NEEDS_UPDATE,
+  OFF_TAILNET,
+  OFF_TEAM_TAILNET,
+  offTailnet,
+  SERVER_OFFLINE,
+  THROUGH_PYO,
   desktopUrl,
   fieldsSwapped,
   freeLabel,
@@ -221,18 +230,74 @@ test("the create button counts up over every step", () => {
   expect(gettingReady("desktop", "sandbox-1", 42)).toBe("Getting desktop ready on sandbox-1… 42%");
 });
 
-test("adding a sandbox server: self-hosted and Pyo Cloud, with or without the team's Tailscale", () => {
+test("adding a sandbox server: only Pyo's own server off Tailscale blocks it", () => {
   const block = (hosted: boolean, pyoTailnet: boolean, teamTailscale: boolean) =>
     addServerBlock({ hosted, pyoTailnet, teamTailscale });
   // Self-hosted, on Pyo's tailnet: the team's own Tailscale or Pyo's.
   expect(block(false, true, true)).toBe("");
   expect(block(false, true, false)).toBe("");
-  // Self-hosted, Pyo's server off Tailscale.
+  // Self-hosted, the team has Tailscale but Pyo's server is off it.
   expect(block(false, false, true)).toBe("pyo");
-  expect(block(false, false, false)).toBe("tailscale");
-  // Pyo Cloud: the team's own Tailscale only, never "ask an installation admin".
+  // No Tailscale at all: it joins without, so nothing blocks.
+  expect(block(false, false, false)).toBe("");
+  // Pyo Cloud never blocks, and never says "ask an installation admin".
   expect(block(true, false, true)).toBe("");
-  expect(block(true, false, false)).toBe("tailscale");
-  expect(block(true, true, false)).toBe("tailscale");
+  expect(block(true, false, false)).toBe("");
+  expect(block(true, true, false)).toBe("");
   expect(block(true, true, true)).toBe("");
+});
+
+test("a new sandbox server joins without Tailscale when there's none for it", () => {
+  const without = (hosted: boolean, pyoTailnet: boolean, teamTailscale: boolean) =>
+    joinsWithoutTailscale({ hosted, pyoTailnet, teamTailscale });
+  // Self-hosted: neither the team's nor Pyo's own.
+  expect(without(false, false, false)).toBe(true);
+  expect(without(false, true, false)).toBe(false);
+  expect(without(false, true, true)).toBe(false);
+  // Blocked instead ("pyo"), so no line about joining without.
+  expect(without(false, false, true)).toBe(false);
+  // Pyo Cloud: the team's own only, whatever Pyo Cloud itself runs on.
+  expect(without(true, false, false)).toBe(true);
+  expect(without(true, true, false)).toBe(true);
+  expect(without(true, false, true)).toBe(false);
+  expect(without(true, true, true)).toBe(false);
+});
+
+test("a server without Tailscale has no tailnet address and no desktop", () => {
+  const server = { outbound: true, relay: true, tailnetName: null };
+  expect(tailnetUrl(server)).toBe(null);
+  expect(desktopBlocked(server)).toBe(NEEDS_TAILSCALE);
+  // Never "needs an update" or "isn't ready yet": neither would come true.
+  expect(desktopBlocked({ outbound: false, relay: true, tailnetName: null })).toBe(NEEDS_TAILSCALE);
+  // A name left over from when it was on the tailnet isn't called.
+  expect(tailnetUrl({ outbound: true, relay: true, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(null);
+  expect(tailnetUrl({ outbound: true, relay: false, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(
+    "https://sbx-1.tail1234.ts.net:7443",
+  );
+});
+
+test("a call that didn't get there: the tailnet, or the server through Pyo", () => {
+  expect(offTailnet({ url: "https://pyo.example/api/sandbox-relay", throughPyo: true })).toBe(SERVER_OFFLINE);
+  expect(offTailnet({ url: "https://sbx-1.tail1234.ts.net:7443" })).toBe(OFF_TEAM_TAILNET);
+  expect(offTailnet({ url: "https://sbx-1.tail1234.ts.net:7443", throughPyo: false })).toBe(OFF_TEAM_TAILNET);
+  expect(offTailnet({ url: "http://100.64.0.1:7070" })).toBe(OFF_TAILNET);
+  expect(offTailnet({ url: null })).toBe(OFF_TAILNET);
+  expect(offTailnet(null)).toBe(OFF_TAILNET);
+  // Nothing a person reads names how Pyo carries the call.
+  for (const text of [SERVER_OFFLINE, THROUGH_PYO, NEEDS_TAILSCALE, DESKTOP_NEEDS_TAILSCALE])
+    expect(text.toLowerCase()).not.toContain("relay");
+});
+
+test("a refused call says what the daemon or Pyo said", () => {
+  // The daemon's shape, which Pyo also uses for a bad token.
+  expect(callError({ type: "error", error: { code: "unauthorized", message: "The token ran out." } }, 401)).toBe(
+    "The token ran out.",
+  );
+  // Pyo's own shape.
+  expect(callError({ error: "The sandbox server didn't answer. Is it online?" }, 504)).toBe(
+    "The sandbox server didn't answer. Is it online?",
+  );
+  expect(callError(null, 502)).toBe("The sandbox server answered 502.");
+  expect(callError({ error: {} }, 500)).toBe("The sandbox server answered 500.");
+  expect(callError({ error: "" }, 500)).toBe("The sandbox server answered 500.");
 });

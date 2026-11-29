@@ -27,7 +27,8 @@ import { AddSandboxServer, RuntimeBadge } from "./common";
 // Add a sandbox server: two square tiles first. "Hetzner" has Pyo buy the
 // server and set it up (or connects Hetzner first). "Command line" is the
 // one-line sandbox.sh for a server you have. On Pyo Cloud only the command
-// shows: the server joins the team's tailnet, then Pyo over HTTPS.
+// shows. A server joins the tailnet when there's one, then Pyo over HTTPS.
+// Hetzner still needs Tailscale.
 
 type How = "hetzner" | "command";
 

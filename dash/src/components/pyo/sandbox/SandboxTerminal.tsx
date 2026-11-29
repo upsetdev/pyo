@@ -14,9 +14,10 @@ import {
   type Sandbox,
 } from "~/lib/pyo/sandbox";
 
-// A terminal in the sandbox, straight to its server's daemon over the
-// WebSocket (crates/pyo-sandbox/src/api.rs), with the client token Pyo
-// signs. The daemon speaks envd's frames: a `pty` request opens stream 1,
+// A terminal in the sandbox, to its server's daemon over the WebSocket
+// (crates/pyo-sandbox/src/api.rs), with the client token Pyo signs:
+// straight to its tailnet name, or through Pyo for a server without
+// Tailscale. The daemon speaks envd's frames: a `pty` request opens stream 1,
 // keys go up as Stdin on it and the terminal comes back as Stdout.
 
 type Phase =
@@ -77,12 +78,12 @@ export function SandboxTerminal({
       .then((socket) => {
         if (disposed) return socket.close();
         ws = socket;
-        socket.onerror = () => !started && end(offTailnet(sandbox.url), true);
+        socket.onerror = () => !started && end(offTailnet(sandbox), true);
         // A refused connection closes with code 4000 + the HTTP status and the reason.
         socket.onclose = (e) =>
           e.code >= 4000 && e.reason
             ? end(e.reason, true)
-            : end(started ? "Disconnected." : offTailnet(sandbox.url), !started);
+            : end(started ? "Disconnected." : offTailnet(sandbox), !started);
         socket.onmessage = (e) => {
           if (typeof e.data === "string") return;
           let f;
@@ -157,9 +158,11 @@ export function SandboxTerminal({
           <div
             className={`${zoomed ? "min-h-0 flex-1" : "h-[60vh] min-h-[320px]"} flex flex-col items-center justify-center gap-3 px-4 text-center`}
           >
-            <p className="max-w-sm text-[13px] text-muted-foreground">
-              {running ? "Needs your tailnet for now." : "Resume the sandbox to open a terminal."}
-            </p>
+            {running && sandbox.throughPyo ? null : (
+              <p className="max-w-sm text-[13px] text-muted-foreground">
+                {running ? "Needs your tailnet for now." : "Resume the sandbox to open a terminal."}
+              </p>
+            )}
             <Button size="sm" disabled={!running} onClick={() => setSession(1)}>
               <TerminalWindowIcon size={14} /> Open terminal
             </Button>
