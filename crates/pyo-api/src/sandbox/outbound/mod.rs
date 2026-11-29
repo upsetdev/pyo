@@ -483,7 +483,10 @@ pub async fn reset_access(
     // The installation's servers show to everyone (row security), and
     // others' don't: not found.
     let mut tx = crate::rls::begin(&s.db, user).await?;
-    let row: Option<(Option<String>, String, bool, Option<String>, bool)> = sqlx::query_as(
+    // Its team, name, whether it's outbound, its edge domain, and whether
+    // it's still the form's draft.
+    type Row = (Option<String>, String, bool, Option<String>, bool);
+    let row: Option<Row> = sqlx::query_as(
         "SELECT team_id, name, outbound, edge_domain, draft FROM pyo.sandbox_servers WHERE id = $1",
     )
     .bind(id)

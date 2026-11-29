@@ -850,9 +850,10 @@ fn a_clients_calls_reach_the_server_through_pyo() {
         // a WebSocket with a close. Nothing stays queued.
         d.abort();
         let _ = d.await;
+        let socket_url = format!("ws://{base}{}/v1/sandboxes/{id}/connect", wire::CLIENT_PREFIX);
         let (plain, (mut ws, _)) = tokio::join!(
             http.get(format!("{url}/hello")).bearer_auth(&token).send(),
-            open_socket(&format!("ws://{base}{}/v1/sandboxes/{id}/connect", wire::CLIENT_PREFIX), &token),
+            open_socket(&socket_url, &token),
         );
         let plain = plain.unwrap();
         assert_eq!(plain.status(), 504);
