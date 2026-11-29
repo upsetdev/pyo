@@ -70,10 +70,18 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
         Command::SyncFirewall(sync) => crate::firewall::sync(agent, *sync).await,
         Command::SyncRoutes(target) => crate::gateway::sync_routes(agent, &target).await,
         Command::ApplyBundle { mut bundle, prune } => {
+            let store = bundle.id == pyo_proto::bundles::STATIC_ID
+                && bundle.images.iter().any(|i| i == pyo_proto::system::STATIC_STORE_IMAGE);
             if bundle.id == pyo_proto::bundles::STATIC_ID {
                 crate::sites::fill_login(agent, &mut bundle).await;
+                crate::sitestore::fill(agent, &mut bundle).await;
             }
-            crate::bundles::apply(&agent.kube, &bundle, &prune).await
+            let applied = crate::bundles::apply(&agent.kube, &bundle, &prune).await;
+            // Its store, set up once Garage runs.
+            if store && applied.is_ok() {
+                tokio::spawn(crate::sitestore::setup_when_ready(agent.kube.clone()));
+            }
+            applied
         }
         Command::RemoveBundle { id, objects } => {
             crate::bundles::remove(&agent.kube, &id, &objects).await

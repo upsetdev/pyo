@@ -171,6 +171,26 @@ const CLAIM_BUILD: &str = "WITH j AS (
      )
      SELECT job FROM j";
 
+/// Whether the builder is in the deployment's own cluster, and that
+/// cluster's install takes this Pyo's bundles (bundles.rs
+/// `install_current`): an older admission policy would refuse the store.
+async fn on_deploys_cluster(db: &sqlx::PgPool, builder_id: &str, deployment_id: &str) -> ApiResult<bool> {
+    let cluster: Option<String> = sqlx::query_scalar(
+        "SELECT d.cluster_id FROM pyo.builders b JOIN pyo.deployments d ON d.cluster_id = b.cluster_id WHERE b.id = $1 AND d.id = $2",
+    )
+    .bind(builder_id)
+    .bind(deployment_id)
+    .fetch_optional(db)
+    .await?;
+    let Some(cluster) = cluster else {
+        return Ok(false);
+    };
+    let mut tx = db.begin().await?;
+    let current = crate::bundles::install_current(&mut tx, &cluster).await?;
+    tx.commit().await?;
+    Ok(current)
+}
+
 /// Hand the oldest queued build this builder may take to it, waiting up
 /// to `wait` seconds for one.
 async fn poll(
@@ -208,6 +228,11 @@ async fn poll(
                 job.push_repository = format!("{host}/{rest}");
             }
             job.registry_host = host;
+            // A static build's files go to the cluster's own store when Pyo
+            // has none, from a builder in that cluster (sites.rs).
+            job.site_on_cluster = job.upload_site
+                && crate::sites::store_on_cluster()
+                && on_deploys_cluster(&s.db, &b.id, &job.deployment_id).await?;
             crate::git::prepare_build(&s, &mut job).await;
             return Ok(Json(Some(job)));
         }
@@ -239,6 +264,24 @@ async fn progress(
     Json(p): Json<BuildProgress>,
 ) -> ApiResult<Json<Value>> {
     let (deployment_id, cluster_id) = running_job(&s, &b, &id).await?;
+    // A static build whose files go to the cluster's store: the store
+    // starts while the image is built (sites.rs `wanted`).
+    if p.static_site
+        && crate::sites::store_on_cluster()
+        && on_deploys_cluster(&s.db, &b.id, &deployment_id).await?
+    {
+        let mut tx = s.db.begin().await?;
+        let marked = sqlx::query(
+            "UPDATE pyo.deployments SET data = data || '{\"staticBuild\": true}' WHERE id = $1 AND NOT coalesce((data->>'staticBuild')::boolean, false)",
+        )
+        .bind(&deployment_id)
+        .execute(&mut *tx)
+        .await?;
+        if marked.rows_affected() > 0 {
+            crate::sites::sync(&mut tx, &cluster_id).await?;
+        }
+        tx.commit().await?;
+    }
     if let Some(commit) = &p.commit {
         sqlx::query(
             "UPDATE pyo.deployments SET data = data || jsonb_build_object('revision', $2::text, 'revisionLabel', left($2::text, 7)) WHERE id = $1",

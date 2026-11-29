@@ -45,7 +45,7 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | [`docker.io/moby/buildkit`](https://hub.docker.com/r/moby/buildkit) | `v0.35.1` | `sha256:baf6138eb8c3…` | Builds |
 | [`docker.io/library/postgres`](https://hub.docker.com/_/postgres) | `18.6-alpine` | `sha256:9ba53c7d41ea…` | Pyo's database, and pg_dump for backups |
 | [`docker.io/clickhouse/clickhouse-server`](https://hub.docker.com/r/clickhouse/clickhouse-server) | `26.8.36.3` | `sha256:d426d2f612e1…` | Analytics |
-| [`docker.io/dxflrs/garage`](https://hub.docker.com/r/dxflrs/garage) | `v2.5.0` | `sha256:677e5b758e44…` | The backup store |
+| [`docker.io/dxflrs/garage`](https://hub.docker.com/r/dxflrs/garage) | `v2.5.0` | `sha256:677e5b758e44…` | The backup store, and the store for static sites' files on clusters of a Pyo without one (Pyo Cloud) |
 | [`docker.io/timberio/vector`](https://hub.docker.com/r/timberio/vector) | `0.60.0-debian` | `sha256:3ccb4bbd36e3…` | Logs and figures |
 | [`docker.io/curlimages/curl`](https://hub.docker.com/r/curlimages/curl) | `8.11.1` | `sha256:c1fe1679c34d…` | A server's public address check |
 | [`docker.io/cloudflare/cloudflared`](https://hub.docker.com/r/cloudflare/cloudflared) | `2026.10.7` | `sha256:4955524aeaa3…` | The Cloudflare Tunnel connector |
