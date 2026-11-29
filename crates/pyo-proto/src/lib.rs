@@ -20,6 +20,8 @@ pub mod rbac;
 pub mod rules;
 pub mod registry_door;
 pub mod sandbox;
+#[cfg(feature = "setup")]
+pub mod setup;
 #[cfg(feature = "command-signing")]
 pub mod agentauth;
 #[cfg(feature = "command-signing")]
