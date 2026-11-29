@@ -206,6 +206,10 @@ pub(crate) mod test_plans {
     use std::sync::Mutex;
 
     pub static PAUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    /// Teams with no seat for another server.
+    pub static NO_SEATS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    /// What a team with no seat is told.
+    pub const NO_SEAT: &str = "Your plan has no seat for another server.";
 
     struct Plans;
 
@@ -213,9 +217,10 @@ pub(crate) mod test_plans {
         fn can_add_server<'a>(
             &'a self,
             _: &'a mut sqlx::PgConnection,
-            _: &'a str,
+            team_id: &'a str,
         ) -> futures::future::BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Ok(()) })
+            let full = NO_SEATS.lock().unwrap().contains(team_id);
+            Box::pin(async move { if full { Err(NO_SEAT.into()) } else { Ok(()) } })
         }
         fn can_deploy<'a>(
             &'a self,
