@@ -816,6 +816,7 @@ async fn a_fast_edge_still_waits_for_the_floor() {
     }
     assert_eq!(edge.probes.get(), 0);
     // At the floor: three probes through the tunnel, then the move ends.
+    edge.now.set(90);
     assert_eq!(edge_next(&edge, HOST, NONCE, true, 90, 90).await, EdgeNext::Go);
     assert_eq!(edge.probes.get(), PROBES);
     // A DNS-only record replaced: its resolvers' floor, however fast the edge.
