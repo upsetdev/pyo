@@ -392,7 +392,8 @@ jobs:
       # A sandbox server on Pyo Cloud: the daemon joins over HTTPS, takes
       # signed commands from Pyo's channel and serves HTTPS on its tailnet
       # name, with a stand-in signer and tailnet. And a self-hosted one from
-      # before 0.52.0, moved over by its Update command. A run of its own.
+      # before 0.52.0, moved over by its Update command. And a server
+      # without Tailscale, reached through Pyo. A run of its own.
       - name: pyo-api outbound sandbox e2e
         env:
           PYO_SANDBOX_E2E: "1"
