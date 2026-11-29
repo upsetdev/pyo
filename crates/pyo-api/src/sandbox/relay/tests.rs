@@ -659,6 +659,13 @@ fn a_clients_calls_reach_the_server_through_pyo() {
             assert!(t0.elapsed() < Duration::from_secs(20), "{state}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        // The stand-in runs no sandboxes, so its report ended this one in
+        // Pyo's records. It reports once: running again from here.
+        sqlx::query("UPDATE pyo.sandboxes SET state = 'running', ended_at = NULL WHERE id = $1")
+            .bind(&id)
+            .execute(&s.db)
+            .await
+            .unwrap();
         let mut c = s.db.acquire().await.unwrap();
         let list = crate::sandbox::candidates(&mut c, &t.id).await.unwrap();
         drop(c);
