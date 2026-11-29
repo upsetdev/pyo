@@ -1406,9 +1406,10 @@ const PROXIED_TTL: i64 = 300;
 /// both paths answer while the edge and resolvers follow ([`release`]).
 pub(crate) const LEAVING: &str = "tunnelLeaving";
 
-/// `linger`: the domain keeps its route at the tunnel, and its
-/// certificate, until Cloudflare's edge and resolvers have the record put
-/// back ([`back_grace_secs`], [`release`]). Off when the tunnel itself
+/// `linger`: the domain keeps its route at the tunnel until Cloudflare's
+/// edge and resolvers have the record put back ([`back_grace_secs`],
+/// [`release`]), and gets its own certificate back at once
+/// ([`linger_on_tunnel`]). Off when the tunnel itself
 /// goes: there's nothing left to keep.
 async fn revert_one<C: Cloudflare + TunnelApi>(
     s: &AppState,
@@ -1490,13 +1491,7 @@ async fn revert_one<C: Cloudflare + TunnelApi>(
     let mut moved = false;
     set_domain(&mut tx, &w.service_id, &w.domain_id, |d| {
         if linger {
-            moved = d["tunnel"] != json!(pyo_proto::TUNNEL_SWITCHING);
-            d["tunnel"] = json!(pyo_proto::TUNNEL_SWITCHING);
-            d[LEAVING] = json!(until);
-            // What the way in said no longer applies.
-            if let Some(o) = d.as_object_mut() {
-                o.remove(LATE);
-            }
+            moved = linger_on_tunnel(d, until);
         } else {
             moved = true;
             leave_tunnel(d);
@@ -1687,29 +1682,72 @@ pub(crate) fn live(d: &mut Value) {
 }
 
 pub(crate) fn leave_tunnel(d: &mut Value) {
+    give_back_certificate(d);
     if let Some(o) = d.as_object_mut() {
         o.remove("tunnel");
         o.remove(LEAVING);
         o.remove(LATE);
-        if let Some(before) = o.remove("tlsModeBefore") {
-            o.insert("tlsMode".into(), before);
-            match o.remove("certificateIdBefore") {
-                Some(c) => {
-                    o.insert("certificateId".into(), c);
-                }
-                None => {
-                    o.remove("certificateId");
-                }
-            }
+    }
+}
+
+/// The TLS mode and certificate a domain had before it took the tunnel's
+/// (`tlsModeBefore`, `certificateIdBefore`). Whether it changed.
+fn give_back_certificate(d: &mut Value) -> bool {
+    let Some(o) = d.as_object_mut() else {
+        return false;
+    };
+    let Some(before) = o.remove("tlsModeBefore") else {
+        return false;
+    };
+    o.insert("tlsMode".into(), before);
+    match o.remove("certificateIdBefore") {
+        Some(c) => {
+            o.insert("certificateId".into(), c);
+        }
+        None => {
+            o.remove("certificateId");
         }
     }
+    true
+}
+
+/// A domain whose record is back stays on the tunnel until `until` (ms,
+/// [`LEAVING`]): `tunnel: "switching"`, so both paths answer. Its own
+/// certificate comes back at once, so direct visitors get a publicly
+/// trusted one as soon as DNS sends them: the one uploaded before, or
+/// Let's Encrypt's, which cert-manager issues into the same Secret. Until
+/// then the Secret keeps the tunnel's Origin CA certificate, which the
+/// connector trusts, so the tunnel path never breaks. A domain that had
+/// no HTTPS before keeps the tunnel's certificate until [`release`]: the
+/// connector only speaks HTTPS. Whether its routes changed.
+pub(crate) fn linger_on_tunnel(d: &mut Value, until: i64) -> bool {
+    let mut changed = d["tunnel"] != json!(pyo_proto::TUNNEL_SWITCHING);
+    d["tunnel"] = json!(pyo_proto::TUNNEL_SWITCHING);
+    d[LEAVING] = json!(until);
+    if let Some(o) = d.as_object_mut() {
+        // What the way in said no longer applies.
+        o.remove(LATE);
+    }
+    let host = d["hostname"].as_str().unwrap_or("").to_owned();
+    let had_https = d["tlsModeBefore"]
+        .as_str()
+        .is_some_and(|m| !crate::deploy::tls_issuer(m, &host).is_empty());
+    if had_https {
+        changed |= give_back_certificate(d);
+    }
+    changed
 }
 
 /// A tunnel domain takes the tunnel's certificate (the one it had is
 /// kept to go back to). While it switches, a certificate already issued
 /// for it stays (cloudflared trusts public CAs too, and direct visitors
-/// still see a valid one). Whether it changed.
+/// still see a valid one). A domain on its way off the tunnel
+/// ([`LEAVING`]) keeps the one it has ([`linger_on_tunnel`]). Whether it
+/// changed.
 pub(crate) fn take_certificate(d: &mut Value, certificate_id: &str) -> bool {
+    if d.get(LEAVING).is_some() {
+        return false;
+    }
     let switching = d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING);
     let mode = d["tlsMode"].as_str().unwrap_or("auto").to_owned();
     let host = d["hostname"].as_str().unwrap_or("").to_owned();

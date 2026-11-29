@@ -711,6 +711,34 @@ fn a_domain_off_the_tunnel_forgets_it_was_leaving() {
     assert_eq!(d["tlsMode"], "auto");
 }
 
+#[test]
+fn switch_back_gives_the_domains_own_certificate_back_at_once() {
+    // On the tunnel with its Origin CA certificate; Let's Encrypt's before.
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "on", "tunnelLate": LATE_IN,
+                        "tlsMode": "custom", "certificateId": "crt_tunnel", "tlsModeBefore": "auto" });
+    assert!(linger_on_tunnel(&mut d, 42));
+    assert_eq!((d["tunnel"].as_str(), d[LEAVING].as_i64()), (Some("switching"), Some(42)), "{d}");
+    assert_eq!(d["tlsMode"], "auto", "direct visitors get a public certificate: {d}");
+    assert!(d.get("certificateId").is_none() && d.get("tlsModeBefore").is_none() && d.get(LATE).is_none(), "{d}");
+    // The loop doesn't take the tunnel's certificate again while it leaves.
+    assert!(!take_certificate(&mut d, "crt_tunnel"));
+    assert_eq!(d["tlsMode"], "auto");
+    // An uploaded certificate comes back as it was.
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching",
+                        "tlsMode": "custom", "certificateId": "crt_tunnel", "tlsModeBefore": "custom", "certificateIdBefore": "crt_own" });
+    assert!(linger_on_tunnel(&mut d, 42));
+    assert_eq!((d["tlsMode"].as_str(), d["certificateId"].as_str()), (Some("custom"), Some("crt_own")));
+    // No HTTPS before: the tunnel's certificate stays until it's released
+    // (the connector only speaks HTTPS), then goes as before.
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching",
+                        "tlsMode": "custom", "certificateId": "crt_tunnel", "tlsModeBefore": "off" });
+    assert!(!linger_on_tunnel(&mut d, 42), "nothing for the routes: {d}");
+    assert_eq!(d["certificateId"], "crt_tunnel");
+    leave_tunnel(&mut d);
+    assert_eq!(d["tlsMode"], "off");
+    assert!(d.get("certificateId").is_none());
+}
+
 // ── Cloudflare's edge ──────────────────────────────────────────────────────
 
 const HOST: &str = "app.example.com";

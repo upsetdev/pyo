@@ -310,9 +310,14 @@ fn the_tunnel_loop_end_to_end() {
         tunnel_loop::pass(&s).await.unwrap();
         assert!(record(db.clone(), svc.clone()).await.is_none());
         // The tunnel keeps serving the name until resolvers have the
-        // DNS-only record put back (330 s), with its certificate.
+        // DNS-only record put back (330 s). The domain's own certificate
+        // comes back at once, for the visitors DNS already sends direct.
         let d = domain(&db, &svc).await;
-        assert_eq!((d["tunnel"].as_str(), d["tlsMode"].as_str()), (Some("switching"), Some("custom")), "{d}");
+        assert_eq!((d["tunnel"].as_str(), d["tlsMode"].as_str()), (Some("switching"), Some("auto")), "{d}");
+        assert!(d.get("tlsModeBefore").is_none(), "{d}");
+        // The next pass doesn't take the tunnel's certificate again.
+        tunnel_loop::pass(&s).await.unwrap();
+        assert_eq!(domain(&db, &svc).await["tlsMode"], "auto");
         assert!(d[tunnel_loop::LEAVING].is_i64(), "{d}");
         q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
