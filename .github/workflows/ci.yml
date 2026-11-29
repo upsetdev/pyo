@@ -16,6 +16,7 @@ on:
       - "ci/**"
       - "refactor/**"
       - "perf/**"
+      - "style/**"
     paths-ignore:
       - "*.md"
       - "docs/**"
