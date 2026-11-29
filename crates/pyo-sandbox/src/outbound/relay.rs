@@ -78,11 +78,16 @@ where
     let (mut from_http, mut to_http) = tokio::io::split(io);
     // Each direction on its own: one that waits never holds the other.
     let inbound = async {
+        // The connection may answer before Pyo sent the whole request (a
+        // body over its limit) and read no more. What Pyo still sends is
+        // dropped then, and the call goes on until the answer is out:
+        // `outbound` ends it.
+        let mut reading = true;
         while let Some(Ok(msg)) = from_pyo.next().await {
             match msg {
                 Message::Binary(b) => {
-                    if to_http.write_all(&b).await.is_err() {
-                        break;
+                    if reading && to_http.write_all(&b).await.is_err() {
+                        reading = false;
                     }
                 }
                 Message::Close(_) => break,

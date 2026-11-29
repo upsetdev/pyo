@@ -1364,6 +1364,74 @@ async fn a_call_ends_when_pyo_closes_it_or_its_time_is_over() {
     stop(&fake, run, &c, &store).await;
 }
 
+/// The daemon may answer before Pyo sent the whole request: a body over
+/// the limit is refused partway. The answer still arrives whole, though
+/// Pyo keeps sending the rest of the body, which nothing reads any more.
+#[tokio::test]
+async fn an_answer_sent_before_the_request_ended_arrives_whole() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let (c, store) = daemon("relay-early", &fake, &s, &tokens, true, timing()).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    let good = token(&tokens, SANDBOX, TEAM, &[Scope::Exec]);
+
+    // A few times: the answer and the rest of the body cross each other.
+    for _ in 0..8 {
+        let mut ws = calls.open().await;
+        // An exec with a body twice what the daemon takes.
+        let chunk = vec![b' '; 64 * 1024];
+        let chunks = 64;
+        let head = format!(
+            "POST /v1/sandboxes/{SANDBOX}/exec HTTP/1.1\r\nhost: sandbox\r\nauthorization: Bearer {good}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+            chunk.len() * chunks
+        );
+        ws.send(WsMessage::Binary(head.into_bytes().into()))
+            .await
+            .unwrap();
+        for _ in 0..chunks {
+            // The daemon may have closed the call already.
+            if ws.send(WsMessage::Binary(chunk.clone().into())).await.is_err() {
+                break;
+            }
+        }
+        let mut answer = Vec::new();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), ws.recv())
+                .await
+                .expect("a message from the daemon");
+            match next {
+                Some(Ok(WsMessage::Binary(b))) => answer.extend_from_slice(&b),
+                Some(Ok(WsMessage::Ping(_))) => {}
+                // The daemon closes the socket after the answer.
+                Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break,
+                other => panic!("expected the answer, got {other:?}"),
+            }
+        }
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        assert!(
+            answer.starts_with("HTTP/1.1 413 "),
+            "the answer was lost or cut: {answer:?}"
+        );
+        let (head, body) = answer.split_once("\r\n\r\n").expect("the answer's head");
+        let length: usize = head
+            .lines()
+            .find_map(|l| {
+                let (name, value) = l.split_once(':')?;
+                if name.eq_ignore_ascii_case("content-length") {
+                    value.trim().parse().ok()
+                } else {
+                    None
+                }
+            })
+            .expect("the answer's content-length");
+        assert_eq!(body.len(), length, "{answer:?}");
+        until("the call to end", || c.calls_open() == 0).await;
+    }
+    stop(&fake, run, &c, &store).await;
+}
+
 /// At most `RELAY_MAX_OPEN` calls are open at once: one more is answered
 /// with an error, and a slot is free again once a call ends. A call Pyo
 /// doesn't know (the dial is refused) is an error too, and holds no slot.
