@@ -409,6 +409,9 @@ function Tail({
   const fromBottom = useRef(0);
   const shown = frozen ?? logs;
   const lines = useMemo(() => [...shown].reverse(), [shown]);
+  // The host column is as wide as the longest host shown, up to 28
+  // characters, so a short one leaves no gap before the message.
+  const hostWidth = `${Math.min(28, Math.max(8, ...lines.map((l) => l.host.length)))}ch`;
   const waiting = frozen ? Math.max(0, logs.length - frozen.length) : 0;
 
   // Keep to the bottom (the newest line) unless you've scrolled up; then
@@ -550,7 +553,8 @@ function Tail({
                           e.stopPropagation();
                           onSearch(l.host);
                         }}
-                        className={`hidden w-56 shrink-0 truncate text-left sm:inline hover:opacity-70 ${senderColor(l.host)}`}
+                        className={`hidden shrink-0 truncate text-left sm:inline hover:opacity-70 ${senderColor(l.host)}`}
+                        style={{ width: hostWidth }}
                       >
                         {l.host}
                       </button>
