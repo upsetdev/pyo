@@ -128,6 +128,11 @@ pub(crate) trait TunnelApi {
     async fn records_kept(&self, zone_id: &str, name: &str) -> Result<Vec<Kept>, CfError>;
     /// Create a record as it was.
     async fn create_kept(&self, zone_id: &str, r: &Kept) -> Result<Record, CfError>;
+    /// Overwrite record `id` with `r` in place (PUT): the same id, so the
+    /// name never goes without a record. Cloudflare takes a type change
+    /// (A to CNAME and back) as long as no other A, AAAA or CNAME is left
+    /// at the name. A missing comment clears it.
+    async fn overwrite(&self, zone_id: &str, id: &str, r: &Kept) -> Result<Record, CfError>;
     /// The account's tunnels named `name` that aren't deleted.
     async fn tunnels_named(&self, account: &str, name: &str) -> Result<Vec<Tunnel>, CfError>;
     /// A remotely managed tunnel (its routes are set through the API).
@@ -220,6 +225,18 @@ fn kept_from(v: &Value) -> Result<Kept, CfError> {
         .map_err(|_| unreadable())
 }
 
+/// A whole record as Cloudflare takes it on POST and PUT.
+fn kept_body(r: &Kept) -> Value {
+    let mut body = json!({
+        "type": r.kind, "name": r.name, "content": r.content,
+        "ttl": r.ttl, "proxied": r.proxied,
+    });
+    if let Some(c) = &r.comment {
+        body["comment"] = json!(c);
+    }
+    body
+}
+
 impl TunnelApi for Http {
     async fn zone_accounts(&self) -> Result<Vec<CfZone>, CfError> {
         let mut out = vec![];
@@ -270,14 +287,12 @@ impl TunnelApi for Http {
 
     async fn create_kept(&self, zone_id: &str, r: &Kept) -> Result<Record, CfError> {
         let url = self.url(&Self::record_path(zone_id, None)?);
-        let mut body = json!({
-            "type": r.kind, "name": r.name, "content": r.content,
-            "ttl": r.ttl, "proxied": r.proxied,
-        });
-        if let Some(c) = &r.comment {
-            body["comment"] = json!(c);
-        }
-        super::record_from(&self.call(Method::POST, url, Some(body)).await?["result"])
+        super::record_from(&self.call(Method::POST, url, Some(kept_body(r))).await?["result"])
+    }
+
+    async fn overwrite(&self, zone_id: &str, id: &str, r: &Kept) -> Result<Record, CfError> {
+        let url = self.url(&Self::record_path(zone_id, Some(id))?);
+        super::record_from(&self.call(Method::PUT, url, Some(kept_body(r))).await?["result"])
     }
 
     async fn tunnels_named(&self, account: &str, name: &str) -> Result<Vec<Tunnel>, CfError> {
@@ -500,6 +515,12 @@ fn rule(hostname: &str) -> Value {
 /// domain), and every other name stops at the catch-all's 404 in
 /// cloudflared, before the cluster.
 pub fn ingress(hostnames: &[String]) -> Value {
+    ingress_with_probe(hostnames, "")
+}
+
+/// [`ingress`], with the edge probe's rule ahead of each hostname's route
+/// when `nonce` isn't empty ([`probe_rule`]).
+pub fn ingress_with_probe(hostnames: &[String], nonce: &str) -> Value {
     let mut exact: Vec<String> = hostnames
         .iter()
         .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
@@ -507,9 +528,39 @@ pub fn ingress(hostnames: &[String]) -> Value {
         .collect();
     exact.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     exact.dedup();
-    let mut rules: Vec<Value> = exact.iter().map(|h| rule(h)).collect();
+    let mut rules: Vec<Value> = vec![];
+    for h in &exact {
+        if !nonce.is_empty() {
+            rules.push(probe_rule(h, nonce));
+        }
+        rules.push(rule(h));
+    }
     rules.push(json!({ "service": "http_status:404" }));
     json!({ "ingress": rules })
+}
+
+/// What the connector answers the edge probe with.
+pub const PROBE_STATUS: u16 = 204;
+
+/// The edge probe's path for a tunnel's nonce (`cluster_tunnels.probe_nonce`).
+pub fn probe_path(nonce: &str) -> String {
+    format!("/.well-known/pyo-tunnel/{nonce}")
+}
+
+/// The edge probe's rule for a hostname: the connector itself answers
+/// [`PROBE_STATUS`] for [`probe_path`], so the probe never reaches the
+/// Gateway or a service, and never shows in their logs or analytics. Only
+/// this tunnel has the rule, with its own nonce: a request that gets the
+/// answer came through this tunnel (docs/cloudflare-tunnel.md, "Promote
+/// once the edge follows").
+pub fn probe_rule(hostname: &str, nonce: &str) -> Value {
+    json!({
+        "hostname": hostname,
+        // cloudflared matches it (Go's regexp) against the path alone. The
+        // nonce is hex, so only the dot needs escaping.
+        "path": format!("^{}$", probe_path(nonce).replace('.', "\\.")),
+        "service": format!("http_status:{PROBE_STATUS}"),
+    })
 }
 
 /// Only the catch-all: what's left while a tunnel is removed.
@@ -644,6 +695,34 @@ mod tests {
             empty_ingress(),
             json!({ "ingress": [{ "service": "http_status:404" }] })
         );
+    }
+
+    #[test]
+    fn the_edge_probe_is_answered_in_the_connector_ahead_of_each_route() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+        let c = ingress_with_probe(&["blog.example.com".to_owned(), "a.example.com".to_owned()], nonce);
+        let rules = c["ingress"].as_array().unwrap();
+        let path = format!("^/\\.well-known/pyo-tunnel/{nonce}$");
+        assert_eq!(
+            rules,
+            &[
+                json!({ "hostname": "blog.example.com", "path": path, "service": "http_status:204" }),
+                rule("blog.example.com"),
+                json!({ "hostname": "a.example.com", "path": path, "service": "http_status:204" }),
+                rule("a.example.com"),
+                json!({ "service": "http_status:404" }),
+            ]
+        );
+        // The pattern matches the probe's path and nothing a visitor would ask for.
+        let re = regex::Regex::new(rules[0]["path"].as_str().unwrap()).unwrap();
+        assert!(re.is_match(&probe_path(nonce)));
+        assert!(!re.is_match("/.well-known/pyo-tunnel/other"));
+        assert!(!re.is_match(&format!("/x{}", probe_path(nonce))));
+        assert!(!re.is_match("/"));
+        // No nonce: the routes as before.
+        assert_eq!(ingress_with_probe(&["blog.example.com".to_owned()], ""), ingress(&["blog.example.com".to_owned()]));
+        // Another tunnel's nonce is another rule: it never answers this one's probe.
+        assert_ne!(probe_rule("blog.example.com", nonce), probe_rule("blog.example.com", "fedcba"));
     }
 
     #[test]

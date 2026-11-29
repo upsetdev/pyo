@@ -1908,6 +1908,27 @@ pub fn record(file: &str, compose_name: &str) -> Value {
     json!({ "file": if file.is_empty() { "compose.yaml" } else { file }, "service": compose_name })
 }
 
+/// [`record`] for a service of the file, and for one that runs an image,
+/// the image the file names (`image`). A sync tells by it whether the file
+/// changed the image since, or a deploy or Pyo did (compose_sync.rs).
+pub fn record_for(file: &str, s: &PlanService) -> Value {
+    let mut r = record(file, &s.compose_name);
+    if s.source.kind == "image" {
+        r["image"] = json!(image_words(&s.source.image, &s.source.reference));
+    }
+    r
+}
+
+/// An image and its tag or digest as one name: "nginx:1.27",
+/// "nginx@sha256:…". No tag is `latest`.
+pub fn image_words(image: &str, reference: &str) -> String {
+    match reference.trim() {
+        "" => format!("{image}:latest"),
+        r if r.starts_with("sha256:") => format!("{image}@{r}"),
+        r => format!("{image}:{r}"),
+    }
+}
+
 /// A plan service as the service object `createService` takes.
 #[allow(clippy::too_many_arguments)]
 pub fn service_spec(
@@ -1974,7 +1995,7 @@ pub fn service_spec(
         "replicas": s.replicas, "healthCheck": s.health_check,
     });
     if let Some(f) = file {
-        spec["compose"] = record(f, &s.compose_name);
+        spec["compose"] = record_for(f, s);
     }
     if !s.container.is_empty() {
         spec["container"] = serde_json::to_value(&s.container).unwrap_or(Value::Null);

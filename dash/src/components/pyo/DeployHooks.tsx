@@ -25,6 +25,17 @@ function hookUrl(path: string, publicUrl?: string) {
   return `${(publicUrl || window.location.origin).replace(/\/$/, "")}${path}`;
 }
 
+function Command({ value }: { value: string }) {
+  return (
+    <div className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2">
+      <code className="min-w-0 flex-1 break-all font-mono text-[12px]">
+        {value}
+      </code>
+      <CopyButton value={value} label="Copy command" />
+    </div>
+  );
+}
+
 export function DeployHooksPanel({
   projectId,
   serviceId,
@@ -40,7 +51,10 @@ export function DeployHooksPanel({
   const [creating, setCreating] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
   const [removing, setRemoving] = useState<DeployHook | null>(null);
-  const scope = serviceId ? "this service" : "every service in this project";
+  // A service that runs an image can be sent a tag or digest to deploy.
+  const runsImage =
+    !!serviceId &&
+    s.services.find((a) => a.id === serviceId)?.source.type === "image";
 
   return (
     <Panel title="Deploy hooks">
@@ -118,12 +132,17 @@ export function DeployHooksPanel({
           <p className="text-[12.5px] font-medium">
             Hook created. Deploy with:
           </p>
-          <div className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2">
-            <code className="min-w-0 flex-1 break-all font-mono text-[12px]">
-              curl -X POST {fresh}
-            </code>
-            <CopyButton value={`curl -X POST ${fresh}`} label="Copy command" />
-          </div>
+          <Command value={`curl -X POST ${fresh}`} />
+          {runsImage ? (
+            <>
+              <p className="text-[12.5px] font-medium">
+                Deploy a tag or digest of its image:
+              </p>
+              <Command
+                value={`curl -X POST ${fresh} -d '{"reference":"v1.2.3"}'`}
+              />
+            </>
+          ) : null}
           <p className="text-[12px] text-muted-foreground">
             You can copy the URL again from the list.
           </p>

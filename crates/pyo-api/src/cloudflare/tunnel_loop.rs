@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 
 use super::{
-    CfError, Cloudflare, Http, NewRecord, Record, delete_ours, install_id, marker, ours,
+    CfError, Cloudflare, Http, Record, delete_ours, in_place_rank, install_id, marker, ours,
     same_name,
     tunnel::{self, Kept, OriginCert, Tunnel, TunnelApi},
     zone_for,
@@ -159,6 +159,8 @@ pub(crate) struct Row {
     pub default_domain: Option<String>,
     pub default_zone_id: Option<String>,
     pub default_record_id: Option<String>,
+    /// Why the default domain has no wildcard record (said on its own).
+    pub default_error: Option<String>,
     pub config_hash: String,
     pub config_version: Option<i32>,
     pub certificate_id: Option<String>,
@@ -170,6 +172,9 @@ pub(crate) struct Row {
     pub restore_records: bool,
     pub agent_status: Value,
     pub down_alerted: bool,
+    /// The edge probe's nonce ([`tunnel::probe_rule`]). Empty: no probe,
+    /// the fixed waits alone decide.
+    pub probe_nonce: String,
     /// Computed: the old certificate may be revoked.
     pub old_due: bool,
     /// Computed: the token may go to the agent again.
@@ -188,8 +193,8 @@ pub(crate) struct Row {
 }
 
 const ROW: &str = "SELECT cluster_id, team_id, account_id, tunnel_id, tunnel_name, state, default_domain, default_zone_id,
-        default_record_id, config_hash, config_version, certificate_id, cf_certificate_id, cf_certificate_old, rotate,
-        rotation, restore_records, agent_status, down_alerted, pyo.ms(now()) AS now_ms,
+        default_record_id, default_error, config_hash, config_version, certificate_id, cf_certificate_id, cf_certificate_old, rotate,
+        rotation, restore_records, agent_status, down_alerted, probe_nonce, pyo.ms(now()) AS now_ms,
         coalesce(cf_certificate_old_at < now(), false) AS old_due,
         (token_sent_at IS NULL OR token_sent_at < now() - interval '5 minutes') AS token_due,
         (checked_at IS NULL OR checked_at < now() - interval '2 minutes') AS check_due,
@@ -249,9 +254,9 @@ async fn one(s: &AppState, cluster_id: &str) -> ApiResult<()> {
     };
     let cf = Http::new(&account.token)?;
     let r = if row.state == "removing" {
-        remove(s, &cf, &row, &account.zones, &mark).await
+        remove(s, &cf, &row, &mark).await
     } else {
-        keep(s, &cf, &row, &account.zones, &mark).await
+        keep(s, &cf, &HttpEdge::new()?, &row, &account.zones, &mark).await
     };
     match r {
         Ok(()) => Ok(()),
@@ -341,9 +346,10 @@ async fn tunnel_domains(
 
 // ── Keeping a tunnel ───────────────────────────────────────────────────────
 
-async fn keep<C: Cloudflare + TunnelApi>(
+async fn keep<C: Cloudflare + TunnelApi, E: Edge>(
     s: &AppState,
     cf: &C,
+    edge: &E,
     row: &Row,
     zones: &[super::Zone],
     mark: &str,
@@ -398,9 +404,10 @@ async fn keep<C: Cloudflare + TunnelApi>(
 
     // 2. Its routes: every tunnel domain, the free ones under the default
     // domain among them. No wildcard route: a name no service has gets
-    // the tunnel's own 404 (see `tunnel::ingress`).
+    // the tunnel's own 404 (see `tunnel::ingress`). Each has the edge
+    // probe's rule ahead of it ([`Edge`]).
     let hosts: Vec<String> = domains.iter().map(|d| d.host.clone()).collect();
-    let config = tunnel::ingress(&hosts);
+    let config = tunnel::ingress_with_probe(&hosts, nonce(row));
     let hash = tunnel::config_hash(&config);
     if hash != row.config_hash || recreated {
         let version = cf.put_config(&row.account_id, &t.id, &config).await?;
@@ -429,12 +436,30 @@ async fn keep<C: Cloudflare + TunnelApi>(
     if let Some(cert) = &certificate_id {
         tls_follow(s, &row.cluster_id, cert).await?;
     }
-    records(s, cf, row, &target, zones, mark).await?;
-    default_record(s, cf, row, &target, mark).await?;
+    records(s, cf, row, &target, mark).await?;
+    // The default domain's wildcard is said on its own (`default_error`):
+    // a record there Pyo may not replace holds up no other domain. Only a
+    // slow-down from Cloudflare stops the pass, as anywhere.
+    let problem = match default_record(s, cf, row, &target, mark).await {
+        Ok(p) => p,
+        Err(Step::Cf(e)) if slow_down(&e) => return Err(Step::Cf(e)),
+        Err(Step::Cf(e)) => Some(e.to_string()),
+        Err(e) => return Err(e),
+    };
+    if problem.as_deref() != row.default_error.as_deref() {
+        sqlx::query("UPDATE pyo.cluster_tunnels SET default_error = $2 WHERE cluster_id = $1")
+            .bind(&row.cluster_id)
+            .bind(&problem)
+            .execute(&s.db)
+            .await?;
+    }
     // Public ports that wait for domains to move close once they have, and
     // a tunnel turned off goes once its domains are back
-    // (traffic_paths.rs).
-    promote(s, row).await?;
+    // (traffic_paths.rs). Domains moved back leave the tunnel once
+    // Cloudflare's edge and resolvers have their record. Both directions
+    // wait for the edge itself too ([`Edge`]).
+    release(s, row, edge).await?;
+    promote(s, row, edge).await?;
     close_public(s, row).await?;
     remove_when_back(s, row).await?;
 
@@ -800,40 +825,55 @@ pub(crate) async fn switch_record<C: Cloudflare + TunnelApi>(
     if !theirs.is_empty() && !replace {
         return Ok(Switched::Confirm(theirs.iter().map(|k| k.record()).collect()));
     }
-    for k in &others {
+    let previous: Vec<Kept> = theirs.into_iter().cloned().collect();
+    let cname = Kept {
+        id: String::new(),
+        kind: "CNAME".into(),
+        name: host.to_owned(),
+        content: target.to_owned(),
+        proxied: true,
+        ttl: 1,
+        comment: Some(mark.to_owned()),
+    };
+    // The name always keeps a record: one record stays and is edited into
+    // the CNAME in place, the others go first (a CNAME can't share the
+    // name with them). docs/cloudflare-tunnel.md §6.1.
+    let keep = have.as_ref().map(|r| r.id.clone()).or_else(|| in_place(&others).map(|k| k.id.clone()));
+    for k in others.iter().filter(|k| keep.as_deref() != Some(k.id.as_str())) {
         match cf.delete(zone_id, &k.id).await {
             Ok(()) | Err(CfError::NotFound) => {}
             Err(e) => return Err(e),
         }
     }
-    let previous: Vec<Kept> = theirs.into_iter().cloned().collect();
-    let record = match have {
-        Some(r) if r.proxied => r,
-        Some(r) => {
+    let record = match (have, keep) {
+        (Some(r), _) if r.proxied => r,
+        (Some(r), _) => {
             cf.set_proxied(zone_id, &r.id, true).await?;
             Record { proxied: true, ..r }
         }
-        None => {
-            cf.create(
-                zone_id,
-                &NewRecord {
-                    kind: "CNAME".into(),
-                    name: host.to_owned(),
-                    content: target.to_owned(),
-                    proxied: true,
-                    comment: mark.to_owned(),
-                },
-            )
-            .await?
-        }
+        (None, Some(id)) => match cf.overwrite(zone_id, &id, &cname).await {
+            // Gone meanwhile: the name is free, so made new.
+            Err(CfError::NotFound) => cf.create_kept(zone_id, &cname).await?,
+            r => r?,
+        },
+        (None, None) => cf.create_kept(zone_id, &cname).await?,
     };
     Ok(Switched::Done { record, previous })
 }
 
-/// Point `host` back: Pyo's CNAME goes (only if it's still Pyo's), then
-/// the kept records come back as they were. With none kept, `fallback`
-/// (an A record to the cluster's public IP) is made instead, when given.
-/// The record Pyo made, if any.
+/// Which of the records at a name to edit in place ([`in_place_rank`]).
+fn in_place<'a>(records: &[&'a Kept]) -> Option<&'a Kept> {
+    records
+        .iter()
+        .copied()
+        .min_by_key(|k| in_place_rank(&k.kind, k.proxied))
+}
+
+/// Point `host` back. Pyo's CNAME (only if it's still Pyo's) is edited in
+/// place into the first kept record, and the other kept records are made
+/// again as they were. With none kept, it becomes `fallback` (an A record
+/// to the cluster's public IP) when given, else it goes. The name never
+/// goes without a record on the way. The record Pyo made, if any.
 pub(crate) async fn revert_record<C: Cloudflare + TunnelApi>(
     cf: &C,
     zone_id: &str,
@@ -843,31 +883,51 @@ pub(crate) async fn revert_record<C: Cloudflare + TunnelApi>(
     fallback: Option<&str>,
     mark: &str,
 ) -> Result<Option<Record>, CfError> {
-    if let Some(id) = record_id {
-        delete_ours(cf, zone_id, id, host, mark).await?;
+    let mine = match record_id {
+        Some(id) => match cf.record(zone_id, id).await {
+            Ok(r) if ours(&r, mark, host) => Some(r),
+            Ok(_) | Err(CfError::NotFound) => None,
+            Err(e) => return Err(e),
+        },
+        None => None,
+    };
+    let fallback = fallback.filter(|_| previous.is_empty()).map(|ip| Kept {
+        id: String::new(),
+        kind: "A".into(),
+        name: host.to_owned(),
+        content: ip.to_owned(),
+        proxied: false,
+        ttl: 1,
+        comment: Some(mark.to_owned()),
+    });
+    let kept: Vec<&Kept> = previous.iter().collect();
+    let first = in_place(&kept).or(fallback.as_ref());
+    let mut made = None;
+    match (&mine, first) {
+        (Some(m), Some(f)) => {
+            made = Some(match cf.overwrite(zone_id, &m.id, f).await {
+                Err(CfError::NotFound) => cf.create_kept(zone_id, f).await?,
+                r => r?,
+            });
+        }
+        // Nothing to put back: Pyo's CNAME just goes.
+        (Some(m), None) => match cf.delete(zone_id, &m.id).await {
+            Ok(()) | Err(CfError::NotFound) => {}
+            Err(e) => return Err(e),
+        },
+        (None, _) => {}
     }
-    for k in previous {
+    for k in &kept {
+        if mine.is_some() && first.is_some_and(|f| std::ptr::eq(f, *k)) {
+            continue;
+        }
         cf.create_kept(zone_id, k).await?;
     }
-    if !previous.is_empty() {
-        return Ok(None);
+    if let (None, Some(f)) = (&mine, &fallback) {
+        made = Some(cf.create_kept(zone_id, f).await?);
     }
-    let Some(ip) = fallback else {
-        return Ok(None);
-    };
-    Ok(Some(
-        cf.create(
-            zone_id,
-            &NewRecord {
-                kind: "A".into(),
-                name: host.to_owned(),
-                content: ip.to_owned(),
-                proxied: false,
-                comment: mark.to_owned(),
-            },
-        )
-        .await?,
-    ))
+    // Only the fallback is Pyo's own record: a kept one is someone else's again.
+    Ok(made.filter(|_| previous.is_empty()))
 }
 
 /// A record row waiting for the loop.
@@ -894,17 +954,19 @@ async fn records<C: Cloudflare + TunnelApi>(
     cf: &C,
     row: &Row,
     target: &str,
-    zones: &[super::Zone],
     mark: &str,
 ) -> Result<(), Step> {
-    let waiting: Vec<Waiting> = sqlx::query_as(
+    // Every service on the name: its own routes and those of the services
+    // with paths of it (`path_commands`). The SQL is Pyo's own constants.
+    let waiting: Vec<Waiting> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT r.service_id, r.domain_id, r.hostname, r.zone_id, r.record_id, r.status, r.previous, r.replace, r.restore,
-                c.status AS routes, c.result->>'message' AS routes_error
+                {} AS routes, {} AS routes_error
            FROM pyo.dns_records r JOIN pyo.services a ON a.id = r.service_id
-           LEFT JOIN pyo.commands c ON c.id = r.routes_command
           WHERE a.cluster_id = $1 AND NOT a.deleting AND r.status IN ('switching', 'reverting')
           ORDER BY r.hostname LIMIT 50",
-    )
+        crate::routes::WAITED_STATUS,
+        crate::routes::WAITED_ERROR,
+    )))
     .bind(&row.cluster_id)
     .fetch_all(&s.db)
     .await?;
@@ -915,7 +977,9 @@ async fn records<C: Cloudflare + TunnelApi>(
             let busy: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM pyo.dns_records r WHERE lower(r.hostname) = lower($1) AND r.service_id <> $2
                                    AND (r.status = 'reverting' OR (r.via = 'tunnel' AND r.status = 'created')))
-                     OR EXISTS (SELECT 1 FROM pyo.tunnel_leftovers l WHERE lower(l.hostname) = lower($1))",
+                     OR EXISTS (SELECT 1 FROM pyo.tunnel_leftovers l WHERE lower(l.hostname) = lower($1))
+                     OR EXISTS (SELECT 1 FROM pyo.services b, jsonb_array_elements(CASE WHEN jsonb_typeof(b.spec->'domains') = 'array' THEN b.spec->'domains' ELSE '[]' END) e
+                                 WHERE b.id <> $2 AND NOT b.deleting AND lower(e->>'hostname') = lower($1) AND e ? 'tunnelLeaving')",
             )
             .bind(&w.hostname)
             .bind(&w.service_id)
@@ -945,7 +1009,7 @@ async fn records<C: Cloudflare + TunnelApi>(
         let r = if w.status == "switching" {
             switch_one(s, cf, row, &w, target, mark).await
         } else {
-            revert_one(s, cf, row, &w, zones, mark).await
+            revert_one(s, cf, row, &w, true, mark).await
         };
         match r {
             Ok(()) => {}
@@ -1041,11 +1105,13 @@ async fn switch_one<C: Cloudflare + TunnelApi>(
     Ok(())
 }
 
-/// How long a domain whose record moved to the tunnel keeps both paths
-/// before it goes only through the tunnel, in seconds. Cloudflare's edge
-/// serves a new proxied record within about half a minute (measured: up to
-/// 35 seconds), so 90 at least. A DNS-only record it replaced stays in
-/// resolvers for its TTL (1 is Cloudflare's "auto", 300), so that plus 30.
+/// How long a domain whose record moved to the tunnel keeps both paths at
+/// least, in seconds: [`promote`] never closes the direct path earlier,
+/// and then only once the edge answers through the tunnel ([`Edge`]). A
+/// DNS-only record it replaced stays in resolvers for its TTL (1 is
+/// Cloudflare's "auto", 300), so that plus 30. Else 90: Cloudflare's edge
+/// often follows a proxied record within 35 seconds, but took 122 seconds
+/// once (2026-11-29), so the probe decides past that.
 pub(crate) fn grace_secs(previous: &[Kept]) -> i64 {
     previous
         .iter()
@@ -1056,11 +1122,210 @@ pub(crate) fn grace_secs(previous: &[Kept]) -> i64 {
         .max(90)
 }
 
+// ── Cloudflare's edge ──────────────────────────────────────────────────────
+
+/// Asks Cloudflare's edge whether a request for a name arrives through
+/// this tunnel: `GET https://<name>/.well-known/pyo-tunnel/<nonce>`, as a
+/// visitor would send it. The tunnel's routes have a rule for that path on
+/// every name ([`tunnel::probe_rule`]): the connector answers it with
+/// [`tunnel::PROBE_STATUS`] itself, so it never reaches the Gateway or a
+/// service. Any other answer, or none, is the old way: another tunnel,
+/// the origin the record pointed at before, or a resolver still on the
+/// old record. The nonce is the tunnel's own (`cluster_tunnels.probe_nonce`),
+/// so another tunnel never answers it, another Pyo's included.
+pub(crate) trait Edge {
+    /// Whether the probe got the tunnel's answer.
+    async fn through_tunnel(&self, host: &str, nonce: &str) -> bool;
+    /// The time between the probes of one check ([`edge_agrees`]).
+    fn gap(&self) -> Duration {
+        PROBE_GAP
+    }
+}
+
+/// How many probes in a row decide.
+pub(crate) const PROBES: usize = 3;
+/// The time between them: 3 over about 10 seconds.
+const PROBE_GAP: Duration = Duration::from_secs(5);
+/// One probe's limit.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long past its wait a domain's edge may take before Pyo says so. It
+/// keeps both paths open and asks again every pass after that too.
+pub(crate) const EDGE_LATE_SECS: i64 = 900;
+
+/// The domain key with what's said when the edge hasn't followed in
+/// [`EDGE_LATE_SECS`] ([`LATE_IN`] or [`LATE_OUT`]).
+pub(crate) const LATE: &str = "tunnelLate";
+/// Said when the edge keeps sending a switched domain's visitors the old way.
+pub(crate) const LATE_IN: &str = "Cloudflare is still sending visitors the old way. Pyo keeps both paths open.";
+/// Said when the edge keeps sending a domain moved back through the tunnel.
+pub(crate) const LATE_OUT: &str = "Cloudflare is still sending visitors through the tunnel. Pyo keeps both paths open.";
+
+/// The probe over HTTPS, through the internet's DNS and Cloudflare's edge.
+pub(crate) struct HttpEdge {
+    client: reqwest::Client,
+    /// A debug build's fake edge (the fake Cloudflare's `/edge`), next to
+    /// its fake API (`PYO_DEV_CLOUDFLARE_API`). None: the real one.
+    fake: Option<String>,
+}
+
+impl HttpEdge {
+    pub(crate) fn new() -> ApiResult<Self> {
+        let api = super::api_base();
+        let fake = (api != super::API).then(|| format!("{}/edge", api.trim_end_matches("/client/v4")));
+        // Cloudflare's edge is on the internet: never a private address,
+        // whatever a name resolves to.
+        let reach = crate::outbound::Reach { private: fake.is_some() };
+        Ok(Self {
+            client: crate::outbound::client(reach, PROBE_TIMEOUT)
+                .map_err(|e| crate::error::ApiError::from(anyhow::Error::from(e)))?,
+            fake,
+        })
+    }
+}
+
+impl Edge for HttpEdge {
+    async fn through_tunnel(&self, host: &str, nonce: &str) -> bool {
+        let path = tunnel::probe_path(nonce);
+        let url = match &self.fake {
+            Some(base) => format!("{base}/{host}{path}"),
+            None => format!("https://{host}{path}"),
+        };
+        let Ok(url) = reqwest::Url::parse(&url) else {
+            return false;
+        };
+        // Only ever the name itself.
+        if self.fake.is_none()
+            && url
+                .host_str()
+                .is_none_or(|h| !h.eq_ignore_ascii_case(host.trim_end_matches('.')))
+        {
+            return false;
+        }
+        // A query of its own each time, so no cache answers for the edge.
+        let mut n = [0u8; 8];
+        rand::fill(&mut n);
+        match self
+            .client
+            .get(url)
+            .query(&[("n", hex::encode(n))])
+            .header(reqwest::header::USER_AGENT, "Pyo tunnel check")
+            .send()
+            .await
+        {
+            Ok(r) => r.status().as_u16() == tunnel::PROBE_STATUS,
+            Err(_) => false,
+        }
+    }
+
+    fn gap(&self) -> Duration {
+        if self.fake.is_some() { Duration::ZERO } else { PROBE_GAP }
+    }
+}
+
+/// The tunnel's probe nonce, when it's one ([`tunnel::probe_rule`] puts
+/// it in a pattern): hex only.
+fn nonce(row: &Row) -> &str {
+    let n = row.probe_nonce.as_str();
+    if !n.is_empty() && n.chars().all(|c| c.is_ascii_hexdigit()) { n } else { "" }
+}
+
+/// The edge answers [`PROBES`] times in a row through the tunnel
+/// (`through`), or [`PROBES`] times in a row not. It stops at the first
+/// probe that doesn't.
+pub(crate) async fn edge_agrees<E: Edge>(edge: &E, host: &str, nonce: &str, through: bool) -> bool {
+    for i in 0..PROBES {
+        if i > 0 && !edge.gap().is_zero() {
+            tokio::time::sleep(edge.gap()).await;
+        }
+        if edge.through_tunnel(host, nonce).await != through {
+            return false;
+        }
+    }
+    true
+}
+
+/// What a domain on its way does this pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeNext {
+    /// Both paths stay.
+    Wait,
+    /// The edge has followed: the move ends.
+    Go,
+    /// Both paths stay, and Pyo says the edge hasn't followed
+    /// ([`EDGE_LATE_SECS`]).
+    Late,
+}
+
+/// A domain's next step, `waited` seconds after its record moved, with its
+/// `floor` ([`grace_secs`], or 0 when the wait is over already). Nothing
+/// is asked before the floor. Then it goes once the edge agrees: through
+/// the tunnel for a switch (`through`), not through it for Switch back.
+/// Without a nonce the floor alone decides, as before the probe.
+pub(crate) async fn edge_next<E: Edge>(
+    edge: &E,
+    host: &str,
+    nonce: &str,
+    through: bool,
+    waited: i64,
+    floor: i64,
+) -> EdgeNext {
+    if waited < floor {
+        return EdgeNext::Wait;
+    }
+    if nonce.is_empty() || edge_agrees(edge, host, nonce, through).await {
+        return EdgeNext::Go;
+    }
+    if waited >= floor + EDGE_LATE_SECS {
+        EdgeNext::Late
+    } else {
+        EdgeNext::Wait
+    }
+}
+
+/// The edge hasn't followed a domain in [`EDGE_LATE_SECS`]: `line` on the
+/// domain ([`LATE`]) and in the activity, once. Both paths stay.
+async fn say_late(
+    s: &AppState,
+    row: &Row,
+    service_id: &str,
+    domain_id: &str,
+    host: &str,
+    line: &str,
+) -> ApiResult<()> {
+    let mut tx = s.db.begin().await?;
+    let mut new = false;
+    set_domain(&mut tx, service_id, domain_id, |d| {
+        if d[LATE] != json!(line) {
+            d[LATE] = json!(line);
+            new = true;
+        }
+    })
+    .await?;
+    if !new {
+        return Ok(());
+    }
+    log_activity(
+        &mut tx,
+        &row.team_id,
+        "Pyo",
+        "domain.tunnel",
+        "warning",
+        &format!("{host}: {line}"),
+        json!({ "kind": "service", "id": service_id, "label": host }),
+        json!({ "serviceId": service_id }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Domains whose record has been on the tunnel for their grace period
-/// ([`grace_secs`]) go only through the tunnel: `tunnel: "on"`, so the
-/// gate closes the direct path and public ports waiting for them may
-/// close (`close_public`). Until then both paths answer.
-async fn promote(s: &AppState, row: &Row) -> ApiResult<()> {
+/// ([`grace_secs`]), and whose visitors Cloudflare's edge sends through the
+/// tunnel ([`edge_next`]), go only through the tunnel: `tunnel: "on"`, so
+/// the gate closes the direct path and public ports waiting for them may
+/// close (`close_public`). Until then both paths answer, however long the
+/// edge takes.
+async fn promote<E: Edge>(s: &AppState, row: &Row, edge: &E) -> ApiResult<()> {
     let due: Vec<(String, String, String, Value, i64)> = sqlx::query_as(
         "SELECT r.service_id, r.domain_id, r.hostname, r.previous, extract(epoch FROM now() - r.updated_at)::bigint
            FROM pyo.dns_records r JOIN pyo.services a ON a.id = r.service_id
@@ -1071,30 +1336,24 @@ async fn promote(s: &AppState, row: &Row) -> ApiResult<()> {
     .bind(&row.cluster_id)
     .fetch_all(&s.db)
     .await?;
-    for (service_id, domain_id, host, previous, age) in due {
-        let kept: Vec<Kept> = serde_json::from_value(previous).unwrap_or_default();
-        if age < grace_secs(&kept) {
-            continue;
+    // Every domain's probes at once: a check that passes takes about 10 s.
+    let nonce = nonce(row);
+    let next = futures::future::join_all(due.iter().map(|(_, _, host, previous, age)| {
+        let kept: Vec<Kept> = serde_json::from_value(previous.clone()).unwrap_or_default();
+        edge_next(edge, host, nonce, true, *age, grace_secs(&kept))
+    }))
+    .await;
+    for ((service_id, domain_id, host, _, _), next) in due.into_iter().zip(next) {
+        match next {
+            EdgeNext::Wait => continue,
+            EdgeNext::Late => {
+                say_late(s, row, &service_id, &domain_id, &host, LATE_IN).await?;
+                continue;
+            }
+            EdgeNext::Go => {}
         }
         let mut tx = s.db.begin().await?;
-        set_domain(&mut tx, &service_id, &domain_id, |d| {
-            if d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING) {
-                d["tunnel"] = json!(pyo_proto::TUNNEL_ON);
-            }
-        })
-        .await?;
-        let wake = crate::routes::changed(&mut tx, &service_id, true).await?;
-        log_activity(
-            &mut tx,
-            &row.team_id,
-            "Pyo",
-            "domain.tunnel",
-            "info",
-            &format!("{host} goes only through the Cloudflare Tunnel"),
-            json!({ "kind": "service", "id": service_id, "label": host }),
-            json!({ "serviceId": service_id }),
-        )
-        .await?;
+        let wake = only_through_tunnel(&mut tx, &row.team_id, "Pyo", &service_id, &domain_id, &host).await?;
         tx.commit().await?;
         if let Some(c) = wake {
             s.wake(&c).await;
@@ -1103,12 +1362,86 @@ async fn promote(s: &AppState, row: &Row) -> ApiResult<()> {
     Ok(())
 }
 
+/// A switched domain goes only through the tunnel: `tunnel: "on"`, so the
+/// gate closes the direct path. [`promote`] once the edge follows, or
+/// Finish now (`setDomainTunnel` with `finish`). The cluster to wake.
+pub(crate) async fn only_through_tunnel(
+    tx: &mut Transaction<'_, Postgres>,
+    team_id: &str,
+    actor: &str,
+    service_id: &str,
+    domain_id: &str,
+    host: &str,
+) -> ApiResult<Option<String>> {
+    set_domain(tx, service_id, domain_id, |d| {
+        if d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING) {
+            d["tunnel"] = json!(pyo_proto::TUNNEL_ON);
+        }
+        if let Some(o) = d.as_object_mut() {
+            o.remove(LATE);
+        }
+    })
+    .await?;
+    let wake = crate::routes::changed(tx, service_id, true).await?;
+    log_activity(
+        tx,
+        team_id,
+        actor,
+        "domain.tunnel",
+        "info",
+        &format!("{host} goes only through the Cloudflare Tunnel"),
+        json!({ "kind": "service", "id": service_id, "label": host }),
+        json!({ "serviceId": service_id }),
+    )
+    .await?;
+    Ok(wake)
+}
+
+/// Whether a domain can be finished by hand (Finish now): its record is
+/// on the tunnel (`via` "tunnel", `status` "created"), and it still keeps
+/// both paths on the way in (`tunnel: "switching"`, not leaving).
+pub(crate) fn can_finish(d: &Value, via: &str, status: &str) -> bool {
+    via == "tunnel"
+        && status == "created"
+        && d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING)
+        && d.get(LEAVING).is_none()
+}
+
+/// How long a domain whose record moved back keeps its route at the
+/// tunnel, in seconds, as [`grace_secs`] does the other way. Cloudflare
+/// answers resolvers for Pyo's proxied CNAME with a TTL of 300, so a
+/// DNS-only record put back (or the cluster's own A record, or no record)
+/// reaches them only after that: 300 plus 30. A proxied record put back
+/// keeps Cloudflare's addresses, so only its edge has to move: 90. Either
+/// is a floor: [`release`] then also waits until the edge no longer sends
+/// the name through the tunnel ([`Edge`]).
+pub(crate) fn back_grace_secs(restored: &[Kept]) -> i64 {
+    if !restored.is_empty() && restored.iter().all(|k| k.proxied) {
+        90
+    } else {
+        PROXIED_TTL + 30
+    }
+}
+
+/// The TTL Cloudflare gives resolvers for a proxied record.
+const PROXIED_TTL: i64 = 300;
+
+/// The domain key that keeps a domain moved back on the tunnel until
+/// then (milliseconds since the epoch): `tunnel` stays "switching", so
+/// both paths answer while the edge and resolvers follow ([`release`]).
+pub(crate) const LEAVING: &str = "tunnelLeaving";
+
+/// `linger`: the domain keeps its route at the tunnel until Cloudflare's
+/// edge and resolvers have the record put back ([`back_grace_secs`],
+/// [`release`]), and gets its own certificate back at once
+/// ([`linger_on_tunnel`]). Off when the tunnel itself
+/// goes: there's nothing left to keep.
 async fn revert_one<C: Cloudflare + TunnelApi>(
     s: &AppState,
     cf: &C,
     row: &Row,
     w: &Waiting,
-    _zones: &[super::Zone],
+    linger: bool,
     mark: &str,
 ) -> Result<(), Step> {
     let previous: Vec<Kept> = if w.restore {
@@ -1163,13 +1496,38 @@ async fn revert_one<C: Cloudflare + TunnelApi>(
                 .await?;
         }
     }
-    // Direct again: its route at the tunnel goes with the next pass, and
-    // its certificate is what it was.
+    // Its record is back. Visitors Cloudflare's edge or a resolver still
+    // sends through the tunnel are served until they've moved: both paths
+    // stay ([`release`] then drops the tunnel's route and certificate).
+    // Dropping them at once gave 404 and 502 for about a minute.
+    let restored: Vec<Kept> = match &made {
+        Some(r) => vec![Kept {
+            id: r.id.clone(),
+            kind: r.kind.clone(),
+            name: r.name.clone(),
+            content: r.content.clone(),
+            proxied: r.proxied,
+            ttl: 1,
+            comment: r.comment.clone(),
+        }],
+        None => previous.clone(),
+    };
+    let until = pyo_proto::now_ms() + back_grace_secs(&restored) * 1000;
+    let mut moved = false;
     set_domain(&mut tx, &w.service_id, &w.domain_id, |d| {
-        leave_tunnel(d);
+        if linger {
+            moved = linger_on_tunnel(d, until);
+        } else {
+            moved = true;
+            leave_tunnel(d);
+        }
     })
     .await?;
-    let wake = crate::routes::changed(&mut tx, &w.service_id, true).await?;
+    let wake = if moved {
+        crate::routes::changed(&mut tx, &w.service_id, true).await?
+    } else {
+        None
+    };
     log_activity(
         &mut tx,
         &row.team_id,
@@ -1262,9 +1620,13 @@ pub(crate) async fn remove_when_back(s: &AppState, row: &Row) -> ApiResult<bool>
     if !waiting {
         return Ok(false);
     }
+    // A domain moved back still has visitors through the tunnel until its
+    // grace is over ([`release`]).
     let busy: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pyo.dns_records r JOIN pyo.services a ON a.id = r.service_id
-                         WHERE a.cluster_id = $1 AND NOT a.deleting AND r.status = 'reverting')",
+                         WHERE a.cluster_id = $1 AND NOT a.deleting AND r.status = 'reverting')
+             OR EXISTS (SELECT 1 FROM pyo.services a, jsonb_array_elements(CASE WHEN jsonb_typeof(a.spec->'domains') = 'array' THEN a.spec->'domains' ELSE '[]' END) d
+                         WHERE a.cluster_id = $1 AND NOT a.deleting AND d ? 'tunnelLeaving')",
     )
     .bind(&row.cluster_id)
     .fetch_one(&s.db)
@@ -1286,6 +1648,54 @@ pub(crate) async fn remove_when_back(s: &AppState, row: &Row) -> ApiResult<bool>
     Ok(n > 0)
 }
 
+/// Domains moved back whose grace is over ([`back_grace_secs`]), and that
+/// Cloudflare's edge no longer sends through the tunnel ([`edge_next`]):
+/// off the tunnel. Their route there and the tunnel's certificate go, its
+/// route at the tunnel on the next pass, and the services with paths of
+/// them follow (`routes::changed`). Until then the tunnel keeps serving
+/// them, however long the edge takes.
+pub(crate) async fn release<E: Edge>(s: &AppState, row: &Row, edge: &E) -> ApiResult<()> {
+    // (service, domain, name, seconds past its grace: none when the
+    // grace isn't a time, which goes at once as before).
+    let due: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT a.id, d->>'id', coalesce(lower(d->>'hostname'), ''),
+                CASE WHEN jsonb_typeof(d->'tunnelLeaving') = 'number'
+                     THEN ((pyo.ms(now()) - (d->>'tunnelLeaving')::numeric) / 1000)::bigint END
+           FROM pyo.services a, jsonb_array_elements(CASE WHEN jsonb_typeof(a.spec->'domains') = 'array' THEN a.spec->'domains' ELSE '[]' END) d
+          WHERE a.cluster_id = $1 AND NOT a.deleting
+            AND CASE WHEN jsonb_typeof(d->'tunnelLeaving') = 'number' THEN (d->>'tunnelLeaving')::numeric <= pyo.ms(now()) ELSE d ? 'tunnelLeaving' END",
+    )
+    .bind(&row.cluster_id)
+    .fetch_all(&s.db)
+    .await?;
+    let nonce = nonce(row);
+    let next = futures::future::join_all(due.iter().map(|(_, _, host, past)| async move {
+        match past {
+            Some(past) => edge_next(edge, host, nonce, false, *past, 0).await,
+            None => EdgeNext::Go,
+        }
+    }))
+    .await;
+    for ((service_id, domain_id, host, _), next) in due.into_iter().zip(next) {
+        match next {
+            EdgeNext::Wait => continue,
+            EdgeNext::Late => {
+                say_late(s, row, &service_id, &domain_id, &host, LATE_OUT).await?;
+                continue;
+            }
+            EdgeNext::Go => {}
+        }
+        let mut tx = s.db.begin().await?;
+        set_domain(&mut tx, &service_id, &domain_id, leave_tunnel).await?;
+        let wake = crate::routes::changed(&mut tx, &service_id, true).await?;
+        tx.commit().await?;
+        if let Some(c) = wake {
+            s.wake(&c).await;
+        }
+    }
+    Ok(())
+}
+
 /// A domain leaves the tunnel: no `tunnel`, and the certificate it had.
 /// A domain the tunnel answers for now: active, and an error from before
 /// (the direct DNS check's, say) no longer applies.
@@ -1297,27 +1707,72 @@ pub(crate) fn live(d: &mut Value) {
 }
 
 pub(crate) fn leave_tunnel(d: &mut Value) {
+    give_back_certificate(d);
     if let Some(o) = d.as_object_mut() {
         o.remove("tunnel");
-        if let Some(before) = o.remove("tlsModeBefore") {
-            o.insert("tlsMode".into(), before);
-            match o.remove("certificateIdBefore") {
-                Some(c) => {
-                    o.insert("certificateId".into(), c);
-                }
-                None => {
-                    o.remove("certificateId");
-                }
-            }
+        o.remove(LEAVING);
+        o.remove(LATE);
+    }
+}
+
+/// The TLS mode and certificate a domain had before it took the tunnel's
+/// (`tlsModeBefore`, `certificateIdBefore`). Whether it changed.
+fn give_back_certificate(d: &mut Value) -> bool {
+    let Some(o) = d.as_object_mut() else {
+        return false;
+    };
+    let Some(before) = o.remove("tlsModeBefore") else {
+        return false;
+    };
+    o.insert("tlsMode".into(), before);
+    match o.remove("certificateIdBefore") {
+        Some(c) => {
+            o.insert("certificateId".into(), c);
+        }
+        None => {
+            o.remove("certificateId");
         }
     }
+    true
+}
+
+/// A domain whose record is back stays on the tunnel until `until` (ms,
+/// [`LEAVING`]): `tunnel: "switching"`, so both paths answer. Its own
+/// certificate comes back at once, so direct visitors get a publicly
+/// trusted one as soon as DNS sends them: the one uploaded before, or
+/// Let's Encrypt's, which cert-manager issues into the same Secret. Until
+/// then the Secret keeps the tunnel's Origin CA certificate, which the
+/// connector trusts, so the tunnel path never breaks. A domain that had
+/// no HTTPS before keeps the tunnel's certificate until [`release`]: the
+/// connector only speaks HTTPS. Whether its routes changed.
+pub(crate) fn linger_on_tunnel(d: &mut Value, until: i64) -> bool {
+    let mut changed = d["tunnel"] != json!(pyo_proto::TUNNEL_SWITCHING);
+    d["tunnel"] = json!(pyo_proto::TUNNEL_SWITCHING);
+    d[LEAVING] = json!(until);
+    if let Some(o) = d.as_object_mut() {
+        // What the way in said no longer applies.
+        o.remove(LATE);
+    }
+    let host = d["hostname"].as_str().unwrap_or("").to_owned();
+    let had_https = d["tlsModeBefore"]
+        .as_str()
+        .is_some_and(|m| !crate::deploy::tls_issuer(m, &host).is_empty());
+    if had_https {
+        changed |= give_back_certificate(d);
+    }
+    changed
 }
 
 /// A tunnel domain takes the tunnel's certificate (the one it had is
 /// kept to go back to). While it switches, a certificate already issued
 /// for it stays (cloudflared trusts public CAs too, and direct visitors
-/// still see a valid one). Whether it changed.
+/// still see a valid one). A domain on its way off the tunnel
+/// ([`LEAVING`]) keeps the one it has ([`linger_on_tunnel`]). Whether it
+/// changed.
 pub(crate) fn take_certificate(d: &mut Value, certificate_id: &str) -> bool {
+    if d.get(LEAVING).is_some() {
+        return false;
+    }
     let switching = d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING);
     let mode = d["tlsMode"].as_str().unwrap_or("auto").to_owned();
     let host = d["hostname"].as_str().unwrap_or("").to_owned();
@@ -1474,16 +1929,17 @@ async fn tls_follow(s: &AppState, cluster_id: &str, certificate_id: &str) -> Api
             .bind(&domains)
             .execute(&mut *tx)
             .await?;
-        if let Some((cluster, command)) = crate::routes::changed_waiting(&mut tx, &service_id).await? {
+        if let Some(q) = crate::routes::changed_waiting(&mut tx, &service_id).await? {
             sqlx::query(
-                "UPDATE pyo.dns_records SET routes_command = $2 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
+                "UPDATE pyo.dns_records SET routes_command = $2, path_commands = $3 WHERE service_id = $1 AND status IN ('switching', 'reverting')",
             )
             .bind(&service_id)
-            .bind(&command)
+            .bind(&q.command)
+            .bind(&q.paths)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            s.wake(&cluster).await;
+            s.wake(&q.cluster_id).await;
         } else {
             tx.commit().await?;
         }
@@ -1491,42 +1947,129 @@ async fn tls_follow(s: &AppState, cluster_id: &str, certificate_id: &str) -> Api
     Ok(())
 }
 
-/// The default domain's wildcard record: `*.<zone>` to the tunnel, made
-/// once. Someone else's record there stops it, and it's said.
+/// The default domain's wildcard record: `*.<zone>` to the tunnel. Made
+/// once, and checked with Cloudflare's view (every 2 minutes) so it never
+/// stays on an old tunnel. Pyo's own record there is edited in place
+/// ([`own_stale_wildcards`]). Someone else's stops it: what to say comes
+/// back, and nothing else waits for it.
 async fn default_record<C: Cloudflare + TunnelApi>(
     s: &AppState,
     cf: &C,
     row: &Row,
     target: &str,
     mark: &str,
-) -> Result<(), Step> {
+) -> Result<Option<String>, Step> {
     let (Some(domain), Some(zone)) = (&row.default_domain, &row.default_zone_id) else {
-        return Ok(());
+        return Ok(None);
     };
-    if row.default_record_id.is_some() {
-        return Ok(());
-    }
     let name = format!("*.{domain}");
-    match switch_record(cf, zone, &name, target, false, mark).await? {
-        Switched::Done { record, .. } => {
-            sqlx::query("UPDATE pyo.cluster_tunnels SET default_record_id = $2 WHERE cluster_id = $1")
-                .bind(&row.cluster_id)
-                .bind(&record.id)
-                .execute(&s.db)
-                .await?;
+    if let Some(id) = &row.default_record_id {
+        if !row.check_due {
+            return Ok(None);
         }
+        match cf.record(zone, id).await {
+            Ok(r) if r.kind == "CNAME" && r.content.eq_ignore_ascii_case(target) && r.proxied => return Ok(None),
+            Ok(_) | Err(CfError::NotFound) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    match wildcard_record(cf, row, zone, &name, target, mark).await? {
+        Ok(record) => {
+            if row.default_record_id.as_deref() != Some(record.id.as_str()) {
+                sqlx::query("UPDATE pyo.cluster_tunnels SET default_record_id = $2 WHERE cluster_id = $1")
+                    .bind(&row.cluster_id)
+                    .bind(&record.id)
+                    .execute(&s.db)
+                    .await?;
+            }
+            Ok(None)
+        }
+        Err(problem) => Ok(Some(problem)),
+    }
+}
+
+/// Point the default domain's wildcard `name` at the tunnel: Pyo's own
+/// record there (this installation's, or [`own_stale_wildcards`]) is
+/// edited in place. The record, or what to say when someone else's is
+/// there.
+pub(crate) async fn wildcard_record<C: Cloudflare + TunnelApi>(
+    cf: &C,
+    row: &Row,
+    zone: &str,
+    name: &str,
+    target: &str,
+    mark: &str,
+) -> Result<Result<Record, String>, CfError> {
+    let found = cf.records_kept(zone, name).await?;
+    let cname = Kept {
+        id: String::new(),
+        kind: "CNAME".into(),
+        name: name.to_owned(),
+        content: target.to_owned(),
+        proxied: true,
+        ttl: 1,
+        comment: Some(mark.to_owned()),
+    };
+    for k in own_stale_wildcards(cf, row, &found, name, target, mark).await? {
+        cf.overwrite(zone, &k.id, &cname).await?;
+    }
+    Ok(match switch_record(cf, zone, name, target, false, mark).await? {
+        Switched::Done { record, .. } => Ok(record),
         Switched::Confirm(existing) => {
             let what: Vec<String> = existing
                 .iter()
                 .map(|r| format!("{} {}", r.kind, r.content))
                 .collect();
-            return Err(Step::Cf(CfError::Refused(format!(
+            Err(format!(
                 "Cloudflare has a record for {name} ({}). Remove it, or pick another default domain.",
                 what.join(", ")
-            ))));
+            ))
+        }
+    })
+}
+
+/// The records at the default domain's wildcard that are Pyo's own, made
+/// for an older tunnel of this cluster under another installation id (the
+/// `installation` setting made again while the cluster stayed): a CNAME
+/// with a "Made by Pyo (…)" comment, to a tunnel
+/// of the account named for this cluster (`pyo-<cluster>-…`), or to one
+/// that's gone (it serves nothing). A record of this installation is
+/// already its own ([`switch_record`]). Anything else is someone else's.
+pub(crate) async fn own_stale_wildcards<'a, C: TunnelApi>(
+    cf: &C,
+    row: &Row,
+    found: &'a [Kept],
+    name: &str,
+    target: &str,
+    mark: &str,
+) -> Result<Vec<&'a Kept>, CfError> {
+    let mut out = vec![];
+    let this_cluster = format!("pyo-{}-", row.cluster_id);
+    for k in found {
+        let pyos = k
+            .comment
+            .as_deref()
+            .is_some_and(|c| c.starts_with("Made by Pyo (") && c != mark);
+        if k.kind != "CNAME" || !same_name(&k.name, name) || !pyos || k.content.eq_ignore_ascii_case(target) {
+            continue;
+        }
+        let content = k.content.trim_end_matches('.').to_ascii_lowercase();
+        let Some(id) = content.strip_suffix(".cfargotunnel.com") else {
+            continue;
+        };
+        if !tunnel::uuid_ok(id) {
+            continue;
+        }
+        let ours = match cf.tunnel(&row.account_id, id).await {
+            Ok(t) => t.deleted || t.name.starts_with(&this_cluster),
+            Err(CfError::NotFound) => true,
+            Err(e) => return Err(e),
+        };
+        if ours {
+            out.push(k);
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 // ── The certificate ────────────────────────────────────────────────────────
@@ -1795,6 +2338,9 @@ pub fn shown(row: &Value) -> Value {
         .collect();
     json!({
         "state": row["state"], "error": row["error"],
+        // Why the default domain has no wildcard record. Its other names
+        // and domains go on meanwhile.
+        "defaultError": row["defaultError"],
         "accountId": row["accountId"], "accountName": row["accountName"],
         "tunnelId": row["tunnelId"], "tunnelName": row["tunnelName"],
         "defaultDomain": row["defaultDomain"], "portsPublic": row["portsPublic"],
@@ -1844,7 +2390,7 @@ pub async fn one_shown(db: impl sqlx::PgExecutor<'_>, cluster_id: &str) -> ApiRe
 
 const SHOWN: &str = concat!(
     "SELECT t.cluster_id, jsonb_build_object(
-        'state', t.state, 'error', t.error, 'accountId', t.account_id, 'accountName', t.account_name,
+        'state', t.state, 'error', t.error, 'defaultError', t.default_error, 'accountId', t.account_id, 'accountName', t.account_name,
         'tunnelId', t.tunnel_id, 'tunnelName', t.tunnel_name, 'defaultDomain', t.default_domain, 'portsPublic', t.ports_public, 'removeWhenBack', t.remove_when_back IS NOT NULL,
         'cfStatus', t.cf_status, 'agentStatus', t.agent_status, 'young', t.created_at > now() - interval '5 minutes',
         'rotating', t.rotate OR t.rotation IS NOT NULL,
@@ -1854,7 +2400,7 @@ const SHOWN: &str = concat!(
 );
 const SHOWN_ONE: &str = concat!(
     "SELECT t.cluster_id, jsonb_build_object(
-        'state', t.state, 'error', t.error, 'accountId', t.account_id, 'accountName', t.account_name,
+        'state', t.state, 'error', t.error, 'defaultError', t.default_error, 'accountId', t.account_id, 'accountName', t.account_name,
         'tunnelId', t.tunnel_id, 'tunnelName', t.tunnel_name, 'defaultDomain', t.default_domain, 'portsPublic', t.ports_public, 'removeWhenBack', t.remove_when_back IS NOT NULL,
         'cfStatus', t.cf_status, 'agentStatus', t.agent_status, 'young', t.created_at > now() - interval '5 minutes',
         'rotating', t.rotate OR t.rotation IS NOT NULL,
@@ -1872,7 +2418,6 @@ async fn remove<C: Cloudflare + TunnelApi>(
     s: &AppState,
     cf: &C,
     row: &Row,
-    zones: &[super::Zone],
     mark: &str,
 ) -> Result<(), Step> {
     if let Some(id) = &row.tunnel_id {
@@ -1896,7 +2441,7 @@ async fn remove<C: Cloudflare + TunnelApi>(
     .await?;
     for mut w in rows {
         w.restore = row.restore_records;
-        revert_one(s, cf, row, &w, zones, mark).await?;
+        revert_one(s, cf, row, &w, false, mark).await?;
     }
     // Domains that never had a record: no longer through the tunnel.
     let services: Vec<String> = sqlx::query_scalar(

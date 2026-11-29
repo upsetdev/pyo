@@ -1717,6 +1717,16 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
         require_location(l)?;
     }
     deploy::image_ref(&spec["source"])?;
+    // An image's tag or digest, by a deploy's rules: a deploy can't take
+    // what a save could.
+    if spec["source"]["type"] == json!("image")
+        && let Some(r) = spec["source"]["reference"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+    {
+        deploy::check_saved_reference(r)?;
+    }
     crate::template_source::check(&spec["source"])?;
     check_health(&spec["healthCheck"])?;
     check_build_args(&spec["source"]["buildArgs"])?;
@@ -2635,6 +2645,9 @@ pub(crate) enum Op {
         /// A folder uploaded with `createSourceUpload` to build and deploy, instead of the service's source. For services built from Git or from a folder.
         #[serde(default)]
         upload_id: Option<String>,
+        /// A tag (`v1.2.3`) or digest (`sha256:` and 64 hex characters) of the service's own image repository, to deploy and keep as its reference. The repository and registry stay as they are. For services that run an image, and not with `rollbackOf`, `retryOf` or `uploadId`. Deploy access is enough.
+        #[serde(default)]
+        reference: Option<String>,
     },
     /// Cancel a deployment that hasn't finished.
     Cancel { deployment_id: String },
@@ -3060,7 +3073,7 @@ pub(crate) enum Op {
         #[serde(default)]
         ports_public: Option<bool>,
     },
-    /// Serve a domain through the cluster's Cloudflare Tunnel (`on`), or move it back. Pyo adds the tunnel's route first, then points the name at the tunnel with a proxied CNAME, so both paths answer while it moves. When records Pyo didn't make have the name, the domain's `dnsRecord.status` turns "conflict" and `existing` lists them (at once, in the answer too, when Cloudflare can be asked). Send it again with `replace` to replace them (team owners and admins): Pyo keeps a copy. Moving back with `restore` puts that copy back (team owners and admins), or without one, points the name at the cluster's public IP. A name one level under the tunnel's default domain always goes through the tunnel, so moving it back is refused unless a record it replaced comes back. A new name one level under the default domain gets no record of its own when nothing else at Cloudflare answers for it: the default domain's wildcard record has it, and the answer is `status: "active"`. A name that's already only through the tunnel stays that way while its own record is made.
+    /// Serve a domain through the cluster's Cloudflare Tunnel (`on`), or move it back. Pyo adds the tunnel's route first, then points the name at the tunnel with a proxied CNAME, so both paths answer while it moves. When records Pyo didn't make have the name, the domain's `dnsRecord.status` turns "conflict" and `existing` lists them (at once, in the answer too, when Cloudflare can be asked). Send it again with `replace` to replace them (team owners and admins): Pyo keeps a copy. Moving back with `restore` puts that copy back (team owners and admins), or without one, points the name at the cluster's public IP. A name one level under the tunnel's default domain always goes through the tunnel, so moving it back is refused unless a record it replaced comes back. A new name one level under the default domain gets no record of its own when nothing else at Cloudflare answers for it: the default domain's wildcard record has it, and the answer is `status: "active"`. A name that's already only through the tunnel stays that way while its own record is made. After the record moves, both paths stay open until Cloudflare's edge sends the name through the tunnel. With `on` and `finish` (Finish now, team owners and admins), a domain whose record is on the tunnel goes only through the tunnel at once: the direct path closes, and visitors Cloudflare still sends the old way get 404.
     SetDomainTunnel {
         service_id: String,
         domain_id: String,
@@ -3068,6 +3081,9 @@ pub(crate) enum Op {
         /// Replace the records in the way.
         #[serde(default)]
         replace: bool,
+        /// With `on`: Finish now. Close the direct path without waiting for Cloudflare's edge.
+        #[serde(default)]
+        finish: bool,
         /// Moving back: put back the records the tunnel replaced. On by default.
         #[serde(default = "yes")]
         restore: bool,
@@ -3131,7 +3147,7 @@ pub(crate) enum Op {
         project_id: Option<String>,
         plan: crate::compose::ComposePlan,
     },
-    /// Bring a project in line with a Docker Compose file: `file` from `POST /compose/sync-plan`, which shows what this does. Only what the file says differently changes, so settings changed in Pyo that the file doesn't mention stay, and a secret's value is never changed. Services whose settings change are deployed. What can't change in place (a volume that would move, another kind of source) is left as it is.
+    /// Bring a project in line with a Docker Compose file: `file` from `POST /compose/sync-plan`, which shows what this does. Only what the file says differently changes, so settings changed in Pyo that the file doesn't mention stay, and a secret's value is never changed. An image's tag or digest follows the file only when the file changed it since the last sync, so one a deploy set stays. Services whose settings change are deployed. What can't change in place (a volume that would move, another kind of source) is left as it is.
     /// A service no longer in the file stays, unless `prune`.
     SyncCompose {
         project_id: String,
@@ -6794,6 +6810,7 @@ async fn apply(
             {
                 wake.push(c);
             }
+            let mut deployed = None;
             if let Some(dep) = deployment_id {
                 client_id(&dep, "dpl")?;
                 let trigger = trigger.unwrap_or_else(|| "config_change".into());
@@ -6808,14 +6825,25 @@ async fn apply(
                         retry_of: None,
                         commit: None,
                         upload: None,
+                        reference: None,
                     },
                 )
                 .await?;
                 wake.push(c);
+                deployed = Some(dep);
             }
+            let said = match &deployed {
+                Some(dep) => deploy::warning_of(tx, dep).await?,
+                None => None,
+            };
             Ok(with_warning(
                 ok,
-                deploy_warning(tx, &id, Some(set_replicas(&old_spec)), confirm).await?,
+                deploy::join_warnings(
+                    deploy_warning(tx, &id, Some(set_replicas(&old_spec)), confirm)
+                        .await?
+                        .into_iter()
+                        .chain(said),
+                ),
             ))
         }
         Op::DeleteService { id, delete_volumes } => {
@@ -6916,6 +6944,7 @@ async fn apply(
             rollback_of,
             retry_of,
             upload_id,
+            reference,
         } => {
             client_id(&deployment_id, "dpl")?;
             if upload_id.is_some() && (rollback_of.is_some() || retry_of.is_some()) {
@@ -6940,14 +6969,20 @@ async fn apply(
                     retry_of: retry_of.as_deref(),
                     commit: None,
                     upload: upload_id.as_deref(),
+                    reference: reference.as_deref(),
                 },
             )
             .await?;
             wake.push(c);
-            Ok(with_warning(
-                ok,
-                deploy_warning(tx, &service_id, None, false).await?,
-            ))
+            // Replicas that don't fit, and what the deploy itself says (a
+            // tag an older agent runs as a server has it).
+            let warning = deploy::join_warnings(
+                deploy_warning(tx, &service_id, None, false)
+                    .await?
+                    .into_iter()
+                    .chain(deploy::warning_of(tx, &deployment_id).await?),
+            );
+            Ok(with_warning(ok, warning))
         }
         Op::Cancel { deployment_id } => {
             let team_id = team_of(tx, "deployments", &deployment_id).await?;
@@ -8918,6 +8953,7 @@ async fn apply(
             domain_id,
             on,
             replace,
+            finish,
             restore,
         } => {
             crate::paths::held_here(tx, &service_id, &domain_id).await?;
@@ -8929,6 +8965,7 @@ async fn apply(
                 &domain_id,
                 on,
                 replace,
+                finish,
                 restore,
                 wake,
             )
@@ -9059,6 +9096,7 @@ async fn remove_domain(
                 domain_id: domain_id.clone(),
                 on: false,
                 replace: false,
+                finish: false,
                 restore: true,
             },
             wake,
@@ -10596,6 +10634,7 @@ pub(crate) async fn create_service(
             retry_of: None,
             commit: None,
             upload,
+            reference: None,
         },
     )
     .await?;
@@ -12123,5 +12162,649 @@ mod delete_service_tests {
             .execute(&db)
             .await
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod saved_reference_tests {
+    use serde_json::json;
+
+    fn saved(source: serde_json::Value) -> Result<(), String> {
+        let mut spec = json!({ "name": "web", "replicas": 1, "source": source });
+        match super::validate_service_spec(&mut spec) {
+            Err(e) if e.message.contains("tag") || e.message.contains("digest") => Err(e.message),
+            _ => Ok(()),
+        }
+    }
+
+    #[test]
+    fn an_image_services_tag_is_checked() {
+        let image = |r: &str| json!({ "type": "image", "image": "registry.example.com/app", "reference": r });
+        assert_eq!(saved(image("v1.2.3")), Ok(()));
+        assert_eq!(saved(image("")), Ok(()));
+        assert_eq!(
+            saved(image("v1 beta")),
+            Err("A tag is up to 128 letters, digits, '_', '.' or '-', and doesn't start with '.' or '-'.".into())
+        );
+        assert_eq!(saved(image("sha256:abc")), Err("A digest is sha256: and 64 lowercase hex characters.".into()));
+        assert_eq!(
+            saved(image("other/app:v1")),
+            Err("The tag takes only a tag or a digest. Put the registry and repository in the image.".into())
+        );
+        // Other sources keep what they have.
+        assert_eq!(
+            saved(json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main", "reference": "x y" })),
+            Ok(())
+        );
+    }
+}
+
+#[cfg(test)]
+mod deploy_reference_tests {
+    use std::net::SocketAddr;
+
+    use axum::{
+        Router,
+        body::Body,
+        extract::ConnectInfo,
+        http::{Method, Request, StatusCode, header},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    use crate::ids::{new_id, sha256_hex};
+    use crate::teamsec_tests::{fresh_ip, run_big};
+
+    const D1: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const D2: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    const REPO: &str = "registry.example.com/app";
+
+    /// One request, as a script sends it: a key or no credential at all.
+    async fn call(
+        app: &Router,
+        ip: &str,
+        method: Method,
+        path: &str,
+        key: Option<&str>,
+        body: Option<String>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(k) = key {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {k}"));
+        }
+        let mut req = match body {
+            Some(b) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b))
+                .unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        req.extensions_mut()
+            .insert(ConnectInfo(format!("{ip}:4000").parse::<SocketAddr>().unwrap()));
+        let res = app.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (st, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Deploys with a tag or digest, through the API with a deploy key and
+    /// through a service's hook, with the hook's status, the checks that
+    /// keep the service on its own repository, and a rollback after.
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::deploy_reference_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn references_deploy_only_the_services_own_image() {
+        run_big(references());
+    }
+
+    async fn references() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let state = crate::sandbox::e2e::test_state(db.clone());
+        let app = Router::new()
+            .nest("/api/hooks", crate::hooks::routes())
+            .nest("/api/v1", crate::ops::routes())
+            .layer(axum::middleware::from_fn(crate::audit::middleware))
+            .with_state(state.clone());
+        let ip = fresh_ip();
+        let run = new_id("t");
+        let label = run.replace('_', "-");
+        let (user, team, cluster, project) = (
+            format!("usr_{run}"),
+            format!("team_{run}"),
+            format!("cl_{run}"),
+            format!("prj_{run}"),
+        );
+        let (web, site) = (format!("svc_w{run}"), format!("svc_s{run}"));
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@ref.test', 'ci', '')")
+            .bind(&user)
+            .execute(&db)
+            .await
+            .unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+            .bind(&team)
+            .execute(&db)
+            .await
+            .unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@ref.test', 'developer', 'active')")
+            .bind(format!("mem_{run}")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at) VALUES ($1, $2, $1, $1, 'connected', now())")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project)
+            .bind(&team)
+            .bind(format!("shop-{label}"))
+            .execute(&db)
+            .await
+            .unwrap();
+        let spec = |id: &str, name: &str, source: Value| {
+            json!({
+                "id": id, "projectId": project, "clusterId": cluster, "name": name, "source": source,
+                "replicas": 1, "env": [], "ports": [{ "id": "port_1", "name": "http", "protocol": "HTTP", "containerPort": 80, "exposure": "internal" }],
+                "domains": [], "resources": {}, "healthCheck": { "type": "none" },
+            })
+        };
+        for (id, name, source) in [
+            (&web, "web", json!({ "type": "image", "image": REPO, "reference": "v1" })),
+            (&site, "site", json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main" })),
+        ] {
+            q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, $5, $6, 'running')")
+                .bind(id).bind(&team).bind(&project).bind(&cluster).bind(name).bind(spec(id, name, source)).execute(&db).await.unwrap();
+        }
+        let key = |access: &'static str| {
+            let (db, user, run) = (db.clone(), user.clone(), run.clone());
+            async move {
+                let k = format!("pyo_{access}{run}");
+                sqlx::query("INSERT INTO pyo.api_tokens (id, user_id, name, prefix, token_hash, access) VALUES ($1, $2, $3, 'pyo_', $4, $3)")
+                    .bind(format!("tok_{access}{run}"))
+                    .bind(&user)
+                    .bind(access)
+                    .bind(sha256_hex(&k))
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                k
+            }
+        };
+        let (deploy_key, read_key) = (key("deploy").await, key("read").await);
+        let hook = |id: &str, service: Option<&str>| {
+            let (db, team, project) = (db.clone(), team.clone(), project.clone());
+            let (id, service) = (id.to_owned(), service.map(str::to_owned));
+            async move {
+                let token = format!("dh_{}", crate::ids::secret_token());
+                sqlx::query("INSERT INTO pyo.deploy_hooks (id, team_id, project_id, service_id, name, token_hash, token_sealed, created_by) VALUES ($1, $2, $3, $4, 'ci', $5, 'sealed', 'ci')")
+                    .bind(&id).bind(&team).bind(&project).bind(&service).bind(sha256_hex(&token)).execute(&db).await.unwrap();
+                token
+            }
+        };
+        let deploy = |service: &str, extra: Value| {
+            let mut op = json!({ "op": "deploy", "serviceId": service, "deploymentId": new_id("dpl"), "trigger": "manual" });
+            for (k, v) in extra.as_object().unwrap() {
+                op[k] = v.clone();
+            }
+            (op["deploymentId"].as_str().unwrap().to_owned(), op.to_string())
+        };
+        let reference = || {
+            let (db, web) = (db.clone(), web.clone());
+            async move {
+                sqlx::query_scalar::<_, String>("SELECT spec->'source'->>'reference' FROM pyo.services WHERE id = $1")
+                    .bind(web)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+        let deployed = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_as::<_, (String, Value)>("SELECT spec->>'image', data FROM pyo.deployments WHERE id = $1")
+                    .bind(dep)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+        // What the agent would report: live, pinned to what it pulled.
+        let settle = |dep: String, digest: &'static str| {
+            let (db, web) = (db.clone(), web.clone());
+            async move {
+                sqlx::query("UPDATE pyo.deployments SET status = 'succeeded', data = data || jsonb_build_object('pinnedImage', $2::text, 'imageId', $2::text) WHERE id = $1")
+                    .bind(&dep)
+                    .bind(format!("{REPO}@{digest}"))
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                sqlx::query("UPDATE pyo.services SET status = 'running', current_deployment_id = $2 WHERE id = $1")
+                    .bind(&web)
+                    .bind(&dep)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+        };
+        let ops = |key: &str, body: String| {
+            let (app, key) = (app.clone(), key.to_owned());
+            async move { call(&app, ip, Method::POST, "/api/v1/ops", Some(&key), Some(body)).await }
+        };
+        // The command the agent gets for a deployment.
+        let command = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Value>("SELECT command FROM pyo.commands WHERE command->>'kind' = 'deploy' AND command->>'deploymentId' = $1")
+                    .bind(dep)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        // Made from a Compose file synced before 0.52.1: it doesn't
+        // remember the file's image yet.
+        q("UPDATE pyo.services SET spec = spec || '{\"compose\": {\"file\": \"compose.yaml\", \"service\": \"web\"}}' WHERE id = $1")
+            .bind(&web)
+            .execute(&db)
+            .await
+            .unwrap();
+        // A tag, with a deploy key: that tag of the service's repository, kept.
+        let (tagged, body) = deploy(&web, json!({ "reference": "v2" }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(reference().await, "v2");
+        // What the file named is the image it had until now, so a sync of
+        // the same file keeps v2.
+        let file_image: String = sqlx::query_scalar("SELECT spec->'compose'->>'image' FROM pyo.services WHERE id = $1")
+            .bind(&web)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(file_image, format!("{REPO}:v1"));
+        let (image, data) = deployed(tagged.clone()).await;
+        assert_eq!(image, format!("{REPO}:v2"));
+        assert_eq!(data["source"]["reference"], "v2");
+        assert_eq!(data["revisionLabel"], "v2");
+        // Named in the activity and the audit log, as the key's.
+        let audited: Vec<(String, String)> = sqlx::query_as("SELECT title, via FROM pyo.audit_events WHERE team_id = $1 AND action = 'deployment.started' ORDER BY at")
+            .bind(&team)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(audited, [("Deploying web with tag v2".to_owned(), "api".to_owned())]);
+        // The agent asks the registry what v2 is now and runs that digest,
+        // never an older image a server has by the same tag.
+        assert_eq!(
+            command(tagged.clone()).await["resolveTag"],
+            json!({ "registry": "https://registry.example.com", "repository": "app", "tag": "v2" })
+        );
+        settle(tagged.clone(), D1).await;
+
+        // A digest.
+        let (pinned, body) = deploy(&web, json!({ "reference": D2 }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(reference().await, D2);
+        assert_eq!(deployed(pinned.clone()).await.0, format!("{REPO}@{D2}"));
+        // A digest isn't looked up. What it falls back to is what ran: v2's
+        // digest then, even if v2 has moved since.
+        let c = command(pinned.clone()).await;
+        assert!(c.get("resolveTag").is_none(), "{c}");
+        assert_eq!(c["fallback"]["image"], format!("{REPO}@{D1}"));
+        assert!(c["fallback"].get("resolveTag").is_none(), "{c}");
+        settle(pinned.clone(), D2).await;
+
+        // Refused, and nothing changes: not a reference, another repository,
+        // a service that doesn't run an image, a read key, with a rollback.
+        for (service, extra, key, status, says) in [
+            (&web, json!({ "reference": "v2 beta" }), &deploy_key, StatusCode::BAD_REQUEST, "A tag is"),
+            (&web, json!({ "reference": "sha256:abc" }), &deploy_key, StatusCode::BAD_REQUEST, "A digest is"),
+            (&web, json!({ "reference": "registry.example.com/other:v1" }), &deploy_key, StatusCode::BAD_REQUEST, "can't change the service's image repository"),
+            (&web, json!({ "reference": format!("other@{D1}") }), &deploy_key, StatusCode::BAD_REQUEST, "can't change the service's image repository"),
+            (&site, json!({ "reference": "v1" }), &deploy_key, StatusCode::BAD_REQUEST, "Only a service that runs an image"),
+            (&web, json!({ "reference": "v3" }), &read_key, StatusCode::FORBIDDEN, "only read"),
+            (&web, json!({ "reference": "v3", "rollbackOf": tagged }), &deploy_key, StatusCode::BAD_REQUEST, "deploys on its own"),
+        ] {
+            let (dep, body) = deploy(service, extra);
+            let (st, r) = ops(key, body).await;
+            assert_eq!(st, status, "{r}");
+            assert!(r["error"].as_str().unwrap_or("").contains(says), "{r}");
+            let made: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pyo.deployments WHERE id = $1)")
+                .bind(&dep)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            assert!(!made, "{r}");
+        }
+        assert_eq!(reference().await, D2);
+
+        // A rollback after them: the first one's image, as it ran.
+        let (back, body) = deploy(&web, json!({ "trigger": "rollback", "rollbackOf": tagged }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(deployed(back.clone()).await.0, format!("{REPO}@{D1}"));
+        assert!(command(back.clone()).await.get("resolveTag").is_none());
+        // And the reference it ran with, so the next plain deploy runs v2
+        // again, not the digest rolled back from.
+        assert_eq!(reference().await, "v2");
+        settle(back.clone(), D1).await;
+        let (again, body) = deploy(&web, json!({}));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(deployed(again.clone()).await.0, format!("{REPO}:v2"));
+        settle(again.clone(), D1).await;
+
+        // MCP's deploy_service, with a deploy key: the same rules.
+        let as_key = crate::auth::User {
+            id: user.clone(),
+            name: "ci".into(),
+            email: format!("{user}@ref.test"),
+            timezone: "UTC".into(),
+            is_admin: false,
+            must_set_up: false,
+            key: Some(crate::auth::KeyScope { access: crate::auth::KeyAccess::Deploy, teams: None }),
+        };
+        let e = crate::mcp::run_tool(&state, &as_key, "deploy_service", &json!({ "service_id": web, "reference": "../other" }))
+            .await
+            .unwrap_err();
+        assert!(e.contains("can't change the service's image repository"), "{e}");
+        let e = crate::mcp::run_tool(&state, &as_key, "deploy_service", &json!({ "service_id": site, "reference": "v1" }))
+            .await
+            .unwrap_err();
+        assert!(e.contains("Only a service that runs an image"), "{e}");
+        let r = crate::mcp::run_tool(&state, &as_key, "deploy_service", &json!({ "service_id": web, "reference": "v2.1" }))
+            .await
+            .unwrap();
+        let by_mcp = r["deploymentId"].as_str().unwrap().to_owned();
+        assert_eq!(reference().await, "v2.1");
+        assert_eq!(deployed(by_mcp.clone()).await.0, format!("{REPO}:v2.1"));
+        settle(by_mcp, D1).await;
+
+        // A service's hook, with a tag.
+        let token = hook(&format!("hook_w{run}"), Some(web.as_str())).await;
+        let url = format!("/api/hooks/deploy/{token}");
+        let (st, r) = call(&app, ip, Method::POST, &url, None, Some(json!({ "reference": "v3" }).to_string())).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+        let by_hook = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
+        assert_eq!(reference().await, "v3");
+        assert_eq!(deployed(by_hook.clone()).await.0, format!("{REPO}:v3"));
+        let titles: Vec<String> = sqlx::query_scalar("SELECT data->>'title' FROM pyo.activity WHERE team_id = $1 AND data->>'type' = 'deployment.started' ORDER BY at, id")
+            .bind(&team)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert!(titles.contains(&"Deploy hook \"ci\" started 1 of the service's deploys with tag v3".to_owned()), "{titles:?}");
+
+        // Its status, with its own token.
+        let (st, r) = call(&app, ip, Method::GET, &format!("{url}/{by_hook}"), None, None).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!((r["status"].as_str(), r["done"].as_bool()), (Some("queued"), Some(false)));
+        settle(by_hook.clone(), D1).await;
+        let (_, r) = call(&app, ip, Method::GET, &format!("{url}/{by_hook}"), None, None).await;
+        assert_eq!(
+            r,
+            json!({ "deploymentId": by_hook, "serviceId": web, "status": "succeeded", "done": true, "imageDigest": D1, "failure": null, "warnings": [] })
+        );
+        // Nothing for a wrong token, another hook's token, or a deploy the
+        // hook didn't start (even of its own service).
+        let other = hook(&format!("hook_p{run}"), None).await;
+        for path in [
+            format!("/api/hooks/deploy/dh_wrong{run}/{by_hook}"),
+            format!("/api/hooks/deploy/{other}/{by_hook}"),
+            format!("{url}/{tagged}"),
+            format!("{url}/dpl_none{run}"),
+        ] {
+            let (st, r) = call(&app, ip, Method::GET, &path, None, None).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "{path}: {r}");
+            assert!(r.get("status").is_none(), "{r}");
+        }
+
+        // A hook refuses what isn't a reference of the service's own image.
+        let site_hook = hook(&format!("hook_s{run}"), Some(site.as_str())).await;
+        for (token, body, says) in [
+            (&token, json!({ "reference": "../other" }), "can't change the service's image repository"),
+            (&token, json!({ "reference": "v4", "image": "registry.example.com/other" }), "only a reference"),
+            (&other, json!({ "reference": "v4" }), "deploys a whole project"),
+            (&site_hook, json!({ "reference": "v4" }), "Only a service that runs an image"),
+        ] {
+            let (st, r) = call(&app, ip, Method::POST, &format!("/api/hooks/deploy/{token}"), None, Some(body.to_string())).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+            assert!(r["error"].as_str().unwrap_or("").contains(says), "{r}");
+        }
+        assert_eq!(reference().await, "v3");
+        // And without one, as before: the service's current reference.
+        let (st, r) = call(&app, ip, Method::POST, &url, None, None).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+        let plain = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
+        assert_eq!(deployed(plain.clone()).await.0, format!("{REPO}:v3"));
+        settle(plain, D2).await;
+
+        // A rollback to a version of another repository leaves the
+        // reference: it would name an image the service never had.
+        q("UPDATE pyo.services SET spec = jsonb_set(jsonb_set(spec, '{source,image}', '\"registry.example.com/other\"'), '{source,reference}', '\"x1\"') WHERE id = $1")
+            .bind(&web)
+            .execute(&db)
+            .await
+            .unwrap();
+        let (_, body) = deploy(&web, json!({ "trigger": "rollback", "rollbackOf": tagged }));
+        let (st, r) = ops(&deploy_key, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(reference().await, "x1");
+
+        q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
+    }
+    /// The edges of a tag deploy: an agent before 0.52.1 (said, not
+    /// refused), a registry that can't be reached (pulled fresh, pinned
+    /// once it runs), and a deploy with a new reference that doesn't
+    /// succeed (the one before comes back).
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::deploy_reference_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn tag_deploys_warn_pull_fresh_and_put_the_reference_back() {
+        run_big(edges());
+    }
+
+    async fn edges() {
+        use pyo_proto::DeploymentProgress;
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let state = crate::sandbox::e2e::test_state(db.clone());
+        let app = Router::new()
+            .nest("/api/hooks", crate::hooks::routes())
+            .nest("/api/v1", crate::ops::routes())
+            .layer(axum::middleware::from_fn(crate::audit::middleware))
+            .with_state(state.clone());
+        let ip = fresh_ip();
+        let run = new_id("t");
+        let label = run.replace('_', "-");
+        let (user, team, cluster, project, web) = (
+            format!("usr_{run}"),
+            format!("team_{run}"),
+            format!("cl_{run}"),
+            format!("prj_{run}"),
+            format!("svc_w{run}"),
+        );
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@edge.test', 'ci', '')")
+            .bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@edge.test', 'developer', 'active')")
+            .bind(format!("mem_{run}")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        // An agent before 0.52.1: it reports, without resolveTag.
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at, capabilities) VALUES ($1, $2, $1, $1, 'connected', now(), '{\"ingressController\": \"envoy\", \"tunnel\": true}')")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project).bind(&team).bind(format!("shop-{label}")).execute(&db).await.unwrap();
+        let spec = json!({
+            "id": web, "projectId": project, "clusterId": cluster, "name": "web",
+            "source": { "type": "image", "image": REPO, "reference": "v1" },
+            "replicas": 1, "env": [], "ports": [{ "id": "port_1", "name": "http", "protocol": "HTTP", "containerPort": 80, "exposure": "internal" }],
+            "domains": [], "resources": {}, "healthCheck": { "type": "none" },
+        });
+        q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, 'web', $5, 'running')")
+            .bind(&web).bind(&team).bind(&project).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+        let k = format!("pyo_deploy{run}");
+        q("INSERT INTO pyo.api_tokens (id, user_id, name, prefix, token_hash, access) VALUES ($1, $2, 'deploy', 'pyo_', $3, 'deploy')")
+            .bind(format!("tok_{run}")).bind(&user).bind(sha256_hex(&k)).execute(&db).await.unwrap();
+        let deploy = |extra: Value| {
+            let mut op = json!({ "op": "deploy", "serviceId": web, "deploymentId": new_id("dpl"), "trigger": "manual" });
+            for (k, v) in extra.as_object().unwrap() {
+                op[k] = v.clone();
+            }
+            let dep = op["deploymentId"].as_str().unwrap().to_owned();
+            let (app, k) = (app.clone(), k.clone());
+            async move {
+                let (st, r) = call(&app, ip, Method::POST, "/api/v1/ops", Some(&k), Some(op.to_string())).await;
+                assert_eq!(st, StatusCode::OK, "{r}");
+                (dep, r)
+            }
+        };
+        let reference = || {
+            let (db, web) = (db.clone(), web.clone());
+            async move {
+                sqlx::query_scalar::<_, Option<String>>("SELECT spec->'source'->>'reference' FROM pyo.services WHERE id = $1")
+                    .bind(web).fetch_one(&db).await.unwrap()
+            }
+        };
+        let data = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Value>("SELECT data FROM pyo.deployments WHERE id = $1")
+                    .bind(dep).fetch_one(&db).await.unwrap()
+            }
+        };
+        let command = |dep: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, Value>("SELECT command FROM pyo.commands WHERE command->>'kind' = 'deploy' AND command->>'deploymentId' = $1")
+                    .bind(dep).fetch_one(&db).await.unwrap()
+            }
+        };
+        // What the agent reports.
+        let report = |dep: String, p: DeploymentProgress| {
+            let (state, cluster) = (state.clone(), cluster.clone());
+            async move { crate::deploy::apply_progress(&state, &cluster, &dep, p).await.unwrap() }
+        };
+        let end = |status: &str, rolled_back: Option<bool>| DeploymentProgress {
+            status: status.into(),
+            failure: (status == "failed").then(|| pyo_proto::Failure {
+                stage: "pulling".into(),
+                reason: "ImagePullBackOff".into(),
+                message: "The image couldn't be pulled.".into(),
+            }),
+            rolled_back,
+            ..Default::default()
+        };
+        let ran = |digest: &str| DeploymentProgress {
+            status: "succeeded".into(),
+            revision: Some(format!("{REPO}@{digest}")),
+            ..Default::default()
+        };
+
+        // 1. An agent before 0.52.1: the tag deploy goes ahead, and says so.
+        let (old, r) = deploy(json!({ "reference": "v2" })).await;
+        assert_eq!(r["warning"], crate::deploy::OLD_AGENT_TAG, "{r}");
+        assert_eq!(data(old.clone()).await["warnings"], json!([crate::deploy::OLD_AGENT_TAG]));
+        assert!(command(old.clone()).await["resolveTag"].is_object());
+        report(old.clone(), ran(D1)).await;
+        assert_eq!(reference().await.as_deref(), Some("v2"));
+        // A digest runs what it names on any agent: nothing to say.
+        let (by_digest, r) = deploy(json!({ "reference": D2 })).await;
+        assert!(r.get("warning").is_none(), "{r}");
+        assert!(data(by_digest.clone()).await.get("warnings").is_none());
+        report(by_digest, ran(D2)).await;
+        // Through a hook, the same words with the deploy it started.
+        let token = format!("dh_{}", crate::ids::secret_token());
+        q("INSERT INTO pyo.deploy_hooks (id, team_id, project_id, service_id, name, token_hash, token_sealed, created_by) VALUES ($1, $2, $3, $4, 'ci', $5, 'sealed', 'ci')")
+            .bind(format!("hook_{run}")).bind(&team).bind(&project).bind(&web).bind(sha256_hex(&token)).execute(&db).await.unwrap();
+        let (st, r) = call(&app, ip, Method::POST, &format!("/api/hooks/deploy/{token}"), None, Some(json!({ "reference": "v2" }).to_string())).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+        assert_eq!(r["deployments"][0]["warning"], crate::deploy::OLD_AGENT_TAG, "{r}");
+        let by_hook = r["deployments"][0]["deploymentId"].as_str().unwrap().to_owned();
+        let (_, s) = call(&app, ip, Method::GET, &format!("/api/hooks/deploy/{token}/{by_hook}"), None, None).await;
+        assert_eq!(s["warnings"], json!([crate::deploy::OLD_AGENT_TAG]), "{s}");
+        report(by_hook, ran(D1)).await;
+
+        // Updated to 0.52.1: nothing to say.
+        q("UPDATE pyo.clusters SET capabilities = capabilities || '{\"resolveTag\": true}' WHERE id = $1")
+            .bind(&cluster).execute(&db).await.unwrap();
+        let (new_agent, r) = deploy(json!({ "reference": "v2" })).await;
+        assert!(r.get("warning").is_none(), "{r}");
+
+        // 2. The registry couldn't be reached from the agent: it goes on,
+        // pulls the tag fresh, and the digest is recorded once it runs.
+        let why = pyo_proto::TagProblem::pulled_fresh(REPO, "v2", "it couldn't be reached");
+        report(new_agent.clone(), DeploymentProgress { tag_unresolved: Some(why.clone()), ..Default::default() }).await;
+        let d = data(new_agent.clone()).await;
+        assert_eq!((&d["tagUnresolved"], &d["warnings"]), (&json!(true), &json!([why])));
+        assert!(d.get("imageId").is_none(), "{d}");
+        report(new_agent.clone(), ran(D2)).await;
+        let d = data(new_agent.clone()).await;
+        // Pinned to what the pods run, so a rollback and the next deploy's
+        // fallback are exact.
+        assert_eq!(d["pinnedImage"], format!("{REPO}@{D2}"));
+        let (next, _) = deploy(json!({})).await;
+        let c = command(next.clone()).await;
+        assert_eq!(c["fallback"]["image"], format!("{REPO}@{D2}"));
+        assert!(c["fallback"].get("pullAlways").is_none(), "{c}");
+        // From the API, a lookup never pulls fresh: that's the agent's call.
+        assert!(c.get("pullAlways").is_none(), "{c}");
+        report(next, ran(D2)).await;
+
+        // 3. A new reference that doesn't succeed puts the one before back:
+        // failed, rolled back by the agent, or cancelled.
+        for (tried, outcome) in [
+            ("v3", end("failed", None)),
+            ("v4", end("failed", Some(true))),
+            ("v5", end("cancelled", None)),
+        ] {
+            let (dep, _) = deploy(json!({ "reference": tried })).await;
+            assert_eq!(reference().await.as_deref(), Some(tried));
+            report(dep.clone(), outcome).await;
+            assert_eq!(reference().await.as_deref(), Some("v2"), "after {tried}");
+            let logs: Vec<String> = sqlx::query_scalar("SELECT message FROM pyo.deployment_logs WHERE deployment_id = $1")
+                .bind(&dep).fetch_all(&db).await.unwrap();
+            assert!(
+                logs.contains(&format!("web is set back to tag v2. The next deploy runs it, not tag {tried}.")),
+                "{logs:?}"
+            );
+        }
+        // Changed again while it ran (in the dashboard): that one stays.
+        let (dep, _) = deploy(json!({ "reference": "v6" })).await;
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{source,reference}', '\"v7\"') WHERE id = $1")
+            .bind(&web).execute(&db).await.unwrap();
+        report(dep, end("failed", None)).await;
+        assert_eq!(reference().await.as_deref(), Some("v7"));
+        // A plain deploy that fails changes nothing.
+        let (dep, _) = deploy(json!({})).await;
+        assert!(data(dep.clone()).await.get("referenceBefore").is_none());
+        report(dep, end("failed", None)).await;
+        assert_eq!(reference().await.as_deref(), Some("v7"));
+        // From none: back to none.
+        q("UPDATE pyo.services SET spec = spec #- '{source,reference}' WHERE id = $1")
+            .bind(&web).execute(&db).await.unwrap();
+        let (dep, _) = deploy(json!({ "reference": "v8" })).await;
+        report(dep, end("failed", None)).await;
+        assert_eq!(reference().await, None);
+        // A success keeps the new one.
+        let (dep, _) = deploy(json!({ "reference": "v9" })).await;
+        report(dep, ran(D1)).await;
+        assert_eq!(reference().await.as_deref(), Some("v9"));
+
+        q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
     }
 }

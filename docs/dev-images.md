@@ -1,0 +1,61 @@
+# Development images
+
+CI builds Pyo's images and sandbox server files for each commit on `dev` and publishes them on ghcr.io. Development installs use them instead of building locally (`scripts/pyo-up.sh --ci`). A development build's sandbox servers install their files from them (`sandbox.sh --dev-commit`). They aren't releases, and an installed Pyo never takes them as one.
+
+## Where they are
+
+| What | Where |
+| --- | --- |
+| Each image release.yml builds, by its old nested name | `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, such as `pyo-dev/agent:<commit>` and `pyo-dev/postgres:16-<commit>` |
+| The newest commit's images | the same, at `:dev` (`postgres:16-dev`) |
+| The commit's files: `release.json`, its Sigstore bundle, `sandbox.sh` and the four sandbox server tarballs | the OCI artifact `ghcr.io/upsetdev/pyo-dev/release:<commit>`, and `:dev` |
+
+`<commit>` is the full commit hash. The artifact's `release.json` lists the commit, the crate version, each image pinned by digest, the SHA-256 of each sandbox tarball (`sandbox`, `sandboxGvisor`) and of `sandbox.sh`. It isn't a release's `release.json`: it has no manifests, and its version is the crate's version on `dev`.
+
+Pull them without logging in once the packages are public. GitHub makes each new package private. The workflow's last job warns about each package that isn't public yet.
+
+## When they're built
+
+`.github/workflows/dev-images.yml` runs as the last job of CI (`ci.yml`, **Dev images**) on a push to `dev`, once every other job passed. Commits that change only docs don't run CI, so they get no dev images.
+
+Run by hand on another branch (Actions › Dev images › Run workflow), it publishes that commit's images and files under the commit's tag only. The `:dev` tags stay where they are. GitHub runs a workflow by hand only when the workflow is on `main` too.
+
+## Signing
+
+Everything is signed keyless with cosign, as `https://github.com/upsetdev/pyo/.github/workflows/dev-images.yml@refs/heads/dev`. A run on another branch signs as that branch, so `sandbox.sh` and `pyo-up.sh` refuse it.
+
+A release is signed as `release.yml` at a `v*` tag. These things keep a development image from passing as a release's:
+
+- Installs, updates from the dashboard, the verifier and `scripts/copy-image.sh` take only `release.yml`'s signature at a tag.
+- `Release::problems` (`crates/pyo-proto/src/lib.rs`) refuses a release with any image under `ghcr.io/upsetdev/pyo-dev/`, as one of its images or in its manifests.
+- The dev images aren't mirrored to Docker Hub, and their names don't match the Docker Hub fallback for Pyo's own images.
+
+## Cost
+
+- GitHub's standard runners: `ubuntu-24.04`, and `ubuntu-24.04-arm` for the arm64 sandbox files.
+- The seven Rust images are built in one job. They share one build of the binaries, with the `dev-release` profile.
+- `waf`, `geoip`, the three Postgres images and the two MOCO images also carry a tag of what they're built from. That's `scripts/image-tags.sh` for `waf`, `geoip` and MOCO, as releases tag them, and the Dockerfile's git hash for Postgres. When that tag is already published and signed on `dev`, the commit gets the existing image under its own tag, and the image isn't built again.
+- The guest kernel is the one the last release kept on ghcr.io for its tag (`scripts/image-tags.sh sandbox-kernel`), else `sandbox.yml`'s cache, else it's built.
+- There is no CVE scan, provenance or SBOM. Releases have them.
+
+## A development build
+
+A build marks itself as a development build when `PYO_DEV_COMMIT` is set at compile time, to a full commit hash. The dev images workflow sets it to its commit. `scripts/pyo-up.sh` sets it for local builds. A release is built without it.
+
+A development build's sandbox server command differs in two ways:
+
+- It runs `sandbox.sh` from its commit: `https://raw.githubusercontent.com/upsetdev/pyo/<commit>/deploy/sandbox.sh`. When `PYO_SCRIPTS_URL` names a mirror, or the script comes from Pyo itself (`/install/sandbox.sh`), that one is used as it is.
+- It passes `--dev-commit <commit>` instead of `--version`.
+
+`sandbox.sh` then takes the commit's artifact, checks its `release.json` against the dev workflow's signature and the commit, and checks each tarball against the SHA-256 it lists. A released build is unchanged: `pyo.dev/v/<version>/sandbox.sh` and `--version`.
+
+For a local build, `pyo-up.sh` picks the commit like this. It starts at the newest commit on `origin/dev` at or before the point where your branch leaves it. Then it goes back up to 20 commits to the first one CI published. `PYO_UP_DEV_COMMIT` picks the commit yourself. Your local changes to `sandbox.sh` or the sandbox daemon aren't in that commit's files.
+
+## Deploy CI's images
+
+```bash
+scripts/pyo-up.sh --ci            # this checkout's HEAD
+scripts/pyo-up.sh --ci 1a2b3c4    # another commit
+```
+
+It runs the commit's own copy of `pyo-up.sh` and manifests, from `git archive`, so uncommitted changes aren't deployed. It checks the signatures of `release.json` and of every image with cosign. Add `--insecure-skip-verify` to skip those checks, for instance for a run on another branch.

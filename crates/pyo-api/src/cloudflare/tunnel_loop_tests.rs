@@ -221,6 +221,179 @@ async fn a_cname_to_an_old_tunnel_is_repointed() {
     let now = cf.at("z1");
     assert_eq!(now.len(), 1);
     assert_eq!(now[0].content, TARGET);
+    assert_eq!(now[0].id, "c1", "repointed in place");
+    assert!(cf.emptied().is_empty());
+}
+
+/// The calls that changed records, in order.
+fn writes(cf: &Fake) -> Vec<String> {
+    cf.calls()
+        .into_iter()
+        .filter(|c| ["create", "overwrite", "delete", "proxy"].iter().any(|w| c.starts_with(w)))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_name_never_goes_without_a_record() {
+    // Someone's proxied A and AAAA and an MX: the AAAA goes first (a CNAME
+    // can't share the name), then the A becomes the CNAME in place.
+    let mut a = rec("a1", "A", "blog.example.com", "198.51.100.9", Some("by hand"));
+    a.proxied = true;
+    let mut v6 = rec("v1", "AAAA", "blog.example.com", "2001:db8::9", None);
+    v6.proxied = true;
+    let mx = rec("x1", "MX", "blog.example.com", "mail.example.com", None);
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)])
+        .with("z1", v6.clone())
+        .with("z1", a.clone())
+        .with("z1", mx.clone());
+    cf.ttls.lock().unwrap().insert("v1".into(), 600);
+    let Switched::Done { record, previous } =
+        switch_record(&cf, "z1", "blog.example.com", TARGET, true, MARK)
+            .await
+            .unwrap()
+    else {
+        panic!("not switched")
+    };
+    assert_eq!(record.id, "a1", "the A became the CNAME");
+    assert_eq!(
+        (record.kind.as_str(), record.content.as_str(), record.proxied, record.comment.as_deref()),
+        ("CNAME", TARGET, true, Some(MARK))
+    );
+    assert_eq!(
+        writes(&cf),
+        ["delete z1 v1".to_owned(), format!("overwrite z1 a1 CNAME blog.example.com {TARGET}")]
+    );
+    assert_eq!(previous.len(), 2, "both kept: {previous:?}");
+    assert!(cf.emptied().is_empty(), "{:?}", cf.emptied());
+
+    // Back: the CNAME becomes the A in place, then the AAAA is made again.
+    revert_record(&cf, "z1", "blog.example.com", Some(&record.id), &previous, None, MARK)
+        .await
+        .unwrap();
+    assert!(cf.emptied().is_empty(), "{:?}", cf.emptied());
+    let mut back = cf.at("z1");
+    back.sort_by(|x, y| x.kind.cmp(&y.kind));
+    assert_eq!(back.len(), 3);
+    assert_eq!(back[0], a, "the A, as it was, with its own id");
+    assert_eq!(
+        (back[1].kind.as_str(), back[1].content.as_str(), back[1].proxied, back[1].comment.as_deref()),
+        ("AAAA", "2001:db8::9", true, None)
+    );
+    assert_eq!(cf.ttls.lock().unwrap().get(&back[1].id), Some(&600));
+    assert_eq!(back[2], mx);
+}
+
+#[tokio::test]
+async fn a_cname_in_the_way_is_edited_in_place_both_ways() {
+    let theirs = rec("c9", "CNAME", "blog.example.com", "shop.example.net", Some("by hand"));
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", theirs.clone());
+    cf.ttls.lock().unwrap().insert("c9".into(), 300);
+    let Switched::Done { record, previous } =
+        switch_record(&cf, "z1", "blog.example.com", TARGET, true, MARK)
+            .await
+            .unwrap()
+    else {
+        panic!("not switched")
+    };
+    assert_eq!(record.id, "c9");
+    revert_record(&cf, "z1", "blog.example.com", Some(&record.id), &previous, Some("203.0.113.7"), MARK)
+        .await
+        .unwrap();
+    assert_eq!(cf.at("z1"), vec![theirs], "as it was, the public IP not used");
+    assert_eq!(cf.ttls.lock().unwrap().get("c9"), Some(&300));
+    assert!(writes(&cf).iter().all(|w| w.starts_with("overwrite")), "{:?}", writes(&cf));
+    assert!(cf.emptied().is_empty());
+}
+
+#[tokio::test]
+async fn several_dns_only_records_leave_one_answering() {
+    // DNS-only A, A and AAAA: an A stays (most visitors ask for A) until
+    // it becomes the CNAME. The other two go first.
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)])
+        .with("z1", rec("v1", "AAAA", "blog.example.com", "2001:db8::9", None))
+        .with("z1", rec("a1", "A", "blog.example.com", "198.51.100.9", None))
+        .with("z1", rec("a2", "A", "blog.example.com", "198.51.100.10", None));
+    let Switched::Done { record, previous } =
+        switch_record(&cf, "z1", "blog.example.com", TARGET, true, MARK)
+            .await
+            .unwrap()
+    else {
+        panic!("not switched")
+    };
+    assert_eq!(record.id, "a1");
+    let w = writes(&cf);
+    assert_eq!(w.len(), 3, "{w:?}");
+    assert!(w[..2].iter().all(|c| c.starts_with("delete")) && w[2].starts_with("overwrite z1 a1 CNAME"), "{w:?}");
+    assert!(cf.emptied().is_empty());
+    assert_eq!(previous.len(), 3);
+    revert_record(&cf, "z1", "blog.example.com", Some(&record.id), &previous, None, MARK)
+        .await
+        .unwrap();
+    assert!(cf.emptied().is_empty());
+    let mut back: Vec<(String, String)> = cf.at("z1").into_iter().map(|r| (r.kind, r.content)).collect();
+    back.sort();
+    assert_eq!(
+        back,
+        [
+            ("A".to_owned(), "198.51.100.10".to_owned()),
+            ("A".to_owned(), "198.51.100.9".to_owned()),
+            ("AAAA".to_owned(), "2001:db8::9".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn switching_back_to_the_public_ip_edits_pyos_cname_in_place() {
+    let mine = rec("m1", "A", "blog.example.com", "203.0.113.7", Some(MARK));
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", mine);
+    let Switched::Done { record, previous } =
+        switch_record(&cf, "z1", "blog.example.com", TARGET, false, MARK)
+            .await
+            .unwrap()
+    else {
+        panic!("not switched")
+    };
+    assert_eq!(record.id, "m1", "Pyo's own A became the CNAME");
+    assert!(previous.is_empty());
+    let made = revert_record(&cf, "z1", "blog.example.com", Some(&record.id), &[], Some("203.0.113.7"), MARK)
+        .await
+        .unwrap()
+        .expect("Pyo's A record");
+    assert_eq!(
+        (made.id.as_str(), made.kind.as_str(), made.content.as_str(), made.proxied, made.comment.as_deref()),
+        ("m1", "A", "203.0.113.7", false, Some(MARK))
+    );
+    assert!(writes(&cf).iter().all(|w| w.starts_with("overwrite")), "{:?}", writes(&cf));
+    assert!(cf.emptied().is_empty());
+}
+
+#[tokio::test]
+async fn a_record_gone_meanwhile_is_made_new() {
+    // Listed, then deleted by hand before Pyo's edit: the name is free.
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]);
+    let gone = Kept {
+        id: "g1".into(),
+        kind: "CNAME".into(),
+        name: "blog.example.com".into(),
+        content: TARGET.into(),
+        proxied: true,
+        ttl: 1,
+        comment: Some(MARK.into()),
+    };
+    assert_eq!(cf.overwrite("z1", "g1", &gone).await, Err(CfError::NotFound));
+    // Switching back when Pyo's CNAME is already gone: the kept record is made.
+    let kept = Kept {
+        comment: Some("by hand".into()),
+        kind: "A".into(),
+        content: "198.51.100.9".into(),
+        proxied: false,
+        ..gone
+    };
+    revert_record(&cf, "z1", "blog.example.com", Some("g1"), std::slice::from_ref(&kept), None, MARK)
+        .await
+        .unwrap();
+    let now = cf.at("z1");
+    assert_eq!((now.len(), now[0].content.as_str()), (1, "198.51.100.9"));
 }
 
 #[tokio::test]
@@ -506,4 +679,342 @@ fn both_paths_stay_until_the_edge_and_resolvers_have_the_new_record() {
     assert_eq!(grace_secs(&[kept(false, 30, "A")]), 90);
     // Records that don't answer for a website don't count.
     assert_eq!(grace_secs(&[kept(false, 3600, "TXT")]), 90);
+}
+
+#[test]
+fn a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow() {
+    let put_back = |proxied: bool| tunnel::Kept {
+        id: "r1".into(),
+        kind: "A".into(),
+        name: "blog.example.com".into(),
+        content: "203.0.113.7".into(),
+        proxied,
+        ttl: 1,
+        comment: None,
+    };
+    // A proxied record put back keeps Cloudflare's addresses: its edge only.
+    assert_eq!(back_grace_secs(&[put_back(true)]), 90);
+    // A DNS-only one (or the cluster's own A record, or none at all):
+    // resolvers keep Cloudflare's answer for the proxied CNAME (TTL 300).
+    assert_eq!(back_grace_secs(&[put_back(false)]), 330);
+    assert_eq!(back_grace_secs(&[put_back(true), put_back(false)]), 330);
+    assert_eq!(back_grace_secs(&[]), 330);
+    // Never shorter than the move to the tunnel waits for the edge.
+    assert!(back_grace_secs(&[put_back(true)]) >= grace_secs(&[]));
+}
+
+#[test]
+fn a_domain_off_the_tunnel_forgets_it_was_leaving() {
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching", "tunnelLeaving": 1, "tunnelLate": LATE_OUT, "tlsMode": "custom", "tlsModeBefore": "auto" });
+    leave_tunnel(&mut d);
+    assert!(d.get("tunnel").is_none() && d.get(LEAVING).is_none() && d.get(LATE).is_none(), "{d}");
+    assert_eq!(d["tlsMode"], "auto");
+}
+
+#[test]
+fn finish_now_only_ends_a_switch_waiting_for_the_edge() {
+    let waiting = json!({ "id": "d1", "hostname": HOST, "tunnel": "switching", "tunnelLate": LATE_IN });
+    assert!(can_finish(&waiting, "tunnel", "created"));
+    // The record hasn't moved yet, or waits for a yes: nothing to finish.
+    assert!(!can_finish(&waiting, "direct", "switching"));
+    assert!(!can_finish(&waiting, "direct", "conflict"));
+    // Already only through the tunnel, or on its way off it.
+    assert!(!can_finish(&json!({ "tunnel": "on" }), "tunnel", "created"));
+    assert!(!can_finish(&json!({ "tunnel": "switching", "tunnelLeaving": 1 }), "tunnel", "created"));
+}
+
+#[test]
+fn switch_back_gives_the_domains_own_certificate_back_at_once() {
+    // On the tunnel with its Origin CA certificate; Let's Encrypt's before.
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "on", "tunnelLate": LATE_IN,
+                        "tlsMode": "custom", "certificateId": "crt_tunnel", "tlsModeBefore": "auto" });
+    assert!(linger_on_tunnel(&mut d, 42));
+    assert_eq!((d["tunnel"].as_str(), d[LEAVING].as_i64()), (Some("switching"), Some(42)), "{d}");
+    assert_eq!(d["tlsMode"], "auto", "direct visitors get a public certificate: {d}");
+    assert!(d.get("certificateId").is_none() && d.get("tlsModeBefore").is_none() && d.get(LATE).is_none(), "{d}");
+    // The loop doesn't take the tunnel's certificate again while it leaves.
+    assert!(!take_certificate(&mut d, "crt_tunnel"));
+    assert_eq!(d["tlsMode"], "auto");
+    // An uploaded certificate comes back as it was.
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching",
+                        "tlsMode": "custom", "certificateId": "crt_tunnel", "tlsModeBefore": "custom", "certificateIdBefore": "crt_own" });
+    assert!(linger_on_tunnel(&mut d, 42));
+    assert_eq!((d["tlsMode"].as_str(), d["certificateId"].as_str()), (Some("custom"), Some("crt_own")));
+    // No HTTPS before: the tunnel's certificate stays until it's released
+    // (the connector only speaks HTTPS), then goes as before.
+    let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "switching",
+                        "tlsMode": "custom", "certificateId": "crt_tunnel", "tlsModeBefore": "off" });
+    assert!(!linger_on_tunnel(&mut d, 42), "nothing for the routes: {d}");
+    assert_eq!(d["certificateId"], "crt_tunnel");
+    leave_tunnel(&mut d);
+    assert_eq!(d["tlsMode"], "off");
+    assert!(d.get("certificateId").is_none());
+}
+
+// ── Cloudflare's edge ──────────────────────────────────────────────────────
+
+const HOST: &str = "app.example.com";
+const NONCE: &str = "0123456789abcdef0123456789abcdef";
+
+/// Cloudflare's edge over the fake account. From `follows_at` until
+/// `leaves_at` (seconds after the record moved) it sends the name to the
+/// tunnel, where the connector goes by the routes the fake account keeps
+/// for it: the first rule whose hostname and path match. Before and after,
+/// the old way. `now` is the pass's time. `script`, when set, answers in
+/// turn instead (an edge whose locations disagree for a while).
+struct FakeEdge<'a> {
+    cf: &'a Fake,
+    tunnel: String,
+    follows_at: Option<i64>,
+    leaves_at: Option<i64>,
+    now: std::cell::Cell<i64>,
+    probes: std::cell::Cell<usize>,
+    script: std::cell::RefCell<std::collections::VecDeque<bool>>,
+}
+
+impl Edge for FakeEdge<'_> {
+    async fn through_tunnel(&self, host: &str, nonce: &str) -> bool {
+        self.probes.set(self.probes.get() + 1);
+        if let Some(a) = self.script.borrow_mut().pop_front() {
+            return a;
+        }
+        let now = self.now.get();
+        if !self.follows_at.is_some_and(|t| now >= t) || self.leaves_at.is_some_and(|t| now >= t) {
+            return false;
+        }
+        let config = self.cf.configs.lock().unwrap().get(&self.tunnel).map(|c| c.1.clone()).unwrap_or_default();
+        let path = tunnel::probe_path(nonce);
+        let rule = config["ingress"].as_array().into_iter().flatten().find(|r| {
+            r["hostname"].as_str().is_none_or(|h| h == host)
+                && r["path"].as_str().is_none_or(|p| regex::Regex::new(p).unwrap().is_match(&path))
+        });
+        rule.is_some_and(|r| r["service"] == json!(format!("http_status:{}", tunnel::PROBE_STATUS)))
+    }
+
+    fn gap(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// The fake account with a tunnel routing [`HOST`], its probe rule under `nonce`.
+async fn edge_account(nonce: &str) -> (Fake, String) {
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]);
+    let (t, _) = ensure_tunnel(&cf, &row(), "abc123").await.unwrap();
+    cf.put_config("acct1", &t.id, &tunnel::ingress_with_probe(&[HOST.to_owned()], nonce))
+        .await
+        .unwrap();
+    (cf, t.id)
+}
+
+fn fake_edge<'a>(cf: &'a Fake, tunnel: &str, follows_at: Option<i64>, leaves_at: Option<i64>) -> FakeEdge<'a> {
+    FakeEdge {
+        cf,
+        tunnel: tunnel.to_owned(),
+        follows_at,
+        leaves_at,
+        now: 0.into(),
+        probes: 0.into(),
+        script: Default::default(),
+    }
+}
+
+/// The loop's passes every 30 s from the record's move up to `until`: what
+/// each decided.
+async fn passes(edge: &FakeEdge<'_>, through: bool, floor: i64, until: i64) -> Vec<(i64, EdgeNext)> {
+    let mut out = vec![];
+    for t in (0..=until).step_by(30) {
+        edge.now.set(t);
+        out.push((t, edge_next(edge, HOST, NONCE, through, t, floor).await));
+    }
+    out
+}
+
+fn first(v: &[(i64, EdgeNext)], what: EdgeNext) -> Option<i64> {
+    v.iter().find(|(_, n)| *n == what).map(|(t, _)| *t)
+}
+
+#[tokio::test]
+async fn a_slow_edge_keeps_both_paths_until_it_answers_through_the_tunnel() {
+    // The real test on 2026-11-29: the edge sent visitors through the
+    // tunnel 122 s after the record moved. Closing the direct path at the
+    // 90 s floor gave 2 s of 404.
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, Some(122), None);
+    let v = passes(&edge, true, grace_secs(&[]), 300).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(150), "{v:?}");
+    assert!(v.iter().filter(|(t, _)| *t < 150).all(|(_, n)| *n == EdgeNext::Wait), "{v:?}");
+    assert_eq!(first(&v, EdgeNext::Late), None);
+}
+
+#[tokio::test]
+async fn a_fast_edge_still_waits_for_the_floor() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, Some(5), None);
+    // Nothing is asked before the floor.
+    for t in [0, 30, 60, 89] {
+        assert_eq!(edge_next(&edge, HOST, NONCE, true, t, 90).await, EdgeNext::Wait);
+    }
+    assert_eq!(edge.probes.get(), 0);
+    // At the floor: three probes through the tunnel, then the move ends.
+    edge.now.set(90);
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 90, 90).await, EdgeNext::Go);
+    assert_eq!(edge.probes.get(), PROBES);
+    // A DNS-only record replaced: its resolvers' floor, however fast the edge.
+    let v = passes(&edge, true, 330, 600).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(330), "{v:?}");
+}
+
+#[tokio::test]
+async fn an_edge_that_never_follows_is_said_and_never_cut() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, None, None);
+    let v = passes(&edge, true, 90, 1800).await;
+    assert_eq!(first(&v, EdgeNext::Go), None, "both paths stay: {v:?}");
+    // Said 15 minutes past the floor, and every pass after (once on the domain).
+    assert_eq!(first(&v, EdgeNext::Late), Some(990), "{v:?}");
+    assert!(v.iter().filter(|(t, _)| *t >= 990).all(|(_, n)| *n == EdgeNext::Late));
+    // Following late still ends the move.
+    let late = fake_edge(&cf, &tunnel, Some(1200), None);
+    let v = passes(&late, true, 90, 1800).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(1200), "{v:?}");
+}
+
+#[tokio::test]
+async fn only_this_tunnels_connector_answers_the_probe() {
+    // The edge sends the name to a tunnel whose routes have another
+    // nonce (another Pyo's tunnel, say): that's not this tunnel.
+    let (cf, tunnel) = edge_account("fedcba9876543210fedcba9876543210").await;
+    let edge = fake_edge(&cf, &tunnel, Some(0), None);
+    assert_eq!(first(&passes(&edge, true, 90, 1200).await, EdgeNext::Go), None);
+    // The routes without the probe's rule (no nonce): nothing answers it either.
+    let (cf, tunnel) = edge_account("").await;
+    let edge = fake_edge(&cf, &tunnel, Some(0), None);
+    assert!(!edge.through_tunnel(HOST, NONCE).await);
+}
+
+#[tokio::test]
+async fn one_answer_through_the_tunnel_is_not_enough() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, Some(0), None);
+    // The edge's locations disagree for a moment: the move waits a pass.
+    *edge.script.borrow_mut() = [true, true, false].into();
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 120, 90).await, EdgeNext::Wait);
+    assert_eq!(edge.probes.get(), 3);
+    *edge.script.borrow_mut() = [false].into();
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 150, 90).await, EdgeNext::Wait);
+    assert_eq!(edge.probes.get(), 4, "it stops at the first probe that misses");
+    assert_eq!(edge_next(&edge, HOST, NONCE, true, 180, 90).await, EdgeNext::Go);
+}
+
+#[tokio::test]
+async fn without_a_nonce_the_floor_alone_decides() {
+    let (cf, tunnel) = edge_account(NONCE).await;
+    let edge = fake_edge(&cf, &tunnel, None, None);
+    assert_eq!(edge_next(&edge, HOST, "", true, 60, 90).await, EdgeNext::Wait);
+    assert_eq!(edge_next(&edge, HOST, "", true, 90, 90).await, EdgeNext::Go);
+    assert_eq!(edge.probes.get(), 0);
+    assert_eq!(nonce(&Row { probe_nonce: "not hex!".into(), ..row() }), "");
+    assert_eq!(nonce(&Row { probe_nonce: NONCE.into(), ..row() }), NONCE);
+}
+
+#[tokio::test]
+async fn switch_back_keeps_the_tunnel_until_the_edge_has_left() {
+    // `waited` is the time past the fixed wait here: that's over already.
+    let (cf, tunnel) = edge_account(NONCE).await;
+    // The edge still sends the name through the tunnel for 200 s more.
+    let edge = fake_edge(&cf, &tunnel, Some(i64::MIN), Some(200));
+    let v = passes(&edge, false, 0, 600).await;
+    assert_eq!(first(&v, EdgeNext::Go), Some(210), "{v:?}");
+    // It left before the wait was over (37 s after the restore in the real
+    // test): the first pass releases it.
+    let gone = fake_edge(&cf, &tunnel, None, None);
+    assert_eq!(first(&passes(&gone, false, 0, 60).await, EdgeNext::Go), Some(0));
+    // It never leaves: said after 15 minutes, and the tunnel keeps serving.
+    let stuck = fake_edge(&cf, &tunnel, Some(i64::MIN), None);
+    let v = passes(&stuck, false, 0, 1500).await;
+    assert_eq!(first(&v, EdgeNext::Go), None);
+    assert_eq!(first(&v, EdgeNext::Late), Some(900));
+}
+
+/// A tunnel in the fake account, by id and name.
+fn put_tunnel(cf: &Fake, id: &str, name: &str, deleted: bool) {
+    cf.tunnels.lock().unwrap().push((
+        "acct1".into(),
+        tunnel::Tunnel {
+            id: id.into(),
+            name: name.into(),
+            status: "inactive".into(),
+            deleted,
+            ..Default::default()
+        },
+    ));
+}
+
+const OLD_TUNNEL: &str = "00000000-0000-4000-8000-0000000000aa";
+
+fn proxied(mut r: Record) -> Record {
+    r.proxied = true;
+    r
+}
+
+#[tokio::test]
+async fn pyos_own_stale_wildcard_is_edited_in_place() {
+    // This installation's wildcard, left on an older tunnel of the cluster
+    // (rotated or made again): repointed, same id, never deleted.
+    let old = proxied(rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), Some(MARK)));
+    let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", old);
+    let r = row();
+    let made = wildcard_record(&cf, &r, "z1", "*.example.com", TARGET, MARK).await.unwrap();
+    assert_eq!(made.map(|m| m.id), Ok("w1".to_owned()));
+    let now = cf.at("z1");
+    assert_eq!((now.len(), now[0].content.as_str(), now[0].id.as_str()), (1, TARGET, "w1"));
+    assert!(cf.emptied().is_empty());
+    assert!(!writes(&cf).iter().any(|c| c.starts_with("delete") || c.starts_with("create")), "{:?}", writes(&cf));
+}
+
+#[tokio::test]
+async fn a_wildcard_another_installation_of_pyo_made_for_this_cluster_is_taken_back() {
+    // Made with another installation id (a database set up again) for an
+    // older tunnel of this cluster, live or deleted, or for one that's gone.
+    for (tunnel_name, deleted, listed) in [
+        ("pyo-cl_1-zzz999", false, true),
+        ("pyo-cl_1-zzz999", true, true),
+        ("", false, false),
+    ] {
+        let old = proxied(rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), Some("Made by Pyo (zzz999)")));
+        let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", old);
+        if listed {
+            put_tunnel(&cf, OLD_TUNNEL, tunnel_name, deleted);
+        }
+        let made = wildcard_record(&cf, &row(), "z1", "*.example.com", TARGET, MARK).await.unwrap();
+        assert_eq!(made.map(|m| m.id), Ok("w1".to_owned()), "{tunnel_name} deleted={deleted} listed={listed}");
+        let now = cf.at("z1");
+        assert_eq!(now.len(), 1);
+        assert_eq!((now[0].content.as_str(), now[0].comment.as_deref()), (TARGET, Some(MARK)));
+        assert!(cf.emptied().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn someone_elses_wildcard_is_refused_and_left_alone() {
+    let live_other = "00000000-0000-4000-8000-0000000000bb";
+    let cases = [
+        // By hand, or a tool's.
+        rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), None),
+        rec("w1", "CNAME", "*.example.com", &format!("{OLD_TUNNEL}.cfargotunnel.com"), Some("by hand")),
+        rec("w1", "A", "*.example.com", "198.51.100.9", Some("Made by Pyo (zzz999)")),
+        // Another installation's, for a live tunnel of another cluster.
+        rec("w1", "CNAME", "*.example.com", &format!("{live_other}.cfargotunnel.com"), Some("Made by Pyo (zzz999)")),
+        // Not a tunnel.
+        rec("w1", "CNAME", "*.example.com", "lb.example.net", Some("Made by Pyo (zzz999)")),
+    ];
+    for old in cases {
+        let cf = Fake::new(&[("z1", "example.com", Dns::Edit)]).with("z1", old.clone());
+        put_tunnel(&cf, live_other, "pyo-cl_other-zzz999", false);
+        let out = wildcard_record(&cf, &row(), "z1", "*.example.com", TARGET, MARK).await.unwrap();
+        let said = out.expect_err("refused");
+        assert!(said.starts_with("Cloudflare has a record for *.example.com ("), "{said}");
+        assert_eq!(cf.at("z1"), std::slice::from_ref(&old), "untouched");
+        assert!(writes(&cf).is_empty(), "{:?}", writes(&cf));
+    }
 }

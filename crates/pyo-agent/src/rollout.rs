@@ -138,7 +138,7 @@ fn line(level: &str, message: &str) -> LogLine {
     }
 }
 
-pub async fn run(agent: &Agent, spec: DeploySpec) -> CommandResult {
+pub async fn run(agent: &Agent, mut spec: DeploySpec) -> CommandResult {
     // Its gateway objects aren't leftovers while this runs (gateway.rs
     // `collect`), the rollback included.
     let _deploying = agent.deploying.start(&spec.service.service_id);
@@ -154,6 +154,20 @@ pub async fn run(agent: &Agent, spec: DeploySpec) -> CommandResult {
         stage: "queued".into(),
         pinned: false,
     };
+    // A tag: what it points to now. Nothing is applied when that can't be
+    // found out, so the live version keeps running as it is.
+    if let Err(failure) = resolve_tag(agent, &mut spec, &r).await {
+        agent.cancels.lock().unwrap().remove(&spec.deployment_id);
+        let message = failure.message.clone();
+        r.send(DeploymentProgress {
+            status: "failed".into(),
+            logs: vec![line("error", &message)],
+            failure: Some(failure),
+            ..Default::default()
+        })
+        .await;
+        return crate::failed(message);
+    }
     let result = match &spec.site {
         // A static site: its folder, served by the cluster's pyo-static.
         Some(site) => apply_site(agent, &spec, site, &mut r).await,
@@ -252,6 +266,74 @@ pub async fn run(agent: &Agent, spec: DeploySpec) -> CommandResult {
         crate::ok(&message)
     } else {
         crate::failed(message)
+    }
+}
+
+/// [`DeploySpec::resolve_tag`]: `spec.image` pinned to the digest its tag
+/// points to now, with the team's login for the registry. The digest is
+/// said in the log and recorded as what runs (`imageId`) straight away.
+/// Never the image a server has cached by that tag: when the registry
+/// can't be reached (a server that pulls through a mirror), the pods pull
+/// the tag fresh ([`DeploySpec::pull_always`]) and the digest is reported
+/// once they run. When it answers without one, the deploy fails.
+async fn resolve_tag(agent: &Agent, spec: &mut DeploySpec, r: &Reporter<'_>) -> Result<(), Failure> {
+    let Some(l) = spec.resolve_tag.take() else {
+        return Ok(());
+    };
+    if spec.image.contains('@') {
+        return Ok(());
+    }
+    let failure = |reason: &str, message: String| Failure {
+        stage: "applying".into(),
+        reason: reason.into(),
+        message,
+    };
+    let login = if spec.pull_login_id.is_empty() {
+        None
+    } else {
+        Some(
+            agent
+                .api
+                .registry_login(&spec.pull_login_id)
+                .await
+                .map_err(|e| {
+                    failure(
+                        "TagLookupFailed",
+                        format!("Couldn't get the login for the image's registry: {e}"),
+                    )
+                })?,
+        )
+    };
+    // The image by its name only: "ghcr.io/acme/web:go" says "ghcr.io/acme/web".
+    let name = spec
+        .image
+        .strip_suffix(&format!(":{}", l.tag))
+        .unwrap_or(&spec.image)
+        .to_owned();
+    match crate::tags::digest(&l, login.as_ref()).await {
+        Ok(digest) => {
+            let image = crate::tags::pinned(&spec.image, &l.tag, &digest);
+            r.send(DeploymentProgress {
+                revision: Some(image.clone()),
+                logs: vec![line("info", &format!("Tag {} of {name} is {digest}", l.tag))],
+                ..Default::default()
+            })
+            .await;
+            spec.image = image;
+            Ok(())
+        }
+        Err(pyo_proto::TagProblem::Unreachable(why)) => {
+            let said = pyo_proto::TagProblem::pulled_fresh(&name, &l.tag, &why);
+            r.send(DeploymentProgress {
+                logs: vec![line("warn", &said)],
+                tag_unresolved: Some(said),
+                ..Default::default()
+            })
+            .await;
+            spec.pull_always = true;
+            Ok(())
+        }
+        Err(p) => Err(failure(p.reason(), p.message(&name, &l.tag, login.is_some()))),
     }
 }
 
@@ -872,6 +954,11 @@ fn pod_template(spec: &DeploySpec, secret_name: &str) -> Value {
     // A stopping pod keeps serving for a moment while kube-proxy
     // drops it, so rollouts and rollbacks don't fail requests in flight.
     container["lifecycle"] = json!({ "preStop": { "sleep": { "seconds": 5 } } });
+    // A tag that couldn't be looked up: pulled fresh, never a server's
+    // older image by that tag.
+    if spec.pull_always {
+        container["imagePullPolicy"] = json!("Always");
+    }
     // A Compose service's entrypoint, command, working directory and user.
     if let Some(o) = &spec.container {
         if !o.entrypoint.is_empty() {
@@ -1505,9 +1592,20 @@ async fn apply_web_routes(
     spec: &DeploySpec,
     r: &mut Reporter<'_>,
 ) -> anyhow::Result<()> {
-    let (notes, domains) = crate::gateway::apply_routes(agent, spec, false)
-        .await?
-        .unwrap_or_default();
+    // A write waiting for a webhook that doesn't answer yet (cert-manager's,
+    // right after the cluster's connect command) says so in the log while
+    // it waits.
+    let (progress, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+    let applying = async move {
+        crate::gateway::apply_routes(agent, spec, false, Some(&progress)).await
+    };
+    let logging = async {
+        while let Some(line) = waiting.recv().await {
+            r.log("info", &line).await;
+        }
+    };
+    let (applied, ()) = tokio::join!(applying, logging);
+    let (notes, domains) = applied?.unwrap_or_default();
     for note in notes {
         r.log("warn", &note).await;
     }
@@ -3590,5 +3688,38 @@ mod public_cluster_tests {
             "on" | "off" => set_public_ports(&client, step == "on").await.unwrap(),
             other => panic!("{other}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod pull_policy_tests {
+    use super::*;
+    use pyo_proto::DeploySpec;
+
+    fn spec() -> DeploySpec {
+        serde_json::from_value(json!({
+            "deploymentId": "dpl_1", "image": "registry.example.com/acme/web:go", "replicas": 1, "env": [], "ports": [], "domains": [], "volumes": [],
+            "service": { "serviceId": "svc_web", "name": "web", "namespace": "shop", "workloadKind": "Deployment" },
+            "projectId": "prj_1", "timeoutSeconds": 60,
+            "resources": { "cpuRequest": 100, "cpuLimit": 500, "memoryRequest": 64, "memoryLimit": 128 },
+            "healthCheck": { "type": "none", "path": "/", "port": 8080, "command": "", "initialDelaySeconds": 1, "periodSeconds": 1 },
+        }))
+        .unwrap()
+    }
+
+    /// A tag whose registry couldn't be reached is pulled fresh on every
+    /// start, so a server's older image by that tag never runs. Otherwise
+    /// the cluster's default stays (a digest never needs pulling again).
+    #[test]
+    fn an_unresolved_tag_is_pulled_fresh() {
+        let mut s = spec();
+        let c = &pod_template(&s, "env")["spec"]["containers"][0];
+        assert!(c.get("imagePullPolicy").is_none(), "{c}");
+        s.pull_always = true;
+        let c = &pod_template(&s, "env")["spec"]["containers"][0];
+        assert_eq!(c["imagePullPolicy"], "Always");
+        assert_eq!(c["image"], "registry.example.com/acme/web:go");
+        // Never sent by the API: an older agent's spec reads the same.
+        assert!(serde_json::to_value(spec()).unwrap().get("pullAlways").is_none());
     }
 }

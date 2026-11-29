@@ -1028,12 +1028,24 @@ fn missing_apis(gateway_api: bool, envoy_api: bool) -> Option<String> {
     }
 }
 
-/// Apply a service's routes and remove what it no longer has. Notes for the
-/// deployment log come back.
+/// [`apply_with`] without progress lines, for tests.
+#[cfg(test)]
 pub async fn apply(
     client: &Client,
     pyo: &PyoApi,
     spec: &DeploySpec,
+) -> anyhow::Result<Vec<String>> {
+    apply_with(client, pyo, spec, None).await
+}
+
+/// Apply a service's routes and remove what it no longer has. Notes for the
+/// deployment log come back. A line goes to `progress` while a write waits
+/// for an admission webhook that doesn't answer yet (webhook.rs).
+pub async fn apply_with(
+    client: &Client,
+    pyo: &PyoApi,
+    spec: &DeploySpec,
+    progress: Option<&crate::webhook::Progress>,
 ) -> anyhow::Result<Vec<String>> {
     let mut notes = vec![];
     let exposed = !spec.domains.is_empty() || spec.ports.iter().any(|p| p.proxied());
@@ -1153,13 +1165,22 @@ pub async fn apply(
         let api = api_of(client, &kind);
         let tunnel_policy = kind == "ClientTrafficPolicy"
             && o["metadata"]["labels"][system::CDN_LABEL] == system::TUNNEL_CDN;
-        let written = if tunnel_policy {
-            write_tunnel_policy(client, &name, o.clone()).await
-        } else if kind == "ClientTrafficPolicy" {
-            write_client_policy(&api, &name, o).await
-        } else {
-            api.patch(&name, &pp(), &Patch::Apply(o)).await.map(|_| ())
-        };
+        // Right after the cluster's connect command, cert-manager's webhook
+        // may not answer yet: the write waits for it (webhook.rs).
+        let client_policy = kind == "ClientTrafficPolicy";
+        let written = crate::webhook::retrying(&kind, progress, || {
+            let (api, name) = (&api, &name);
+            async move {
+                if tunnel_policy {
+                    write_tunnel_policy(client, name, o.clone()).await
+                } else if client_policy {
+                    write_client_policy(api, name, o).await
+                } else {
+                    api.patch(name, &pp(), &Patch::Apply(o)).await.map(|_| ())
+                }
+            }
+        })
+        .await;
         let older = older_form(o);
         match written {
             Ok(()) => {}
@@ -1203,6 +1224,11 @@ pub async fn apply(
             Err(kube::Error::Api(e)) if e.code == 404 => {
                 notes.push(format!("The gateway isn't ready on this cluster yet ({kind}). Its domains start answering with a later deploy."));
                 return Ok(notes);
+            }
+            // Its webhook didn't answer within the wait: what to do, in
+            // plain words (Kubernetes's own text goes to the agent's log).
+            Err(e) if crate::webhook::unavailable(&e) => {
+                return Err(anyhow::anyhow!(crate::webhook::gave_up(&kind, &e)));
             }
             Err(e) => return Err(anyhow::anyhow!("{kind} {name}: {e}")),
         }
@@ -1436,6 +1462,7 @@ pub async fn apply_routes(
     agent: &crate::Agent,
     spec: &DeploySpec,
     only_if_running: bool,
+    progress: Option<&crate::webhook::Progress>,
 ) -> anyhow::Result<Option<(Vec<String>, Vec<DomainSpec>)>> {
     let lock = agent.routes.lock_for(&spec.service.service_id);
     let _held = lock.lock().await;
@@ -1444,7 +1471,7 @@ pub async fn apply_routes(
     if only_if_running && !workload_exists(&agent.kube, &spec.service).await? {
         return Ok(None);
     }
-    let notes = apply(&agent.kube, &agent.api, &spec).await?;
+    let notes = apply_with(&agent.kube, &agent.api, &spec, progress).await?;
     Ok(Some((notes, spec.domains)))
 }
 
@@ -1456,7 +1483,7 @@ pub async fn sync_routes(
     target: &pyo_proto::FirewallTarget,
 ) -> anyhow::Result<String> {
     let spec = target_spec(target, true)?;
-    match apply_routes(agent, &spec, true).await? {
+    match apply_routes(agent, &spec, true, None).await? {
         // Its first rollout applies them (with these domains, or newer).
         None => Ok(format!(
             "{} isn't running here yet. Its rollout applies its domains",
@@ -3548,6 +3575,95 @@ mod tests {
         assert_eq!(find(&r, "HTTPRoute", "shop-web-redirect")["spec"]["hostnames"], json!(["example.com"]));
     }
 
+    /// A hostname on two services (web holds it at "/", go routes paths of
+    /// it) moving to the Cloudflare Tunnel and back: at every step go's
+    /// paths are on each way web's "/" is (the tunnel's and the direct
+    /// HTTPS listener, plain HTTP), with the same gate. A path missing on a
+    /// way would fall through to web's "/" there and answer from the wrong
+    /// service (404, as seen on 0.52.0).
+    #[test]
+    fn a_hostnames_paths_go_every_way_its_holder_goes() {
+        // What a path takes from the entry that holds its hostname
+        // (pyo-api's `paths::specs`).
+        let path_of = |holder: &DomainSpec, path: &str| DomainSpec {
+            path: path.into(),
+            primary_of: "shop-web".into(),
+            tls: holder.tls.clone(),
+            certificate_id: holder.certificate_id.clone(),
+            redirect_https: holder.redirect_https,
+            tunnel: holder.tunnel.clone(),
+            ..domain(&holder.hostname, "http", "", false)
+        };
+        // The ways a service's routes answer: (listener, kind), with the
+        // policy each route gets.
+        let ways = |r: &Routes, base: &str| -> std::collections::BTreeSet<(String, String, String)> {
+            r.objects
+                .iter()
+                .filter(|o| o["kind"] == "HTTPRoute" && reaches_service(o))
+                .map(|o| {
+                    let name = o["metadata"]["name"].as_str().unwrap();
+                    let kind = ["https", "switching", "tunnel", "http"]
+                        .into_iter()
+                        .find(|k| name.starts_with(&format!("{base}-{k}-")))
+                        .unwrap_or_else(|| panic!("{name}"));
+                    let p = &o["spec"]["parentRefs"][0];
+                    let section = p["sectionName"].as_str().map_or_else(|| format!("h-{}", host_hash("app.example.com")), str::to_owned);
+                    let policy = find(r, "SecurityPolicy", name)["spec"]["authorization"].to_string();
+                    (format!("{}/{section}", p["name"].as_str().unwrap()), kind.to_owned(), policy)
+                })
+                .collect()
+        };
+        let go_spec = |domains: Vec<DomainSpec>| {
+            let mut s = spec(domains);
+            s.service.service_id = "svc_go".into();
+            s.service.name = "go".into();
+            s
+        };
+        let fw = Firewall::default();
+        let gate = json!(pyo_proto::firewall::tunnel_authorization(&fw)).to_string();
+        let open = json!(pyo_proto::firewall::web_authorization(&fw, Entry::Https).unwrap_or_else(pyo_proto::firewall::open_web_authorization)).to_string();
+        // Direct, switching to the tunnel, only through it, switching back, direct.
+        let steps = [
+            ("", "letsencrypt"),
+            (pyo_proto::TUNNEL_SWITCHING, "custom"),
+            (pyo_proto::TUNNEL_ON, "custom"),
+            (pyo_proto::TUNNEL_SWITCHING, "custom"),
+            ("", "letsencrypt"),
+        ];
+        for (state, tls) in steps {
+            let web = DomainSpec { tunnel: state.into(), ..domain("app.example.com", "http", tls, false) };
+            let paths = vec![path_of(&web, "/api/check"), path_of(&web, "/api/ip"), path_of(&web, "/api")];
+            let a = route_objects(&spec(vec![web.clone()]));
+            let b = route_objects(&go_spec(paths));
+            let (wa, wb) = (ways(&a, "shop-web"), ways(&b, "shop-go"));
+            let kinds = |w: &std::collections::BTreeSet<(String, String, String)>| w.iter().map(|(l, k, _)| (l.clone(), k.clone())).collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(kinds(&wb), kinds(&wa), "go's paths go every way web's / goes, in state {state:?}");
+            // The same gate on each way: open while both paths answer, only
+            // the tunnel's connectors once it's on.
+            for (_, kind, policy) in wa.iter().chain(&wb) {
+                let want = if kind == "tunnel" { &gate } else if kind == "http" { policy } else { &open };
+                assert_eq!(policy, want, "{kind} in state {state:?}");
+            }
+            // On HTTPS, through the tunnel while it's moving or on, and the
+            // service sees the visitor, on every path.
+            for o in b.objects.iter().filter(|o| o["kind"] == "HTTPRoute" && reaches_service(o)) {
+                let name = o["metadata"]["name"].as_str().unwrap();
+                assert!(o["spec"]["rules"].to_string().contains("/api"), "{o}");
+                if name.starts_with("shop-go-http-") {
+                    continue;
+                }
+                let through = name.starts_with("shop-go-switching-") || name.starts_with("shop-go-tunnel-");
+                assert_eq!(through, !state.is_empty(), "{name} in state {state:?}");
+                if through {
+                    assert!(o["spec"]["rules"].to_string().contains("%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"), "{o}");
+                }
+            }
+            // Plain HTTP while both paths answer, none once only the tunnel does.
+            let plain = |w: &std::collections::BTreeSet<(String, String, String)>| w.iter().any(|(_, k, _)| k == "http");
+            assert_eq!((plain(&wa), plain(&wb)), (state != pyo_proto::TUNNEL_ON, state != pyo_proto::TUNNEL_ON), "{state:?}");
+        }
+    }
+
     /// Header rules: the domain gets routes of its own (`-r<hash>`), with
     /// its filters, everywhere it's reached; the others stay as they were.
     #[test]
@@ -4264,6 +4380,56 @@ mod tests {
         let pyo = PyoApi::new("http://127.0.0.1:9", "t").unwrap();
         let notes = apply(&client, &pyo, &b).await.expect("the routes");
         assert!(notes.contains(&crate::tunnel::REFUSED.to_owned()), "{notes:?}");
+    }
+
+    /// A deploy right after the cluster's connect command: cert-manager's
+    /// webhook refuses the domain's Certificate twice while it starts, then
+    /// takes it. The deploy goes through, and its log says what it waited
+    /// for. It used to fail at the first refusal (the Pyo Cloud practice run
+    /// of 2026-11-28).
+    #[tokio::test]
+    async fn a_deploy_waits_for_cert_managers_webhook() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let refusals = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        kube.admit({
+            let refusals = refusals.clone();
+            move |w| {
+                (w.plural == "certificates"
+                    && refusals.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2)
+                    .then(|| (500, r#"Internal error occurred: failed calling webhook "webhook.cert-manager.io": failed to call webhook: Post "https://cert-manager-webhook.cert-manager.svc:443/validate?timeout=30s": no endpoints available for service "cert-manager-webhook""#.into()))
+            }
+        });
+        let b = spec(vec![domain("shop.example.com", "http", "selfsigned", true)]);
+        let pyo = PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        apply_with(&client, &pyo, &b, Some(&tx)).await.expect("the routes");
+        assert_eq!(kube.refused().len(), 2);
+        let cert = kube.get(&format!(
+            "apis/cert-manager.io/v1/namespaces/{GATEWAY_NS}/certificates/{}",
+            tls_secret(&b, "shop.example.com")
+        ));
+        assert!(cert.is_some(), "the Certificate is applied");
+        drop(tx);
+        assert_eq!(
+            rx.recv().await.as_deref(),
+            Some("Waiting for the cluster's certificate service to start")
+        );
+        assert_eq!(rx.recv().await, None);
+    }
+
+    /// A Certificate cert-manager's webhook checked and denied fails the
+    /// deploy at once, with no wait.
+    #[tokio::test]
+    async fn a_denied_certificate_is_not_waited_for() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        kube.admit(|w| {
+            (w.plural == "certificates").then(|| (400, r#"admission webhook "webhook.cert-manager.io" denied the request: spec.dnsNames[0]: Invalid value"#.into()))
+        });
+        let b = spec(vec![domain("shop.example.com", "http", "selfsigned", true)]);
+        let pyo = PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        let e = apply(&client, &pyo, &b).await.expect_err("refused");
+        assert!(e.to_string().contains("denied the request"), "{e}");
+        assert_eq!(kube.refused().len(), 1);
     }
 
     const TUNNEL_POLICY: &str =

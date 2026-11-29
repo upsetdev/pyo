@@ -41,7 +41,9 @@
 # (127.0.0.1:5005/pyo, a plain-HTTP registry), PYO_CARGO_PROFILE
 # (dev-release; releases build with `release`), PYO_BUILD_JOBS (4),
 # PYO_BUILD_STATE (~/.cache/pyo-up/images.tsv), BUILDCTL (buildctl),
-# PYO_SANDBOX_IMAGES_SRC (none).
+# PYO_SANDBOX_IMAGES_SRC (none), PYO_DEV_COMMIT (none: the commit whose
+# sandbox files CI published, which the build's sandbox server commands
+# install; pyo-up.sh sets it).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -66,6 +68,7 @@ PROFILE=${PYO_CARGO_PROFILE:-dev-release}
 JOBS=${PYO_BUILD_JOBS:-4}
 STATE=${PYO_BUILD_STATE:-$HOME/.cache/pyo-up/images.tsv}
 BUILDCTL=${BUILDCTL:-buildctl}
+DEV_COMMIT=${PYO_DEV_COMMIT:-}
 
 RUST_IMAGES=(pyo agent builder flows db-controller kv static)
 OTHER_IMAGES=(waf geoip postgres-16 postgres-17 postgres-18 mysql-operator mysql-backup)
@@ -201,7 +204,8 @@ build_cmd() {
   case "$image" in
     bins)
       buildctl_build --local context=. --local dockerfile=deploy/images --opt filename=pyo.Dockerfile \
-        --opt target=bins --opt build-arg:CARGO_PROFILE="$PROFILE" --output "type=local,dest=$WORK/bins" ;;
+        --opt target=bins --opt build-arg:CARGO_PROFILE="$PROFILE" --opt build-arg:PYO_DEV_COMMIT="$DEV_COMMIT" \
+        --output "type=local,dest=$WORK/bins" ;;
     web)
       # The dashboard, ahead of the pyo image: no output, it just ends up
       # in BuildKit's cache.
@@ -209,7 +213,8 @@ build_cmd() {
         --opt target=web ;;
     pyo|agent|builder|flows|db-controller|kv|static)
       buildctl_build --local context=. --local dockerfile=deploy/images --opt filename=pyo.Dockerfile \
-        --opt target="$image" --opt build-arg:CARGO_PROFILE="$PROFILE" --output "$push" ;;
+        --opt target="$image" --opt build-arg:CARGO_PROFILE="$PROFILE" --opt build-arg:PYO_DEV_COMMIT="$DEV_COMMIT" \
+        --output "$push" ;;
     waf|geoip)
       buildctl_build --local context=. --local dockerfile=deploy/images --opt filename="$image.Dockerfile" --output "$push" ;;
     postgres-*)

@@ -333,6 +333,9 @@ pub async fn tunnel_status(api: &Api, team: Option<&str>, cluster: Option<&str>)
     if let Some(e) = t["error"].as_str() {
         println!("{}", ui::yellow(e));
     }
+    if let Some(e) = t["defaultError"].as_str() {
+        println!("{}", ui::yellow(e));
+    }
     if t["refused"] == json!(true) {
         println!(
             "{}",
@@ -362,10 +365,20 @@ pub async fn tunnel_status(api: &Api, team: Option<&str>, cluster: Option<&str>)
             let what = match (state, rec["status"].as_str()) {
                 (_, Some("conflict")) => ui::yellow("waiting for --replace"),
                 (_, Some("reverting")) => ui::dim("switching back"),
+                // Its record is back. The tunnel still serves visitors on
+                // their way off it.
+                _ if d.get("tunnelLeaving").is_some() => ui::dim("switching back"),
                 ("on", _) => ui::green("via Tunnel"),
                 _ => ui::dim("switching"),
             };
             println!("  {host}  {what}");
+            // Cloudflare's edge hasn't followed the move: both paths stay.
+            if let Some(late) = d["tunnelLate"].as_str() {
+                println!("    {}", ui::yellow(late));
+                if d.get("tunnelLeaving").is_none() {
+                    println!("    {}", ui::dim(&format!("To close the old way now: pyo domain tunnel {host} --finish")));
+                }
+            }
         }
     }
     Ok(())
@@ -447,6 +460,7 @@ pub async fn domain_tunnel(
     hostname: &str,
     on: bool,
     replace: bool,
+    finish: bool,
     restore: bool,
 ) -> Result<()> {
     let t = crate::service::target(api, service).await?;
@@ -465,11 +479,12 @@ pub async fn domain_tunnel(
     let v = api
         .op(
             "setDomainTunnel",
-            json!({ "serviceId": t.id, "domainId": d["id"], "on": on, "replace": replace, "restore": restore }),
+            json!({ "serviceId": t.id, "domainId": d["id"], "on": on, "replace": replace, "finish": finish, "restore": restore }),
         )
         .await?;
     match v["status"].as_str().unwrap_or("") {
         "active" if !on => ui::ok(&format!("{host} stays on the tunnel, under its default domain")),
+        "active" if finish => ui::ok(&format!("{host} goes only through the tunnel now")),
         "active" => ui::ok(&format!("{host} goes through the tunnel")),
         "switching" => ui::ok(&format!("Switching {host} to the tunnel. If Cloudflare has a record Pyo didn't make, pyo cloudflare tunnel status shows it.")),
         "reverting" => ui::ok(&format!("Switching {host} back")),

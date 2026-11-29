@@ -2188,6 +2188,7 @@ async fn first_deploy(s: &AppState, user: &User, service_id: &str) -> ApiResult<
             retry_of: None,
             commit: None,
             upload: None,
+            reference: None,
         },
     )
     .await?;

@@ -76,6 +76,13 @@ Decisions made while building (not in the first draft):
   "confirm" and waits for **Replace and switch**. So records made by hand
   or by other tools are never replaced without a yes. Pyo's own
   direct record isn't kept in `previous`: Switch back makes a new one.
+- **Records change in place** (2026-11-29). Switching never deletes the
+  record at a name and then creates the CNAME. A resolver asking in that
+  gap caches NXDOMAIN for the zone's negative TTL (the SOA minimum, often
+  1800 s), so the name could fail for up to 30 minutes. Instead one
+  record at the name is overwritten with `PUT` (same id, new type,
+  content, proxied, TTL and comment), and Switch back overwrites Pyo's
+  CNAME the same way. See §6.1 for the order and what's left.
 - **Both paths only while a domain switches** (2026-11-22). A
   domain's `tunnel` is `"switching"` or `"on"`:
   - `"switching"`: the Gateway has the tunnel listener and route, the
@@ -134,6 +141,155 @@ Decisions made while building (not in the first draft):
   the old record" sends `setDomainTunnel` with `restore` before the domain
   goes. A removed tunnel domain's record is otherwise reverted without
   putting back what it replaced.
+
+Decisions after moving a site with paths on 0.52.0 (2026-11-29):
+
+- **Paths of a hostname move with it.** A hostname held by one service
+  (its `/`) can have path entries on other services (gateway-routes.md).
+  Their routes take the holder's tunnel state when they're handed to the
+  agent (`paths::specs`), so they're right only if they're synced each
+  time the holder's state changes. `routes::changed_waiting` now syncs
+  the path entries' services too and returns their commands. The record
+  row keeps them in `dns_records.path_commands`, next to
+  `routes_command`, and the loop moves the record only when every one of
+  them is done (the agent answers once Envoy Gateway accepted the
+  routes). The same holds for Switch back, for the certificate change
+  (`tls_follow`), and for a path entry added or changed while the name is
+  moving: its sync joins the wait (`routes::hold_moves`). Before, only
+  the holder's service was synced. Through the tunnel the paths fell
+  through to the holder's `/` and answered 404.
+- **Switch back keeps the tunnel until the edge has moved.** Once the
+  record is back, the domain stays `tunnel: "switching"` with
+  `tunnelLeaving` (a time in ms) on the domain. Both paths answer, the
+  tunnel keeps its route for the name (since 2026-11-29 the domain gets
+  its own certificate back at once, see the next Decisions list). Then
+  `tunnel_loop::release` takes it off the tunnel. The wait
+  (`back_grace_secs`): 90 s when every record put back is proxied
+  (Cloudflare's addresses stay, only its edge has to follow). Otherwise
+  330 s: Cloudflare answers resolvers for Pyo's proxied CNAME with a TTL
+  of 300, so a DNS-only record put back, the cluster's own A record, or
+  no record reaches them only after that. Before, the route went with the
+  next routes sync, about 7 s after the record moved, and the edge kept
+  sending requests through the tunnel for about 60 s (404 and 502).
+  Asking for Switch back again in that time changes nothing. Asking to
+  switch to the tunnel again starts a new switch. A tunnel turned off
+  waits for these domains before it's removed. Removing the tunnel itself
+  doesn't wait.
+- **The default domain's wildcard is said on its own.** A wildcard record
+  Pyo may not replace goes to `cluster_tunnels.default_error`
+  (`defaultError` on the tunnel, a line under the status), not `error`.
+  The pass goes on: records, `release`, `promote`, public ports. Before,
+  the error stopped every pass before `promote`, so every switched domain
+  on the cluster stayed `"switching"`, and the tunnel's health read
+  "unknown".
+- **Pyo's own stale wildcard is edited in place.** The wildcard is
+  checked against Cloudflare every 2 minutes, so it never stays on an old
+  tunnel. Pyo's own record there is repointed with `PUT`, the same id:
+  - one with this installation's comment (that was already so),
+  - or one with another installation's "Made by Pyo (…)" comment, to a
+    tunnel of the account named for this cluster (`pyo-<cluster>-…`), or
+    to a tunnel that's gone (`own_stale_wildcards`).
+  Anything else is someone else's and is refused as before.
+  How it happened in production, from the code: Pyo refuses only a record
+  without this installation's comment, so the stale wildcard had another
+  comment. Rotation keeps the tunnel id, and a tunnel made again clears
+  `default_record_id`, so the next pass repoints a record with this
+  installation's comment. That leaves two ways: the record was made
+  under another installation id for the same cluster id (the
+  `installation` setting made again while the clusters stayed), or its
+  comment was changed or cleared in Cloudflare (a `PUT` without
+  `comment` clears it, §6.1). Not confirmed against the production
+  record: its comment and the old tunnel's name weren't read.
+
+Decisions after a real-Cloudflare test of Replace and switch (2026-11-29):
+
+- **Promote once the edge follows.** A domain that moved to the tunnel
+  closed its direct path once a fixed wait was over (`grace_secs`: 90 s
+  for a proxied record, the TTL plus 30 s for a DNS-only one). The wait
+  assumed the edge follows a proxied record within 35 s. In the test it
+  took 122 s for a proxied CNAME moving from another tunnel to Pyo's: the
+  record moved at +37 s, Pyo closed the direct path at +153 s, and the
+  first request came through Pyo's tunnel at +158.8 s. Every path got 404
+  for 2 s. Now `promote` also asks Cloudflare's edge first:
+  - **The probe.** Each tunnel has a nonce (`cluster_tunnels.probe_nonce`,
+    32 hex). Its routes have a rule ahead of each hostname's route:
+    path `^/\.well-known/pyo-tunnel/<nonce>$`, service `http_status:204`
+    (`tunnel::probe_rule`). The connector answers it itself. It never
+    reaches the Gateway or a service, so it's never in their logs or
+    analytics. A 204 on that path means the request came through this
+    tunnel: no other tunnel has the rule with this nonce, another Pyo's
+    included. An old origin would have to answer 204 on a random path it
+    has never seen. A visitor can't change what the probe gets.
+    The Gateway's tunnel listener and its trust gate don't take part: a
+    marker there would need a new route kind, an admission policy change
+    and the connect command on every cluster.
+  - **Where it runs.** From the API (`tunnel_loop::HttpEdge`):
+    `GET https://<name>/.well-known/pyo-tunnel/<nonce>?n=<random>` through
+    the public DNS and Cloudflare's edge, like a visitor. The query is new
+    each time, so no cache answers it. No redirects, 5 s limit, never a
+    private or reserved address (`outbound::client`), user agent
+    `Pyo tunnel check`. The agent wasn't picked: it would need a protocol
+    change, and older agents (N-1) wouldn't run it.
+  - **When.** Never before the fixed wait, which stays as the floor.
+    After it, each pass (every 30 s) probes the domains due, all at once.
+    3 probes 5 s apart must all get the 204. The first miss ends the check
+    until the next pass.
+  - **Never cut.** If the edge hasn't followed 15 minutes after the floor
+    (`EDGE_LATE_SECS`), both paths stay open and the domain says "Cloudflare
+    is still sending visitors the old way. Pyo keeps both paths open."
+    (`tunnelLate` on the domain, under its tunnel line in the dashboard
+    and in `pyo tunnel status`, and once in the activity). Pyo keeps
+    asking every pass. Public ports waiting for the cluster's domains stay
+    open meanwhile (`close_public`).
+  - **Before the edge follows** the probe goes the old way, like a
+    visitor: to the origin the replaced record pointed at, or, when that
+    was another tunnel forwarding to this Gateway's direct listener, to
+    the service. It's one request per pass per domain (the check stops at
+    the first miss), only after the floor, to a path no app has.
+  - **What the API sees** is one resolver and one Cloudflare location.
+    Visitors elsewhere can follow a few seconds later. The 3 probes over
+    10 s and the floor cover that. It's not proof for every location.
+- **Switch back waits for the edge to leave.** The same probe in reverse:
+  once the fixed wait (`back_grace_secs`, 90 s or 330 s) is over,
+  `release` takes the domain off the tunnel only after 3 probes in a row
+  don't get the tunnel's 204. In the same test the edge left 37 s after
+  the restore, within the 90 s. It took 122 s on the way in, so the way
+  out can be as slow. Here any answer but the 204 counts as gone: a
+  timeout, a refused connection, a certificate error (a DNS-only record
+  put back reaches the Gateway, which still has the tunnel's Origin CA
+  certificate) or no address. Only the tunnel's connector gives the 204,
+  so a domain can't stay on the tunnel while the tunnel isn't serving it.
+  If the API's own network is down, the release happens at the fixed
+  wait, as before. Still on the tunnel 15 minutes after the wait: "Cloudflare
+  is still sending visitors through the tunnel. Pyo keeps both paths
+  open." The tunnel keeps the route.
+- **Every tunnel's routes change once** with this release (the probe
+  rules), on the first pass after the update, like any route change.
+- **Finish now.** Owners and admins can end a switch that waits for the
+  edge: `setDomainTunnel` with `on` and `finish`, **Finish now** next to
+  the late line in the dashboard, `pyo domain tunnel <name> --finish`.
+  It works once the record is on the tunnel and the domain is still
+  `"switching"` on the way in. The domain goes `"on"` at once, as
+  `promote` does (`tunnel_loop::only_through_tunnel`): the direct path
+  closes, and visitors Cloudflare still sends the old way get 404. The
+  confirm says so. Any other domain is refused: "<name> isn't waiting for
+  Cloudflare. Finish now works once its record is on the tunnel." For a
+  zone whose security settings challenge the probe (Bot Fight Mode,
+  "Under Attack", WAF rules), it's the way to finish.
+- **Switch back gives the domain's certificate back at once.** Before,
+  a domain kept the tunnel's Origin CA certificate until `release`, 90 s
+  or 330 s after its record was back, and Let's Encrypt's certificate was
+  only asked for then. Direct visitors of a DNS-only record put back saw
+  an untrusted certificate for that long plus the issuance. Now
+  `linger_on_tunnel` puts back `tlsModeBefore` and `certificateIdBefore`
+  as soon as the record is back, and `take_certificate` leaves a domain
+  with `tunnelLeaving` alone. An uploaded certificate is served at once.
+  For Let's Encrypt, cert-manager issues into the same Secret, which keeps
+  the Origin CA certificate until then, so the tunnel path keeps working
+  (the connector trusts it). cert-manager's own check of the challenge
+  waits until DNS sends the name to the cluster, so an early order
+  doesn't fail. A domain without HTTPS before (`tlsMode` "off") keeps the
+  tunnel's certificate until `release`: the connector only speaks HTTPS.
 
 Decisions after the real-Cloudflare test (2026-11-22):
 
@@ -395,12 +551,15 @@ pyo cloudflare tunnel remove --cluster eu [--keep-records]
 pyo cloudflare tunnel rotate --cluster eu
 pyo domain tunnel <hostname> [--service web] [--replace]
 pyo domain tunnel <hostname> --back
+pyo domain tunnel <hostname> --finish
 ```
 
 - `status` prints the tunnel, its connectors (server, colo, since) and each
   domain's state.
 - `domain tunnel` without `--replace` stops at a found record, prints it and
   says "Run again with --replace to replace it. Pyo keeps a copy." (exit 1).
+- `domain tunnel --finish` is Finish now (see Decisions): the direct path
+  closes without waiting for Cloudflare's edge. Owners and admins.
 - `pyo cloudflare test` output adds the tunnel columns per zone.
 
 ### 3.3 API
@@ -620,6 +779,7 @@ pinned, no redirects, outbound client with `Reach { private: false }`).
 |---|---|---|
 | Zones and their account | `GET /zones?per_page=50&page=n` (already called, now also reads `result[].account.{id,name}`) | Zone:Read |
 | Records (exists) | `GET/POST/PATCH/DELETE /zones/{zone}/dns_records[/{id}]` | DNS:Edit |
+| Edit a record in place | `PUT /zones/{zone}/dns_records/{id}` with the whole record (`type`, `name`, `content`, `proxied`, `ttl`, `comment`), see "Changing a name's records" below | DNS:Edit |
 | Tunnel permission check | `POST /accounts/{acct}/cfd_tunnel` `{ "name": "pyo-check-<install id>-<6 hex>", "config_src": "cloudflare" }`, then `DELETE /accounts/{acct}/cfd_tunnel/{id}`. Leftovers are listed with `GET /accounts/{acct}/cfd_tunnel?name=pyo-check-<install id>-&is_deleted=false`, and only this installation's own (that prefix and six hex characters) made more than 5 minutes ago (`created_at`) are deleted. Another installation's probes and anyone's own `pyo-check-…` tunnel are never touched. Once per account. | Cloudflare Tunnel:Edit |
 | Origin CA permission check | `GET /certificates?zone_id={zone}` | SSL and Certificates:Read (Edit is required, see below) |
 | Create tunnel | `POST /accounts/{acct}/cfd_tunnel` `{ "name": "pyo-<cluster>-<install id>", "config_src": "cloudflare" }` | Cloudflare Tunnel:Edit |
@@ -654,6 +814,53 @@ removes a connector "independently of its current state", and all of them
 without `client_id`. So the secret change cuts nothing, and the cleanup
 cuts live connections.
 
+**Changing a name's records** (2026-11-29). A name must never be left
+without an A, AAAA or CNAME record, even for a moment: a resolver that
+asks then caches NXDOMAIN (or an empty answer) for the zone's negative
+TTL, often 1800 s. So Pyo edits one record in place and never deletes
+the last one before making the new one.
+
+- "Overwrite DNS Record" (`PUT`,
+  https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/update/)
+  and "Update DNS Record" (`PATCH`,
+  https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/)
+  take a body of any record type with its own `type`. The docs don't say
+  in words whether the type may change. Checked on the test zone on
+  2026-11-29: `PUT` turns a proxied A into a proxied CNAME to
+  `<uuid>.cfargotunnel.com` and back, and `PATCH` turns an A into a
+  CNAME. The record keeps its id each time. A `PUT` without `comment`
+  clears it. A proxied record's TTL stays 1 (automatic) whatever is sent.
+  Cloudflare's authoritative servers answered all 199 queries made during
+  the edits.
+- A CNAME can't share its name with an A, AAAA or CNAME. A `PUT` that
+  would make one is refused with code 81053 ("An A, AAAA, or CNAME record
+  with that host already exists"), checked on the same day.
+
+The order, in `switch_record` and `revert_record` (`tunnel_loop.rs`) and
+the direct path's replace (`cloudflare::ensure`):
+
+| Move | Steps | The name answers throughout |
+|---|---|---|
+| One A, AAAA or CNAME to the tunnel's CNAME | `PUT` it into the CNAME | Yes |
+| Pyo's CNAME to an old tunnel | `PUT` it to the new target | Yes |
+| Several records to the CNAME | Pick one to keep: a CNAME, else a proxied A, a proxied AAAA, an A, an AAAA. Delete the others, then `PUT` the kept one into the CNAME | Yes, see below |
+| Switch back with kept records | `PUT` Pyo's CNAME into one kept record (same pick), then `POST` the other kept records | Yes, see below |
+| Switch back to the public IP | `PUT` Pyo's CNAME into Pyo's A record | Yes |
+| Switch back with nothing to put back and no public IP | `DELETE` Pyo's CNAME | No, the name is left empty on purpose |
+| Direct path, Replace | Keep the A that already points there if any, else pick one as above. Delete the others, then `PUT` the kept one into the A | Yes |
+
+What's left: with several DNS-only records of both types, for example an
+A and an AAAA, the A is kept and the AAAA goes first. Between that delete
+and the `PUT` (well under a second) an AAAA query gets an empty answer,
+and a resolver may cache that for the negative TTL. A queries always
+answer, so dual-stack visitors fall back to IPv4. Switch back has the same
+short window for the AAAA it makes again. A proxied record has no such
+window, since Cloudflare answers both A and AAAA for it.
+
+If a step fails halfway (a delete went through, the `PUT` didn't), the
+records already deleted aren't in `previous`. The name still has the
+kept record, and the next pass tries again.
+
 There's no cheap probe for SSL and Certificates **Edit** short of issuing a
 certificate. The check reads (proves Read), and the first issue reports a
 missing Edit plainly: "Give the token SSL and Certificates:Edit on
@@ -672,8 +879,14 @@ Tunnel ids are UUIDs: `id_ok` gains `-`, or a separate `uuid_ok`.
 ```json
 { "config": { "ingress": [
   { "hostname": "blog.example.com",
+    "path": "^/\\.well-known/pyo-tunnel/<nonce>$",
+    "service": "http_status:204" },
+  { "hostname": "blog.example.com",
     "service": "https://pyo-tunnel-origin.pyo-gateway.svc.cluster.local:443",
     "originRequest": { "matchSNItoHost": true, "connectTimeout": 10, "keepAliveTimeout": 90 } },
+  { "hostname": "web-shop.example.com",
+    "path": "^/\\.well-known/pyo-tunnel/<nonce>$",
+    "service": "http_status:204" },
   { "hostname": "web-shop.example.com",
     "service": "https://pyo-tunnel-origin.pyo-gateway.svc.cluster.local:443",
     "originRequest": { "matchSNItoHost": true, "connectTimeout": 10, "keepAliveTimeout": 90 } },
@@ -683,6 +896,9 @@ Tunnel ids are UUIDs: `id_ok` gains `-`, or a separate `uuid_ok`.
 
 - Sorted: longest name first, then the catch-all. cloudflared matches top
   down.
+- Each name's first rule is the edge probe's, with the tunnel's nonce
+  (see "Promote once the edge follows" in Decisions). The connector
+  answers it with 204 and sends nothing on.
 - No wildcard route for the default domain (see Decisions). Each free name
   under it has its own rule, and any other name gets the catch-all's 404.
   A connector that just started goes by its local config until these
@@ -719,21 +935,33 @@ tasks next to `deploy::dns_watcher` (`deploy.rs:2531`). Per cluster with a
    age (15 years, decision 2).
 5. **Records**, only after step 3 succeeded in this or an earlier pass:
    - Rows `status = 'switching'`, once the service's routes with the
-     domain's `tunnel: "switching"` reached the agent (its applied routes
-     revision is at least the switch's): `cloudflare::ensure`-like with
+     domain's `tunnel: "switching"` reached the agent, and those of every
+     service with paths of the name (`routes_command` and
+     `path_commands`, all done): `cloudflare::ensure`-like with
      `kind = CNAME`, `content = <tunnel_id>.cfargotunnel.com`,
-     `proxied = true`, comment `marker(install_id)`. Replaced records go to
-     `previous` (only when the op said `replace`). Then `status = 'created'`,
-     the domain's `tunnel = "on"` (gate on, :80 route gone) and its
-     `status = 'active'`.
+     `proxied = true`, comment `marker(install_id)`. A record already at
+     the name is edited into the CNAME in place, the others there are
+     deleted first ("Changing a name's records", §6.1). Replaced records go to
+     `previous` (only when the op said `replace`). Then `status = 'created'`
+     and the domain's `status = 'active'`. It stays `tunnel = "switching"`
+     (both paths) for `grace_secs` at least, and until Cloudflare's edge
+     answers the probe through the tunnel 3 times in a row. Then `promote`
+     sets `tunnel = "on"` (gate on, :80 route gone). The edge not there
+     15 minutes after the wait: `tunnelLate` on the domain, both paths stay.
    - Rows `status = 'reverting'`: the domain goes back to
-     `tunnel: "switching"` first. Once that reached the agent: delete
-     Pyo's CNAME (`delete_ours`, `cloudflare.rs:1124`), create each
-     `previous` record as it was (or an A record to the public IP, per the
-     op), then drop `tunnel` from the domain and the route on the next pass
-     (records first, route after: no gap).
-   - The default domain's wildcard: `edgecert::ensure_wildcard`
-     (`sandbox/edgecert.rs:775`) with a CNAME.
+     `tunnel: "switching"` first. Once that reached the agent: Pyo's
+     CNAME (only if it's still Pyo's, `ours()`) is edited in place into
+     one `previous` record as it was, and the other `previous` records
+     are created (or it becomes an A record to the public IP, per the op).
+     The domain keeps `tunnel: "switching"` with `tunnelLeaving` until
+     the edge and resolvers have the record (90 s, or 330 s when what's
+     put back isn't proxied, and then until 3 probes in a row no longer
+     come through the tunnel). Then `release` drops `tunnel` from it, and
+     its route at the tunnel goes on the next pass (records first, route
+     after: no gap).
+   - The default domain's wildcard: `default_record`, a CNAME, checked
+     every 2 minutes. Pyo's own record there is edited in place. Someone
+     else's is said in `default_error` and holds up nothing else.
 6. **Agent token.** The agent's last report has no tunnel or another
    tunnel id, and `token_sent_at` is older than 5 minutes: `GET …/token`,
    enqueue `Command::TunnelSet { tunnel_id, token }` (§7.1).
@@ -899,7 +1127,7 @@ spec:
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
       containers:
         - name: cloudflared
-          image: ghcr.io/upsetdev/pyo-mirror/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
+          image: docker.io/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
           args: [tunnel, --no-autoupdate, --protocol, http2, --grace-period, 20s, --metrics, 0.0.0.0:2000, --loglevel, info,
                  --config, /etc/pyo-tunnel/config.yml, run]
           volumeMounts: [{ name: config, mountPath: /etc/pyo-tunnel, readOnly: true }]
@@ -1446,10 +1674,12 @@ when in tunnel mode, warning tone when degraded or down.
 **Rollback paths**
 
 - Per domain: **Switch back**. Records first (kept ones restored, or an A
-  record to the public IP on a public-ports cluster), then the route goes.
-  Proxied-to-proxied changes take effect at Cloudflare at once. A
-  DNS-only kept record follows its TTL, while the tunnel route still
-  answers until the next pass, so there's no gap.
+  record to the public IP on a public-ports cluster, Pyo's CNAME edited
+  into it in place), then the route goes.
+  Proxied-to-proxied changes reach Cloudflare's edge within about half
+  a minute. A DNS-only record reaches resolvers after the proxied
+  CNAME's TTL (300 s). The tunnel's route stays for 90 or 330 s after
+  the record moved, so there's no gap.
 - Per cluster: **Traffic › Public ports**. Envoy's Service goes back to
   LoadBalancer on the next heartbeat. Tunnel domains keep using the tunnel
   until switched back (both paths work at once), so the order is: public
@@ -1596,8 +1826,21 @@ sentences, no semicolons, no dash-joined clauses.
   - switch: create, conflict → confirm, replace keeps `previous`, switch
     back restores exactly (type, content, proxied, ttl, comment), switch
     back without kept record (public IP / delete only).
+  - records change in place: the record id stays across the switch and
+    back, and the fake (which refuses a CNAME next to another record, like
+    Cloudflare) records every name a delete leaves empty. None is, except
+    Switch back with nothing to put back.
   - only records Pyo made are deleted (`ours`), tunnels Pyo didn't make
     are never deleted.
+  - paths of a hostname on another service move with it, there and back
+    (`http_tests::a_hostnames_paths_move_with_it_there_and_back`, and the
+    agent's `gateway::tests::a_hostnames_paths_go_every_way_its_holder_goes`).
+  - Switch back keeps the tunnel's route until the edge moved
+    (`tunnel_loop::tests::a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow`,
+    the loop's end-to-end tests).
+  - the default domain's wildcard: Pyo's own stale one edited in place,
+    someone else's refused and said on its own, never holding up
+    `promote`.
   - recreate after `deleted_at`: records repointed, token resent.
   - removal order: catch-all only, records, agent, connections, tunnel,
     certificate.
@@ -1850,6 +2093,30 @@ route first, then points the name at the tunnel. If Cloudflare already has
 a record for the name, Pyo shows it and asks before replacing it. Pyo keeps
 a copy, so **Switch back** puts it back.
 
+Paths of the domain on other services, like `/api` on an API service,
+move with it. Pyo points the name at the tunnel only once every one of
+them answers through it.
+
+After the record moves, the old way keeps working until Cloudflare sends
+visitors through the tunnel. Pyo waits at least 90 seconds, or the old
+record's TTL plus 30 seconds when it wasn't proxied. Then it checks that
+a request to the name arrives through the tunnel, 3 times in a row.
+Through the tunnel the connector answers the check itself, so it never
+reaches your service. Until then it goes the old way, like a visitor, to
+`/.well-known/pyo-tunnel/…`. If Cloudflare still sends visitors the old way after 15
+more minutes, the domain says so, and both ways stay open. Owners and
+admins can then select **Finish now** to close the old way at once.
+Visitors Cloudflare still sends the old way get 404. From the CLI:
+`pyo domain tunnel app.example.com --finish`.
+
+**Switch back** puts the record back first. The tunnel keeps answering
+for the name until Cloudflare and DNS resolvers have the record: 90
+seconds when the record is proxied, 5 and a half minutes when it isn't.
+After that, Pyo also waits until requests to the name no longer arrive
+through the tunnel. The domain's own certificate comes back as soon as
+the record is back: the one you uploaded, or a new one from Let's
+Encrypt.
+
 ## Move sites from Traefik with no downtime
 
 1. Connect the server to Pyo. Pick **Cloudflare Tunnel**.
@@ -1914,6 +2181,9 @@ real-Cloudflare test"):
 | The gate opened on a redundant switch | A name already `"on"` stays `"on"` (`tunnel_ops::switch_state`) | `tunnel_ops::tests::a_name_already_on_the_tunnel_stays_gated_while_its_record_is_made` |
 | Rotate gave about 5 s of Cloudflare's 530 (2026-11-27, `update-traffic-e2e.sh`) | The old token's connectors are cut one by one once the new ones are connected, at most 5 minutes later (§6.4) | `tunnel_loop::tests::the_old_connectors_stay_until_the_new_ones_are_connected` and 5 more, `http_tests::a_tunnel_runs_its_course_over_http`, `the_tunnel_loop_end_to_end` (CI) |
 | Two certificate issues within a day left the one before valid | It goes to the leftovers and is revoked in the same pass | `the_tunnel_loop_end_to_end` (CI) |
+| Paths of a hostname on another service stayed off the tunnel and answered from the holder's `/` (404, 0.52.0, 2026-11-29) | Every change to the holder's tunnel state syncs the path entries' services too, and the record waits for all of them (`routes::changed_waiting`, `dns_records.path_commands`, `routes::hold_moves`) | `http_tests::a_hostnames_paths_move_with_it_there_and_back` (CI), `gateway::tests::a_hostnames_paths_go_every_way_its_holder_goes` |
+| Switch back dropped the tunnel's route about 7 s after the record moved, while the edge still sent requests through it for about 60 s (404 and 502) | The domain stays on the tunnel for 90 or 330 s after its record is back (`tunnel_loop::back_grace_secs`, `release`) | `tunnel_loop::tests::a_domain_moved_back_keeps_the_tunnel_until_the_edge_and_resolvers_follow`, `a_domain_off_the_tunnel_forgets_it_was_leaving`, `the_tunnel_loop_end_to_end` and `a_hostnames_paths_move_with_it_there_and_back` (CI) |
+| A default wildcard Pyo couldn't replace stopped every pass before `promote`, so every switched domain of the cluster stayed `"switching"` | Said in `default_error` on its own, the pass goes on. Pyo's own stale wildcard is edited in place (`tunnel_loop::wildcard_record`, `own_stale_wildcards`) | `tunnel_loop::tests::pyos_own_stale_wildcard_is_edited_in_place`, `a_wildcard_another_installation_of_pyo_made_for_this_cluster_is_taken_back`, `someone_elses_wildcard_is_refused_and_left_alone`, `a_hostnames_paths_move_with_it_there_and_back` (CI) |
 
 Known limits:
 

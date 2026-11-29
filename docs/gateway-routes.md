@@ -287,10 +287,29 @@ ranges.
   record. Add domain on a path entry never creates a record.
 - **Certificates.** One per hostname, on the primary's Gateway. Path entries
   show the primary's status.
+- **Webhooks not up yet.** Since 2026-11-29 (0.52.1), a write of a
+  gateway object that an admission webhook refuses because it isn't
+  answering ("failed calling webhook", "no endpoints available for
+  service", "context deadline exceeded") is tried again. The waits are 2,
+  4, 8 and 16 s, then 16 s, for about 2 minutes (`webhook.rs`). The
+  deployment's log says "Waiting for the cluster's certificate service to
+  start" for cert-manager's objects. After the window the deploy fails
+  with what to check. A webhook that answers and denies the write fails
+  the deploy at once. This covers deploys, routes syncs and firewall syncs
+  in the first minutes after the cluster's connect command, when
+  cert-manager's webhook is still starting. Before, the first refusal
+  failed the deploy for good. Envoy Gateway and Pyo's admission policy
+  have no webhooks (the policy is a ValidatingAdmissionPolicy in the API
+  server), so they don't have this race.
 - **Tunnel.** The tunnel's ingress is per hostname already
   (`tunnel_loop.rs:309`), so only primaries are read there. Switching a
   hostname to the tunnel is a primary action. Path entries follow it by the
   copied `tunnel` field, and their routes join the matching tunnel group.
+  Since 2026-11-29 every change to the primary's tunnel state queues a
+  routes sync for the path entries' services too, and the record moves
+  only once all of them are done (docs/cloudflare-tunnel.md, "Paths of a
+  hostname"). Before, only the primary's service was synced, and the
+  paths answered from the primary's `/` through the tunnel.
 - **Tailnet domains.** Tailscale Service names are deduped by hostname
   already (`tailscale.rs:1743`). Path routes on the tailnet Gateway get the
   same matches.

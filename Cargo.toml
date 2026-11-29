@@ -26,3 +26,21 @@ pyo-resp = { path = "crates/pyo-resp" }
 [profile.dev-release]
 inherits = "release"
 codegen-units = 256
+
+# Builds and tests on a machine with little memory: `cargo test --profile
+# local` with CARGO_BUILD_JOBS=1 (CONTRIBUTING.md, Build with little
+# memory). Into target/local/. CI and the images don't use it.
+[profile.local]
+inherits = "dev"
+# No debug info. In `dev` it's most of what rustc and the linker hold for
+# pyo-api and pyo-agent, and most of target/'s size. Panics and
+# backtraces still name the functions, without line numbers.
+debug = false
+# No incremental state: it's a second copy of each crate's compiled state
+# on disk, and is loaded into memory on each build. Rebuilds after an edit
+# take longer.
+incremental = false
+# Many small codegen units. With one job, rustc optimizes about one unit
+# at a time, so the peak follows the largest unit. Fewer units would make
+# it larger.
+codegen-units = 256

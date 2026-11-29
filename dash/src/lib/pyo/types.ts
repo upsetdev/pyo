@@ -668,6 +668,8 @@ export type ClusterTunnel = {
   refused: boolean;
   /** Rotate was asked for, until the old token's connectors are cut. */
   rotating?: boolean;
+  /** Why the default domain has no wildcard record. Other domains aren't held up. */
+  defaultError?: string | null;
   certificate: { id: ID; notAfter: Timestamp } | null;
   checkedAt: Timestamp | null;
 };
@@ -1090,6 +1092,16 @@ export type Domain = {
   dnsRecord?: DnsRecordState;
   /** Through the cluster's Cloudflare Tunnel: "switching" (both ways work) or "on". */
   tunnel?: "switching" | "on";
+  /**
+   * Switched back: its record is back, and the tunnel still serves the
+   * visitors on their way off it until then.
+   */
+  tunnelLeaving?: Timestamp;
+  /**
+   * Cloudflare's edge hasn't followed its move in 15 minutes: what to say.
+   * Both paths stay open.
+   */
+  tunnelLate?: string;
   /** The traffic path it takes (not its URL path). */
   trafficPath?: TrafficPath;
   /** False while its path is off on the cluster: it doesn't answer. */
@@ -1815,6 +1827,14 @@ export type Deployment = {
   rollbackFrom?: ID | null;
   /** Failed or cancelled, and the agent put the previous version back. */
   autoRolledBack?: boolean;
+  /**
+   * What to look out for, in plain words: a tag deploy to an agent older
+   * than 0.52.1, or a tag pulled fresh because its registry couldn't be
+   * reached.
+   */
+  warnings?: string[];
+  /** Its tag couldn't be looked up first: the digest is known once it runs. */
+  tagUnresolved?: boolean;
   /** Its image was removed by retention, so it can't be rolled back to. */
   imageExpired?: boolean;
   retryOf?: ID;

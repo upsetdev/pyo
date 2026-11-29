@@ -156,6 +156,10 @@ enum Command {
         /// go ahead with a very large replica change.
         #[arg(long, short = 'y')]
         yes: bool,
+        /// For a service that runs an image: deploy this tag (v1.2.3) or
+        /// digest (sha256:…) of its image, and keep it as the service's.
+        #[arg(long = "ref", value_name = "TAG|DIGEST", conflicts_with_all = ["file", "local", "include_env", "name"])]
+        reference: Option<String>,
     },
     /// The service's state, live version and domains.
     Status {
@@ -467,6 +471,9 @@ enum DomainCommand {
         /// Moving back: don't put back the records the tunnel replaced.
         #[arg(long, requires = "back")]
         no_restore: bool,
+        /// Finish now: close the direct path without waiting for Cloudflare. Visitors it still sends the old way get 404. Owners and admins.
+        #[arg(long, conflicts_with_all = ["back", "replace"])]
+        finish: bool,
     },
     /// Create a domain's DNS record in Cloudflare, or try again. Never overwrites a record.
     Dns {
@@ -1002,6 +1009,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             project,
             team,
             cluster,
+            reference,
             ..
         } => {
             service::deploy(
@@ -1009,6 +1017,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                 which.service.as_deref(),
                 detach,
                 yes,
+                reference.as_deref(),
                 service::Folder {
                     local,
                     with_env: include_env,
@@ -1312,7 +1321,8 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                     replace,
                     back,
                     no_restore,
-                } => cloudflare::domain_tunnel(&api, s, &hostname, !back, replace, !no_restore).await,
+                    finish,
+                } => cloudflare::domain_tunnel(&api, s, &hostname, !back, replace, finish, !no_restore).await,
             }
         }
         Command::Cluster { command, team } => {
@@ -1540,6 +1550,13 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            parse(&["pyo", "deploy", "-s", "shop/web", "--ref", "v1.2.3"]),
+            Ok(Command::Deploy { reference: Some(r), .. }) if r == "v1.2.3"
+        ));
+        // A reference is for an image: not with a folder or a Compose file.
+        assert!(parse(&["pyo", "deploy", "--ref", "v1", "--local"]).is_err());
+        assert!(parse(&["pyo", "deploy", "--ref", "v1", "-f", "compose.yml"]).is_err());
         // Planning and pruning are for a Compose file.
         assert!(parse(&["pyo", "deploy", "--dry-run"]).is_err());
         assert!(parse(&["pyo", "deploy", "--prune"]).is_err());

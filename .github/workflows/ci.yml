@@ -16,6 +16,7 @@ on:
       - "ci/**"
       - "refactor/**"
       - "perf/**"
+      - "style/**"
     paths-ignore:
       - "*.md"
       - "docs/**"
@@ -251,10 +252,10 @@ jobs:
           echo "::error::The lockfiles have $CRITICAL CRITICAL CVEs with a fix (see the job's summary). Update those dependencies, or add a CVE that doesn't apply to .trivyignore with the reason."
           exit 1
 
-  # Every image Pyo runs comes from Pyo's mirror (deploy/mirrors.txt) or an
-  # allowed registry, never Docker Hub, whose anonymous pulls are rate
-  # limited. Then each mirrored image's digest is still at its source
-  # (read only: nothing is copied here, mirror.yml does that).
+  # Every image Pyo runs comes from an allowed registry, and each
+  # third-party one from Docker Hub is listed in deploy/mirrors.txt with
+  # its digest. IMAGES.md matches the lists. Then each listed digest is
+  # still at Docker Hub (read only).
   images:
     name: Image sources
     runs-on: ubuntu-24.04
@@ -262,11 +263,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Nothing from Docker Hub
+      - name: Every image is pinned and listed
         run: scripts/check-images.sh
+      # IMAGES.md is made from deploy/pyo-images.json and deploy/mirrors.txt.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - name: IMAGES.md is up to date
+        run: bun run scripts/images-md.ts --check
       - uses: ./.github/actions/crane
-      - name: The mirrored digests are at their source
-        run: scripts/mirror-images.sh check
+      - name: The listed digests are at Docker Hub
+        run: scripts/check-images.sh upstream
 
   # cargo-deny, configured in deny.toml. RustSec advisories and crates
   # from anywhere but crates.io fail the check. Licenses and banned or
@@ -534,3 +541,29 @@ jobs:
           sudo k3s kubectl get pods -A -o wide || true
           sudo k3s kubectl -n pyo-system logs -l app.kubernetes.io/name=pyo-upgrade --tail=100 || true
           sudo k3s kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+
+  registry-fallback:
+    name: Pyo's images when ghcr.io is down
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # k3s with Pyo's registries.yaml, ghcr.io blocked for a while, and an
+      # update's k3s restart. Images of Pyo's on Docker Hub come with the
+      # first release that copies them there: until then that step skips.
+      # It says what went wrong itself, before it removes k3s.
+      - name: The fallback on a real k3s
+        run: sudo bash scripts/registry-fallback-e2e.sh
+
+  # A push to dev that passes everything above publishes development
+  # images and files for its commit (dev-images.yml): ghcr.io/upsetdev/pyo-dev/.
+  # They're no release. Other branches and pull requests publish nothing.
+  dev-images:
+    name: Dev images
+    needs: [migrations, dashboard, templates, rust, lockfiles, images, cargo-deny, sandbox, gvisor, waf, install, registry-fallback]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/dev-images.yml

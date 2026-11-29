@@ -169,9 +169,43 @@ answers=""
 WORK=$(mktemp -d)
 out=$( (fetch_release) 2>&1 || true)
 rm -rf "$WORK"
-check "--version asks GitHub for that release" "$(cat "$asked")" "^https://api.github.com/repos/upsetdev/pyo/releases/tags/v1.2.3" has
-check "once, when it isn't there" "$(wc -l <"$asked")" "^1$" has
+check "--version asks GitHub for that release" "$(head -n1 "$asked")" "^https://api.github.com/repos/upsetdev/pyo/releases/tags/v1.2.3" has
+check "then api.pyo.dev's copy" "$(tail -n1 "$asked")" "^https://api.pyo.dev/v1/releases/tags/v1.2.3" has
+check "once each, when it isn't there" "$(wc -l <"$asked")" "^2$" has
 check "and says so" "$out" "There's no release 1.2.3" has
+
+answers="api.pyo.dev/v1/releases/tags/v1.2.3"
+: >"$asked"
+out=$(release_meta 2>/dev/null)
+check "--version: api.pyo.dev's copy answers when GitHub doesn't" "$out" '"tag_name": "v9.9.9"' has
+
+# release.json and its signature: from GitHub, then api.pyo.dev's copy.
+meta='{"tag_name": "v1.2.3", "assets": []}'
+dl=github.com/upsetdev/pyo/releases/download/v1.2.3/release.json
+copy=api.pyo.dev/v1/releases/download/v1.2.3/release.json
+WORK=$(mktemp -d)
+answers="$dl $copy"
+: >"$asked"
+fetch_release_file "$meta" release.json "https://$dl" "$WORK/r" >/dev/null 2>&1
+check "release.json comes from GitHub" "$(cat "$asked")" "^https://$dl" has
+check "and only GitHub, when it answers" "$(cat "$asked")" "api\.pyo\.dev" lacks
+answers="$copy"
+: >"$asked"
+err=$(fetch_release_file "$meta" release.json "https://$dl" "$WORK/r" 2>&1 >/dev/null)
+check "then api.pyo.dev's copy, when GitHub fails" "$(tail -n1 "$asked")" "^https://$copy" has
+check "and says so" "$err" "Trying api.pyo.dev's copy" has
+answers="$copy"
+: >"$asked"
+if fetch_release_file '{"tag_name": "v1.2.3/../x"}' release.json "https://$dl" "$WORK/r" 2>/dev/null; then
+  check "a tag that leaves the path" "used" "^not$" has
+fi
+check "a tag that leaves the path isn't asked for" "$(cat "$asked")" "api\.pyo\.dev" lacks
+SOURCE=https://mirror.example/pyo
+: >"$asked"
+fetch_release_file "$meta" release.json "https://$dl" "$WORK/r" 2>/dev/null || true
+check "a mirror: no copy asked for" "$(cat "$asked")" "api\.pyo\.dev" lacks
+rm -rf "$WORK"
+defaults
 # ── The addresses at the end (addresses.sh, as host_units writes it) ──
 # The machine is stubbed: its cards (ip), its cloud's metadata and Pyo
 # (curl), Tailscale, and cert-manager's view of the HTTPS address's
@@ -552,6 +586,226 @@ check "8000 in use: it stops" "$rc" "^1$" has
 check "8000 in use: what Pyo needs" "$out" "8000 for the dashboard" has
 check "8000 in use: 80 and 443 aren't asked for" "$out" "80/443" lacks
 unset -f k3s ss
+
+# The release's images, pulled before the upgrader runs. The registries
+# answer as $ghcr and $hub say, one code per HEAD request in turn (the
+# last one stays): 200, 404, 429 (with Retry-After $after when set) or 000
+# (no answer). k3s pulls (crictl pull) fail while $pulls_fail is set, with
+# $pull_err. Every request, pull and wait goes to $calls.
+pulled=$(mktemp)
+sleep() { :; }
+pull_wait() { echo "sleep $1" >>"$calls"; }
+timeout() { shift; "$@"; }
+k3s() {
+  case "$1 $2" in
+    "crictl inspecti") grep -qxF "$3" "$pulled" ;;
+    "crictl pull")
+      echo "pull $3" >>"$calls"
+      left=$(cat "$codes.fails" 2>/dev/null || echo "${pulls_fail:-0}")
+      if [ "$left" -gt 0 ]; then echo $((left - 1)) >"$codes.fails"; echo "${pull_err:-E1129 failed to pull}" >&2; return 1; fi
+      echo "$3" >>"$pulled"
+      ;;
+    "crictl info") return 0 ;;
+  esac
+}
+next_code() { # the next code of $1's list, in the file $2
+  local all
+  all=$(cat "$2" 2>/dev/null || echo "$1")
+  echo "${all%% *}"
+  [ "${all#* }" = "$all" ] || echo "${all#* }" >"$2"
+}
+curl() {
+  local url=${*: -1} hdr="" prev=""
+  for a in "$@"; do [ "$prev" != -D ] || hdr=$a; prev=$a; done
+  case $url in
+    https://ghcr.io/token* | https://auth.docker.io/token*) echo '{"token":"t0k"}' ;;
+    https://ghcr.io/v2/*) echo "head ghcr.io" >>"$calls"; next_code "$ghcr" "$codes.ghcr" ;;
+    https://registry-1.docker.io/v2/*)
+      echo "head hub" >>"$calls"
+      code=$(next_code "$hub" "$codes.hub")
+      [ "$code" != 429 ] || [ -z "${after:-}" ] || echo "Retry-After: $after" >"$hdr"
+      echo "$code"
+      ;;
+    *) return 7 ;;
+  esac
+}
+codes=$(mktemp)
+pull() { # REF...: a fresh run, its output and status in $out and $rc
+  : >"$calls"
+  : >"$pulled"
+  rm -f "$codes".*
+  REGISTRY_DOWN=""
+  out=$(for r in "$@"; do pull_image "$r"; done 2>&1) && rc=0 || rc=$?
+}
+agent=ghcr.io/upsetdev/pyo-agent:9.9.9@sha256:$(printf 'a%.0s' {1..64})
+pyo=ghcr.io/upsetdev/pyo:9.9.9@sha256:$(printf 'b%.0s' {1..64})
+garage=docker.io/dxflrs/garage:v2.5.0@sha256:$(printf 'c%.0s' {1..64})
+
+ghcr=200 hub=200
+pull "$agent"
+check "ghcr.io answers: pulled" "$out" "^✓ Pulled agent$" has
+check "from ghcr.io alone" "$(cat "$calls")" "head hub" lacks
+check "by its digest" "$(cat "$calls")" "^pull $agent$" has
+check "without a wait" "$(cat "$calls")" "sleep" lacks
+pull "$agent"
+k3s crictl pull "$agent" 2>/dev/null
+: >"$calls"
+out=$(pull_image "$agent" 2>&1)
+check "already here: not a word" "$out" "." lacks
+check "and nothing asked" "$(cat "$calls")" "." lacks
+
+ghcr=000 hub=200
+pull "$agent" "$pyo"
+check "ghcr.io doesn't answer: from Docker Hub, and why" "$out" "^✓ Pulled agent from Docker Hub \(ghcr\.io didn't answer\)$" has
+check "ghcr.io gets 3 tries" "$(grep -c 'head ghcr.io' <<<"$(sed -n '1,/head hub/p' "$calls")")" "^3$" has
+check "2, 4 and 8 seconds apart" "$(sed -n '1,/head hub/p' "$calls" | grep sleep | xargs)" "^sleep 2 sleep 4 sleep 8$" has
+check "the next image: ghcr.io gets one try" "$(sed -n '/^pull .*pyo-agent/,$p' "$calls" | grep -c 'head ghcr.io')" "^1$" has
+check "and Docker Hub gives it" "$out" "^✓ Pulled pyo from Docker Hub \(ghcr\.io didn't answer\)$" has
+
+ghcr=404 hub=200
+pull "$agent"
+check "not on ghcr.io: Docker Hub at once" "$(cat "$calls" | xargs)" "^head ghcr.io head hub pull" has
+check "and says so" "$out" "Docker Hub \(ghcr\.io doesn't have it\)" has
+
+ghcr=200 hub=200 pulls_fail=3
+pull "$agent"
+check "k3s's pull fails 3 times: Docker Hub next" "$out" "Docker Hub \(the download from ghcr\.io failed\)" has
+check "and 4 pulls in all" "$(grep -c '^pull' "$calls")" "^4$" has
+pulls_fail=""
+
+ghcr=200 hub="429 200" after=30 pulls_fail=1 pull_err="429 Too Many Requests - Server message: toomanyrequests: You have reached your unauthenticated pull rate limit."
+pull "$garage"
+check "Docker Hub's limit: waits as long as it says" "$(grep sleep "$calls" | xargs)" "^sleep 30$" has
+check "then pulls" "$out" "^✓ Pulled garage$" has
+check "a third-party image: Docker Hub only" "$(cat "$calls")" "head ghcr.io" lacks
+
+ghcr=200 hub=429 after=3600 pulls_fail=9
+pull "$garage"
+check "limit for an hour: it stops" "$rc" "^1$" has
+check "and doesn't wait an hour" "$(grep sleep "$calls" | xargs)" "sleep 3600" lacks
+check "says the limit in plain words" "$out" "Docker Hub's pull limit for this machine's address is used up, so garage couldn't be downloaded\. Wait 60 minutes and run the same command again, or add a Docker Hub login" has
+check "and that nothing changed" "$out" "Pyo wasn't changed\.$" has
+pulls_fail="" after="" pull_err=""
+
+ghcr=000 hub=000
+pull "$agent"
+check "nothing answers: it stops" "$rc" "^1$" has
+check "with both reasons" "$out" "Couldn't download agent \(ghcr\.io/upsetdev/pyo-agent\): ghcr\.io didn't answer, and Docker Hub didn't answer\. Check this machine's internet connection" has
+check "3 tries each" "$(grep -c '^head' "$calls")" "^6$" has
+check "no wait after the last" "$(tail -n1 "$calls")" "^head hub$" has
+
+old=ghcr.io/upsetdev/pyo/agent:0.52.0@sha256:$(printf 'e%.0s' {1..64})
+pull "$old"
+check "an old nested name: ghcr.io only" "$(cat "$calls")" "head hub" lacks
+check "and it stops" "$rc" "^1$" has
+check "saying why once" "$out" "\(ghcr\.io/upsetdev/pyo/agent\): ghcr\.io didn't answer\. Check" has
+
+# The images it pulls: each one the manifests run, once, and ClickHouse
+# only where it runs.
+WORK=$(mktemp -d)
+# As release-manifest.ts writes it: two spaces, a key a line.
+ch_digest=$(printf 'd%.0s' {1..64})
+cat >"$WORK/release.json" <<JSON
+{
+  "version": "9.9.9",
+  "images": {
+    "agent": "$agent"
+  },
+  "manifests": {
+    "platform": [
+      {
+        "spec": {
+          "template": {
+            "spec": {
+              "containers": [
+                {
+                  "name": "a",
+                  "image": "$garage"
+                },
+                {
+                  "name": "b",
+                  "image": "docker.io/clickhouse/clickhouse-server:26.8.36.3@sha256:$ch_digest"
+                }
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "pyo": [
+      {
+        "spec": {
+          "template": {
+            "spec": {
+              "containers": [
+                {
+                  "name": "c",
+                  "image": "$pyo"
+                },
+                {
+                  "name": "d",
+                  "image": "$pyo"
+                },
+                {
+                  "name": "e",
+                  "image": "$agent"
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}
+JSON
+meminfo=$(mktemp)
+kc() { case "$*" in *"statefulset pyo-clickhouse"*) [ -n "${ch:-}" ] && printf '%s' "$ch" ;; *) return 1 ;; esac; }
+echo 'MemTotal: 16000000 kB' >"$meminfo"
+ch=""
+out=$(PYO_MEMINFO=$meminfo release_images)
+check "each image once" "$(wc -l <<<"$out")" "^4$" has
+check "the agent too" "$out" "^$agent$" has
+check "ClickHouse on a large new server" "$out" "clickhouse-server" has
+echo 'MemTotal: 1973000 kB' >"$meminfo"
+out=$(PYO_MEMINFO=$meminfo release_images)
+check "no ClickHouse on a small new server" "$out" "clickhouse" lacks
+ch=0
+echo 'MemTotal: 16000000 kB' >"$meminfo"
+out=$(PYO_MEMINFO=$meminfo release_images)
+check "no ClickHouse where it's off" "$out" "clickhouse" lacks
+ch=1
+echo 'MemTotal: 1973000 kB' >"$meminfo"
+out=$(PYO_MEMINFO=$meminfo release_images)
+check "ClickHouse where it runs, small or not" "$out" "clickhouse-server" has
+rm -rf "$WORK" "$meminfo" "$pulled" "$codes" "$codes".*
+WORK=""
+unset -f sleep pull_wait timeout k3s curl kc pull next_code
+
+# registries.yaml on an update: install.sh merges Pyo's entries into the
+# file the server has, and k3s restarts once for it, not on the next run.
+reg=$(mktemp -d)
+printf 'mirrors:\n  "127.0.0.1:5005":\n    endpoint:\n      - "http://100.64.0.1:5006"\nconfigs:\n  "100.64.0.1:5006":\n    auth:\n      username: pyo-cluster\n      password: "ab12"\n' >"$reg/registries.yaml"
+restarts=$(mktemp)
+k3s() { return 0; }
+systemctl() { [ "$1" != restart ] || echo "restart $2" >>"$restarts"; }
+small_machine() { :; }
+k3s_up() { return 0; }
+for run in 1 2; do
+  out=$(REGISTRIES_FILE=$reg/registries.yaml NO_COLOR=1 install_k3s 2>&1)
+done
+check "the login stays" "$(cat "$reg/registries.yaml")" 'password: "ab12"' has
+check "Pyo's fallback is in" "$(cat "$reg/registries.yaml")" '"https://registry-1.docker.io"' has
+check "k3s restarts once, not on the next run" "$(cat "$restarts")" "^restart k3s$" has
+check "once" "$(wc -l <"$restarts")" "^1$" has
+check "and the next run says nothing of it" "$out" "restarts" lacks
+# In one shell, as a script that calls it twice: the second call says
+# what it did itself.
+REGISTRIES_FILE=$reg/other.yaml registries_merge
+REGISTRIES_FILE=$reg/other.yaml registries_merge
+check "a second call that changes nothing isn't a change" "${REGISTRIES_CHANGED:-unchanged}" "^unchanged$" has
+rm -rf "$reg" "$restarts"
+unset -f k3s systemctl small_machine k3s_up
 
 [ "$failed" = 0 ] && echo "install.sh: all checks passed"
 exit "$failed"

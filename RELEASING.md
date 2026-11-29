@@ -27,7 +27,8 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
    [Restarts of the gateway, the WAF and the tunnel](#restarts-of-the-gateway-the-waf-and-the-tunnel)).
 5. Write the API reference for the docs (see [API reference](#api-reference)):
    `cargo run -p pyo-api --bin openapi`.
-6. Commit that to `main`, and wait for CI to pass.
+6. Commit that to `main`, and wait for CI to pass. The release then skips
+   its own run of the tests (see below).
 7. Tag the commit and push the tag:
 
    ```bash
@@ -35,11 +36,17 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
    git push origin v0.1.0
    ```
 
-`.github/workflows/release.yml` then checks that the tag matches `Cargo.toml`,
-runs the tests (the WAF's Go tests in `waf/` too), publishes signed images
-to `ghcr.io/upsetdev/pyo/{pyo,agent,builder,flows,waf,geoip,db-controller,kv,postgres,mysql-operator,mysql-backup}`
-(all from `deploy/images/`, at the same version, except `waf` and `geoip`,
-see [Images with their own tag](#images-with-their-own-tag). The Rust
+`.github/workflows/release.yml` then checks that the tag matches `Cargo.toml`
+and that the template catalog matches pyo-templates' `main`. It runs the
+tests (Rust, the dashboard's typecheck, the WAF's Go tests in `waf/`) only
+when no CI run of a push of the tagged commit passed: it asks GitHub's API
+for one. A pull request's run doesn't count, and a CI run still going isn't
+waited for. Then it publishes signed images
+to `ghcr.io/upsetdev/{pyo,pyo-agent,pyo-builder,pyo-flows,pyo-waf,pyo-geoip,pyo-db-controller,pyo-kv,pyo-static,pyo-postgres,pyo-mysql-operator,pyo-mysql-backup}`
+and copies them to the same names on Docker Hub
+(see [Image names](#image-names);
+all from `deploy/images/`, at the same version, except `waf`, `geoip`,
+`mysql-operator` and `mysql-backup`, see [Images with their own tag](#images-with-their-own-tag). The Rust
 binaries are compiled once, by the `binaries` job, and the Rust images'
 jobs take them from that run's build cache),
 and creates a GitHub release with the CLI, the install scripts and
@@ -62,7 +69,14 @@ each with its `.sha256`, beside `deploy/sandbox.sh`, which installs them.
 the daemon and `pyo-envd` (static, musl), Firecracker and its jailer at the
 release pinned in `crates/pyo-sandbox/scripts/firecracker.env`, and the guest
 kernel from `crates/pyo-sandbox/scripts/guest-kernel.sh` (Linux 6.1 with
-Firecracker's microVM config, cached until either file changes).
+Firecracker's microVM config). The kernel is built only when either file
+changes. Its tag is a hash of the two (`scripts/image-tags.sh
+sandbox-kernel`). A release keeps each kernel it builds at
+`ghcr.io/upsetdev/pyo-build/sandbox-kernel:<tag>-<arch>`, signed as
+`sandbox.yml` at the release's tag, with the tag and arch in the
+signature. The next release takes it from there once that signature
+checks out. A release stops when one is there without it. Installs never
+pull it. The package can stay private.
 `crates/pyo-sandbox/scripts/bundle.sh` packs them, locally as well:
 
 ```bash
@@ -134,7 +148,7 @@ What asks for one:
 - the daily **Security scan** (`security-scan.yml`): an issue labelled
   `security` for each image with HIGH or CRITICAL CVEs that have a fix.
   It scans Pyo's images, the sandbox templates' images, the database
-  images, Railpack's frontend and every image in Pyo's mirror
+  images, Railpack's frontend and the third-party images from Docker Hub
 - the weekly **Postgres rebuild check** (`postgres-rebuild.yml`): an issue
   when a fresh build of Pyo's Postgres images would have fewer of them
 - Renovate's security pull requests, which it opens right away
@@ -160,10 +174,12 @@ What asks for one:
    `beforeYouUpdate` and `manualOnly` unless the patch needs them. Without
    commits it's a rebuild of the tag's code, which picks up what the
    Dockerfiles install as it is today. That's enough when the weekly check
-   says so and the base image's digest didn't change. `waf` and `geoip`
-   aren't rebuilt that way: everything they're built from is pinned, so
-   they change only with a commit (see
-   [Images with their own tag](#images-with-their-own-tag)).
+   says so and the base image's digest didn't change. `waf`, `geoip` and
+   MOCO's two images aren't rebuilt that way: they change only with a
+   commit to what they're built from (see
+   [Images with their own tag](#images-with-their-own-tag)). For a CVE in
+   an Ubuntu package of `mysql-backup`, cherry-pick a commit that changes
+   `deploy/images/moco`, such as a new `UBUNTU` digest.
 3. Push the branch, open a pull request into `main` and wait for CI. The
    release checks the template catalog against pyo-templates' main, so if
    that check fails, cherry-pick the catalog's update too.
@@ -297,8 +313,9 @@ release carries it as an asset. Installations find it in **Settings › Updates*
 (they ask GitHub every 6 hours) and apply it from there. It holds:
 
 - `version`, and Pyo's images pinned by the digests the workflow just
-  signed (`ghcr.io/upsetdev/pyo/pyo:0.1.0@sha256:…`). `waf` and `geoip`
-  have their own tags and may be an earlier release's image (see
+  signed (`ghcr.io/upsetdev/pyo-agent:0.1.0@sha256:…`). `waf`, `geoip`,
+  `mysqlOperator` and `mysqlBackup` have their own tags and may be an
+  earlier release's image (see
   [Images with their own tag](#images-with-their-own-tag)). Each one is a field
   of `ReleaseImages` (`crates/pyo-proto/src/lib.rs`), and the release's
   manifests may only use those of Pyo's images: an image added to the
@@ -338,7 +355,7 @@ release carries it as an asset. Installations find it in **Settings › Updates*
 To try it before tagging:
 
 ```bash
-bun run scripts/release-manifest.ts --version 0.1.0 --images ghcr.io/upsetdev/pyo \
+bun run scripts/release-manifest.ts --version 0.1.0 --images ghcr.io/upsetdev \
   --pyo sha256:<64 hex> --agent sha256:<64 hex> --builder sha256:<64 hex> --flows sha256:<64 hex> \
   --waf sha256:<64 hex> --geoip sha256:<64 hex> --db-controller sha256:<64 hex> --kv sha256:<64 hex> \
   --mysql-operator sha256:<64 hex> --mysql-backup sha256:<64 hex> \
@@ -725,6 +742,25 @@ for and rolled back on failure. On an update it honours `minFrom`, shows
 terminal it refuses until you pass it). It never goes back a version and never
 removes data. `PYO_UPDATE_SOURCE` points it at a mirror, as for Pyo itself.
 
+### When GitHub is down
+
+api.pyo.dev keeps a copy of each published release's description,
+`release.json` and `release.json.sigstore.json` (its cron copies new
+releases every 10 minutes). `install.sh`, the dashboard's update check and
+`pyo-verify` ask GitHub first and use the copy when GitHub fails. The
+signature is checked the same way, so the copy can't change what's
+installed. With `PYO_UPDATE_SOURCE` set, only the mirror is asked.
+
+Pyo's images come from Docker Hub's copy when ghcr.io fails. Each server's
+`/etc/rancher/k3s/registries.yaml` sends pulls of `ghcr.io/upsetdev/pyo*`
+there, and `install.sh` pulls every image the release starts before it
+applies anything, with 3 tries per registry. How it works, and what it
+leaves out: `docs/registry-fallback.md`.
+
+Not covered yet: a fresh install and a join still download k3s, cosign
+(when it isn't installed) and `pyo-verify` from GitHub. Servers joined
+before 0.52.1 pull Pyo's images from ghcr.io only.
+
 From a repo copy, `scripts/pyo-up.sh --release 0.1.0` checks the signature of
 the release's `release.json` and of every image in it with `cosign`, and then
 runs `deploy/install.sh`. Without cosign it stops, unless you add
@@ -772,24 +808,135 @@ installing anything when one doesn't match.
 
 k3s pulls its own images (CoreDNS, the pause image, its Helm and load
 balancer images) from `docker.io/rancher` when it first starts. Pyo
-doesn't mirror those. Docker Hub sends them without rate limit headers
+doesn't pin those. Docker Hub sends them without rate limit headers
 today, so they don't count toward its anonymous limit.
+
+## Development images
+
+CI publishes images and sandbox server files for each commit on `dev`
+that passes. They're at `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, with
+`:dev` on the newest. The commit's files are in the OCI artifact
+`ghcr.io/upsetdev/pyo-dev/release:<commit>`. They aren't releases:
+
+- They're signed as `dev-images.yml` on `dev`, never as `release.yml` at
+  a tag. Installs, updates, the verifier and `scripts/copy-image.sh` take
+  only the release workflow's signature.
+- `Release::problems` refuses a release with any image under
+  `ghcr.io/upsetdev/pyo-dev/`.
+- They're not copied to Docker Hub, and a release never reuses one.
+  `waf`, `geoip` and MOCO's two are published under their own tags in
+  each place.
+
+A release build sets no `PYO_DEV_COMMIT`, so its sandbox server commands
+stay a release's: `pyo.dev/v/<version>/sandbox.sh` with `--version`. See
+[docs/dev-images.md](docs/dev-images.md) for the paths, tags, triggers
+and what a development build does.
+
+GitHub makes each new package private. After the first run on `dev`,
+make each `pyo-dev/*` package public in its package settings. The run's
+**Dev release files** job lists the ones that aren't.
+
+## Image names
+
+Pyo's own images have flat names, the same on every registry. Only the
+host differs: `ghcr.io/upsetdev/pyo-agent`. `deploy/pyo-images.json` is
+the list: each image's name, its old nested name (its `placeholder`
+under `ghcr.io/upsetdev/pyo/`), its keys in `release.json`, and one line
+on what it is. `scripts/release-manifest.ts` reads it, and tests check
+the release workflow and `ReleaseImages` against it.
+
+`IMAGES.md` lists every image Pyo runs. `scripts/images-md.ts` writes it
+from `deploy/pyo-images.json` and `deploy/mirrors.txt`. After changing
+either, run `bun run scripts/images-md.ts` and commit `IMAGES.md`. CI's
+**Image sources** job fails while it's out of date.
+
+The manifests in `deploy/k8s` keep the short placeholders
+(`__IMAGES__/agent:__TAG__`). Pyo 0.4.0 checks a release's `*_IMAGE` env
+vars by those names (`manifests_pass_older_pyos_checks`).
+
+Installed Pyos take the folder of the release's `pyo` image as Pyo's own,
+and refuse a release whose manifests use an image in it that the release
+doesn't pin. With flat names that folder is `ghcr.io/upsetdev/`. Nothing
+else may be there: third-party images come from Docker Hub (see
+[Third-party images](#third-party-images)), and a manifest can't use an
+old nested name. `installed_pyos_accept_the_release_this_tree_makes` and
+`the_folder_of_pyos_own_images_is_ghcr_io_upsetdev`
+(`crates/pyo-proto/src/lib.rs`) run 0.51.0's rule on the release this
+tree makes.
+
+### Docker Hub
+
+Each release copies Pyo's images to Docker Hub under the same names,
+`docker.io/upsetdev/pyo-agent`, so installs have a second place to pull
+from when ghcr.io is down. The **Copy to Docker Hub** job in
+`release.yml` runs after every image is on ghcr.io and before the GitHub
+release is made:
+
+- `scripts/copy-image.sh` copies each image as it is (every platform,
+  its attestations) and its cosign signature (the `sha256-<digest>`
+  tag). It checks the copy's digest is ghcr.io's, and that cosign finds
+  the release workflow's signature on the copy.
+- Then it checks anyone can pull it.
+- Any failure stops the release before it's published. Run the job
+  again: it copies only what's missing.
+
+Servers use the copy through `registries.yaml`: its `ghcr.io` entry lists
+`https://ghcr.io:443`, then `https://registry-1.docker.io`, with a rewrite
+that keeps every other ghcr.io image off Docker Hub. The scripts write it
+with `registries_merge` (the `pyo:registries` block in `install.sh`,
+`connect.sh` and `join.sh`; `cargo test -p pyo-api --lib join::` fails
+while they differ). So a new image of Pyo's needs its name to be
+`upsetdev/pyo-<name>` on both registries, and nothing else under
+`upsetdev/pyo-` may be on Docker Hub. A release that changes the entry
+restarts k3s once on each server where a script writes it: say so first
+in its notes.
+
+It logs in as a member of the organization `upsetdev`: the variable
+`DOCKERHUB_USERNAME` (their Docker ID) and the secret `DOCKERHUB_TOKEN`
+(their personal access token) of the GitHub environment `release`. The
+token needs read and write on the organization's repositories. Each
+image needs a public repository on Docker Hub: `pyo`, `pyo-agent`,
+`pyo-builder`, `pyo-flows`, `pyo-waf`, `pyo-geoip`, `pyo-db-controller`,
+`pyo-kv`, `pyo-static`, `pyo-postgres`, `pyo-mysql-operator`,
+`pyo-mysql-backup`. Make a new one public before its first release, or
+the job fails and names it.
+
+### Old names
+
+Up to 0.52.0, Pyo's images were `ghcr.io/upsetdev/pyo/<name>`
+(`ghcr.io/upsetdev/pyo/agent`). Older installs, CLIs and scripts know
+those names. So until **2027-03-01** (`old.until` in
+`deploy/pyo-images.json`), each release also copies every image, with its
+signature, to its old name (`scripts/copy-image.sh`, the **Copy to the
+old name** step). From that date the step skips the copy and says so.
+Then remove the step and `OLD_IMAGES` from `release.yml`, and the `old`
+entry from `deploy/pyo-images.json`. Tags published before that date
+stay.
+
+The sandbox templates' images keep
+`ghcr.io/upsetdev/pyo-sandbox-images/{base,desktop}` until
+[upsetdev/pyo-sandbox-images](https://github.com/upsetdev/pyo-sandbox-images)
+publishes `pyo-sandbox-base` and `pyo-sandbox-desktop`. Pyo takes either:
+it checks only that they're pinned and signed.
 
 ## Images with their own tag
 
-Two of Pyo's images aren't tagged with the release's version.
+Four of Pyo's images aren't tagged with the release's version.
 `scripts/image-tags.sh` prints their tags:
 
 | Image | Tag | Changes when |
 |---|---|---|
 | `geoip` | The date of its GeoLite2 Country database, like `2026-11-06` | `GEOIP_DATE` in `deploy/images/geoip.Dockerfile` changes |
 | `waf` | 16 hex digits: a hash of `deploy/images/waf.Dockerfile`, `waf/go.mod`, `waf/go.sum` and `waf/cmd` without its tests | Any of those files changes |
+| `mysql-operator`, `mysql-backup` | 16 hex digits: a hash of `deploy/images/moco` without its README, the same for both | Any of those files changes |
 
 Why: Pyo Gateway's proxies, the WAF and the traffic store mount the
 `geoip` image, and the WAF runs the `waf` image. A pod restarts when its
 image's reference changes. With the version as the tag, all of them
 restarted on every cluster with every release, and a restart of the
-proxies closes open WebSockets.
+proxies closes open WebSockets. MOCO's two images take a release 3 to 5
+minutes to build, longer than any other image's job, for an image that
+rarely changes.
 
 How the release workflow handles them (the `Tag` step of each image's job):
 
@@ -797,7 +944,8 @@ How the release workflow handles them (the `Tag` step of each image's job):
 - Not there: it builds, scans, pushes and signs it, like any image.
 - There already: it checks the image was signed by the release workflow,
   scans it again, and builds nothing. `release.json` pins the same digest
-  as the release before, so nothing restarts.
+  as the release before, so nothing restarts. It's copied to Docker Hub
+  and to its old name as any image is.
 - Any other answer from the registry stops the job. It never pushes over a
   tag that exists.
 - A release candidate publishes them the same way. The release after it
@@ -807,9 +955,16 @@ A CRITICAL CVE with a fix in an image that's used again still stops the
 release. Fix it with a commit: a new base image digest or a dependency
 bump in `waf/go.mod` changes the hash, and the next tag builds a new image.
 
-Both Dockerfiles pin their base images by digest. Renovate moves them. A
-new digest in `waf.Dockerfile` is a new `waf` image, so the WAF restarts
-once with the release that has it.
+`mysql-backup` installs Ubuntu packages with `apt-get` when it's built. A
+release that uses it again doesn't take newer packages. The scan of each
+release still reports them. To take them, change something in
+`deploy/images/moco`, such as the `UBUNTU` base image digest.
+
+All three Dockerfiles pin their base images by digest, and MOCO's checks
+the upstream commit it builds. Renovate moves the digests. A new digest
+in `waf.Dockerfile` is a new `waf` image, so the WAF restarts once with
+the release that has it. A test (`scripts/image-tags.test.ts`) fails when
+one of these Dockerfiles starts from an image that isn't pinned.
 
 `scripts/pyo-up.sh` doesn't use these tags. It already keeps an image's
 last tag while its inputs are the same (`scripts/build-images.sh`).
@@ -902,48 +1057,50 @@ the notice.
 
 ## Third-party images
 
-Pyo doesn't pull from Docker Hub. Its anonymous pulls are rate limited,
-and an install on a shared address (an office, a cloud NAT, CI) failed
-when it hit the limit. The third-party images Pyo runs are copied to
-`ghcr.io/upsetdev/pyo-mirror`, and everything points there: the registry,
-BuildKit, Postgres, ClickHouse, Garage, Vector, curl, cloudflared, restic,
-the database client tools, Valkey, and Envoy Gateway's chart, controller
-and Envoy.
+The third-party images Pyo runs come straight from Docker Hub, pinned by
+tag and digest: the registry, BuildKit, Postgres, ClickHouse, Garage,
+Vector, curl, cloudflared, restic, the database client tools, Valkey, and
+Envoy Gateway's chart, controller and Envoy. Pyo doesn't copy them
+anywhere.
 
-- The mirror is outside `ghcr.io/upsetdev/pyo/` on purpose. Installed
-  Pyos (0.1.0 to 0.51.0) refuse a release whose manifests use an image
-  under that prefix that the release doesn't pin, and the mirrors aren't
-  pinned there. The test `installed_pyos_accept_the_release_this_tree_makes`
-  (`crates/pyo-proto/src/lib.rs`) builds the release from
-  `deploy/k8s` and runs that rule. It runs with `cargo test` in CI and in
-  the release workflow's first job, before anything is published.
-- `deploy/mirrors.txt` lists each source by tag and digest. The mirror's
-  path is the source's without its registry and `library/`.
-  `docker.io/library/registry:3.1.2@sha256:…` becomes
-  `ghcr.io/upsetdev/pyo-mirror/registry:3.1.2`, with the same digest.
-- `scripts/mirror-images.sh copy` copies them with `crane copy`. It keeps
-  every platform and rebuilds nothing. It skips one that's there already,
-  checks each copy's digest is the source's, and checks anyone can pull
-  it. `.github/workflows/mirror.yml` runs it for each release, before the
-  release is published, and on `dev` and `main` when the list changes. On
-  a working branch it copies to `-test` tags, as a trial. By hand (Actions
-  › Mirror images › Run workflow) it takes a suffix.
-- A new package on ghcr.io may start private. The run fails and names it.
-  Make it public in its package settings on GitHub, then run it again.
-- The mirrors aren't signed, because Pyo didn't build them. They're
-  pinned by the source's digest wherever they're used, and `release.json`
-  (signed) lists them under `mirrors`.
+- `deploy/mirrors.txt` lists each one as
+  `docker.io/<path>:<tag>@sha256:<digest>`. Code and manifests use it
+  exactly as written there. `release.json` (signed) lists them under
+  `mirrors`.
+- They aren't signed by Pyo, because Pyo didn't build them. The digest
+  pins what runs.
 - `scripts/check-images.sh` (CI's **Image sources** job) fails when an
-  image Pyo ships comes from Docker Hub or a registry not on its list. A
-  bare name like `registry:3.1.2` is a Docker Hub image. It also fails
-  when a mirror in use isn't in `deploy/mirrors.txt` with that digest. The
-  same job checks each listed digest is still at its source.
+  image Pyo ships comes from a registry not on its list, or from Docker
+  Hub without being in `deploy/mirrors.txt` with that digest. A bare
+  name like `registry:3.1.2` fails too: write `docker.io/library/` in
+  full. It also fails when a listed image isn't used. The same job runs
+  `scripts/check-images.sh upstream`, which checks each listed digest is
+  still at Docker Hub.
+- None of them may sit under `ghcr.io/upsetdev/`. Installed Pyos refuse
+  a release whose manifests use an image in the folder of the release's
+  `pyo` image that the release doesn't pin (see
+  [Image names](#image-names)). The test
+  `installed_pyos_accept_the_release_this_tree_makes`
+  (`crates/pyo-proto/src/lib.rs`) builds the release from `deploy/k8s`
+  and runs that rule. It runs with `cargo test` in CI and in the release
+  workflow's first job, before anything is published.
+- Docker Hub limits anonymous pulls. An install on a shared address (an
+  office, a cloud NAT, CI) can hit the limit. `install.sh` and the
+  upgrader then say so in plain words: wait, or add a Docker Hub login to
+  the server's `registries.yaml` (a `configs` entry for `docker.io`,
+  which Pyo keeps). A login in Settings that Pyo writes there is the next
+  step if it comes back often.
+
+Pyo 0.52.0 used copies at `ghcr.io/upsetdev/pyo-mirror`. Those packages
+stay on ghcr.io: clusters on 0.52.0 still pull from them, and Envoy
+Gateway's chart comes from there until a cluster runs its connect
+command. Don't delete them.
 
 To add or bump one, write it in `deploy/mirrors.txt` with the digest of
-its multi-platform index, and use the mirror with that digest where it
-runs. Renovate updates both. A new image in `platform.yaml` restarts that
-part. A change to Envoy Gateway's chart needs each cluster's connect
-command, so say so in the release's notices (see [Notices](#notices)).
+its multi-platform index, and use it with that digest where it runs.
+Renovate updates both. A new image in `platform.yaml` restarts that part.
+A change to Envoy Gateway's chart needs each cluster's connect command,
+so say so in the release's notices (see [Notices](#notices)).
 
 ## Change the database
 

@@ -258,6 +258,9 @@ async fn run_upgrader(client: &Client, spec: &UpgradeSpec) -> anyhow::Result<Val
             Some(why) if stuck_since.get_or_insert_with(Instant::now).elapsed() > STUCK => {
                 let _ = jobs.delete(&name, &DeleteParams::background()).await;
                 let _ = cms.delete(&name, &DeleteParams::default()).await;
+                if why == PULL_LIMIT {
+                    anyhow::bail!("The upgrader couldn't start, so nothing was changed. {PULL_LIMIT}");
+                }
                 anyhow::bail!(
                     "The upgrader couldn't start ({why}), so nothing was changed. Can this cluster pull {}?",
                     spec.image
@@ -314,16 +317,36 @@ async fn stuck_reason(pods: &Api<Pod>, selector: &str) -> Option<String> {
                     )
                 })
             {
-                return Some(match w.message {
-                    Some(m) if !m.is_empty() => {
-                        format!("{reason}: {}", m.chars().take(300).collect::<String>())
-                    }
-                    _ => reason,
-                });
+                return Some(waiting_reason(reason, w.message));
             }
         }
     }
     None
+}
+
+/// What Docker Hub says when this address used up its pulls without a
+/// login, as a pull's error carries it ("429 Too Many Requests - Server
+/// message: toomanyrequests: You have reached your unauthenticated pull
+/// rate limit").
+fn pull_limit_hit(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("toomanyrequests") || m.contains("429 too many requests") || m.contains("pull rate limit")
+}
+
+/// Docker Hub's pull limit, in plain words. Pyo's own images come from it
+/// only when ghcr.io fails (registries.yaml); the others always do.
+pub const PULL_LIMIT: &str = "Docker Hub's pull limit for this server's address is used up. Wait a while and try again, or add a Docker Hub login to the server's registries.yaml (see Pyo's install docs).";
+
+/// A waiting container's reason and message, as the upgrader says it:
+/// Docker Hub's limit in plain words, anything else as Kubernetes says it.
+fn waiting_reason(reason: String, message: Option<String>) -> String {
+    match message {
+        Some(m) if pull_limit_hit(&m) => PULL_LIMIT.to_owned(),
+        Some(m) if !m.is_empty() => {
+            format!("{reason}: {}", m.chars().take(300).collect::<String>())
+        }
+        _ => reason,
+    }
 }
 
 async fn job_logs(pods: &Api<Pod>, selector: &str) -> String {
@@ -414,12 +437,19 @@ pub async fn check_agent_image(client: &Client, image: &str) -> anyhow::Result<S
             .and_then(|s| s.container_statuses)
             .unwrap_or_default()
             .into_iter()
-            .find_map(|c| c.state.and_then(|s| s.waiting))
-            .and_then(|w| w.reason);
+            .find_map(|c| c.state.and_then(|s| s.waiting));
         if started.elapsed() > STUCK {
+            let why = match waiting {
+                Some(w) if w.message.as_deref().is_some_and(pull_limit_hit) => {
+                    break Err(anyhow::anyhow!(
+                        "the new agent image couldn't be downloaded, so this agent stays as it is. {PULL_LIMIT}"
+                    ));
+                }
+                Some(w) => w.reason.unwrap_or_else(|| "still waiting".into()),
+                None => "still waiting".into(),
+            };
             break Err(anyhow::anyhow!(
-                "the new agent image didn't start ({}), so this agent stays as it is",
-                waiting.unwrap_or_else(|| "still waiting".into())
+                "the new agent image didn't start ({why}), so this agent stays as it is"
             ));
         }
     };
@@ -898,6 +928,24 @@ async fn restore(client: &Client, saved: &[(String, String, Value)]) -> anyhow::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An update that stops on Docker Hub's pull limit says so in plain
+    /// words, with what to do. Any other pull problem is said as
+    /// Kubernetes says it.
+    #[test]
+    fn docker_hubs_pull_limit_is_said_plainly() {
+        let hub = "failed to pull and unpack image \"docker.io/library/registry:3.1.2@sha256:82f6\": failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://registry-1.docker.io/v2/library/registry/manifests/sha256:82f6: 429 Too Many Requests - Server message: toomanyrequests: You have reached your unauthenticated pull rate limit. https://www.docker.com/increase-rate-limit";
+        assert_eq!(waiting_reason("ErrImagePull".into(), Some(hub.into())), PULL_LIMIT);
+        assert!(PULL_LIMIT.contains("Wait a while") && PULL_LIMIT.contains("Docker Hub login"));
+        assert!(!PULL_LIMIT.contains(';') && !PULL_LIMIT.contains(" - "));
+        let gone = "failed to resolve reference \"ghcr.io/upsetdev/pyo-agent@sha256:00\": not found";
+        assert_eq!(
+            waiting_reason("ErrImagePull".into(), Some(gone.into())),
+            format!("ErrImagePull: {gone}")
+        );
+        assert_eq!(waiting_reason("ImagePullBackOff".into(), None), "ImagePullBackOff");
+        assert_eq!(waiting_reason("ImagePullBackOff".into(), Some(String::new())), "ImagePullBackOff");
+    }
 
     /// Nor one that doesn't name (rightly) the database images its code pins.
     #[test]

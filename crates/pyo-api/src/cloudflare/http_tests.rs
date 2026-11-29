@@ -130,10 +130,19 @@ async fn a_tunnel_runs_its_course_over_http() {
     let now = cf.records(ZONE);
     assert_eq!(now.len(), 1);
     assert_eq!(now[0]["content"], json!(target));
+    // In place: a PUT on the same record, never a DELETE or POST.
+    assert_eq!(record.id, "a1");
+    let dns_writes = |cf: &FakeCf| -> Vec<String> {
+        cf.calls().into_iter().filter(|c| c.contains("/dns_records") && !c.starts_with("GET ")).collect()
+    };
+    assert_eq!(dns_writes(&cf), [format!("PUT /zones/{ZONE}/dns_records/a1")]);
     // Back exactly as it was.
     revert_record(&http, ZONE, "blog.example.com", Some(&record.id), &previous, None, MARK).await.unwrap();
+    assert_eq!(dns_writes(&cf).len(), 2);
+    assert!(dns_writes(&cf).iter().all(|c| c.starts_with("PUT ")));
     let back = cf.records(ZONE);
     assert_eq!(back.len(), 1);
+    assert_eq!(back[0]["id"], "a1");
     for (k, v) in [("type", json!("A")), ("content", json!("198.51.100.9")), ("proxied", json!(true)), ("ttl", json!(300)), ("comment", json!("by hand"))] {
         assert_eq!(back[0][k], v, "{k}");
     }
@@ -294,15 +303,30 @@ fn the_tunnel_loop_end_to_end() {
         let now = cf.records(ZONE);
         assert_eq!(now.len(), 1);
         assert_eq!(now[0]["content"], json!(tunnel::cname_target(&tunnel_id)));
+        assert_eq!(now[0]["id"], json!(format!("hand{run}")), "edited in place, never deleted");
 
         // Switch back with the kept record: both paths first, then it's back.
         q("UPDATE pyo.dns_records SET status = 'reverting', restore = true, routes_command = NULL WHERE service_id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
         assert!(record(db.clone(), svc.clone()).await.is_none());
+        // The tunnel keeps serving the name until resolvers have the
+        // DNS-only record put back (330 s). The domain's own certificate
+        // comes back at once, for the visitors DNS already sends direct.
+        let d = domain(&db, &svc).await;
+        assert_eq!((d["tunnel"].as_str(), d["tlsMode"].as_str()), (Some("switching"), Some("auto")), "{d}");
+        assert!(d.get("tlsModeBefore").is_none(), "{d}");
+        // The next pass doesn't take the tunnel's certificate again.
+        tunnel_loop::pass(&s).await.unwrap();
+        assert_eq!(domain(&db, &svc).await["tlsMode"], "auto");
+        assert!(d[tunnel_loop::LEAVING].is_i64(), "{d}");
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&svc).execute(&db).await.unwrap();
+        tunnel_loop::pass(&s).await.unwrap();
         let d = domain(&db, &svc).await;
         assert!(d.get("tunnel").is_none() && d["tlsMode"] == "auto", "{d}");
         let back = cf.records(ZONE);
         assert_eq!((back.len(), back[0]["content"].as_str(), back[0]["ttl"].as_i64()), (1, Some("198.51.100.9"), Some(300)));
+        assert_eq!(back[0]["id"], json!(format!("hand{run}")), "put back in place");
+        assert!(back[0].get("comment").is_none(), "no Pyo comment left on someone's record: {}", back[0]);
 
         // Switched again, then the service deleted: its CNAME goes with it.
         cf.state.lock().unwrap().records.clear();
@@ -334,10 +358,14 @@ fn the_tunnel_loop_end_to_end() {
         let d = domain(&db, &svc2).await;
         assert_eq!((d["tunnel"].as_str(), d["status"].as_str()), (Some("on"), Some("active")), "{d}");
         let config = cf.state.lock().unwrap().configs.iter().find(|c| c.0 == tunnel_id).map(|c| c.2.clone()).unwrap();
-        let hosts: Vec<Value> = config["ingress"].as_array().unwrap().iter().map(|r| r["hostname"].clone()).collect();
+        let hosts: Vec<Value> = config["ingress"].as_array().unwrap().iter().filter(|r| r.get("path").is_none()).map(|r| r["hostname"].clone()).collect();
         // The free name is routed by name. The wildcard record has no
         // wildcard route: any other name gets the tunnel's own 404.
         assert_eq!(hosts, [json!(free), Value::Null]);
+        // Each name has the edge probe's rule ahead of its route, with the tunnel's nonce.
+        let nonce: String = sqlx::query_scalar("SELECT probe_nonce FROM pyo.cluster_tunnels WHERE cluster_id = $1").bind(&cluster).fetch_one(&db).await.unwrap();
+        assert_eq!(nonce.len(), 32);
+        assert_eq!(config["ingress"][0], tunnel::probe_rule(&free, &nonce));
         // The free name has no record of its own: the wildcard covers it.
         assert!(cf.records(ZONE).iter().all(|r| r["name"] != json!(free)));
 
@@ -739,6 +767,192 @@ fn a_record_in_the_way_is_a_conflict_at_once() {
     });
 }
 
+/// Against a throwaway Postgres and the fake Cloudflare: a hostname held
+/// by one service (web, "/") with paths on another (go, /api/check and
+/// /api/ip) moves to the tunnel and back as one. go's routes are synced
+/// each time web's are, carrying web's tunnel state, and the record moves
+/// only once both services' routes are in. Switch back keeps the tunnel's
+/// route until Cloudflare's edge and resolvers have the record. A
+/// default domain whose wildcard someone else holds is said on its own
+/// and holds up nothing.
+#[test]
+#[ignore = "needs DATABASE_URL (a throwaway Postgres) and PYO_SECRET_KEY"]
+fn a_hostnames_paths_move_with_it_there_and_back() {
+    secret_key();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("pyo_api::cloudflare=warn,pyo_api::error=error")
+        .with_test_writer()
+        .try_init();
+    run_big(async {
+        let _one = FAKE_API.lock().await;
+        let cf = FakeCf::start(TOKEN, &[(ZONE, "example.com", ACCOUNT)]).await;
+        // SAFETY: set while FAKE_API is held; nothing else here reads it yet.
+        unsafe {
+            std::env::set_var("PYO_DEV_CLOUDFLARE_API", &cf.base);
+        }
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(db.clone(), crate::vault::Provider::from_env()));
+        let s = crate::rls::tests::state(db.clone());
+        let run = crate::ids::random_string(8).to_lowercase();
+        let id = |p: &str| format!("{p}_tpa{run}");
+        let (team, cluster, project, usr) = (id("team"), id("cl"), id("prj"), id("usr"));
+        let (web, go) = (id("svcweb"), id("svcgo"));
+        // Two labels under the default domain: a name with a record of its own.
+        let host = format!("shop.{run}.example.com");
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $2, 'ada', 'x')").bind(&usr).bind(format!("ada{run}@example.com")).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $4, 'admin', 'active')")
+            .bind(id("mem")).bind(&team).bind(&usr).bind(format!("ada{run}@example.com")).execute(&db).await.unwrap();
+        let user = crate::auth::User { id: usr.clone(), name: "ada".into(), email: format!("ada{run}@example.com"), timezone: "UTC".into(), is_admin: false, must_set_up: false, key: None };
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at, traffic, capabilities)
+           VALUES ($1, $2, $1, $1, 'connected', now(), 'tunnel', '{\"tunnel\": true, \"agentInstall\": {\"state\": \"current\"}}')")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $1)").bind(&project).bind(&team).execute(&db).await.unwrap();
+        let web_domains = json!([{ "id": "dom_web", "hostname": host, "portName": "http", "tlsMode": "auto", "status": "active", "createdAt": 1 }]);
+        let go_domains = json!([
+            { "id": "dom_check", "hostname": host, "path": "/api/check", "primary": false, "portName": "http", "tlsMode": "auto", "status": "active", "createdAt": 2 },
+            { "id": "dom_ip", "hostname": host, "path": "/api/ip", "primary": false, "portName": "http", "tlsMode": "auto", "status": "active", "createdAt": 3 },
+        ]);
+        for (svc, name, domains) in [(&web, "web", &web_domains), (&go, "go", &go_domains)] {
+            q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, $5, jsonb_build_object('domains', $6::jsonb), 'running')")
+                .bind(svc).bind(&team).bind(&project).bind(&cluster).bind(name).bind(domains).execute(&db).await.unwrap();
+            let service = pyo_proto::ServiceRef { service_id: svc.clone(), name: name.into(), namespace: project.clone(), workload_kind: "Deployment".into() };
+            let spec = json!({ "service": service, "projectId": project, "ports": [{ "name": "http", "containerPort": 80, "protocol": "HTTP", "exposure": "http", "publicPort": null }] });
+            let dpl = format!("dpl_{name}{run}");
+            q("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'running', '{}', $6)")
+                .bind(&dpl).bind(&team).bind(&project).bind(svc).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+            q("UPDATE pyo.services SET current_deployment_id = $2 WHERE id = $1").bind(svc).bind(&dpl).execute(&db).await.unwrap();
+        }
+        let zones = json!([{ "id": ZONE, "name": "example.com", "canEdit": true, "accountId": ACCOUNT, "accountName": "Acme", "tunnel": { "ready": true } }]);
+        let sealed = crate::vault::get().seal_credential(&team, TOKEN).await.unwrap();
+        q("INSERT INTO pyo.cloudflare_accounts (team_id, token_sealed, zones) VALUES ($1, $2, $3)").bind(&team).bind(&sealed).bind(&zones).execute(&db).await.unwrap();
+        // A default domain whose wildcard someone else made, for a tunnel
+        // that's gone: Pyo may not replace it.
+        let theirs = "00000000-0000-4000-8000-00000000dead.cfargotunnel.com";
+        cf.put_record(ZONE, json!({ "id": format!("wild{run}"), "type": "CNAME", "name": "*.example.com", "content": theirs, "proxied": true, "ttl": 1, "comment": "by hand" }));
+        q("INSERT INTO pyo.cluster_tunnels (cluster_id, team_id, account_id, tunnel_name, default_domain, default_zone_id) VALUES ($1, $2, $3, 'pending', 'example.com', $4)")
+            .bind(&cluster).bind(&team).bind(ACCOUNT).bind(ZONE).execute(&db).await.unwrap();
+        tunnel_loop::pass(&s).await.unwrap();
+        let tunnel_id: String = sqlx::query_scalar("SELECT tunnel_id FROM pyo.cluster_tunnels WHERE cluster_id = $1").bind(&cluster).fetch_one(&db).await.unwrap();
+        let (error, default_error): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT error, default_error FROM pyo.cluster_tunnels WHERE cluster_id = $1").bind(&cluster).fetch_one(&db).await.unwrap();
+        assert_eq!(error, None, "the tunnel itself is fine");
+        assert!(default_error.as_deref().is_some_and(|e| e.starts_with("Cloudflare has a record for *.example.com")), "{default_error:?}");
+
+        // go's routes as the agent gets them, from its last sync: what each
+        // of its paths takes from web's entry.
+        let holder = format!("{project}-web");
+        let go_sync = |db: sqlx::PgPool, go: String, holder: String| async move {
+            let (cid, mut c): (String, Value) = sqlx::query_as(
+                "SELECT id, command FROM pyo.commands WHERE command->>'kind' = 'sync_routes' AND command->'service'->>'serviceId' = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
+            )
+            .bind(go)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            crate::routes::refresh(&db, &mut c).await.unwrap();
+            let tunnels: Vec<Option<String>> = c["domains"].as_array().unwrap().iter().map(|d| d["tunnel"].as_str().map(str::to_owned)).collect();
+            assert!(c["domains"].as_array().unwrap().iter().all(|d| d["primaryOf"] == json!(holder)), "{c}");
+            (cid, tunnels)
+        };
+        let row = |db: sqlx::PgPool, web: String| async move {
+            sqlx::query_as::<_, (String, String, Option<String>, Vec<String>)>(
+                "SELECT status, via, routes_command, path_commands FROM pyo.dns_records WHERE service_id = $1",
+            )
+            .bind(web)
+            .fetch_optional(&db)
+            .await
+            .unwrap()
+        };
+        let done = |db: sqlx::PgPool, ids: Vec<String>| async move {
+            sqlx::query("UPDATE pyo.commands SET status = 'done' WHERE id = ANY($1)").bind(ids).execute(&db).await.unwrap();
+        };
+        let routed = |cf: &FakeCf, tunnel_id: &str, host: &str| {
+            let config = cf.state.lock().unwrap().configs.iter().find(|c| c.0 == tunnel_id).map(|c| c.2.clone()).unwrap();
+            config["ingress"].as_array().unwrap().iter().any(|r| r["hostname"] == json!(host))
+        };
+
+        // Switch to the tunnel: web's routes and go's are synced, and the
+        // record waits for both.
+        let r = crate::ops::run_json(&s, &user, json!({ "op": "setDomainTunnel", "serviceId": web, "domainId": "dom_web", "on": true })).await.unwrap();
+        assert_eq!(r["status"], "switching", "{r}");
+        let (go_cmd, tunnels) = go_sync(db.clone(), go.clone(), holder.clone()).await;
+        assert_eq!(tunnels, [Some("switching".to_owned()), Some("switching".to_owned())], "go's paths answer through the tunnel too");
+        let (_, _, own, paths) = row(db.clone(), web.clone()).await.unwrap();
+        assert!(own.is_some(), "web's own sync");
+        assert_eq!(paths, [go_cmd], "the record waits for go's routes");
+        // A pass: the tunnel's certificate for web, so both are synced
+        // again, and the record waits for those.
+        tunnel_loop::pass(&s).await.unwrap();
+        let (go_cmd, _) = go_sync(db.clone(), go.clone(), holder.clone()).await;
+        let (_, _, own, paths) = row(db.clone(), web.clone()).await.unwrap();
+        assert_eq!(paths, std::slice::from_ref(&go_cmd));
+        done(db.clone(), vec![own.expect("web's own sync")]).await;
+        tunnel_loop::pass(&s).await.unwrap();
+        assert_eq!(row(db.clone(), web.clone()).await.unwrap().0, "switching", "go's routes aren't in yet");
+        assert!(!cf.records(ZONE).iter().any(|r| r["name"] == json!(host)));
+        done(db.clone(), vec![go_cmd]).await;
+        tunnel_loop::pass(&s).await.unwrap();
+        let (status, via, _, _) = row(db.clone(), web.clone()).await.unwrap();
+        assert_eq!((status.as_str(), via.as_str()), ("created", "tunnel"));
+        assert!(routed(&cf, &tunnel_id, &host));
+
+        // Only through the tunnel once its grace is over, whatever the
+        // default domain's wildcard says. go's paths follow.
+        q("UPDATE pyo.dns_records SET updated_at = now() - interval '91 seconds' WHERE service_id = $1").bind(&web).execute(&db).await.unwrap();
+        tunnel_loop::pass(&s).await.unwrap();
+        assert_eq!(domain(&db, &web).await["tunnel"], "on");
+        let (_, tunnels) = go_sync(db.clone(), go.clone(), holder.clone()).await;
+        assert_eq!(tunnels, [Some("on".to_owned()), Some("on".to_owned())]);
+        assert_eq!(cf.records(ZONE).iter().filter(|r| r["name"] == "*.example.com").map(|r| r["content"].clone()).collect::<Vec<_>>(), [json!(theirs)], "someone's wildcard, untouched");
+
+        // Switch back: both paths first, go's too, and the record waits.
+        let r = crate::ops::run_json(&s, &user, json!({ "op": "setDomainTunnel", "serviceId": web, "domainId": "dom_web", "on": false })).await.unwrap();
+        assert_eq!(r["status"], "reverting", "{r}");
+        let (go_cmd, tunnels) = go_sync(db.clone(), go.clone(), holder.clone()).await;
+        assert_eq!(tunnels, [Some("switching".to_owned()), Some("switching".to_owned())]);
+        let (_, _, own, paths) = row(db.clone(), web.clone()).await.unwrap();
+        assert_eq!(paths, std::slice::from_ref(&go_cmd));
+        done(db.clone(), vec![own.unwrap()]).await;
+        tunnel_loop::pass(&s).await.unwrap();
+        assert!(cf.records(ZONE).iter().any(|r| r["name"] == json!(host)), "go's routes aren't in yet");
+        done(db.clone(), vec![go_cmd]).await;
+        tunnel_loop::pass(&s).await.unwrap();
+        // The record is back (none to put back here, so it goes), and the
+        // tunnel keeps the name for visitors still on their way through it.
+        assert!(!cf.records(ZONE).iter().any(|r| r["name"] == json!(host)));
+        assert!(row(db.clone(), web.clone()).await.is_none());
+        let d = domain(&db, &web).await;
+        assert_eq!(d["tunnel"], "switching", "{d}");
+        assert!(d[tunnel_loop::LEAVING].as_i64().is_some_and(|t| t > pyo_proto::now_ms() + 300_000), "a DNS-only answer next: 330 s, {d}");
+        tunnel_loop::pass(&s).await.unwrap();
+        assert!(routed(&cf, &tunnel_id, &host), "still routed at the tunnel");
+        let (_, tunnels) = go_sync(db.clone(), go.clone(), holder.clone()).await;
+        assert_eq!(tunnels, [Some("switching".to_owned()), Some("switching".to_owned())], "go's paths too");
+        // Asked again meanwhile: nothing to do, and it doesn't cut the tunnel short.
+        let r = crate::ops::run_json(&s, &user, json!({ "op": "setDomainTunnel", "serviceId": web, "domainId": "dom_web", "on": false })).await.unwrap();
+        assert_eq!(r["status"], "direct");
+        assert_eq!(domain(&db, &web).await["tunnel"], "switching");
+
+        // The grace is over: off the tunnel, its route there goes, and go's
+        // paths follow.
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&web).execute(&db).await.unwrap();
+        tunnel_loop::pass(&s).await.unwrap();
+        let d = domain(&db, &web).await;
+        assert!(d.get("tunnel").is_none() && d.get(tunnel_loop::LEAVING).is_none() && d["tlsMode"] == "auto", "{d}");
+        let (_, tunnels) = go_sync(db.clone(), go.clone(), holder.clone()).await;
+        assert_eq!(tunnels, [None, None]);
+        tunnel_loop::pass(&s).await.unwrap();
+        assert!(!routed(&cf, &tunnel_id, &host));
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&usr).execute(&db).await.unwrap();
+    });
+}
+
 // ── Traffic paths, against a throwaway Postgres ────────────────────────────
 
 /// What a heartbeat reply says about a cluster's traffic: publicTraffic,
@@ -1000,6 +1214,22 @@ fn the_traffic_paths_end_to_end() {
         // Cloudflare's edge has it.
         assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
         assert_eq!(traffic(db.clone(), cluster.clone()).await.0, "public", "the ports wait for the edge");
+        // Finish now on a domain that isn't waiting: refused, in plain words.
+        let finish = |id: &str| json!({ "op": "setDomainTunnel", "serviceId": svc, "domainId": id, "on": true, "finish": true });
+        let e = crate::ops::run_json(&s, admin, finish("dom_other")).await.unwrap_err();
+        assert!(e.message.contains("isn't waiting for Cloudflare"), "{}", e.message);
+        assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
+        // Owners and admins only: it closes the direct path early.
+        assert!(crate::ops::run_json(&s, viewer, finish("dom_shop")).await.is_err());
+        assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
+        // Finish now: only through the tunnel at once, without the edge.
+        let r = crate::ops::run_json(&s, admin, finish("dom_shop")).await.unwrap();
+        assert_eq!(r["status"], "active", "{r}");
+        assert_eq!(domain(&db, &svc).await["tunnel"], "on");
+        assert!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pyo.activity WHERE team_id = $1 AND data->>'title' LIKE '%goes only through the Cloudflare Tunnel'")
+            .bind(&team).fetch_one(&db).await.unwrap() >= 1);
+        // Asked again: nothing to do.
+        assert_eq!(crate::ops::run_json(&s, admin, finish("dom_shop")).await.unwrap()["status"], "active");
         q("UPDATE pyo.dns_records SET updated_at = now() - interval '91 seconds' WHERE service_id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
         assert_eq!(domain(&db, &svc).await["tunnel"], "on");
@@ -1024,6 +1254,15 @@ fn the_traffic_paths_end_to_end() {
             .bind(&cluster).fetch_one(&db).await.unwrap();
         assert_eq!((state.0.as_str(), state.1), ("ready", true), "kept until its domains are back");
         agent_done(db.clone(), cluster.clone()).await;
+        tunnel_loop::pass(&s).await.unwrap();
+        // Its record is back. The tunnel keeps serving it until the edge
+        // and resolvers have the record, and is removed only after.
+        let d = domain(&db, &svc).await;
+        assert!(d[tunnel_loop::LEAVING].is_i64(), "still on the tunnel for visitors on their way: {d}");
+        let state: String = sqlx::query_scalar("SELECT state FROM pyo.cluster_tunnels WHERE cluster_id = $1")
+            .bind(&cluster).fetch_one(&db).await.unwrap();
+        assert_eq!(state, "ready", "kept while its domain leaves");
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,tunnelLeaving}', to_jsonb(pyo.ms(now()) - 1)) WHERE id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
         assert!(domain(&db, &svc).await.get("tunnel").is_none(), "back on public ports");
         let state: String = sqlx::query_scalar("SELECT state FROM pyo.cluster_tunnels WHERE cluster_id = $1")

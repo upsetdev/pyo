@@ -65,7 +65,7 @@ pub async fn label_source(
 }
 
 /// Where the registry's API answers (Docker Hub's isn't at docker.io).
-fn api_base(host: &str) -> String {
+pub(crate) fn api_base(host: &str) -> String {
     match host {
         "docker.io" => "https://registry-1.docker.io".into(),
         h => format!("https://{h}"),
@@ -173,7 +173,7 @@ async fn realm_url(realm: &str, reach: Reach) -> Option<reqwest::Url> {
 /// An image reference's repository on its registry and its tag or digest:
 /// "nginx" → ("library/nginx", "latest"), "ghcr.io/acme/api:1.2" →
 /// ("acme/api", "1.2"), "acme/api@sha256:…" → ("acme/api", "sha256:…").
-fn repo_and_reference(image: &str, host: &str) -> Option<(String, String)> {
+pub(crate) fn repo_and_reference(image: &str, host: &str) -> Option<(String, String)> {
     let image = image.trim();
     let rest = image
         .strip_prefix(&format!("{host}/"))
@@ -234,6 +234,49 @@ fn platform_digest(index: &serde_json::Value) -> Option<String> {
 }
 
 const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+
+/// The digest a tag of Pyo's own registry points to now, asked of the
+/// registry at `base` (`http://` and its address in the cluster, which
+/// takes no login). For deploys of a tag (deploy.rs), as the agent does
+/// for other registries.
+pub async fn tag_digest(
+    base: &str,
+    repository: &str,
+    tag: &str,
+) -> Result<String, pyo_proto::TagProblem> {
+    use pyo_proto::TagProblem;
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| TagProblem::Unreachable("it couldn't be reached".into()))?;
+    let res = http
+        .head(format!("{base}/v2/{repository}/manifests/{tag}"))
+        .header(reqwest::header::ACCEPT, MANIFEST_TYPES)
+        .send()
+        .await
+        .map_err(|e| {
+            TagProblem::Unreachable(if e.is_timeout() {
+                "it didn't answer in time".into()
+            } else {
+                "it couldn't be reached".into()
+            })
+        })?;
+    match res.status() {
+        s if s.is_success() => {}
+        reqwest::StatusCode::NOT_FOUND => return Err(TagProblem::NotFound),
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+            return Err(TagProblem::Refused);
+        }
+        s => return Err(TagProblem::Answered(format!("it answered {s}"))),
+    }
+    res.headers()
+        .get("docker-content-digest")
+        .and_then(|v| v.to_str().ok())
+        .filter(|d| crate::deploy::check_reference(d).is_ok() && d.starts_with("sha256:"))
+        .map(str::to_owned)
+        .ok_or_else(|| TagProblem::Answered("it sent no digest".into()))
+}
 
 /// The ports a public image EXPOSEs, read from its config in the registry
 /// without a login. Empty when it exposes none, is private, or the
@@ -512,6 +555,26 @@ mod tests {
             }
         });
         (addr, hits)
+    }
+
+    /// Pyo's own registry: what a tag points to now, from its digest header.
+    #[tokio::test]
+    async fn tags_of_pyos_registry_resolve_to_their_digest() {
+        let d = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
+        let (addr, _) = serve(Box::leak(
+            format!("HTTP/1.1 200 OK\r\nDocker-Content-Digest: {d}\r\nContent-Length: 0\r\n\r\n").into_boxed_str(),
+        ))
+        .await;
+        assert_eq!(tag_digest(&format!("http://{addr}"), "acme/shop/web", "go").await, Ok(d.to_owned()));
+        let (addr, _) = serve("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await;
+        assert_eq!(
+            tag_digest(&format!("http://{addr}"), "acme/shop/web", "go").await,
+            Err(pyo_proto::TagProblem::NotFound)
+        );
+        assert!(matches!(
+            tag_digest("http://127.0.0.1:1", "acme/shop/web", "go").await,
+            Err(pyo_proto::TagProblem::Unreachable(_))
+        ));
     }
 
     /// Never this machine (nor metadata, nor the cluster's network), even
