@@ -220,10 +220,13 @@ const NOT_TOOLS: &[&str] = &[
     // A token for talking to a sandbox server directly: assistants go
     // through Pyo's sandbox tools instead.
     "createSandboxToken",
-    // Its command carries a Tailscale key, for a person to run.
+    // Its command carries a one-time code, and a Tailscale key when the
+    // server joins a tailnet, for a person to run.
     "addSandboxServer",
     "createSandboxJoinCode",
     "resetSandboxServerAccess",
+    // For the form that adds a server as it's filled in.
+    "keepSandboxServer",
     // A sandbox server's certificate and DNS record: set up once by a
     // person, in the dashboard.
     "issueSandboxServerCertificate",

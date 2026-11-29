@@ -1547,12 +1547,23 @@ pub async fn key_cluster(db: &PgPool, cluster_id: Option<&str>) -> ApiResult<Str
 /// through which Pyo reaches it: the team's holder, else one of its
 /// clusters with Tailscale (a connected one first), else the cluster Pyo
 /// runs on. The installation's own servers join Pyo's.
-pub async fn team_key_cluster(db: &PgPool, team_id: Option<&str>) -> ApiResult<String> {
+///
+/// None when there's no Tailscale for the server at all: the team never
+/// set one up, and neither did the cluster Pyo runs on. Such a server
+/// joins without Tailscale (sandbox/relay.rs). A team whose Tailscale is
+/// set up but can't be used now still gets [`NEEDED`]: Pyo doesn't fall
+/// back for it.
+pub async fn team_key_cluster(
+    db: &PgPool,
+    team_id: Option<&str>,
+) -> ApiResult<Option<String>> {
+    let mut set_up = false;
     if let Some(t) = team_id {
-        if let Some(tt) = team_tailnet(db, t).await?
-            && let Some(h) = tt.holder.filter(|_| tt.holder_connected)
-        {
-            return Ok(h);
+        if let Some(tt) = team_tailnet(db, t).await? {
+            set_up = true;
+            if let Some(h) = tt.holder.filter(|_| tt.holder_connected) {
+                return Ok(Some(h));
+            }
         }
         let c: Option<String> = sqlx::query_scalar(
             "SELECT id FROM pyo.clusters WHERE team_id = $1 AND tailscale IS NOT NULL
@@ -1562,10 +1573,14 @@ pub async fn team_key_cluster(db: &PgPool, team_id: Option<&str>) -> ApiResult<S
         .fetch_optional(db)
         .await?;
         if let Some(c) = c {
-            return Ok(c);
+            return Ok(Some(c));
         }
     }
-    key_cluster(db, None).await
+    match host(db).await? {
+        Some((h, _)) => Ok(Some(h)),
+        None if set_up => Err(ApiError::bad_request(NEEDED)),
+        None => Ok(None),
+    }
 }
 
 /// A join command's auth key for a machine joining `cluster_id`'s tailnet,

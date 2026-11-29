@@ -65,9 +65,17 @@ pub(crate) struct Server {
 
 /// One round: housekeeping, then lifetimes.
 pub async fn round(s: &AppState) -> anyhow::Result<()> {
+    // Drafts the Add sandbox server form left behind, by their codes' age,
+    // before the codes go.
+    if let Err(e) = super::outbound::sweep_drafts(&s.db).await {
+        tracing::warn!(error = %e, "sandboxes: couldn't sweep sandbox server drafts");
+    }
     let _ = super::join::prune(&s.db).await;
     if let Err(e) = super::outbound::channel::sweep(&s.db).await {
         tracing::warn!(error = %e, "sandboxes: couldn't sweep outbound servers' commands");
+    }
+    if let Err(e) = super::relay::sweep(&s.db).await {
+        tracing::warn!(error = %e, "sandboxes: couldn't sweep calls through Pyo");
     }
     // Pyo's own templates, at the images it has now.
     if let Err(e) = super::base::ensure_all(s).await {

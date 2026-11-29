@@ -101,6 +101,7 @@ use crate::{auth::KeyAccess, error::ErrorBody, ops::Op};
         crate::sandbox::api::add_cloud_server,
         crate::sandbox::api::create_join_code,
         crate::sandbox::api::reset_access,
+        crate::sandbox::api::keep_server,
         crate::sandbox::api::remove_server,
         crate::sandbox::api::issue_certificate,
         crate::sandbox::api::create_dns_record,

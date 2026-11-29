@@ -1,7 +1,8 @@
 //! The sandbox endpoints under `/api/v1`. Creating and using sandboxes
 //! takes an API key with the "sandboxes" (or full) access. Clients then
 //! talk to the sandbox server with the connection's token: exec, terminals,
-//! files and ports never go through Pyo.
+//! files and ports go straight to it on the tailnet. For a server without
+//! Tailscale they go through Pyo, with the same token (relay.rs).
 
 use crate::error::Json;
 use crate::error::Query;
@@ -38,6 +39,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sandbox-servers/cloud", post(add_cloud_server))
         .route("/sandbox-servers/join-codes", post(create_join_code))
         .route("/sandbox-servers/{id}/reset-access", post(reset_access))
+        .route("/sandbox-servers/{id}/keep", post(keep_server))
         .route(
             "/sandbox-servers/{id}",
             axum::routing::delete(remove_server),
@@ -82,7 +84,7 @@ pub struct TeamQuery {
 #[utoipa::path(get, path = "/sandboxes", operation_id = "listSandboxes", tag = "Sandboxes",
     params(ListQuery),
     responses(
-        (status = 200, description = "`sandboxes`, newest first, each with `id`, `name`, `teamId`, `projectId`, `serverId`, `server`, `template`, `templateId`, `state` (\"creating\", \"running\", \"pausing\", \"paused\", \"resuming\", \"stopping\", \"stopped\" or \"failed\"), `preparing` (true while it waits for its server to make its template), `runtime` (\"firecracker\" or \"gvisor\"), `cpus`, `memoryMib`, `diskMib`, `network`, `isolation`, `labels`, `env` (names only), `url` (its server's daemon, HTTPS on the server's tailnet name, or null while `serverNeedsUpdate`), `serverNeedsUpdate` (its server joined before 0.52.0 and takes no commands until it's updated), `edgeUrl` (its server's edge proxy, or null), `ports` (each `port`, `public` and `url`), `error`, `createdBy`, `createdAt`, `startedAt`, `expiresAt` (null when it runs until it's deleted), `pausedAt` and `endedAt`. Also `limits` (the team's, `maxTtlSecs` null when there's no limit) and `inUse` (what its sandboxes take now).", body = Object),
+        (status = 200, description = "`sandboxes`, newest first, each with `id`, `name`, `teamId`, `projectId`, `serverId`, `server`, `template`, `templateId`, `state` (\"creating\", \"running\", \"pausing\", \"paused\", \"resuming\", \"stopping\", \"stopped\" or \"failed\"), `preparing` (true while it waits for its server to make its template), `runtime` (\"firecracker\" or \"gvisor\"), `cpus`, `memoryMib`, `diskMib`, `network`, `isolation`, `labels`, `env` (names only), `url` (where its server's daemon is called: HTTPS on the server's tailnet name, this Pyo at `/api/sandbox-relay` for a server without Tailscale, or null while `serverNeedsUpdate`), `throughPyo` (true when its server has no Tailscale, so calls to it go through Pyo, left out otherwise), `serverNeedsUpdate` (its server joined before 0.52.0 and takes no commands until it's updated), `edgeUrl` (its server's edge proxy, or null), `ports` (each `port`, `public` and `url`), `error`, `createdBy`, `createdAt`, `startedAt`, `expiresAt` (null when it runs until it's deleted), `pausedAt` and `endedAt`. Also `limits` (the team's, `maxTtlSecs` null when there's no limit) and `inUse` (what its sandboxes take now).", body = Object),
         (status = 404, description = "No such team, or you aren't in it.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
@@ -136,7 +138,10 @@ pub(crate) async fn get_one(
 /// sandbox servers (or the installation's), within the team's limits. It
 /// runs until its lifetime ends or it's deleted. The answer has the
 /// `connection`: the server's address and a token, valid an hour, for exec,
-/// terminals, files and ports there. Ask for a new token with
+/// terminals, files and ports there. A server with Tailscale answers on
+/// your tailnet. One without is called through Pyo, at the `url` the
+/// connection gives, and its desktop and web pages don't open until it has
+/// Tailscale. Ask for a new token with
 /// `createSandboxToken`. `teamId` may be left out when the API key (or
 /// you) can use only one team. `server` runs it on that server only.
 ///
@@ -146,7 +151,7 @@ pub(crate) async fn get_one(
 #[utoipa::path(post, path = "/sandboxes", operation_id = "createSandbox", tag = "Sandboxes",
     request_body(content = CreateSandbox),
     responses(
-        (status = 201, description = "`sandbox` (as in `listSandboxes`) and `connection`: `url`, `sandboxId`, `token` and `expiresAt`.", body = Object),
+        (status = 201, description = "`sandbox` (as in `listSandboxes`) and `connection`: `url`, `sandboxId`, `token`, `expiresAt`, `webUrl` (on your tailnet only) and `throughPyo` (true for a server without Tailscale, left out otherwise).", body = Object),
         (status = 400, description = "A size, lifetime or other value Pyo can't accept, or no `teamId` when you can use more than one team.", body = ErrorBody),
         (status = 403, description = "Your role, the API key's access or the team's sandbox limits don't allow it.", body = ErrorBody),
         (status = 404, description = "No such team, template, project or server.", body = ErrorBody),
@@ -352,7 +357,7 @@ pub(crate) async fn close_port(
 #[utoipa::path(post, path = "/sandboxes/{id}/token", operation_id = "createSandboxToken", tag = "Sandboxes",
     params(("id" = String, Path, description = "The sandbox's id.")),
     responses(
-        (status = 200, description = "The connection: `url`, `sandboxId`, `token` and `expiresAt`.", body = Connection),
+        (status = 200, description = "The connection: `url`, `sandboxId`, `token`, `expiresAt`, `webUrl` (on your tailnet only) and `throughPyo` (true for a server without Tailscale, left out otherwise).", body = Connection),
         (status = 404, description = "No such sandbox.", body = ErrorBody),
         (status = 409, description = "It has ended, or its server needs an update.", body = ErrorBody),
     ),
@@ -371,7 +376,7 @@ pub(crate) async fn token(
 #[utoipa::path(get, path = "/sandbox-servers", operation_id = "listSandboxServers", tag = "Sandboxes",
     params(TeamQuery),
     responses(
-        (status = 200, description = "`servers`, each with `id`, `teamId` (null for the installation's), `name`, `address`, `state` (\"joining\", \"ready\", \"unreachable\" or \"refused\"), `enabled`, `runtime` (\"firecracker\" or \"gvisor\", what runs its sandboxes, null until it reports), `capability` (`runtime`, `kvm`, `bootMs`, `arch`, `cpus`, `memory`, `disk`, `gvisorVersion` and the checks), `summary` (one line about it), `capacity`, `templates`, `daemonVersion`, `lastReportAt`, `error`, `sandboxes` (how many run there), `createdAt`, `outbound` (it gets its work over its channel), `tailnetName` (its name on the team's tailnet), `needsUpdate` (it joined before 0.52.0 and takes no commands until resetSandboxServerAccess gives the command that updates it), `edgeDomain` and, with an edge domain, `edge`: its `domain`, `https` (whether it serves HTTPS), `cert` (`state`: \"none\", \"issuing\", \"ready\" or \"failed\", `notAfter`, `issuedAt`, `error`, `served`), `cloudflare` (the connected zone that covers it: `teamId`, `zone`, `canEdit`, or null) and `dns` (`name`, the `records` to point it at the server, and what Pyo `made`).", body = Object),
+        (status = 200, description = "`servers`, each with `id`, `teamId` (null for the installation's), `name`, `address`, `state` (\"joining\", \"ready\", \"unreachable\" or \"refused\"), `enabled`, `runtime` (\"firecracker\" or \"gvisor\", what runs its sandboxes, null until it reports), `capability` (`runtime`, `kvm`, `bootMs`, `arch`, `cpus`, `memory`, `disk`, `gvisorVersion` and the checks), `summary` (one line about it), `capacity`, `templates`, `daemonVersion`, `lastReportAt`, `error`, `sandboxes` (how many run there), `createdAt`, `outbound` (it gets its work over its channel), `relay` (it has no Tailscale, so calls to its sandboxes go through Pyo), `tailnetName` (its name on the team's tailnet, null without Tailscale), `needsUpdate` (it joined before 0.52.0 and takes no commands until resetSandboxServerAccess gives the command that updates it), `edgeDomain` and, with an edge domain, `edge`: its `domain`, `https` (whether it serves HTTPS), `cert` (`state`: \"none\", \"issuing\", \"ready\" or \"failed\", `notAfter`, `issuedAt`, `error`, `served`), `cloudflare` (the connected zone that covers it: `teamId`, `zone`, `canEdit`, or null) and `dns` (`name`, the `records` to point it at the server, and what Pyo `made`).", body = Object),
         (status = 404, description = "No such team, or you aren't in it.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
@@ -390,18 +395,24 @@ pub(crate) async fn list_servers(
 /// Add a sandbox server
 ///
 /// Makes a server's one-time join code and the command to run on it. The
-/// code works once, for 15 minutes. The command joins your tailnet, installs
-/// Pyo's sandbox daemon, checks what the server can run (Firecracker where it
-/// has KVM, gVisor elsewhere) and joins Pyo. The server then gets its work
-/// from Pyo over HTTPS: Pyo never calls it. Adding a server that hasn't
-/// joined yet again makes a new code. Team owners and admins. Needs
-/// Tailscale. On Pyo Cloud, use createSandboxJoinCode.
+/// code works once, for 15 minutes. The command installs Pyo's sandbox
+/// daemon, checks what the server can run (Firecracker where it has KVM,
+/// gVisor elsewhere) and joins Pyo. The server then gets its work from Pyo
+/// over HTTPS: Pyo never calls it. With Tailscale set up, the command also
+/// joins your tailnet, and the terminal, files and desktop open there.
+/// Without, the server joins with its code alone at Pyo's public HTTPS
+/// address, the terminal and files go through Pyo, and the desktop needs
+/// Tailscale. Adding a server that hasn't joined yet again makes a new
+/// code. With `id`, asking again changes that server until it joins. Team
+/// owners and admins. On Pyo Cloud, use createSandboxJoinCode.
 #[utoipa::path(post, path = "/sandbox-servers", operation_id = "addSandboxServer", tag = "Sandboxes",
     request_body(content = AddServer),
     responses(
         (status = 200, description = "`server`, `command` (run it on the server as root) and `expiresAt` (when the code runs out).", body = Object),
-        (status = 400, description = "A bad name, or Tailscale isn't set up.", body = ErrorBody),
-        (status = 409, description = "A server with that name has joined already, Pyo isn't on the tailnet yet, or the server's tailnet can't reach Pyo.", body = ErrorBody),
+        (status = 400, description = "A bad name or `id`, or the team's Tailscale needs setting up again.", body = ErrorBody),
+        (status = 404, description = "`id` is another team's server.", body = ErrorBody),
+        (status = 409, description = "A server with that name is there already, the server with that `id` has joined, Pyo isn't on the tailnet yet, the server's tailnet can't reach Pyo, or there's no Tailscale and Pyo has no HTTPS address the server can reach.", body = ErrorBody),
+        (status = 429, description = "Too many codes for the team in an hour.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub(crate) async fn add_server(
@@ -473,16 +484,21 @@ async fn server_view(s: &AppState, team: Option<&str>, id: &str) -> ApiResult<Op
 ///
 /// On Pyo Cloud: adds a sandbox server to the team, or makes a new code for
 /// one that hasn't joined yet, and the command to run on it. The code works
-/// once, for 15 minutes. The command joins your tailnet with a key from your
-/// team's Tailscale, installs Pyo's sandbox daemon and joins Pyo over
-/// HTTPS. The server then gets its work from Pyo, which never reaches into
-/// your tailnet. Team owners and admins. Needs Tailscale on Integrations.
+/// once, for 15 minutes. The command installs Pyo's sandbox daemon and
+/// joins Pyo over HTTPS. The server then gets its work from Pyo. With
+/// Tailscale on Integrations, the command also joins your tailnet with a
+/// key from your team's Tailscale, and the terminal, files and desktop
+/// open there. Without, the server joins with its code alone, the terminal
+/// and files go through Pyo, and the desktop needs Tailscale. With `id`,
+/// asking again changes that server until it joins. Team owners and
+/// admins.
 #[utoipa::path(post, path = "/sandbox-servers/join-codes", operation_id = "createSandboxJoinCode", tag = "Sandboxes",
     request_body(content = super::outbound::CreateJoinCode),
     responses(
         (status = 200, description = "`server`, `command` (run it on the server as root), `expiresAt` (when the code runs out) and `pyoUrl`.", body = Object),
-        (status = 400, description = "A bad name, or Tailscale isn't set up.", body = ErrorBody),
-        (status = 409, description = "A server with that name has joined already, the cluster that keeps your Tailscale isn't connected, or this Pyo adds sandbox servers with addSandboxServer.", body = ErrorBody),
+        (status = 400, description = "A bad name or `id`, or the team's Tailscale needs setting up again.", body = ErrorBody),
+        (status = 404, description = "`id` is another team's server.", body = ErrorBody),
+        (status = 409, description = "A server with that name is there already, the server with that `id` has joined, the cluster that keeps your Tailscale isn't connected, or this Pyo adds sandbox servers with addSandboxServer.", body = ErrorBody),
         (status = 429, description = "Too many codes for the team in an hour.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
@@ -504,14 +520,16 @@ pub(crate) async fn create_join_code(
 /// minutes. Run it there to join again. On a self-hosted Pyo, a server that
 /// shows `needsUpdate` gets the command that updates it instead (Update):
 /// it takes no commands until the command runs there. Its sandboxes keep
-/// running. Team owners and admins, or the installation's admin for its own
-/// servers.
+/// running. The new command joins the server the way that fits now: on
+/// your tailnet once Tailscale is set up, without it otherwise. So it also
+/// moves a server onto the tailnet, or off it. Team owners and admins, or
+/// the installation's admin for its own servers.
 #[utoipa::path(post, path = "/sandbox-servers/{id}/reset-access", operation_id = "resetSandboxServerAccess", tag = "Sandboxes",
     params(("id" = String, Path, description = "The sandbox server's id, `sbs_…`.")),
     responses(
         (status = 200, description = "`server`, `command` (run it on the server as root), `expiresAt` (when the code runs out) and `pyoUrl`.", body = Object),
         (status = 404, description = "No such sandbox server.", body = ErrorBody),
-        (status = 409, description = "On Pyo Cloud, the server doesn't join over HTTPS. Or the cluster that keeps your Tailscale isn't connected, or the server's tailnet can't reach Pyo.", body = ErrorBody),
+        (status = 409, description = "On Pyo Cloud, the server doesn't join over HTTPS. Or the cluster that keeps your Tailscale isn't connected, the server's tailnet can't reach Pyo, or there's no Tailscale and Pyo has no HTTPS address the server can reach.", body = ErrorBody),
         (status = 429, description = "Too many codes for the team in an hour.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
@@ -534,6 +552,32 @@ pub struct RemoveQuery {
     /// is 409 with the monthly cost that stops.
     #[serde(default)]
     confirm: bool,
+    /// Only take back a server that never joined, as a form that added it
+    /// with an `id` does when it's left. One that joined is left alone.
+    #[serde(default)]
+    draft: bool,
+}
+
+/// Keep a sandbox server that hasn't joined
+///
+/// A server added with an `id` that never joins is removed a day after
+/// its last code runs out. This keeps it until it's removed, with
+/// resetSandboxServerAccess for a new command. Fine for a server that's
+/// kept already. Team owners and admins, or the installation's admin for
+/// its own servers.
+#[utoipa::path(post, path = "/sandbox-servers/{id}/keep", operation_id = "keepSandboxServer", tag = "Sandboxes",
+    params(("id" = String, Path, description = "The sandbox server's id, `sbs_…`.")),
+    responses(
+        (status = 200, description = "`ok`.", body = Object),
+        (status = 404, description = "No such sandbox server.", body = ErrorBody),
+    ),
+    extensions(("x-pyo-access" = json!("full"))))]
+pub(crate) async fn keep_server(
+    State(s): State<AppState>,
+    SessionUser(user): SessionUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(super::keep_server(&s, &user, &id).await?))
 }
 
 /// Remove a sandbox server
@@ -541,11 +585,12 @@ pub struct RemoveQuery {
 /// Deletes its sandboxes where it still answers, and forgets it. To take the
 /// daemon off the server, run `sandbox.sh --uninstall` there. A server Pyo
 /// made at a cloud provider leaves your tailnet and is deleted there, which
-/// takes `confirm`.
+/// takes `confirm`. With `draft`, only a server that never joined is
+/// removed, and one that joined is left alone.
 #[utoipa::path(delete, path = "/sandbox-servers/{id}", operation_id = "removeSandboxServer", tag = "Sandboxes",
     params(("id" = String, Path, description = "The sandbox server's id, `sbs_…`."), RemoveQuery),
     responses(
-        (status = 200, description = "`ok`, `stopped` (how many sandboxes ended) and `deleting` (whether it's being deleted at the provider).", body = Object),
+        (status = 200, description = "`ok`, `removed` (false with `draft` when it was left alone), `stopped` (how many sandboxes ended) and `deleting` (whether it's being deleted at the provider). With `draft` also `joined`: whether it was left alone because it joined.", body = Object),
         (status = 404, description = "No such sandbox server.", body = ErrorBody),
         (status = 409, description = "`needsConfirm`: it's deleted at the provider, with the monthly cost that stops.", body = ErrorBody),
     ),
@@ -556,7 +601,9 @@ pub(crate) async fn remove_server(
     Path(id): Path<String>,
     Query(q): Query<RemoveQuery>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(super::remove_server(&s, &user, &id, q.confirm).await?))
+    Ok(Json(
+        super::remove_server(&s, &user, &id, q.confirm, q.draft).await?,
+    ))
 }
 
 /// Get a sandbox server's certificate
