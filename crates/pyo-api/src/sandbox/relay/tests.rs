@@ -108,7 +108,7 @@ fn the_token_is_read_where_the_daemon_reads_it() {
     let headers = |pairs: &[(&'static str, &'static str)]| {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
-            h.append(*k, HeaderValue::from_static(*v));
+            h.append(*k, HeaderValue::from_static(v));
         }
         h
     };
@@ -219,7 +219,7 @@ fn a_caller_is_sent_back_to_where_it_reached_pyo() {
     let headers = |pairs: &[(&'static str, &'static str)]| {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
-            h.insert(*k, HeaderValue::from_static(*v));
+            h.insert(*k, HeaderValue::from_static(v));
         }
         h
     };
