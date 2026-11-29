@@ -2,7 +2,8 @@
 //! list, pause and delete them through Pyo's API, one command per endpoint.
 //! `exec`, `shell` and `cp` then talk to the sandbox's server directly with
 //! the client token Pyo signs (`createSandboxToken`), as the SDK does. The
-//! server answers HTTPS on its tailnet name, so those need the tailnet.
+//! server answers HTTPS on its tailnet name, so those need the tailnet. A
+//! server without Tailscale is called through Pyo, at the URL Pyo gives.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -889,8 +890,27 @@ impl Connection {
 
 const OFF_TAILNET: &str = "Can't reach the sandbox server. It answers only on your tailnet for now";
 
+/// Where a sandbox on a server without Tailscale is called: Pyo itself
+/// (`connection.url` ends in it).
+const THROUGH_PYO: &str = "/api/sandbox-relay";
+
+/// Why a call to `url` didn't connect. Through Pyo: Pyo wasn't reached.
+/// Otherwise the server answers on the tailnet, and this device isn't on it.
+fn unreachable(url: &str, why: impl std::fmt::Display) -> anyhow::Error {
+    match url.find(THROUGH_PYO) {
+        Some(at) => {
+            let pyo = url[..at].replacen("wss://", "https://", 1).replacen("ws://", "http://", 1);
+            anyhow::anyhow!("Couldn't reach Pyo at {pyo}: {why}.")
+        }
+        None => anyhow::anyhow!("{OFF_TAILNET}: {why}"),
+    }
+}
+
 async fn daemon_send(req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-    let res = req.send().await.context(OFF_TAILNET)?;
+    let res = req.send().await.map_err(|e| {
+        let url = e.url().map(|u| u.to_string()).unwrap_or_default();
+        unreachable(&url, e.without_url())
+    })?;
     if res.status().is_success() {
         return Ok(res);
     }
@@ -1030,14 +1050,14 @@ async fn shell(api: &Api, id: &str) -> Result<()> {
             .replacen("http://", "ws://", 1),
         c.sandbox
     );
-    let mut req = ws_url.into_client_request()?;
+    let mut req = ws_url.as_str().into_client_request()?;
     req.headers_mut().insert(
         "authorization",
         HeaderValue::from_str(&format!("Bearer {}", c.token))?,
     );
     let (ws, _) = tokio_tungstenite::connect_async(req)
         .await
-        .context(OFF_TAILNET)?;
+        .map_err(|e| unreachable(&ws_url, e))?;
     let (mut up, mut down) = ws.split();
     let send = |f: Frame| Message::binary(f.encode());
 
@@ -1146,6 +1166,18 @@ mod tests {
         );
         let two = [json!({ "name": "a", "needsUpdate": true }), json!({ "name": "b", "needsUpdate": true })];
         assert!(update_note(&two).unwrap().starts_with("a, b need an update."));
+    }
+
+    /// A call that doesn't connect says what wasn't reached: Pyo for a
+    /// server without Tailscale, the tailnet otherwise.
+    #[test]
+    fn a_call_that_doesnt_connect_says_what_wasnt_reached() {
+        let e = unreachable("https://pyo.example/api/sandbox-relay/v1/sandboxes/sbx_1/exec", "connection refused");
+        assert_eq!(e.to_string(), "Couldn't reach Pyo at https://pyo.example: connection refused.");
+        let e = unreachable("wss://pyo.example/api/sandbox-relay/v1/sandboxes/sbx_1/connect", "timed out");
+        assert_eq!(e.to_string(), "Couldn't reach Pyo at https://pyo.example: timed out.");
+        let e = unreachable("https://sbx-1.tail1234.ts.net:7443/v1/sandboxes/sbx_1/exec", "timed out");
+        assert_eq!(e.to_string(), format!("{OFF_TAILNET}: timed out"));
     }
 
     #[test]
