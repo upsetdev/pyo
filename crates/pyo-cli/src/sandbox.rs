@@ -892,7 +892,7 @@ const OFF_TAILNET: &str = "Can't reach the sandbox server. It answers only on yo
 
 /// Where a sandbox on a server without Tailscale is called: Pyo itself
 /// (`connection.url` ends in it).
-const THROUGH_PYO: &str = "/api/sandbox-relay";
+const THROUGH_PYO: &str = "/api/sandbox-proxy";
 
 /// Why a call to `url` didn't connect. Through Pyo: Pyo wasn't reached.
 /// Otherwise the server answers on the tailnet, and this device isn't on it.
@@ -1172,9 +1172,9 @@ mod tests {
     /// server without Tailscale, the tailnet otherwise.
     #[test]
     fn a_call_that_doesnt_connect_says_what_wasnt_reached() {
-        let e = unreachable("https://pyo.example/api/sandbox-relay/v1/sandboxes/sbx_1/exec", "connection refused");
+        let e = unreachable("https://pyo.example/api/sandbox-proxy/v1/sandboxes/sbx_1/exec", "connection refused");
         assert_eq!(e.to_string(), "Couldn't reach Pyo at https://pyo.example: connection refused.");
-        let e = unreachable("wss://pyo.example/api/sandbox-relay/v1/sandboxes/sbx_1/connect", "timed out");
+        let e = unreachable("wss://pyo.example/api/sandbox-proxy/v1/sandboxes/sbx_1/connect", "timed out");
         assert_eq!(e.to_string(), "Couldn't reach Pyo at https://pyo.example: timed out.");
         let e = unreachable("https://sbx-1.tail1234.ts.net:7443/v1/sandboxes/sbx_1/exec", "timed out");
         assert_eq!(e.to_string(), format!("{OFF_TAILNET}: timed out"));

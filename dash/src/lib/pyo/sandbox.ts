@@ -97,7 +97,7 @@ export type Sandbox = {
   /** Names only: Pyo never keeps the values. */
   env: string[];
   /** Its server's daemon, `https://<server>.<tailnet>.ts.net:7443`. Through
-   * Pyo (`throughPyo`): `<origin>/api/sandbox-relay`. Null while its server
+   * Pyo (`throughPyo`): `<origin>/api/sandbox-proxy`. Null while its server
    * needs an update. */
   url: string | null;
   /** Its server joined without Tailscale: calls go through Pyo, and the
@@ -241,7 +241,7 @@ export type SandboxServer = {
   /** It joined before 0.52.0 and takes no commands until its Update command runs there. */
   needsUpdate?: boolean;
   /** It joined without Tailscale: its terminal and files go through Pyo. */
-  relay?: boolean;
+  throughPyo?: boolean;
   /** Its name on the team's tailnet ("sbx-1.tail1234.ts.net"), once it
    * joined over HTTPS. Null for one that joined without Tailscale. */
   tailnetName?: string | null;

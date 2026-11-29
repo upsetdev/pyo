@@ -433,7 +433,7 @@ pub async fn server_views(
             'daemonVersion', s.daemon_version, 'lastReportAt', pyo.ms(s.last_report_at),
             'error', s.error, 'createdBy', s.created_by, 'createdAt', pyo.ms(s.created_at),
             'joinedAt', pyo.ms(s.joined_at), 'edgeDomain', s.edge_domain,
-            'outbound', s.outbound, 'relay', s.relay,
+            'outbound', s.outbound, 'throughPyo', s.relay,
             'tailnetName', CASE WHEN NOT s.relay THEN s.tailnet_name END,
             'needsUpdate', NOT s.outbound AND NOT $4,
             'sandboxes', (SELECT count(*) FROM pyo.sandboxes x WHERE x.server_id = s.id AND x.state NOT IN ('stopped', 'failed')),
@@ -820,7 +820,7 @@ pub fn new_sandbox_id() -> String {
 pub struct Connection {
     /// Where to call the sandbox's server. On your tailnet: HTTPS on the
     /// server's tailnet name. For a server without Tailscale: this Pyo,
-    /// at `/api/sandbox-relay`, which passes the calls on. Add
+    /// at `/api/sandbox-proxy`, which passes the calls on. Add
     /// `/v1/sandboxes/{id}/…` either way.
     pub url: String,
     pub sandbox_id: String,

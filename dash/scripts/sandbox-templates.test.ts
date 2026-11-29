@@ -264,20 +264,20 @@ test("a new sandbox server joins without Tailscale when there's none for it", ()
 });
 
 test("a server without Tailscale has no tailnet address and no desktop", () => {
-  const server = { outbound: true, relay: true, tailnetName: null };
+  const server = { outbound: true, throughPyo: true, tailnetName: null };
   expect(tailnetUrl(server)).toBe(null);
   expect(desktopBlocked(server)).toBe(NEEDS_TAILSCALE);
   // Never "needs an update" or "isn't ready yet": neither would come true.
-  expect(desktopBlocked({ outbound: false, relay: true, tailnetName: null })).toBe(NEEDS_TAILSCALE);
+  expect(desktopBlocked({ outbound: false, throughPyo: true, tailnetName: null })).toBe(NEEDS_TAILSCALE);
   // A name left over from when it was on the tailnet isn't called.
-  expect(tailnetUrl({ outbound: true, relay: true, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(null);
-  expect(tailnetUrl({ outbound: true, relay: false, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(
+  expect(tailnetUrl({ outbound: true, throughPyo: true, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(null);
+  expect(tailnetUrl({ outbound: true, throughPyo: false, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(
     "https://sbx-1.tail1234.ts.net:7443",
   );
 });
 
 test("a call that didn't get there: the tailnet, or the server through Pyo", () => {
-  expect(offTailnet({ url: "https://pyo.example/api/sandbox-relay", throughPyo: true })).toBe(SERVER_OFFLINE);
+  expect(offTailnet({ url: "https://pyo.example/api/sandbox-proxy", throughPyo: true })).toBe(SERVER_OFFLINE);
   expect(offTailnet({ url: "https://sbx-1.tail1234.ts.net:7443" })).toBe(OFF_TEAM_TAILNET);
   expect(offTailnet({ url: "https://sbx-1.tail1234.ts.net:7443", throughPyo: false })).toBe(OFF_TEAM_TAILNET);
   expect(offTailnet({ url: "http://100.64.0.1:7070" })).toBe(OFF_TAILNET);

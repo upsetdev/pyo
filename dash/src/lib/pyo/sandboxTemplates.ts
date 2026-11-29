@@ -117,7 +117,7 @@ export function desktopUrl(
 }
 
 
-type OutboundLike = { outbound?: boolean; relay?: boolean; tailnetName?: string | null } | null | undefined;
+type OutboundLike = { outbound?: boolean; throughPyo?: boolean; tailnetName?: string | null } | null | undefined;
 
 /** Where a sandbox server answers browsers: HTTPS on its own tailnet name. */
 export const TAILNET_PORT = 7443;
@@ -129,7 +129,7 @@ export const NEEDS_UPDATE = "This server needs an update. Press Update to reconn
 /** That server's address for browsers, or null until it has one. A server
  * that joined without Tailscale never has one: its calls go through Pyo. */
 export function tailnetUrl(x: OutboundLike) {
-  return x?.outbound && !x.relay && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
+  return x?.outbound && !x.throughPyo && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
 }
 
 /** On Pyo Cloud the desktop, terminal and files open only from the team's tailnet. */
@@ -175,7 +175,7 @@ export function callError(body: unknown, status: number) {
  * HTTPS on the sandbox's server's own tailnet name only (`server`), so
  * never on a server that joined without Tailscale. */
 export function desktopBlocked(server?: OutboundLike) {
-  if (server?.relay) return NEEDS_TAILSCALE;
+  if (server?.throughPyo) return NEEDS_TAILSCALE;
   if (server && !server.outbound) return NEEDS_UPDATE;
   return server?.tailnetName ? null : "Its address on your tailnet isn't ready yet.";
 }

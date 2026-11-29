@@ -395,7 +395,7 @@ Costs accepted with the decision:
  │  (its own key) ──────────┼──────────────────▶│   /commands                 │
  │                          │◀─ 2 signed relay ─│                             │
  │  3 one WebSocket a call ─┼──────────────────▶│   /relay/{session}          │
- │  serves its client API   │◀═ 4 HTTP/1.1 ═════│ /api/sandbox-relay/v1/…     │
+ │  serves its client API   │◀═ 4 HTTP/1.1 ═════│ /api/sandbox-proxy/v1/…     │
  └──────────────────────────┘                   └──────────────▲──────────────┘
                                                                │ terminal, exec, files, ports
                                                                │ (sandbox token from Pyo)
@@ -403,7 +403,7 @@ Costs accepted with the decision:
 ```
 
 1. The daemon long-polls for its commands, as every outbound server does.
-2. A client calls `<Pyo>/api/sandbox-relay/v1/sandboxes/{id}/…` with its sandbox token. Pyo checks the token, makes a session and queues a signed `relay` command for the sandbox's server.
+2. A client calls `<Pyo>/api/sandbox-proxy/v1/sandboxes/{id}/…` with its sandbox token. Pyo checks the token, makes a session and queues a signed `relay` command for the sandbox's server.
 3. The daemon dials `GET /api/sandbox-agent/v1/relay/{session}` (WebSocket), signed like its other requests.
 4. Pyo speaks HTTP/1.1 to the daemon over that socket and passes the answer back to the client.
 
@@ -450,7 +450,7 @@ In `sandbox::outbound`:
 
 - `JoinRequest`: `address`, `hostname` and `tailnetName` may be left out. A server without Tailscale sends them empty. An older Pyo still gets them from a tailnet server.
 - `RELAY_PATH` (`/relay`): the daemon's end of a call, `GET <pyoUrl>/api/sandbox-agent/v1/relay/{session}`.
-- `CLIENT_PREFIX` (`/api/sandbox-relay`): what a client's `connection.url` ends in for such a server. Clients add `/v1/sandboxes/{id}/…` as they do to a daemon's URL.
+- `CLIENT_PREFIX` (`/api/sandbox-proxy`): what a client's `connection.url` ends in for such a server. Clients add `/v1/sandboxes/{id}/…` as they do to a daemon's URL.
 - The limits, used by both sides:
 
   | Constant | Value | What |
@@ -479,7 +479,7 @@ The daemon's config: its `outbound` part gets `relay` (boolean, false when left 
 
 #### The client route
 
-`ANY /api/sandbox-relay/v1/sandboxes/{id}` and `ANY /api/sandbox-relay/v1/sandboxes/{id}/{*rest}`. Also `GET /api/sandbox-relay/v1/health`: 200, answered by Pyo itself, no token. The dashboard and SDKs probe `<url>/v1/health`.
+`ANY /api/sandbox-proxy/v1/sandboxes/{id}` and `ANY /api/sandbox-proxy/v1/sandboxes/{id}/{*rest}`. Also `GET /api/sandbox-proxy/v1/health`: 200, answered by Pyo itself, no token. The dashboard and SDKs probe `<url>/v1/health`.
 
 1. **No cookie and no API key is read.** The only credential is the sandbox token, as the daemon takes it: `Authorization: Bearer <token>`, the WebSocket subprotocol `pyo.token.<token>`, or `?token=`.
 2. **Pyo checks the token itself, before anything else:** its signature with Pyo's sandbox token key, that it hasn't run out, that it's for this sandbox, and that it's a client token. No valid token: 401 in the daemon's error shape (`{"type":"error","error":{"code","message"}}`), and nothing is queued. A WebSocket is refused the way the daemon does it: accepted, then closed with 4401.
@@ -512,8 +512,8 @@ The daemon's config: its `outbound` part gets `relay` (boolean, false when left 
 
 #### What the API shows
 
-- `listSandboxServers`: `relay` (boolean) on each server. `tailnetName` is null for a relay server.
-- `connection` (`createSandbox`, `getSandbox`, `createSandboxToken`): for a relay server `url` is `<origin>/api/sandbox-relay`. `<origin>` is the scheme and host the caller reached Pyo at, falling back to Pyo's public URL. `webUrl` is left out. A new field `throughPyo: true`, left out when false.
+- `listSandboxServers`: `throughPyo` (boolean) on each server, from the `relay` column. `tailnetName` is null for a relay server.
+- `connection` (`createSandbox`, `getSandbox`, `createSandboxToken`): for a relay server `url` is `<origin>/api/sandbox-proxy`. `<origin>` is the scheme and host the caller reached Pyo at, falling back to Pyo's public URL. `webUrl` is left out. A new field `throughPyo: true`, left out when false.
 - `listSandboxes` and `getSandbox`: `url` the same way, and `throughPyo: true`.
 - Opening the desktop or a web page on such a sandbox, wherever the API or MCP hands out a web URL: a plain refusal, "The desktop opens on your tailnet. Set up Tailscale, then press Reset access on the server."
 - OpenAPI descriptions and MCP tool texts that say "on your tailnet" say both ways.
@@ -548,7 +548,7 @@ The daemon's config: its `outbound` part gets `relay` (boolean, false when left 
 
 ### The SDK
 
-No change is needed: it builds every call from `connection.url`. One message says "It answers on your tailnet only." and gets wording that reads right for both kinds of server. A test covers a `/api/sandbox-relay` URL.
+No change is needed: it builds every call from `connection.url`. One message says "It answers on your tailnet only." and gets wording that reads right for both kinds of server. A test covers a `/api/sandbox-proxy` URL.
 
 ### Pyo Cloud's signer
 
@@ -598,6 +598,7 @@ No change is needed: it builds every call from `connection.url`. One message say
 - **One request a socket.** The daemon answers with `Connection: close`, and an upgrade keeps the socket as the WebSocket.
 - **Reset access** stops the server's key and refuses new calls (409, the server hasn't joined yet). A socket that's open already stays until either side closes it, as a terminal on a tailnet server does.
 - **The CLI** says "Couldn't reach Pyo at <url>: <why>." when a call through Pyo doesn't connect. A tailnet server keeps its wording.
+- **No "relay" in the public API** (decided 2026-11-29). The client path is `/api/sandbox-proxy` (`CLIENT_PREFIX`), and a server's field is `throughPyo`, as on a connection and a sandbox. Internal names keep `relay`: the column, the command kind, `DaemonResult::Relaying`, the daemon's end `/api/sandbox-agent/v1/relay/{session}`, `outbound.relay` in the daemon's config and join file, and Rust names. The daemon and the signer are built against them.
 - **The dashboard's Content Security Policy** needs no change: calls and the WebSocket go to the page's own origin, which `connect-src 'self'` covers.
 
 ## The command shows at once

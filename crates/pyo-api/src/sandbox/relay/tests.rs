@@ -245,9 +245,9 @@ fn a_caller_is_sent_back_to_where_it_reached_pyo() {
 #[tokio::test]
 async fn clients_call_pyo_where_the_caller_reached_it() {
     let url = reached_at("https://pyo.example", async { client_url() }).await;
-    assert_eq!(url, "https://pyo.example/api/sandbox-relay");
+    assert_eq!(url, "https://pyo.example/api/sandbox-proxy");
     // Outside a request: an address of Pyo's own, never nothing.
-    assert!(client_url().ends_with("/api/sandbox-relay") && client_url().starts_with("http"));
+    assert!(client_url().ends_with("/api/sandbox-proxy") && client_url().starts_with("http"));
 }
 
 #[test]
@@ -951,7 +951,7 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         let mut c = s.db.acquire().await.unwrap();
         let v = crate::sandbox::server_views(&mut c, std::slice::from_ref(&t.id), Some(&j.server_id)).await.unwrap().remove(0);
         drop(c);
-        assert_eq!((v["relay"].clone(), v["tailnetName"].clone(), v["outbound"].clone()), (json!(true), Value::Null, json!(true)), "{v}");
+        assert_eq!((v["throughPyo"].clone(), v["tailnetName"].clone(), v["outbound"].clone()), (json!(true), Value::Null, json!(true)), "{v}");
         let id = sandbox_on(&s, &t.id, &j.server_id).await;
         let (conn, view) = reached_at("https://pyo.example", async {
             let conn = crate::sandbox::connection(&s, &id, &t.id, &j.server_id).await.unwrap();
@@ -959,12 +959,12 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
             (conn, view)
         })
         .await;
-        assert_eq!(conn.url, "https://pyo.example/api/sandbox-relay");
+        assert_eq!(conn.url, "https://pyo.example/api/sandbox-proxy");
         assert!(conn.through_pyo && conn.web_url.is_none());
         let conn = serde_json::to_value(&conn).unwrap();
         assert_eq!(conn["throughPyo"], true);
         assert!(conn.get("webUrl").is_none(), "web pages need the tailnet: {conn}");
-        assert_eq!(view["url"], "https://pyo.example/api/sandbox-relay");
+        assert_eq!(view["url"], "https://pyo.example/api/sandbox-proxy");
         assert_eq!(view["throughPyo"], true);
         // The token Pyo hands out is one it takes.
         let verifying = keys::verifying_keys(&s.db, &s.sealer).await.unwrap();
@@ -1020,7 +1020,7 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         let mut c = s.db.acquire().await.unwrap();
         let v = crate::sandbox::server_views(&mut c, std::slice::from_ref(&t.id), Some(&j.server_id)).await.unwrap().remove(0);
         drop(c);
-        assert_eq!((v["relay"].clone(), v["tailnetName"].clone()), (json!(true), Value::Null), "{v}");
+        assert_eq!((v["throughPyo"].clone(), v["tailnetName"].clone()), (json!(true), Value::Null), "{v}");
 
         // A self-hosted Pyo: with no Tailscale for the team's server at
         // all, it joins without, at Pyo's public HTTPS address, or not at

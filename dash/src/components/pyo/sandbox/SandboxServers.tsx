@@ -145,7 +145,7 @@ export function SandboxServers() {
                   {x.teamId ? null : <span className="text-[12px] text-muted-foreground">Installation</span>}
                 </div>
                 <p className="truncate text-[12px] text-muted-foreground">
-                  {x.relay ? (
+                  {x.throughPyo ? (
                     <span>{THROUGH_PYO} · </span>
                   ) : x.outbound && x.tailnetName ? (
                     <span className="font-mono text-[11.5px]">{x.tailnetName} · </span>
