@@ -536,6 +536,24 @@ async function attempt<T>(
   }
 }
 
+/**
+ * A sandbox server its add form took back (useSandboxServerDraft): gone
+ * from the state at once, so no list or name check shows it while Pyo
+ * removes it. `gone` settles once Pyo has. A snapshot fetched meanwhile
+ * could still have it, so it's dropped, as for an op.
+ */
+export function dropSandboxServer(id: string, gone: Promise<unknown>) {
+  pending += 1;
+  generation += 1;
+  const prev = get();
+  if (prev.sandboxServers.some((x) => x.id === id))
+    set({ ...prev, sandboxServers: prev.sandboxServers.filter((x) => x.id !== id) });
+  void gone.finally(() => {
+    pending -= 1;
+    void refresh().catch(() => undefined);
+  });
+}
+
 // ── Selectors (pure) ───────────────────────────────────────────────────────
 
 /** Slugs a team can't take because a top-level route already owns them. */

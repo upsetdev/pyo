@@ -16,18 +16,17 @@ import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
 import { Callout, Meter } from "~/components/ui/Panel";
 import { cloudflareZoneFor, refresh, roleIn, sandboxServersIn, usePyo } from "~/lib/pyo/store";
-import { NEEDS_UPDATE, sandboxApi, type SandboxServer } from "~/lib/pyo/sandbox";
-import { toast } from "~/lib/pyo/toast";
 import {
-  JoinCommandView,
-  RuntimeBadge,
-  ServerState,
+  NEEDS_UPDATE,
+  THROUGH_PYO,
   joiningOf,
-  serverCapacity,
-  serverUse,
-  useJoined,
+  sandboxApi,
   type Joining,
-} from "./common";
+  type SandboxServer,
+} from "~/lib/pyo/sandbox";
+import { toast } from "~/lib/pyo/toast";
+import { useJoined } from "~/lib/pyo/useSandboxServerDraft";
+import { JoinCommandView, RuntimeBadge, ServerState, serverCapacity, serverUse } from "./common";
 
 /**
  * Sandbox servers on the servers page, next to the clusters: a third kind,
@@ -146,7 +145,9 @@ export function SandboxServers() {
                   {x.teamId ? null : <span className="text-[12px] text-muted-foreground">Installation</span>}
                 </div>
                 <p className="truncate text-[12px] text-muted-foreground">
-                  {x.outbound && x.tailnetName ? (
+                  {x.relay ? (
+                    <span>{THROUGH_PYO} · </span>
+                  ) : x.outbound && x.tailnetName ? (
                     <span className="font-mono text-[11.5px]">{x.tailnetName} · </span>
                   ) : x.address ? (
                     <span className="font-mono text-[11.5px]">{x.address} · </span>

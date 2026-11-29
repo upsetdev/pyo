@@ -1,34 +1,39 @@
 import { CheckCircleIcon, CircleNotchIcon } from "@phosphor-icons/react";
+import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useHosted } from "~/components/pyo/Managed";
-import { NeedsTailscale, SetUpTailscaleLink, teamTailscale } from "~/components/pyo/Tailscale";
+import { SetUpTailscaleLink, teamTailscale } from "~/components/pyo/Tailscale";
 import { TailnetLockWait } from "~/components/pyo/TailnetLock";
 import { AppLink } from "~/components/ui/AppLink";
 import { LiveCommand } from "~/components/pyo/LiveCommand";
 import { Badge, Dot } from "~/components/ui/Badge";
-import { Button } from "~/components/ui/Button";
+import { Button, ButtonLink } from "~/components/ui/Button";
 import { Field, Input } from "~/components/ui/Field";
-import { Callout } from "~/components/ui/Panel";
+import { Callout, Panel } from "~/components/ui/Panel";
 import { Tooltip } from "~/components/ui/Tooltip";
-import { DNS_LABEL } from "~/lib/pyo/format";
-import { addServerBlock } from "~/lib/pyo/sandboxTemplates";
+import { currentSlug } from "~/lib/pyo/paths";
 import {
+  NEEDS_TAILSCALE,
   OFF_TEAM_TAILNET,
   RUNTIME_LABEL,
   SANDBOX_STATE,
   SERVER_STATE,
   desktopBlocked,
+  addServerBlock,
   gettingReady,
+  joinsWithoutTailscale,
   reachable,
   sandboxApi,
   tailnetUrl,
-  type JoinCommand,
+  type Joining,
   type Sandbox,
   type SandboxServer,
   type SandboxState,
 } from "~/lib/pyo/sandbox";
-import { refresh, roleIn, sandboxServersIn, usePyo } from "~/lib/pyo/store";
+import { draftWaiting, edgeDomainOf, freeServerName, minutesLeft } from "~/lib/pyo/sandboxServerDraft";
+import { roleIn, sandboxServersIn, usePyo } from "~/lib/pyo/store";
 import { useQuery } from "~/lib/pyo/query";
+import { useSandboxServerDraft } from "~/lib/pyo/useSandboxServerDraft";
 import { toast } from "~/lib/pyo/toast";
 
 /** The time, again every `ms`: for countdowns. */
@@ -66,7 +71,9 @@ function useReach(urls: string[]) {
 /**
  * Why each sandbox's desktop can't open, or null when it can. On Pyo Cloud
  * it opens on its server's tailnet name, so only from devices on the team's
- * tailnet: a browser that doesn't reach the server gets that note. `list`:
+ * tailnet: a browser that doesn't reach the server gets that note. On a
+ * server without Tailscale it never opens, and the sandbox says so itself
+ * (`throughPyo`), so the note is there as soon as the button is. `list`:
  * the sandboxes that show a desktop button.
  */
 export function useDesktopNotes(list: Sandbox[]) {
@@ -74,6 +81,7 @@ export function useDesktopNotes(list: Sandbox[]) {
   const serverOf = (x: Sandbox) => s.sandboxServers.find((v) => v.id === x.serverId);
   const ok = useReach(list.flatMap((x) => tailnetUrl(serverOf(x)) ?? []));
   return (x: Sandbox) => {
+    if (x.throughPyo) return NEEDS_TAILSCALE;
     const server = serverOf(x);
     const url = tailnetUrl(server);
     return desktopBlocked(server) ?? (url && ok[url] === false ? OFF_TEAM_TAILNET : null);
@@ -138,45 +146,27 @@ export function serverUse(x: SandboxServer) {
 /** How Pyo's "set up Tailscale" errors start: the word Tailscale links to its card. */
 const TAILSCALE = "Set up Tailscale";
 
-/** What sandbox.sh takes for --edge-domain. */
-const EDGE_DOMAIN = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
-
-/** A join command on its way to a server: which server, and when its code runs out. */
-export type Joining = {
-  id: string;
-  name: string;
-  command: string;
-  expiresAt: number;
-  /** When the server joined before, to tell a new join from that one. */
-  joinedAt: number | null;
-};
-
-export function joiningOf(r: JoinCommand, name: string): Joining {
-  return {
-    id: r.server?.id ?? "",
-    name: r.server?.name ?? name,
-    command: r.command,
-    expiresAt: r.expiresAt,
-    joinedAt: r.server?.joinedAt ?? null,
-  };
-}
-
-/**
- * The server once it joined with `j`'s command, or undefined while it
- * hasn't. On Pyo Cloud a server can be joined already (Reset access), so a
- * join counts once Pyo saw it waiting, or it joined again since.
- */
-export function useJoined(j: Joining | null, again: boolean) {
-  const s = usePyo();
-  const server = j ? s.sandboxServers.find((x) => x.id === j.id) : undefined;
-  const [waited, setWaited] = useState(false);
-  useEffect(() => setWaited(false), [j?.command]);
-  useEffect(() => {
-    if (server?.state === "joining") setWaited(true);
-  }, [server?.state]);
-  if (!j || !server || server.state === "joining") return undefined;
-  if (again && !waited && server.joinedAt === j.joinedAt) return undefined;
-  return server;
+/** Where a server stands with its join command: waiting for it to run, or joined. */
+function JoinStatus({ joining, joined }: { joining: Joining; joined: SandboxServer | undefined }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+      {joined?.state === "ready" ? (
+        <>
+          <CheckCircleIcon size={16} weight="fill" className="text-success" />
+          <span>
+            <span className="font-medium">{joined.name}</span> is ready. {joined.summary}
+          </span>
+        </>
+      ) : joined ? (
+        <span className="text-destructive">{joined.error ?? joined.summary ?? "It can't run sandboxes."}</span>
+      ) : (
+        <>
+          <CircleNotchIcon size={16} className="animate-spin text-muted-foreground" />
+          <span className="text-muted-foreground">Waiting for {joining.name} to join…</span>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** The command to run on the server, until it joins: works once, with a
@@ -206,34 +196,20 @@ export function JoinCommandView({
       {expired ? null : (
         <LiveCommand command={joining.command}>
           <p className="text-[12px] text-muted-foreground">
-            Works once. Expires in {Math.max(1, Math.ceil((joining.expiresAt - now) / 60_000))} min.
+            Works once. Expires in {minutesLeft(joining.expiresAt, now)} min.
           </p>
         </LiveCommand>
       )}
-      <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
-        {expired ? (
-          <>
-            <span className="text-muted-foreground">This command expired.</span>
-            <Button size="xs" variant="secondary" className="ml-auto" disabled={busy} onClick={onAgain}>
-              {busy ? "Getting…" : "Get a new command"}
-            </Button>
-          </>
-        ) : joined?.state === "ready" ? (
-          <>
-            <CheckCircleIcon size={16} weight="fill" className="text-success" />
-            <span>
-              <span className="font-medium">{joined.name}</span> is ready. {joined.summary}
-            </span>
-          </>
-        ) : joined ? (
-          <span className="text-destructive">{joined.error ?? joined.summary ?? "It can't run sandboxes."}</span>
-        ) : (
-          <>
-            <CircleNotchIcon size={16} className="animate-spin text-muted-foreground" />
-            <span className="text-muted-foreground">Waiting for {joining.name} to join…</span>
-          </>
-        )}
-      </div>
+      {expired ? (
+        <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+          <span className="text-muted-foreground">This command expired.</span>
+          <Button size="xs" variant="secondary" className="ml-auto" disabled={busy} onClick={onAgain}>
+            {busy ? "Getting…" : "Get a new command"}
+          </Button>
+        </div>
+      ) : (
+        <JoinStatus joining={joining} joined={joined} />
+      )}
       {joined || expired ? null : <TailnetLockWait name={joining.name} />}
       {onDone ? (
         <div className="flex justify-end">
@@ -246,90 +222,85 @@ export function JoinCommandView({
   );
 }
 
-/** Add a sandbox server: your own, with a one-time code in one command.
- * On Pyo Cloud it joins the team's tailnet, then Pyo over HTTPS. */
-export function AddSandboxServer({ onDone }: { onDone?: () => void }) {
+/**
+ * Add a sandbox server with one command: the name and edge domain, and
+ * right under them the command, which follows the fields. The server is
+ * made as the form shows (that gives its one-time code) and edits replace
+ * it. Cancel, hiding the form (`shown`) or leaving takes it back, unless it
+ * joined or Finish later kept it. It joins the tailnet when there's one,
+ * then Pyo over HTTPS. With no Tailscale it joins with the code alone.
+ *
+ * `shown`: false while it's mounted but not on screen (another way to add a
+ * server is picked, a closed dialog). Nothing is made then. `suggested`: the
+ * name it starts on, when the page has picked one.
+ */
+export function AddSandboxServer({ shown = true, suggested }: { shown?: boolean; suggested?: string }) {
   const s = usePyo();
   const role = roleIn(s);
   const canManage = role === "owner" || role === "admin";
-  const hosted = useHosted();
-  const [name, setName] = useState(`sandbox-${sandboxServersIn(s).length + 1}`);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState<Joining | null>(null);
+  const navigate = useNavigate();
+  const router = useRouter();
+  const canGoBack = useCanGoBack();
+  // Picked once: the server this form makes mustn't move the suggestion on.
+  const [name, setName] = useState(() => suggested ?? freeServerName(sandboxServersIn(s).map((x) => x.name)));
   const [edge, setEdge] = useState("");
-  const nameError = DNS_LABEL.test(name) ? "" : "Lowercase letters, digits and dashes.";
-  const edgeDomain = edge.trim().replace(/\.$/, "");
-  const edgeError = !edgeDomain || EDGE_DOMAIN.test(edgeDomain) ? "" : "A domain, like sbx.example.com.";
-  // Every new server joins over HTTPS, self-hosted too: it's joined once
-  // Pyo saw it waiting, or it joined again since.
-  const joined = useJoined(result, true);
-
-  const add = async () => {
-    if (nameError || edgeError || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const body = { teamId: s.currentTeamId, name, ...(edgeDomain ? { edgeDomain } : {}) };
-      const r = hosted ? await sandboxApi.createJoinCode(body) : await sandboxApi.addServer(body);
-      setResult(joiningOf(r, name));
-      void refresh().catch(() => undefined);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [leaving, setLeaving] = useState(false);
+  const hosted = useHosted();
+  const tailscale = { hosted: !!hosted, pyoTailnet: !!s.tailscale, teamTailscale: !!teamTailscale(s) };
+  const block = addServerBlock(tailscale);
+  const { nameError, edgeError, draft, joined, live, again, keep, cancel } = useSandboxServerDraft(
+    name,
+    edgeDomainOf(edge),
+    // Nothing is made until it's known which Pyo this is, and never behind a block.
+    shown && canManage && hosted !== undefined && !block,
+  );
+  // The code works for a while: the countdown ticks, and once it's out the
+  // command is dead, so a new one is a click away.
+  const now = useNow(joined ? 60_000 : 5_000);
 
   // Wait for what decides the form: self-hosted or Pyo Cloud.
-  if (hosted === undefined) return null;
-  const block = addServerBlock({ hosted, pyoTailnet: !!s.tailscale, teamTailscale: !!teamTailscale(s) });
+  if (!shown || hosted === undefined) return null;
 
   if (!canManage)
     return (
-      <p className="text-[13px] text-muted-foreground">
-        Ask a team owner or admin to add a sandbox server.
-      </p>
+      <Panel>
+        <p className="p-5 text-[13px] text-muted-foreground">Ask a team owner or admin to add a sandbox server.</p>
+      </Panel>
     );
 
-  if (hosted && block === "tailscale")
-    return (
-      <p className="text-[13px] text-muted-foreground">
-        Sandbox servers join your team's tailnet. <SetUpTailscaleLink /> in Integrations first.
-      </p>
-    );
+  const invalid = draftWaiting(nameError, edgeError);
+  const expired = !!draft && !joined && now >= draft.expiresAt;
+  const error = live.error;
+  const without = joinsWithoutTailscale(tailscale);
+  const back = async () => {
+    setLeaving(true);
+    await cancel();
+    if (canGoBack) router.history.back();
+    else void navigate({ to: "/$team/sandboxes", params: { team: currentSlug() } });
+  };
 
   return (
-    <div className="space-y-4">
-      {hosted ? null : <NeedsTailscale />}
-      {result ? (
-        <JoinCommandView
-          joining={result}
-          joined={joined}
-          hint={hosted ? "Run this on the server." : "Run this on the server as root."}
-          busy={busy}
-          onAgain={() => void add()}
-          onDone={onDone}
-        />
-      ) : (
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void add();
-          }}
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Name" error={nameError || undefined}>
+    <>
+      <Panel>
+        <div className="space-y-5 p-5">
+          <div className="grid items-start gap-4 sm:grid-cols-2">
+            <Field label="Name" error={joined ? undefined : nameError || undefined}>
               {(p) => (
-                <Input {...p} mono value={name} onChange={(e) => setName(e.target.value.toLowerCase())} />
+                <Input
+                  {...p}
+                  mono
+                  value={name}
+                  disabled={!!joined}
+                  onChange={(e) => setName(e.target.value.toLowerCase())}
+                  autoFocus
+                />
               )}
             </Field>
             <Field
               label="Edge domain"
               optional
               hint="Serves sandbox ports. Point its wildcard at the server."
-              error={edgeError || undefined}
+              error={joined ? undefined : edgeError || undefined}
             >
               {(p) => (
                 <Input
@@ -337,40 +308,112 @@ export function AddSandboxServer({ onDone }: { onDone?: () => void }) {
                   mono
                   placeholder="sbx.example.com"
                   value={edge}
+                  disabled={!!joined}
                   onChange={(e) => setEdge(e.target.value.toLowerCase())}
                 />
               )}
             </Field>
           </div>
-          {error ? (
-            <Callout tone="danger">
-              {error.startsWith(TAILSCALE) ? (
-                <>
-                  Set up{" "}
-                  <AppLink href="/integrations#tailscale" className="font-medium underline">
-                    Tailscale
-                  </AppLink>
-                  {error.slice(TAILSCALE.length)}
-                </>
-              ) : (
-                error
-              )}
-            </Callout>
-          ) : null}
-          {/* The team has Tailscale, so NeedsTailscale above shows nothing: the reason the button is off goes here. */}
           {block === "pyo" ? (
             <Callout tone="warning">
               {s.user.isAdmin
                 ? "Pyo's own server isn't on Tailscale yet. Set up Tailscale in the team that runs Pyo."
                 : "Pyo's own server isn't on Tailscale yet. Ask an installation admin."}
             </Callout>
-          ) : null}
-          <Button type="submit" size="sm" disabled={busy || !!nameError || !!edgeError || !!block}>
-            {busy ? "Preparing…" : "Get the command"}
-          </Button>
-        </form>
+          ) : (
+            <div className="space-y-2 text-[13px]">
+              <p className="font-medium">{hosted ? "Run this on the server" : "Run this on the server as root"}</p>
+              {without ? (
+                <p className="text-[12px] text-muted-foreground">
+                  Without Tailscale, the terminal and files go through Pyo. The desktop needs Tailscale.{" "}
+                  <SetUpTailscaleLink />
+                </p>
+              ) : null}
+              {/* Room for the command before it's there, so nothing under it moves when it comes. */}
+              <div className="grid min-h-[150px]">
+                <LiveCommand
+                  command={invalid || expired ? undefined : draft?.command}
+                  stale={live.stale}
+                  waiting={
+                    invalid ??
+                    (expired ? (
+                      <>
+                        <span>This command expired.</span>
+                        <Button size="xs" variant="secondary" className="ml-auto" disabled={live.stale} onClick={again}>
+                          {live.stale ? "Getting…" : "Get a new command"}
+                        </Button>
+                      </>
+                    ) : undefined)
+                  }
+                  error={
+                    !error ? undefined : error.startsWith(TAILSCALE) ? (
+                      <span>
+                        Set up{" "}
+                        <AppLink href="/integrations#tailscale" className="font-medium underline">
+                          Tailscale
+                        </AppLink>
+                        {error.slice(TAILSCALE.length)}
+                      </span>
+                    ) : (
+                      error
+                    )
+                  }
+                >
+                  {draft && !joined ? (
+                    <p className="text-[12px] text-muted-foreground">
+                      Works once. Expires in {minutesLeft(draft.expiresAt, now)} min.
+                    </p>
+                  ) : null}
+                </LiveCommand>
+              </div>
+              {/* Its place is kept from the start, for the same reason. */}
+              {draft && !expired ? (
+                <JoinStatus joining={draft} joined={joined} />
+              ) : (
+                <div aria-hidden className="invisible">
+                  <JoinStatus joining={{ id: "", name, command: "", expiresAt: 0, joinedAt: null }} joined={undefined} />
+                </div>
+              )}
+              {!draft || joined || expired || without ? null : <TailnetLockWait name={draft.name} />}
+            </div>
+          )}
+        </div>
+      </Panel>
+      {block ? null : (
+        <div className="flex justify-end gap-2">
+          {joined ? (
+            <>
+              <ButtonLink href={`/clusters#sandbox-server-${joined.id}`} variant="secondary" size="sm">
+                View server
+              </ButtonLink>
+              {joined.state === "ready" ? (
+                <ButtonLink href="/sandboxes/new" size="sm">
+                  New sandbox
+                </ButtonLink>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Button variant="ghost" size="sm" disabled={leaving} onClick={() => void back()}>
+                Cancel
+              </Button>
+              {/* There from the start, so Cancel doesn't move when the server is made. */}
+              <ButtonLink
+                href={draft ? `/clusters#sandbox-server-${draft.id}` : "/clusters"}
+                variant="secondary"
+                size="sm"
+                onClick={keep}
+                className={draft ? "" : "invisible"}
+                aria-hidden={!draft}
+                tabIndex={draft ? undefined : -1}
+              >
+                Finish later
+              </ButtonLink>
+            </>
+          )}
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
