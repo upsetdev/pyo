@@ -1,3 +1,4 @@
+import { shownPath } from "~/lib/pyo/hosts";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppLink } from "~/components/ui/AppLink";
 import { Layered } from "~/components/ui/Layered";
@@ -284,7 +285,7 @@ function OverviewPage() {
                         href={servicePath(a.id, "domains")}
                         className="block truncate font-mono text-[12.5px] text-foreground hover:text-primary"
                       >
-                        {d.hostname}
+                        {shownPath(d)}
                       </AppLink>
                       <span className="block truncate text-[11.5px] text-muted-foreground">
                         {a.name}

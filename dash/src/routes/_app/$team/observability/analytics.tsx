@@ -22,6 +22,7 @@ import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
 import { compact, pct, plural } from "~/lib/pyo/format";
 import { countryName } from "~/lib/pyo/location";
 import { useQuery } from "~/lib/pyo/query";
+import { oneByHostname } from "~/lib/pyo/hosts";
 import { servicesIn, clustersIn, projectsIn, usePyo } from "~/lib/pyo/store";
 import type { TimeRange } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -71,6 +72,7 @@ function AnalyticsPage() {
         host: d.hostname,
         app: a.name,
         projectId: a.projectId,
+        primary: d.primary,
       })),
   );
   // Only projects that serve at least one website are worth filtering by.
@@ -80,10 +82,11 @@ function AnalyticsPage() {
   const project = projects.some((p) => p.id === search.project)
     ? search.project!
     : "all";
-  const sites =
+  const sites = oneByHostname(
     project === "all"
       ? allSites
-      : allSites.filter((x) => x.projectId === project);
+      : allSites.filter((x) => x.projectId === project),
+  );
   const site = sites.some((x) => x.id === search.site) ? search.site! : "all";
   const clusters = clustersIn(s);
   const cluster = clusters.some((c) => c.id === search.cluster)
