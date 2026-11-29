@@ -25,7 +25,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Detect the runtime, adopt running VMs, work for Pyo over its channel
-    /// and serve the API on the tailnet.
+    /// and serve the API on the tailnet, or through Pyo on a server with
+    /// no tailnet.
     Serve(Opts),
     /// Detect the runtime and print the capability report as JSON.
     Detect(Opts),
@@ -202,7 +203,9 @@ async fn open_network(s: &Setup, runtime: Runtime) -> (Option<Network>, Check) {
 }
 
 async fn serve(s: Setup) -> anyhow::Result<()> {
-    if s.cfg.listen.ip().is_unspecified() && !s.cfg.dev {
+    // A server with no tailnet listens nowhere for its API.
+    let relay = s.cfg.outbound.as_ref().is_some_and(|o| o.relay);
+    if !relay && s.cfg.listen.ip().is_unspecified() && !s.cfg.dev {
         bail!("The daemon API must listen on the tailnet address, not on every address.");
     }
     // A server that joined at Pyo's tailnet door before 0.52.0: Pyo no
@@ -270,14 +273,20 @@ async fn serve(s: Setup) -> anyhow::Result<()> {
         mgr.set_edge_url(url);
     }
     // Pyo never calls this server: it calls Pyo for its work, and serves
-    // browsers and SDKs on the tailnet over HTTPS.
-    let app = api::router(state.clone());
-    let at = tailnet_https.listen.unwrap_or(std::net::SocketAddr::new(
-        listen.ip(),
-        pyo_proto::sandbox::outbound::TAILNET_PORT,
-    ));
-    let bound = tailnet::serve(app, at, &outbound.tailnet_name, &tailnet_https).await?;
-    tracing::info!(listen = %bound, "pyo-sandbox is serving");
+    // browsers and SDKs on the tailnet over HTTPS. With no tailnet nothing
+    // listens for them: their calls come through Pyo, each on a socket the
+    // channel's client dials.
+    if relay {
+        tracing::info!("pyo-sandbox is serving. Browsers and SDKs reach it through Pyo");
+    } else {
+        let app = api::router(state.clone());
+        let at = tailnet_https.listen.unwrap_or(std::net::SocketAddr::new(
+            listen.ip(),
+            pyo_proto::sandbox::outbound::TAILNET_PORT,
+        ));
+        let bound = tailnet::serve(app, at, &outbound.tailnet_name, &tailnet_https).await?;
+        tracing::info!(listen = %bound, "pyo-sandbox is serving");
+    }
     let client = outbound::Client::load(
         state.clone(),
         outbound::store::Store::new(&root),
@@ -287,7 +296,7 @@ async fn serve(s: Setup) -> anyhow::Result<()> {
     )?;
     client.run().await;
     // Pyo no longer takes its key: its sandboxes keep running, and the
-    // tailnet keeps reaching them.
+    // tailnet keeps reaching them (the edge does, with no tailnet).
     std::future::pending::<()>().await;
     Ok(())
 }
