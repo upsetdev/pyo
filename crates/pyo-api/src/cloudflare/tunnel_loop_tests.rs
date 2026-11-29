@@ -766,7 +766,7 @@ async fn edge_account(nonce: &str) -> (Fake, String) {
     (cf, t.id)
 }
 
-fn fake_edge(cf: &Fake, tunnel: &str, follows_at: Option<i64>, leaves_at: Option<i64>) -> FakeEdge<'_> {
+fn fake_edge<'a>(cf: &'a Fake, tunnel: &str, follows_at: Option<i64>, leaves_at: Option<i64>) -> FakeEdge<'a> {
     FakeEdge {
         cf,
         tunnel: tunnel.to_owned(),
