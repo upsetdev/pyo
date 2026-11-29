@@ -43,6 +43,9 @@ pub struct Deploy {
     pub index_fallback: bool,
     pub headers: Vec<HeaderRule>,
     pub redirects: Vec<Redirect>,
+    /// Its files are blobs in this registry (the cluster's own), else read
+    /// through Pyo.
+    registry: Option<String>,
     last_used: AtomicI64,
 }
 
@@ -54,6 +57,7 @@ impl Deploy {
             deploy: "dpl_1".into(),
             files: files.into_iter().map(|f| (f.path.clone(), f)).collect(),
             index_fallback,
+            registry: None,
             headers: vec![],
             redirects,
             last_used: AtomicI64::new(0),
@@ -97,6 +101,14 @@ pub fn valid_id(s: &str) -> bool {
         && s.len() <= 64
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+/// A registry's host:port as Pyo names one: letters, digits, `.`, `-`, `:`.
+fn valid_host(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 253
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b':'))
 }
 
 /// A path's segments, percent-encoded for a URL.
@@ -201,6 +213,29 @@ impl Cache {
         Ok(res)
     }
 
+    /// A file in the cluster's registry: a blob of the site's repository,
+    /// by its SHA-256 (checked by the caller). The registry answers in the
+    /// cluster only, without a login.
+    async fn registry_blob(
+        &self,
+        host: &str,
+        site: &str,
+        sha256: &str,
+    ) -> anyhow::Result<reqwest::Response> {
+        let res = self
+            .http
+            .get(format!(
+                "http://{host}/v2/pyo/services/{site}/blobs/sha256:{sha256}"
+            ))
+            .timeout(Duration::from_secs(300))
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            bail!("the cluster's registry answered {}", res.status());
+        }
+        Ok(res)
+    }
+
     /// The deploy's manifest: on disk, else from Pyo (then kept on disk).
     async fn manifest(&self, site: &str, deploy: &str) -> anyhow::Result<SiteManifest> {
         let path = self.manifest_path(site, deploy);
@@ -234,15 +269,19 @@ impl Cache {
         {
             return Ok(path);
         }
-        let res = self
-            .get(&format!(
-                "sites/{}/deploys/{}/files/{}",
-                d.site,
-                d.deploy,
-                encode_path(&f.path)
-            ))
-            .await
-            .with_context(|| format!("couldn't fetch {}", f.path))?;
+        let res = match &d.registry {
+            Some(host) => self.registry_blob(host, &d.site, &f.sha256).await,
+            None => {
+                self.get(&format!(
+                    "sites/{}/deploys/{}/files/{}",
+                    d.site,
+                    d.deploy,
+                    encode_path(&f.path)
+                ))
+                .await
+            }
+        }
+        .with_context(|| format!("couldn't fetch {}", f.path))?;
         let tmp = self.dir.join("tmp").join(format!(
             "{}.{}",
             f.sha256,
@@ -317,6 +356,7 @@ impl Cache {
             index_fallback: m.index_fallback,
             headers: vec![],
             redirects: vec![],
+            registry: m.registry.filter(|r| valid_host(r)),
             last_used: AtomicI64::new(now()),
         };
         if let Some(text) = self.rules_file(&d, "_headers").await {
@@ -501,7 +541,7 @@ mod tests {
                     sha256: (*sha).to_owned(),
                 })
                 .collect(),
-            index_fallback: false,
+            ..Default::default()
         }
     }
 
@@ -545,6 +585,7 @@ mod tests {
                 sha256: sha.clone(),
             }],
             index_fallback: true,
+            ..Default::default()
         };
         let mp = cache.manifest_path("svc_1", "dpl_1");
         std::fs::create_dir_all(mp.parent().unwrap()).unwrap();
@@ -559,6 +600,56 @@ mod tests {
         assert_eq!(cache.blob(&d, &d.files["index.html"]).await.unwrap(), bp);
         // A deploy that isn't cached needs Pyo.
         assert!(cache.deploy("svc_1", "dpl_2").await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn files_in_the_clusters_registry_are_fetched_from_it() {
+        use axum::{Router, extract::Path, routing::get};
+        let body = b"<h1>from the registry</h1>".to_vec();
+        let sha = hex::encode(Sha256::digest(&body));
+        let asked = Arc::new(Mutex::new(vec![]));
+        let registry = {
+            let (body, asked) = (body.clone(), asked.clone());
+            Router::new().route(
+                "/v2/pyo/services/{svc}/blobs/{digest}",
+                get(move |Path((svc, digest)): Path<(String, String)>| {
+                    let (body, asked) = (body.clone(), asked.clone());
+                    async move {
+                        asked.lock().unwrap().push(format!("{svc} {digest}"));
+                        body
+                    }
+                }),
+            )
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
+
+        let dir = std::env::temp_dir().join(format!("pyo-static-reg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No login to Pyo: the manifest is cached, the file comes from the
+        // registry Pyo named in it.
+        let cache = Cache::open(dir.clone(), dir.join("no-login")).unwrap();
+        let manifest = SiteManifest {
+            files: vec![SiteFile {
+                path: "index.html".into(),
+                size: body.len() as u64,
+                sha256: sha.clone(),
+            }],
+            artifact: Some(format!("sha256:{}", "a".repeat(64))),
+            registry: Some(addr.to_string()),
+            ..Default::default()
+        };
+        let mp = cache.manifest_path("svc_1", "dpl_1");
+        std::fs::create_dir_all(mp.parent().unwrap()).unwrap();
+        std::fs::write(&mp, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(cache.warm("svc_1", "dpl_1").await.unwrap(), (1, 1));
+        assert_eq!(std::fs::read(cache.blob_path(&sha)).unwrap(), body);
+        assert_eq!(*asked.lock().unwrap(), [format!("svc_1 sha256:{sha}")]);
+        // A host that isn't one is never asked.
+        assert!(!valid_host("a/b@evil"));
+        server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

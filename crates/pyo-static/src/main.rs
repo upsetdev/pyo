@@ -5,8 +5,10 @@
 //! site and which of its folders. So a deploy or rollback is only a route
 //! change, and this server keeps no state of its own but its cache.
 //!
-//! Folders are read through Pyo (`/api/static/v1`, read-only, with the
-//! cluster's token in the `pyo-static-login` Secret) and kept in a cache on
+//! Folders' manifests are read through Pyo (`/api/static/v1`, read-only,
+//! with the cluster's login in the `pyo-static-login` Secret), their files
+//! from the cluster's own registry when Pyo names one (Pyo Cloud), else
+//! through Pyo too. Both are kept in a cache on
 //! the pod's disk: the deploy's manifest, and each file by its SHA-256 (a
 //! file that didn't change between deploys is fetched once). A site whose
 //! folder is cached keeps answering while Pyo or its store can't be

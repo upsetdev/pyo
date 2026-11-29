@@ -898,7 +898,7 @@ impl Builder {
             None => vec![],
         };
         let site = match (&export, &digest) {
-            (Some(dir), Some(_)) => self.upload_site(&job.id, dir).await,
+            (Some(dir), Some(_)) => self.upload_site(job, dir).await,
             _ => None,
         };
         Ok(BuildResult {
@@ -916,14 +916,16 @@ impl Builder {
 }
 
 impl Builder {
-    /// Uploads a static build's output to be served as static files. None
-    /// (said in the build log) when it can't be: then it runs as a service
-    /// from its image.
+    /// Puts a static build's output where it's served from as static files:
+    /// its files in the registry the image went to, its manifest at Pyo.
+    /// None (said in the build log) when it can't be: then it runs as a
+    /// service from its image.
     async fn upload_site(
         &self,
-        job: &str,
+        build: &BuildJob,
         export: &std::path::Path,
     ) -> Option<pyo_proto::site::SiteUpload> {
+        let job = build.id.as_str();
         let found = {
             let export = export.to_path_buf();
             tokio::task::spawn_blocking(move || {
@@ -932,7 +934,7 @@ impl Builder {
             })
             .await
         };
-        let (m, on_disk, warnings) = match found {
+        let (mut m, on_disk, warnings) = match found {
             Ok(Ok(found)) => found,
             Ok(Err(e)) => {
                 self.log(
@@ -958,13 +960,29 @@ impl Builder {
             job,
             "info",
             &format!(
-                "Uploading the site: {} files, {}",
+                "Pushing the site: {} files, {}",
                 m.files.len(),
                 size_label(bytes)
             ),
         )
         .await;
-        match site::upload(&self.http, &self.auth, &self.base, job, &m, &on_disk).await {
+        let registry = site::Registry {
+            http: &self.http,
+            host: &build.registry_host,
+            token: &self.token,
+            repository: build
+                .push_repository
+                .strip_prefix(&format!("{}/", build.registry_host))
+                .unwrap_or(&build.push_repository),
+        };
+        let pushed = match site::push(&registry, &m, &on_disk).await {
+            Ok(digest) => {
+                m.artifact = Some(digest);
+                site::upload(&self.http, &self.auth, &self.base, job, &m, &on_disk).await
+            }
+            Err(e) => Err(e),
+        };
+        match pushed {
             Ok(()) => Some(pyo_proto::site::SiteUpload {
                 files: m.files.len() as u64,
                 bytes,
@@ -975,7 +993,7 @@ impl Builder {
                     job,
                     "warn",
                     &format!(
-                        "Running it as a service: the site's files couldn't be uploaded ({e:#})."
+                        "Running it as a service: the site's files couldn't be pushed ({e:#})."
                     ),
                 )
                 .await;

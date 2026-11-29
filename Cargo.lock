@@ -3592,6 +3592,7 @@ name = "pyo-builder"
 version = "0.52.0"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.23.1",
  "flate2",
  "futures",

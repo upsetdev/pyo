@@ -152,8 +152,8 @@ pub fn manifest(
         );
     }
     let mut m = SiteManifest {
-        files: vec![],
         index_fallback,
+        ..Default::default()
     };
     let mut on_disk = vec![];
     let mut total = 0u64;
@@ -232,7 +232,158 @@ async fn check(res: reqwest::Response) -> anyhow::Result<()> {
     }
 }
 
-/// Uploads the folder through Pyo: its manifest, each file, then done.
+/// A registry's answer, when it isn't a success.
+async fn registry_ok(res: reqwest::Response, what: &str) -> anyhow::Result<reqwest::Response> {
+    if res.status().is_success() {
+        return Ok(res);
+    }
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    bail!(
+        "the registry answered {status} to {what}: {}",
+        text.chars().take(200).collect::<String>()
+    )
+}
+
+/// The registry the image went to (`registry`, host:port, plain HTTP as
+/// BuildKit pushes), logged in as this builder when it has a login.
+pub struct Registry<'a> {
+    pub http: &'a reqwest::Client,
+    pub host: &'a str,
+    pub token: &'a str,
+    /// "pyo/services/<id>".
+    pub repository: &'a str,
+}
+
+impl Registry<'_> {
+    fn req(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
+        let r = self.http.request(method, url);
+        if self.token.is_empty() {
+            r
+        } else {
+            r.basic_auth("pyo-builder", Some(self.token))
+        }
+    }
+
+    fn url(&self, rest: &str) -> String {
+        format!("http://{}/v2/{}/{rest}", self.host, self.repository)
+    }
+
+    /// One blob, unless the repository has it already.
+    async fn blob(
+        &self,
+        sha256: &str,
+        size: u64,
+        body: impl Fn() -> anyhow::Result<reqwest::Body>,
+    ) -> anyhow::Result<()> {
+        let have = self
+            .req(
+                reqwest::Method::HEAD,
+                &self.url(&format!("blobs/sha256:{sha256}")),
+            )
+            .timeout(std::time::Duration::from_secs(30))
+            .send()
+            .await?;
+        if have.status().is_success() {
+            return Ok(());
+        }
+        let started = registry_ok(
+            self.req(reqwest::Method::POST, &self.url("blobs/uploads/"))
+                .header("content-length", 0)
+                .timeout(std::time::Duration::from_secs(30))
+                .send()
+                .await?,
+            "starting an upload",
+        )
+        .await?;
+        let location = started
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .context("the registry gave no upload address")?;
+        let mut url = if location.starts_with('/') {
+            format!("http://{}{location}", self.host)
+        } else {
+            location.to_owned()
+        };
+        url.push(if url.contains('?') { '&' } else { '?' });
+        url.push_str(&format!("digest=sha256:{sha256}"));
+        registry_ok(
+            self.req(reqwest::Method::PUT, &url)
+                .header("content-type", "application/octet-stream")
+                .header("content-length", size)
+                .body(body()?)
+                .timeout(std::time::Duration::from_secs(600))
+                .send()
+                .await?,
+            "a file",
+        )
+        .await
+        .map(|_| ())
+    }
+}
+
+/// Pushes the folder's files to the registry the image went to, each a
+/// blob named by its SHA-256, then the manifest that keeps them there
+/// (pyo-proto's `registry_manifest`). Its digest comes back.
+pub async fn push(
+    r: &Registry<'_>,
+    m: &SiteManifest,
+    on_disk: &[PathBuf],
+) -> anyhow::Result<String> {
+    let mut seen = std::collections::HashSet::new();
+    let distinct: Vec<(&SiteFile, &PathBuf)> = m
+        .files
+        .iter()
+        .zip(on_disk)
+        .filter(|(f, _)| seen.insert(f.sha256.as_str()))
+        .collect();
+    let mut sends = futures::stream::iter(distinct)
+        .map(|(f, p)| async move {
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                let open = || -> anyhow::Result<reqwest::Body> {
+                    let file = std::fs::File::open(p)?;
+                    Ok(reqwest::Body::wrap_stream(
+                        tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file)),
+                    ))
+                };
+                match r.blob(&f.sha256, f.size, open).await {
+                    Ok(()) => return anyhow::Ok(()),
+                    Err(e) if tries >= 3 => {
+                        return Err(e.context(format!("couldn't push {}", f.path)));
+                    }
+                    Err(_) => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
+                }
+            }
+        })
+        .buffer_unordered(PARALLEL);
+    while let Some(res) = sends.next().await {
+        res?;
+    }
+    let empty = hex::encode(Sha256::digest(site::EMPTY_CONFIG));
+    r.blob(&empty, site::EMPTY_CONFIG.len() as u64, || {
+        Ok(reqwest::Body::from(site::EMPTY_CONFIG))
+    })
+    .await?;
+    let manifest = site::registry_manifest(m);
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
+    registry_ok(
+        r.req(reqwest::Method::PUT, &r.url(&format!("manifests/{digest}")))
+            .header("content-type", site::OCI_MANIFEST)
+            .body(manifest)
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await?,
+        "the site's manifest",
+    )
+    .await?;
+    Ok(digest)
+}
+
+/// Uploads the folder through Pyo: its manifest, each file (unless they're
+/// in the registry already: `m.artifact`), then done.
 pub async fn upload(
     http: &reqwest::Client,
     auth: &crate::Auth,
@@ -245,7 +396,12 @@ pub async fn upload(
     let manifest = serde_json::to_vec(m)?;
     let req = http.post(&jobs).header("content-type", "application/json");
     check(auth.sign(req, "POST", &jobs, &manifest).body(manifest).send().await?).await?;
-    let mut sends = futures::stream::iter(m.files.iter().zip(on_disk))
+    let to_send = if m.artifact.is_some() {
+        0
+    } else {
+        m.files.len()
+    };
+    let mut sends = futures::stream::iter(m.files.iter().zip(on_disk).take(to_send))
         .map(|(f, p)| {
             let url = format!("{jobs}/files/{}", encode_path(&f.path));
             async move {
@@ -297,6 +453,124 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[tokio::test]
+    async fn a_sites_files_are_pushed_to_the_registry_once() {
+        use axum::{body::Body, http::Request, response::IntoResponse};
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+        #[derive(Default)]
+        struct Fake {
+            blobs: HashMap<String, Vec<u8>>,
+            manifests: HashMap<String, Vec<u8>>,
+            uploads: usize,
+        }
+        let fake = Arc::new(Mutex::new(Fake::default()));
+        let handler = {
+            let fake = fake.clone();
+            move |req: Request<Body>| {
+                let fake = fake.clone();
+                async move {
+                    let method = req.method().clone();
+                    let uri = req.uri().clone();
+                    let path = uri.path().to_owned();
+                    let query = uri.query().unwrap_or("").to_owned();
+                    let auth = req.headers().get("authorization").cloned();
+                    let ctype = req.headers().get("content-type").cloned();
+                    let body = axum::body::to_bytes(req.into_body(), 1 << 24)
+                        .await
+                        .unwrap()
+                        .to_vec();
+                    assert!(auth.is_some(), "logged in as the builder");
+                    assert!(path.starts_with("/v2/pyo/services/svc_1/"), "{path}");
+                    let mut f = fake.lock().unwrap();
+                    let digest = |s: &str| s.rsplit_once("sha256:").map(|(_, d)| d.to_owned());
+                    match method.as_str() {
+                        "HEAD" if path.contains("/blobs/sha256:") => {
+                            let have = f.blobs.contains_key(&digest(&path).unwrap());
+                            (if have {
+                                axum::http::StatusCode::OK
+                            } else {
+                                axum::http::StatusCode::NOT_FOUND
+                            })
+                            .into_response()
+                        }
+                        "POST" if path.ends_with("/blobs/uploads/") => {
+                            f.uploads += 1;
+                            let n = f.uploads;
+                            (
+                                axum::http::StatusCode::ACCEPTED,
+                                [(
+                                    "location",
+                                    format!("/v2/pyo/services/svc_1/blobs/uploads/u{n}?_state=s"),
+                                )],
+                            )
+                                .into_response()
+                        }
+                        "PUT" if path.contains("/blobs/uploads/") => {
+                            assert!(query.starts_with("_state=s&digest=sha256:"), "{query}");
+                            let d = digest(&query).unwrap();
+                            assert_eq!(hex::encode(Sha256::digest(&body)), d);
+                            f.blobs.insert(d, body);
+                            axum::http::StatusCode::CREATED.into_response()
+                        }
+                        "PUT" if path.contains("/manifests/sha256:") => {
+                            assert_eq!(ctype.unwrap(), site::OCI_MANIFEST);
+                            let d = digest(&path).unwrap();
+                            assert_eq!(hex::encode(Sha256::digest(&body)), d);
+                            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                            for l in v["layers"].as_array().unwrap().iter().chain([&v["config"]]) {
+                                assert!(
+                                    f.blobs.contains_key(
+                                        &digest(l["digest"].as_str().unwrap()).unwrap()
+                                    )
+                                );
+                            }
+                            f.manifests.insert(d, body);
+                            axum::http::StatusCode::CREATED.into_response()
+                        }
+                        _ => axum::http::StatusCode::METHOD_NOT_ALLOWED.into_response(),
+                    }
+                }
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().fallback(handler))
+                .await
+                .unwrap()
+        });
+
+        let dir = tmp("push");
+        std::fs::write(dir.join("index.html"), "<h1>hi</h1>").unwrap();
+        std::fs::write(dir.join("copy.html"), "<h1>hi</h1>").unwrap();
+        std::fs::write(dir.join("a.css"), "a{}").unwrap();
+        let (m, on_disk, _) = manifest(&dir, false).unwrap();
+        let http = reqwest::Client::new();
+        let r = Registry {
+            http: &http,
+            host: &host,
+            token: "tok",
+            repository: "pyo/services/svc_1",
+        };
+        let digest = push(&r, &m, &on_disk).await.unwrap();
+        {
+            let f = fake.lock().unwrap();
+            // Two distinct files and the empty config.
+            assert_eq!(f.blobs.len(), 3);
+            assert_eq!(f.uploads, 3);
+            assert!(
+                f.manifests
+                    .contains_key(digest.strip_prefix("sha256:").unwrap())
+            );
+        }
+        // Pushed again: nothing new goes up, and the same manifest.
+        assert_eq!(push(&r, &m, &on_disk).await.unwrap(), digest);
+        assert_eq!(fake.lock().unwrap().uploads, 3);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

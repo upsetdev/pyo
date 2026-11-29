@@ -1,16 +1,21 @@
-//! Pyo Static (pyo-proto's site.rs): static builds' folders, kept in the
-//! team's bucket of Pyo's store (`sites/<service>/<deployment>/`), and
-//! read by each cluster's `pyo-static`.
+//! Pyo Static (pyo-proto's site.rs): static builds' folders, read by each
+//! cluster's `pyo-static`. Pyo keeps each folder's manifest; the files are
+//! in the registry the build pushed its image to, blobs of the service's
+//! repository (`pyo/services/<service>`). Folders uploaded before that
+//! are in the team's bucket of Pyo's store (`sites/<service>/<deployment>/`).
 //!
-//! - The builder uploads a static build's output: it starts the upload
-//!   with the folder's manifest, puts each file, and marks it done
-//!   (`/api/builder/v1/jobs/<id>/site…`). A deployment serves its folder
-//!   only once it's complete ([`site_for`]); a build that couldn't upload
-//!   runs as a service from its image, as before.
-//! - `pyo-static` reads the manifest and the files through Pyo
-//!   (`/api/static/v1`), read-only, with its cluster's token
-//!   ([`reader_token`]): only folders of that cluster's sites that are
-//!   complete and not removed.
+//! - The builder pushes the files and a manifest that keeps them to the
+//!   registry, then gives Pyo the folder's manifest with that manifest's
+//!   digest (`artifact`), and marks it done (`/api/builder/v1/jobs/<id>/site…`).
+//!   A deployment serves its folder only once it's complete ([`site_for`]);
+//!   a build whose files couldn't be pushed runs as a service from its
+//!   image, as before.
+//! - `pyo-static` reads the manifest through Pyo (`/api/static/v1`),
+//!   read-only, with its cluster's login: only folders of that cluster's
+//!   sites that are complete and not removed. It reads the files from its
+//!   cluster's own registry where the cluster has one (Pyo Cloud, which
+//!   doesn't reach it), else through Pyo, which reads them from its own
+//!   registry (or its store, for older folders).
 //! - The newest [`KEEP`] folders of each service stay for rollbacks; older
 //!   ones, and those of deleted services, are removed by [`sweeper`].
 
@@ -248,15 +253,28 @@ async fn start_upload(
     Json(m): Json<SiteManifest>,
 ) -> ApiResult<Json<Value>> {
     let (deployment, service, team, cluster) = upload_job(&s, &b, &id).await?;
-    if crate::backup::local_store().is_none() || reader_key().is_none() {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "This installation has no storage of its own for static sites.",
-        ));
+    let mut m = m;
+    // Pyo says where pyo-static reads from, never the builder.
+    m.registry = None;
+    match &m.artifact {
+        // Its files are in the registry already.
+        Some(d) if !site::valid_digest(d) => {
+            return Err(ApiError::bad_request("That isn't a registry digest."));
+        }
+        Some(_) => {}
+        None if crate::backup::local_store().is_none() || reader_key().is_none() => {
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "This installation has no storage of its own for static sites.",
+            ));
+        }
+        None => {}
     }
     let (files, bytes) = check_manifest(&m).map_err(ApiError::bad_request)?;
-    // The team's bucket and key, made on first use.
-    Store::for_team(&s.db, &team).await?;
+    if m.artifact.is_none() {
+        // The team's bucket and key, made on first use.
+        Store::for_team(&s.db, &team).await?;
+    }
     sqlx::query(
         "INSERT INTO pyo.static_sites (deployment_id, team_id, service_id, cluster_id, manifest, files, bytes)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -502,31 +520,54 @@ impl FromRequestParts<AppState> for StaticReader {
     }
 }
 
-/// A folder this cluster's `pyo-static` may read: its team, when it's one
-/// of the cluster's sites, complete and not removed.
-async fn published(db: &PgPool, r: &StaticReader, site: &str, deploy: &str) -> ApiResult<String> {
-    sqlx::query_scalar(
-        "SELECT team_id FROM pyo.static_sites WHERE deployment_id = $1 AND service_id = $2 AND cluster_id = $3 AND complete AND removed_at IS NULL",
+/// A folder this cluster's `pyo-static` may read: its team and manifest,
+/// when it's one of the cluster's sites, complete and not removed.
+async fn published(
+    db: &PgPool,
+    r: &StaticReader,
+    site: &str,
+    deploy: &str,
+) -> ApiResult<(String, SiteManifest)> {
+    let (team, m): (String, Value) = sqlx::query_as(
+        "SELECT team_id, manifest FROM pyo.static_sites WHERE deployment_id = $1 AND service_id = $2 AND cluster_id = $3 AND complete AND removed_at IS NULL",
     )
     .bind(deploy)
     .bind(site)
     .bind(&r.cluster_id)
     .fetch_optional(db)
     .await?
-    .ok_or_else(|| ApiError::not_found("Site"))
+    .ok_or_else(|| ApiError::not_found("Site"))?;
+    Ok((team, serde_json::from_value(m).unwrap_or_default()))
+}
+
+/// Whether a cluster's builds are in its own registry, which only the
+/// cluster reaches (in-cluster registries, Pyo Cloud), not Pyo's.
+async fn own_registry(db: &PgPool, cluster_id: &str) -> ApiResult<bool> {
+    if !crate::deploy::in_cluster_registries() {
+        return Ok(false);
+    }
+    let same: bool = sqlx::query_scalar(
+        "SELECT coalesce((SELECT same_cluster FROM pyo.clusters WHERE id = $1), false)",
+    )
+    .bind(cluster_id)
+    .fetch_one(db)
+    .await?;
+    Ok(!same)
+}
+
+/// Where `pyo-static` reads a folder's files from: the cluster's own
+/// registry for files there that Pyo can't reach, else through Pyo.
+fn reads_from(own_registry: bool, m: &SiteManifest) -> Option<String> {
+    (own_registry && m.artifact.is_some()).then(|| crate::deploy::INTERNAL_DEFAULT.to_owned())
 }
 
 async fn manifest(
     State(s): State<AppState>,
     r: StaticReader,
     Path((site, deploy)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
-    published(&s.db, &r, &site, &deploy).await?;
-    let m: Value =
-        sqlx::query_scalar("SELECT manifest FROM pyo.static_sites WHERE deployment_id = $1")
-            .bind(&deploy)
-            .fetch_one(&s.db)
-            .await?;
+) -> ApiResult<Json<SiteManifest>> {
+    let (_, mut m) = published(&s.db, &r, &site, &deploy).await?;
+    m.registry = reads_from(own_registry(&s.db, &r.cluster_id).await?, &m);
     Ok(Json(m))
 }
 
@@ -538,18 +579,42 @@ async fn file(
     if !site::valid_path(&path) {
         return Err(ApiError::not_found("File"));
     }
-    let team = published(&s.db, &r, &site, &deploy).await?;
-    let store = Store::for_team(&s.db, &team).await?;
-    let res = store
-        .request(
-            reqwest::Method::GET,
-            &object_key(&site, &deploy, &path),
-            EMPTY_SHA256,
-        )
-        .timeout(Duration::from_secs(600))
-        .send()
-        .await
-        .map_err(anyhow::Error::from)?;
+    let (team, m) = published(&s.db, &r, &site, &deploy).await?;
+    let res = if m.artifact.is_some() {
+        // A blob of the service's repository in Pyo's registry.
+        if own_registry(&s.db, &r.cluster_id).await? {
+            return Err(ApiError::conflict(
+                "This site's files are in its cluster's registry.",
+            ));
+        }
+        let f = m
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .ok_or_else(|| ApiError::not_found("File"))?;
+        reqwest::Client::new()
+            .get(format!(
+                "http://{}/v2/pyo/services/{site}/blobs/sha256:{}",
+                crate::deploy::registry().internal,
+                f.sha256
+            ))
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .map_err(anyhow::Error::from)?
+    } else {
+        Store::for_team(&s.db, &team)
+            .await?
+            .request(
+                reqwest::Method::GET,
+                &object_key(&site, &deploy, &path),
+                EMPTY_SHA256,
+            )
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .map_err(anyhow::Error::from)?
+    };
     if res.status() == StatusCode::NOT_FOUND {
         return Err(ApiError::not_found("File"));
     }
@@ -585,22 +650,42 @@ async fn mark_removed(db: &PgPool) -> anyhow::Result<u64> {
     Ok(r.rows_affected())
 }
 
-/// Deletes the files of folders marked removed, then their rows.
+/// Deletes the files of folders marked removed, then their rows. Files in
+/// a registry: the manifest that keeps them, when it's Pyo's registry (the
+/// registry's garbage collection frees them). A cluster's own registry
+/// isn't reached from here, as for its images.
 async fn remove_files(db: &PgPool) -> anyhow::Result<()> {
-    let rows: Vec<(String, String, String, Value)> = sqlx::query_as(
-        "SELECT deployment_id, team_id, service_id, manifest FROM pyo.static_sites WHERE removed_at IS NOT NULL ORDER BY removed_at LIMIT 20",
+    let rows: Vec<(String, String, String, String, Value)> = sqlx::query_as(
+        "SELECT deployment_id, team_id, service_id, cluster_id, manifest FROM pyo.static_sites WHERE removed_at IS NOT NULL ORDER BY removed_at LIMIT 20",
     )
     .fetch_all(db)
     .await?;
-    for (deployment, team, service, manifest) in rows {
-        let store = Store::for_team(db, &team)
-            .await
-            .map_err(|e| anyhow::anyhow!(e.message))?;
+    for (deployment, team, service, cluster, manifest) in rows {
         let m: SiteManifest = serde_json::from_value(manifest).unwrap_or_default();
-        for f in &m.files {
-            store
-                .delete(&object_key(&service, &deployment, &f.path))
-                .await?;
+        if let Some(digest) = &m.artifact {
+            let own = own_registry(db, &cluster)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            // The same files deployed again have the same manifest.
+            let shared: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pyo.static_sites WHERE service_id = $1 AND manifest->>'artifact' = $2 AND removed_at IS NULL)",
+            )
+            .bind(&service)
+            .bind(digest)
+            .fetch_one(db)
+            .await?;
+            if !own && !shared {
+                crate::deploy::delete_image(&format!("pyo/services/{service}"), digest).await?;
+            }
+        } else {
+            let store = Store::for_team(db, &team)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            for f in &m.files {
+                store
+                    .delete(&object_key(&service, &deployment, &f.path))
+                    .await?;
+            }
         }
         sqlx::query("DELETE FROM pyo.static_sites WHERE deployment_id = $1")
             .bind(&deployment)
@@ -613,9 +698,6 @@ async fn remove_files(db: &PgPool) -> anyhow::Result<()> {
 
 /// Every 10 minutes: removes the folders no deployment will serve again.
 pub async fn sweeper(db: PgPool) {
-    if crate::backup::local_store().is_none() {
-        return;
-    }
     let mut tick = tokio::time::interval(Duration::from_secs(10 * 60));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -647,7 +729,7 @@ mod tests {
     fn a_folder_is_checked_before_its_upload() {
         let ok = SiteManifest {
             files: vec![file("index.html", 10), file("a/b.css", 5)],
-            index_fallback: false,
+            ..Default::default()
         };
         assert_eq!(check_manifest(&ok), Ok((2, 15)));
         let mut m = ok.clone();
@@ -666,6 +748,20 @@ mod tests {
         m.files[0].sha256 = "nope".into();
         assert!(check_manifest(&m).is_err());
         assert!(check_manifest(&SiteManifest::default()).is_err());
+    }
+
+    #[test]
+    fn pyo_static_reads_the_clusters_registry_only_where_pyo_cant() {
+        let mut m = SiteManifest::default();
+        // Files in Pyo's store: always through Pyo.
+        assert_eq!(reads_from(true, &m), None);
+        m.artifact = Some(format!("sha256:{}", "a".repeat(64)));
+        // In Pyo's registry: through Pyo; in the cluster's own: from it.
+        assert_eq!(reads_from(false, &m), None);
+        assert_eq!(
+            reads_from(true, &m).as_deref(),
+            Some(crate::deploy::INTERNAL_DEFAULT)
+        );
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Pyo Static: a static build's output, served as files by `pyo-static`
 //! (one per cluster) instead of a pod per site.
 //!
-//! The builder uploads a static build's output folder; each deploy is its
-//! own folder (`sites/<service>/<deploy>/` in the team's bucket), so a
-//! deploy or a rollback only moves the site's pointer. The pointer rides on
+//! The builder pushes a static build's output folder to the registry its
+//! image went to, each file a blob by its SHA-256; each deploy is its own
+//! folder (its manifest at Pyo), so a deploy or a rollback only moves the
+//! site's pointer. The pointer rides on
 //! the site's routes: the gateway sets [`crate::system::STATIC_HEADER`] to
 //! `<service>/<deploy>` on every request it sends to `pyo-static`.
 //!
@@ -33,6 +34,61 @@ pub struct SiteManifest {
     pub files: Vec<SiteFile>,
     #[serde(default)]
     pub index_fallback: bool,
+    /// Its files are in the registry the build pushed to, each a blob of
+    /// `pyo/services/<service>` named by its SHA-256: this is the digest of
+    /// the manifest there that holds them ([`registry_manifest`]), so the
+    /// registry keeps them. None: they were uploaded to Pyo's store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<String>,
+    /// Set by Pyo for `pyo-static`: read the blobs from this registry
+    /// (host:port, the cluster's own). None: read the files through Pyo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+}
+
+/// The empty JSON object, as OCI's empty config descriptor.
+pub const EMPTY_CONFIG: &[u8] = b"{}";
+const EMPTY_CONFIG_SHA256: &str =
+    "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
+pub const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+
+/// The OCI manifest that keeps a deploy's files in the registry: one layer
+/// per distinct file, by its SHA-256. Pushed by digest (no tag).
+pub fn registry_manifest(m: &SiteManifest) -> Vec<u8> {
+    let mut seen = std::collections::HashSet::new();
+    let layers: Vec<serde_json::Value> = m
+        .files
+        .iter()
+        .filter(|f| seen.insert(f.sha256.as_str()))
+        .map(|f| {
+            serde_json::json!({
+                "mediaType": "application/octet-stream",
+                "digest": format!("sha256:{}", f.sha256),
+                "size": f.size,
+            })
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": OCI_MANIFEST,
+        "artifactType": "application/vnd.pyo.site.v1",
+        "config": {
+            "mediaType": "application/vnd.oci.empty.v1+json",
+            "digest": format!("sha256:{EMPTY_CONFIG_SHA256}"),
+            "size": EMPTY_CONFIG.len(),
+        },
+        "layers": layers,
+    }))
+    .unwrap_or_default()
+}
+
+/// A registry digest: `sha256:` and 64 lowercase hex digits.
+pub fn valid_digest(d: &str) -> bool {
+    d.strip_prefix("sha256:").is_some_and(|h| {
+        h.len() == 64
+            && h.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -572,6 +628,44 @@ pub fn headers_for(rules: &[HeaderRule], path: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deploys_files_are_kept_by_one_registry_manifest() {
+        use sha2::{Digest, Sha256};
+        let empty: String = Sha256::digest(EMPTY_CONFIG)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(empty, EMPTY_CONFIG_SHA256);
+        let f = |p: &str, sha: char| SiteFile {
+            path: p.into(),
+            size: 3,
+            sha256: sha.to_string().repeat(64),
+        };
+        let m = SiteManifest {
+            files: vec![f("a.html", 'a'), f("b.html", 'b'), f("c.html", 'a')],
+            ..Default::default()
+        };
+        let v: serde_json::Value = serde_json::from_slice(&registry_manifest(&m)).unwrap();
+        assert_eq!(v["mediaType"], OCI_MANIFEST);
+        // The same content twice is one layer.
+        assert_eq!(v["layers"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v["layers"][1]["digest"],
+            format!("sha256:{}", "b".repeat(64))
+        );
+        assert!(valid_digest(&format!("sha256:{}", "a".repeat(64))));
+        assert!(!valid_digest(&format!("sha256:{}", "A".repeat(64))));
+        assert!(!valid_digest("sha256:abc"));
+        // Old manifests read the same, and print no new fields.
+        let old: SiteManifest =
+            serde_json::from_str(r#"{"files":[],"indexFallback":true}"#).unwrap();
+        assert_eq!(old.artifact, None);
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"files":[],"indexFallback":true}"#
+        );
+    }
 
     #[test]
     fn paths_stay_in_the_folder() {
