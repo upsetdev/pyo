@@ -184,7 +184,7 @@ async fn apply_target(
 ) -> anyhow::Result<bool> {
     let client = &agent.kube;
     let spec = gateway::target_spec(t, waf)?;
-    let Some((notes, _)) = gateway::apply_routes(agent, &spec, true).await? else {
+    let Some((notes, _)) = gateway::apply_routes(agent, &spec, true, None).await? else {
         return Ok(false);
     };
     for note in notes {

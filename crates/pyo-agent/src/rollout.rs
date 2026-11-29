@@ -1574,9 +1574,20 @@ async fn apply_web_routes(
     spec: &DeploySpec,
     r: &mut Reporter<'_>,
 ) -> anyhow::Result<()> {
-    let (notes, domains) = crate::gateway::apply_routes(agent, spec, false)
-        .await?
-        .unwrap_or_default();
+    // A write waiting for a webhook that doesn't answer yet (cert-manager's,
+    // right after the cluster's connect command) says so in the log while
+    // it waits.
+    let (progress, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+    let applying = async move {
+        crate::gateway::apply_routes(agent, spec, false, Some(&progress)).await
+    };
+    let logging = async {
+        while let Some(line) = waiting.recv().await {
+            r.log("info", &line).await;
+        }
+    };
+    let (applied, ()) = tokio::join!(applying, logging);
+    let (notes, domains) = applied?.unwrap_or_default();
     for note in notes {
         r.log("warn", &note).await;
     }

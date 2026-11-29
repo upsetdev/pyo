@@ -53,6 +53,7 @@ mod trust;
 mod upgrade;
 mod volumes;
 mod waf;
+mod webhook;
 
 use std::{
     collections::HashMap,
