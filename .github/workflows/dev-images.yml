@@ -233,10 +233,10 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           ref() {
-            local d
-            d=$(crane digest "$DEV_IMAGES/$1:$2$GITHUB_SHA")
-            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$DEV_IMAGES/$1:$2$GITHUB_SHA isn't on ghcr.io." >&2; return 1; }
-            echo "$DEV_IMAGES/$1:$2$GITHUB_SHA@$d"
+            local d prefix=${2:-}
+            d=$(crane digest "$DEV_IMAGES/$1:$prefix$GITHUB_SHA")
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$DEV_IMAGES/$1:$prefix$GITHUB_SHA isn't on ghcr.io." >&2; return 1; }
+            echo "$DEV_IMAGES/$1:$prefix$GITHUB_SHA@$d"
           }
           sum() { cut -d' ' -f1 "files/$1.tar.gz.sha256"; }
           cp deploy/sandbox.sh files/sandbox.sh
@@ -263,6 +263,9 @@ jobs:
             }' > files/release.json
           cat files/release.json
           grep -qx "  \"commit\": \"$GITHUB_SHA\"," files/release.json
+          # A lookup that failed inside $(…) leaves an empty value: stop here.
+          jq -e '[.images[] | test("^ghcr\\.io/upsetdev/pyo-dev/[a-z0-9-]+:[a-z0-9.-]+@sha256:[0-9a-f]{64}$")] | all' files/release.json >/dev/null ||
+            { echo "::error::release.json names an image without its digest."; exit 1; }
       # Keyless, with the signing config release.yml uses (Sigstore's public
       # instance, Rekor v1), as this workflow at this ref.
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
