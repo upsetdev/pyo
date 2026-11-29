@@ -27,7 +27,8 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
    [Restarts of the gateway, the WAF and the tunnel](#restarts-of-the-gateway-the-waf-and-the-tunnel)).
 5. Write the API reference for the docs (see [API reference](#api-reference)):
    `cargo run -p pyo-api --bin openapi`.
-6. Commit that to `main`, and wait for CI to pass.
+6. Commit that to `main`, and wait for CI to pass. The release then skips
+   its own run of the tests (see below).
 7. Tag the commit and push the tag:
 
    ```bash
@@ -35,8 +36,12 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
    git push origin v0.1.0
    ```
 
-`.github/workflows/release.yml` then checks that the tag matches `Cargo.toml`,
-runs the tests (the WAF's Go tests in `waf/` too), publishes signed images
+`.github/workflows/release.yml` then checks that the tag matches `Cargo.toml`
+and that the template catalog matches pyo-templates' `main`. It runs the
+tests (Rust, the dashboard's typecheck, the WAF's Go tests in `waf/`) only
+when no CI run of a push of the tagged commit passed: it asks GitHub's API
+for one. A pull request's run doesn't count, and a CI run still going isn't
+waited for. Then it publishes signed images
 to `ghcr.io/upsetdev/{pyo,pyo-agent,pyo-builder,pyo-flows,pyo-waf,pyo-geoip,pyo-db-controller,pyo-kv,pyo-static,pyo-postgres,pyo-mysql-operator,pyo-mysql-backup}`
 and copies them to the same names on Docker Hub
 (see [Image names](#image-names);

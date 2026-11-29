@@ -32,6 +32,9 @@ jobs:
   verify:
     name: Verify
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # CI's runs of the tagged commit.
     outputs:
       version: ${{ steps.version.outputs.version }}
       rc: ${{ steps.version.outputs.rc }}
@@ -47,18 +50,47 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           case "$version" in *-rc.*) echo "rc=true" ;; *) echo "rc=false" ;; esac >> "$GITHUB_OUTPUT"
+      # CI (ci.yml) runs the Rust tests, the dashboard's typecheck and the
+      # WAF's tests, and more. When one of its runs for a push of this
+      # exact commit, in this repository, passed, they aren't run again
+      # here. A pull request's run doesn't count: it tests a merge with
+      # the base branch, not this commit. With no such run, or no answer
+      # from GitHub, they run as before. Runs still going aren't waited
+      # for: tag once CI passed (RELEASING.md, Cut a release).
+      - name: CI passed on this commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          query="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success&per_page=100"
+          filter='[.workflow_runs[] | select(.head_sha == "'"$GITHUB_SHA"'" and .event == "push" and .conclusion == "success" and .head_repository.full_name == "'"$GITHUB_REPOSITORY"'")] | first | .html_url // empty'
+          if ! run=$(gh api "$query" --jq "$filter" 2>&1); then
+            echo "::warning::Couldn't ask GitHub for CI's runs of $GITHUB_SHA: $run. Running the tests here."
+            run=
+          fi
+          if [ -n "$run" ]; then
+            echo "::notice::CI passed on $GITHUB_SHA ($run). Its tests aren't run again."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No passing CI run of a push of $GITHUB_SHA. Running the tests here."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        if: steps.ci.outputs.passed != 'true'
         with:
           toolchain: 1.99.1
-      - run: scripts/install-railpack.sh
-      - run: cargo test --locked --workspace
+      - if: steps.ci.outputs.passed != 'true'
+        run: scripts/install-railpack.sh
+      - if: steps.ci.outputs.passed != 'true'
+        run: cargo test --locked --workspace
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
+      - if: steps.ci.outputs.passed != 'true'
+        run: bun run typecheck
       # The templates this release bundles are pyo-templates' main, as CI
-      # checks.
+      # checks. Checked here every time: main may have moved since CI ran.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: upsetdev/pyo-templates
@@ -76,6 +108,7 @@ jobs:
           }
       # The WAF's processor (waf/).
       - name: WAF tests
+        if: steps.ci.outputs.passed != 'true'
         run: docker run --rm -v "$PWD/waf:/src" -w /src -e CGO_ENABLED=0 golang:1.26 sh -c 'go vet ./... && go test ./...'
 
   # The Rust binaries of every Rust image, built once (pyo.Dockerfile's
