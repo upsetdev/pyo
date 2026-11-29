@@ -99,6 +99,8 @@ export function draftSession(io: {
   ask: (id: string, want: DraftInputs) => Promise<Pick<DraftServer, "command" | "expiresAt" | "joinedAt">>;
   /** Remove the server at Pyo if it never joined. Never throws. */
   discard: (id: string) => Promise<void>;
+  /** Tell Pyo to keep the server: without it, Pyo's cleanup removes one that never joins. Never throws. */
+  keep: (id: string) => Promise<void>;
   now: () => number;
   /** The server behind the form: made, replaced, or none (taken back). */
   onChange: (draft: DraftServer | null) => void;
@@ -129,6 +131,15 @@ export function draftSession(io: {
     id: () => id,
     /** Whether leaving now takes the server back. */
     leaving,
+    /** "Finish later": nothing more is asked or taken back, and Pyo keeps the server, after what's in flight. */
+    keep(): Promise<void> {
+      flags.kept = true;
+      const mine = id;
+      if (!mine || flags.joined) return Promise.resolve();
+      const done = chain.then(() => io.keep(mine));
+      chain = done;
+      return done;
+    },
     /** Forget the server here, and remove it at Pyo after what's in flight. */
     takeBack(): Promise<void> {
       const was = id;

@@ -22,6 +22,10 @@
 //! the update notice, and its **Update** command moves it to the channel,
 //! signed by Pyo's own key.
 //!
+//! A server without Tailscale: the daemon joins with its code alone and
+//! listens nowhere, and a client's exec, files and WebSocket reach its
+//! sandbox through Pyo's own route, on sockets the daemon dials.
+//!
 //! [`Rig`] is the daemon on this machine, for sandbox/e2e.rs too.
 
 use std::path::PathBuf;
@@ -34,8 +38,8 @@ use pyo_proto::sandbox::{ExecResult, outbound as wire};
 use serde_json::json;
 
 use super::tests::{Local, Team, code_for, holder_agent, state, team};
-use super::{Joining, Mode, channel, reset_access};
-use crate::sandbox::{self as sbx, Need, daemon::Daemon, e2e as base, keys};
+use super::{CreateJoinCode, Joining, Mode, channel, create_join_code, reset_access};
+use crate::sandbox::{self as sbx, Need, daemon::Daemon, e2e as base, keys, relay};
 use crate::teamsec_tests::run_big;
 use crate::{AppState, CommandSigner};
 
@@ -65,6 +69,9 @@ pub(crate) struct Rig {
     pub name: String,
     pub https_port: u16,
     pub cert_pem: String,
+    /// It joins without Tailscale: no address or names in its join file,
+    /// as sandbox.sh writes it for `--no-tailscale`.
+    pub relay: bool,
 }
 
 impl Rig {
@@ -131,6 +138,7 @@ impl Rig {
             name,
             https_port,
             cert_pem: tls_cert.pem(),
+            relay: false,
         }
     }
 
@@ -160,15 +168,18 @@ impl Rig {
     /// daemon on its new config. Waits until Pyo has its first report over
     /// the channel.
     pub(crate) async fn join(&mut self, s: &AppState, j: &Joining) {
-        std::fs::write(
-            self.dir.join("join.json"),
-            json!({
-                "pyoUrl": j.pyo_url, "serverId": j.server_id, "code": j.code, "commandKeys": j.command_keys,
-                "address": "100.64.0.20", "hostname": "sbx-1", "tailnetName": self.name, "jailUid": 0, "jailGid": 0,
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let mut file = json!({
+            "pyoUrl": j.pyo_url, "serverId": j.server_id, "code": j.code, "commandKeys": j.command_keys,
+            "jailUid": 0, "jailGid": 0,
+        });
+        if self.relay {
+            file["relay"] = json!(true);
+        } else {
+            file["address"] = json!("100.64.0.20");
+            file["hostname"] = json!("sbx-1");
+            file["tailnetName"] = json!(self.name);
+        }
+        std::fs::write(self.dir.join("join.json"), file.to_string()).unwrap();
         let out = Command::new(&self.daemon)
             .args(["join", "--config"])
             .arg(self.config())
@@ -550,6 +561,202 @@ fn a_self_hosted_server_from_the_door_moves_to_the_channel() {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         println!("self-hosted e2e: {}", rig.log().lines().count());
+
+        drop(rig);
+        cleanup(&s, &t).await;
+    })
+}
+
+/// A server without Tailscale (docs/cloud-sandbox-servers.md "Without
+/// Tailscale"), with the real daemon: it joins with its code alone and
+/// listens nowhere. Pyo places a sandbox on it over the channel, and a
+/// client reaches that sandbox through Pyo's own route with the token Pyo
+/// gave it: an exec, a file written and read back, and a command's output
+/// streamed over the WebSocket. A bad token and a web page never reach the
+/// server. Reset access stops the server's key, and its calls with it.
+#[test]
+fn a_server_without_tailscale_is_reached_through_pyo() {
+    use futures::{SinkExt, StreamExt};
+    use pyo_proto::sandbox::wire::{Cmd, ExecSpec, Frame, Kind, Request};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    run_big(async {
+        if !enabled() {
+            return;
+        }
+        let mut s = state().await;
+        keys::reset_cache();
+        crate::sandbox::daemon::init(s.clone());
+        tokio::spawn(crate::bg::listen(s.clone()));
+        let signer = Arc::new(Local::new());
+        // A team with no Tailscale.
+        let t = team(&s.db, false).await;
+        // Pyo here: the channel and the clients' route, at one address.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pyo_url = format!("http://{}", l.local_addr().unwrap());
+        let mut config = (*s.config).clone();
+        config.agent_api_url = pyo_url.clone();
+        s.config = Arc::new(config);
+        let app = Router::new()
+            .nest(wire::API_PREFIX, channel::routes(s.clone(), Some(signer.clone())))
+            .nest(wire::CLIENT_PREFIX, relay::routes())
+            .with_state(s.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let template = busybox_for(&s, &t, "rly").await;
+        let mut rig = Rig::new("relay", &t, &template);
+        rig.relay = true;
+
+        // The command is for a server without Tailscale, and the daemon
+        // joins that way.
+        let ask = CreateJoinCode { team_id: t.id.clone(), name: "sbx-1".into(), edge_domain: None, id: None };
+        let j = create_join_code(&s, signer.as_ref(), &t.admin, ask).await.unwrap();
+        assert!(j.relay && j.tailscale_key.is_empty());
+        assert_eq!(j.pyo_url, pyo_url);
+        rig.join(&s, &j).await;
+        let server = j.server_id.clone();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(rig.config()).unwrap()).unwrap();
+        assert_eq!(written["outbound"]["relay"], true, "{written}");
+        assert_eq!(written["outbound"]["tailnetName"], "");
+        // Nothing listens for browsers and SDKs.
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", rig.https_port)).await.is_err());
+
+        // Pyo places a sandbox on it, over the channel. Its connection is
+        // Pyo's own address, where the caller reached it.
+        let user = t.admin.clone();
+        let req: sbx::CreateSandbox = serde_json::from_value(json!({
+            "teamId": t.id, "template": "busybox", "memoryMib": 256, "diskMib": 256,
+            "network": "none", "ttl": "5m", "env": { "GREETING": "hi" }
+        }))
+        .unwrap();
+        let made = relay::reached_at(&pyo_url, sbx::create(&s, &user, req)).await;
+        let made = made.unwrap_or_else(|e| panic!("{}\n{}", e.message, rig.log()));
+        let id = made["sandbox"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(made["sandbox"]["state"], "running", "{made}");
+        let conn = &made["connection"];
+        let through = format!("{pyo_url}{}", wire::CLIENT_PREFIX);
+        assert_eq!(conn["url"], through.as_str());
+        assert_eq!(conn["throughPyo"], true);
+        assert!(conn.get("webUrl").is_none(), "{conn}");
+        assert_eq!(made["sandbox"]["url"], through.as_str());
+        assert_eq!(made["sandbox"]["throughPyo"], true);
+        let token = conn["token"].as_str().unwrap().to_owned();
+        let http = reqwest::Client::new();
+        let url = format!("{through}/v1/sandboxes/{id}");
+
+        // An exec, as the SDK makes it.
+        let r = http
+            .post(format!("{url}/exec"))
+            .bearer_auth(&token)
+            .json(&base::exec_req("echo $GREETING from $(hostname); exit 3"))
+            .send()
+            .await
+            .unwrap();
+        let status = r.status();
+        let body = r.text().await.unwrap();
+        assert!(status.is_success(), "{status} {body}\n{}", rig.log());
+        let out: ExecResult = serde_json::from_str(&body).unwrap();
+        assert_eq!((out.exit_code, out.stdout.as_str()), (Some(3), "hi from sandbox\n"));
+
+        // A file written, and read back as bytes to download.
+        let r = http
+            .put(format!("{url}/files?path=/tmp/a.txt"))
+            .bearer_auth(&token)
+            .body("through pyo")
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success(), "{}", r.status());
+        let r = http.get(format!("{url}/files?path=/tmp/a.txt")).bearer_auth(&token).send().await.unwrap();
+        assert!(r.status().is_success(), "{}", r.status());
+        assert_eq!(r.headers()["content-type"], "application/octet-stream");
+        assert_eq!(r.headers()["content-disposition"], "attachment");
+        assert_eq!(r.text().await.unwrap(), "through pyo");
+        // The sandbox's own refusal comes through as the daemon words it.
+        let r = http.get(format!("{url}/files?path=/tmp/none")).bearer_auth(&token).send().await.unwrap();
+        assert!(!r.status().is_success(), "{}", r.status());
+        assert_eq!(r.headers()["content-type"], "application/json");
+        assert_eq!(r.json::<serde_json::Value>().await.unwrap()["type"], "error");
+
+        // The WebSocket, with the token as a subprotocol: a command's
+        // output as it comes, then its exit.
+        let mut open = format!("{}/connect", url.replacen("http://", "ws://", 1)).into_client_request().unwrap();
+        open.headers_mut().insert("sec-websocket-protocol", format!("pyo, pyo.token.{token}").parse().unwrap());
+        let (mut ws, res) = tokio_tungstenite::connect_async(open).await.unwrap();
+        assert_eq!(res.headers()["sec-websocket-protocol"], "pyo");
+        let next = |m: Message| Frame::decode(&m.into_data()).unwrap();
+        let hello = tokio::time::timeout(Duration::from_secs(40), ws.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(next(hello).kind, Kind::Hello, "{}", rig.log());
+        let run = Request::Exec(ExecSpec {
+            cmd: Cmd::Shell("echo one; sleep 1; echo two".into()),
+            cwd: None,
+            env: Default::default(),
+            stdin: false,
+            timeout_ms: None,
+        });
+        ws.send(Message::Binary(Frame::request(1, &run).encode().into())).await.unwrap();
+        let (mut out, mut chunks, mut exit) = (Vec::new(), 0, None);
+        while exit.is_none() {
+            let m = tokio::time::timeout(Duration::from_secs(20), ws.next()).await.unwrap().unwrap().unwrap();
+            if !m.is_binary() {
+                continue;
+            }
+            let f = next(m);
+            match f.kind {
+                Kind::Stdout if f.stream == 1 => {
+                    chunks += 1;
+                    out.extend(f.payload);
+                }
+                Kind::Response => {
+                    let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+                    if v["type"] == "exit" {
+                        exit = Some(v);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(String::from_utf8_lossy(&out), "one\ntwo\n");
+        assert!(chunks >= 2, "streamed, not sent at the end: {chunks}");
+        let _ = ws.close(None).await;
+
+        // Each call took its session and its command back.
+        let left = || {
+            let (db, server) = (s.db.clone(), server.clone());
+            async move {
+                sqlx::query_as::<_, (i64, i64)>(
+                    "SELECT (SELECT count(*) FROM pyo.sandbox_relay_sessions WHERE server_id = $1),
+                            (SELECT count(*) FROM pyo.sandbox_commands WHERE server_id = $1 AND kind = 'relay')",
+                )
+                .bind(server)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+            }
+        };
+        let t0 = std::time::Instant::now();
+        while left().await != (0, 0) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", left().await);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // A bad token and a web page: Pyo's own answer, and nothing queued.
+        let r = http.post(format!("{url}/exec")).bearer_auth("nope").json(&base::exec_req("true")).send().await.unwrap();
+        assert_eq!(r.status(), 401);
+        let r = http.get(format!("{url}/web/6080/")).bearer_auth(&token).send().await.unwrap();
+        assert_eq!(r.status(), 404);
+        assert_eq!(r.json::<serde_json::Value>().await.unwrap()["error"]["message"], relay::WEB_PAGES);
+        assert_eq!(left().await, (0, 0));
+
+        // Reset access: Pyo no longer takes its key, and calls to its
+        // sandboxes are refused until it joins again.
+        reset_access(&s, signer.as_ref(), &t.admin, &server, &Mode::Hosted).await.unwrap();
+        let r = http.post(format!("{url}/exec")).bearer_auth(&token).json(&base::exec_req("true")).send().await.unwrap();
+        assert_eq!(r.status(), 409);
+        assert_eq!(r.json::<serde_json::Value>().await.unwrap()["error"]["message"], sbx::NOT_JOINED);
+        let t0 = std::time::Instant::now();
+        while !rig.log().contains("Pyo no longer takes this server's key") {
+            assert!(t0.elapsed() < Duration::from_secs(60), "{}", rig.log());
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        println!("relay e2e: {}", rig.log().lines().count());
 
         drop(rig);
         cleanup(&s, &t).await;

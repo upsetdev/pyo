@@ -361,7 +361,7 @@ None. No column or table is used only by the direct path, so nothing is dropped,
 
 ## Without Tailscale
 
-Status: decided 2026-11-29, for 0.52.1. The wire types (pyo-proto) and the API are built, with unit, Postgres and end-to-end tests against a stand-in daemon. The daemon, sandbox.sh and the dashboard are built on their own branches.
+Status: decided 2026-11-29, for 0.52.1. Built: the wire types, the API, the daemon, sandbox.sh, the dashboard and the CLI's message, joined on one branch. Tested with unit and Postgres tests, and end to end in CI with the real daemon and a Firecracker sandbox (`sandbox::outbound::e2e::a_server_without_tailscale_is_reached_through_pyo`). Not yet run on real servers or in a real browser. Pyo Cloud's signer still needs `relay` among its kinds.
 
 Decided 2026-11-29: Tailscale becomes optional for a sandbox server. A server without it joins with its one-time code only, and the terminal, exec, files and ports calls of its sandboxes go through Pyo.
 
@@ -591,6 +591,15 @@ No change is needed: it builds every call from `connection.url`. One message say
 - **Templates from Pyo's own registry** don't reach a server without Tailscale, as on Pyo Cloud: that registry is on Pyo's tailnet. Public images do, `base` and `desktop` among them.
 - **No web URL to refuse.** The API and MCP hand out a web address only as `connection.webUrl`, which is left out. The dashboard says why the desktop is off.
 
+### What integrating settled
+
+- **The parts met as written.** The join command, the join answer, the tunnel and the dashboard's calls needed no change to fit each other.
+- **The daemon answers `relaying` once its socket is open.** A dial that fails is the command's `error`, which ends Pyo's wait early with the daemon's words.
+- **One request a socket.** The daemon answers with `Connection: close`, and an upgrade keeps the socket as the WebSocket.
+- **Reset access** stops the server's key and refuses new calls (409, the server hasn't joined yet). A socket that's open already stays until either side closes it, as a terminal on a tailnet server does.
+- **The CLI** says "Couldn't reach Pyo at <url>: <why>." when a call through Pyo doesn't connect. A tailnet server keeps its wording.
+- **The dashboard's Content Security Policy** needs no change: calls and the WebSocket go to the page's own origin, which `connect-src 'self'` covers.
+
 ## The command shows at once
 
 Decided 2026-11-29, for 0.52.1: Add sandbox server shows its join command as the form opens, like Add cluster. The dashboard makes the server with an id of its own and asks again as the fields change.
@@ -613,5 +622,5 @@ Decided 2026-11-29, for 0.52.1: Add sandbox server shows its join command as the
 - **A draft** is a server the form made (`sandbox_servers.draft`). It stops being one when it joins, when someone keeps it (`keepSandboxServer`), when someone presses **Reset access** on it, or when it's added again by name.
 - **The sweep** removes a draft that never joined, has no cloud server, is more than a day old, and whose last code ran out more than a day ago. It runs with the sandbox runner's other sweeps.
 - **Why only drafts.** The rule as first written removed any server that never joined a day after its last code. That would take a server someone added by API, CLI or an older dashboard and meant to finish next week. Those are never swept now, as before.
-- **"Finish later"** has to call `keepSandboxServer`. Without it the server stays a draft, and goes a day after its last code ran out. Until then **Reset access** on it still gives a new command, and keeps it.
+- **"Finish later"** calls `keepSandboxServer`, after any request still on its way. **Reset access** on a draft keeps it too.
 - **The activity** says "Added the sandbox server" once for a draft: when it's kept, when someone resets its access, or when it joins. Not for each change of the form.

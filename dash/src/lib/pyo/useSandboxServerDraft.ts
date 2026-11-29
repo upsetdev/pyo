@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useHosted } from "~/components/pyo/Managed";
 import { newId } from "./format";
-import { discardServerDraft, joiningOf, sandboxApi, type Joining } from "./sandbox";
+import { discardServerDraft, joiningOf, keepServerDraft, sandboxApi, type Joining } from "./sandbox";
 import { draftAsks, draftSession, edgeDomainError, serverNameError, type DraftServer } from "./sandboxServerDraft";
 import { dropSandboxServer, refresh, sandboxServersIn, usePyo } from "./store";
 import { useLiveCommand } from "./useLiveCommand";
@@ -64,6 +64,7 @@ export function useSandboxServerDraft(name: string, edgeDomain: string, shown: b
         );
       },
       discard: discardServerDraft,
+      keep: keepServerDraft,
       now: Date.now,
       onChange: setDraft,
       onMade: (id) => {
@@ -128,7 +129,7 @@ export function useSandboxServerDraft(name: string, edgeDomain: string, shown: b
     again: () => setRound((n) => n + 1),
     /** Keep the server after leaving: "Finish later". */
     keep: () => {
-      session.flags.kept = true;
+      void session.keep();
     },
     /** Take the server back now and don't try again on leaving. */
     cancel: async () => {

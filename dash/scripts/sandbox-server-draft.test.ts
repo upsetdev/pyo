@@ -113,6 +113,9 @@ function pyo() {
     discard: async (id) => {
       calls.push(`discard ${id}`);
     },
+    keep: async (id) => {
+      calls.push(`keep ${id}`);
+    },
     now: () => now,
     onChange: (d) => changes.push(d ? d.command : null),
     onMade: (id) => made.push(id),
@@ -257,8 +260,10 @@ test("nothing is asked for a form that's hidden, gone, cancelled or kept", async
 test("Finish later and a server that joined are left alone on leaving", async () => {
   const kept = pyo();
   await kept.session.request(want("sbx-1"));
-  kept.session.flags.kept = true;
+  await kept.session.keep();
   expect(kept.session.leaving()).toBe(false);
+  // Pyo is told: its cleanup removes a draft that never joins.
+  expect(kept.calls).toEqual(["ask sbs_1 sbx-1", "keep sbs_1"]);
 
   const joined = pyo();
   await joined.session.request(want("sbx-1"));
@@ -266,6 +271,28 @@ test("Finish later and a server that joined are left alone on leaving", async ()
   expect(joined.session.leaving()).toBe(false);
   // The id is still there for the pages that link to the server.
   expect(joined.session.id()).toBe("sbs_1");
+});
+
+test("Finish later waits for the request in flight, and asks nothing for a server that isn't there or joined", async () => {
+  const p = pyo();
+  p.hold();
+  const first = p.session.request(want("sbx-1"));
+  await settle();
+  const kept = p.session.keep();
+  p.answer();
+  await first;
+  await kept;
+  expect(p.calls).toEqual(["ask sbs_1 sbx-1", "keep sbs_1"]);
+
+  const none = pyo();
+  await none.session.keep();
+  expect(none.calls).toEqual([]);
+
+  const joined = pyo();
+  await joined.session.request(want("sbx-1"));
+  joined.session.flags.joined = true;
+  await joined.session.keep();
+  expect(joined.calls).toEqual(["ask sbs_1 sbx-1"]);
 });
 
 test("Cancel waits for the request in flight, then removes its server", async () => {

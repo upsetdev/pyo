@@ -475,6 +475,28 @@ export function discardServerDraft(id: string): Promise<void> {
   }
 }
 
+/**
+ * Keep a draft server after its form is left ("Finish later"): Pyo's
+ * cleanup removes a draft that never joins. Sent to outlive the page, as
+ * the link navigates away, and nothing fails on it.
+ */
+export function keepServerDraft(id: string): Promise<void> {
+  try {
+    return fetch(`/api/v1/sandbox-servers/${enc(id)}/keep`, {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "x-pyo-csrf": "1" },
+    }).then(
+      () => undefined,
+      () => undefined,
+    );
+  } catch {
+    // Too late to send.
+    return Promise.resolve();
+  }
+}
+
 // ── Client tokens ──────────────────────────────────────────────────────────
 
 const tokens = new Map<string, Connection>();
