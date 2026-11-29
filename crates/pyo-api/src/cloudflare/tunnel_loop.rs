@@ -1353,33 +1353,58 @@ async fn promote<E: Edge>(s: &AppState, row: &Row, edge: &E) -> ApiResult<()> {
             EdgeNext::Go => {}
         }
         let mut tx = s.db.begin().await?;
-        set_domain(&mut tx, &service_id, &domain_id, |d| {
-            if d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING) {
-                d["tunnel"] = json!(pyo_proto::TUNNEL_ON);
-            }
-            if let Some(o) = d.as_object_mut() {
-                o.remove(LATE);
-            }
-        })
-        .await?;
-        let wake = crate::routes::changed(&mut tx, &service_id, true).await?;
-        log_activity(
-            &mut tx,
-            &row.team_id,
-            "Pyo",
-            "domain.tunnel",
-            "info",
-            &format!("{host} goes only through the Cloudflare Tunnel"),
-            json!({ "kind": "service", "id": service_id, "label": host }),
-            json!({ "serviceId": service_id }),
-        )
-        .await?;
+        let wake = only_through_tunnel(&mut tx, &row.team_id, "Pyo", &service_id, &domain_id, &host).await?;
         tx.commit().await?;
         if let Some(c) = wake {
             s.wake(&c).await;
         }
     }
     Ok(())
+}
+
+/// A switched domain goes only through the tunnel: `tunnel: "on"`, so the
+/// gate closes the direct path. [`promote`] once the edge follows, or
+/// Finish now (`setDomainTunnel` with `finish`). The cluster to wake.
+pub(crate) async fn only_through_tunnel(
+    tx: &mut Transaction<'_, Postgres>,
+    team_id: &str,
+    actor: &str,
+    service_id: &str,
+    domain_id: &str,
+    host: &str,
+) -> ApiResult<Option<String>> {
+    set_domain(tx, service_id, domain_id, |d| {
+        if d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING) {
+            d["tunnel"] = json!(pyo_proto::TUNNEL_ON);
+        }
+        if let Some(o) = d.as_object_mut() {
+            o.remove(LATE);
+        }
+    })
+    .await?;
+    let wake = crate::routes::changed(tx, service_id, true).await?;
+    log_activity(
+        tx,
+        team_id,
+        actor,
+        "domain.tunnel",
+        "info",
+        &format!("{host} goes only through the Cloudflare Tunnel"),
+        json!({ "kind": "service", "id": service_id, "label": host }),
+        json!({ "serviceId": service_id }),
+    )
+    .await?;
+    Ok(wake)
+}
+
+/// Whether a domain can be finished by hand (Finish now): its record is
+/// on the tunnel (`via` "tunnel", `status` "created"), and it still keeps
+/// both paths on the way in (`tunnel: "switching"`, not leaving).
+pub(crate) fn can_finish(d: &Value, via: &str, status: &str) -> bool {
+    via == "tunnel"
+        && status == "created"
+        && d["tunnel"] == json!(pyo_proto::TUNNEL_SWITCHING)
+        && d.get(LEAVING).is_none()
 }
 
 /// How long a domain whose record moved back keeps its route at the

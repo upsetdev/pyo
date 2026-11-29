@@ -3073,7 +3073,7 @@ pub(crate) enum Op {
         #[serde(default)]
         ports_public: Option<bool>,
     },
-    /// Serve a domain through the cluster's Cloudflare Tunnel (`on`), or move it back. Pyo adds the tunnel's route first, then points the name at the tunnel with a proxied CNAME, so both paths answer while it moves. When records Pyo didn't make have the name, the domain's `dnsRecord.status` turns "conflict" and `existing` lists them (at once, in the answer too, when Cloudflare can be asked). Send it again with `replace` to replace them (team owners and admins): Pyo keeps a copy. Moving back with `restore` puts that copy back (team owners and admins), or without one, points the name at the cluster's public IP. A name one level under the tunnel's default domain always goes through the tunnel, so moving it back is refused unless a record it replaced comes back. A new name one level under the default domain gets no record of its own when nothing else at Cloudflare answers for it: the default domain's wildcard record has it, and the answer is `status: "active"`. A name that's already only through the tunnel stays that way while its own record is made.
+    /// Serve a domain through the cluster's Cloudflare Tunnel (`on`), or move it back. Pyo adds the tunnel's route first, then points the name at the tunnel with a proxied CNAME, so both paths answer while it moves. When records Pyo didn't make have the name, the domain's `dnsRecord.status` turns "conflict" and `existing` lists them (at once, in the answer too, when Cloudflare can be asked). Send it again with `replace` to replace them (team owners and admins): Pyo keeps a copy. Moving back with `restore` puts that copy back (team owners and admins), or without one, points the name at the cluster's public IP. A name one level under the tunnel's default domain always goes through the tunnel, so moving it back is refused unless a record it replaced comes back. A new name one level under the default domain gets no record of its own when nothing else at Cloudflare answers for it: the default domain's wildcard record has it, and the answer is `status: "active"`. A name that's already only through the tunnel stays that way while its own record is made. After the record moves, both paths stay open until Cloudflare's edge sends the name through the tunnel. With `on` and `finish` (Finish now, team owners and admins), a domain whose record is on the tunnel goes only through the tunnel at once: the direct path closes, and visitors Cloudflare still sends the old way get 404.
     SetDomainTunnel {
         service_id: String,
         domain_id: String,
@@ -3081,6 +3081,9 @@ pub(crate) enum Op {
         /// Replace the records in the way.
         #[serde(default)]
         replace: bool,
+        /// With `on`: Finish now. Close the direct path without waiting for Cloudflare's edge.
+        #[serde(default)]
+        finish: bool,
         /// Moving back: put back the records the tunnel replaced. On by default.
         #[serde(default = "yes")]
         restore: bool,
@@ -8934,6 +8937,7 @@ async fn apply(
             domain_id,
             on,
             replace,
+            finish,
             restore,
         } => {
             crate::paths::held_here(tx, &service_id, &domain_id).await?;
@@ -8945,6 +8949,7 @@ async fn apply(
                 &domain_id,
                 on,
                 replace,
+                finish,
                 restore,
                 wake,
             )
@@ -9075,6 +9080,7 @@ async fn remove_domain(
                 domain_id: domain_id.clone(),
                 on: false,
                 replace: false,
+                finish: false,
                 restore: true,
             },
             wake,

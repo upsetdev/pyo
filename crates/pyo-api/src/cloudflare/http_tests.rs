@@ -1214,6 +1214,22 @@ fn the_traffic_paths_end_to_end() {
         // Cloudflare's edge has it.
         assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
         assert_eq!(traffic(db.clone(), cluster.clone()).await.0, "public", "the ports wait for the edge");
+        // Finish now on a domain that isn't waiting: refused, in plain words.
+        let finish = |id: &str| json!({ "op": "setDomainTunnel", "serviceId": svc, "domainId": id, "on": true, "finish": true });
+        let e = crate::ops::run_json(&s, admin, finish("dom_other")).await.unwrap_err();
+        assert!(e.message.contains("isn't waiting for Cloudflare"), "{}", e.message);
+        assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
+        // Owners and admins only: it closes the direct path early.
+        assert!(crate::ops::run_json(&s, viewer, finish("dom_shop")).await.is_err());
+        assert_eq!(domain(&db, &svc).await["tunnel"], "switching");
+        // Finish now: only through the tunnel at once, without the edge.
+        let r = crate::ops::run_json(&s, admin, finish("dom_shop")).await.unwrap();
+        assert_eq!(r["status"], "active", "{r}");
+        assert_eq!(domain(&db, &svc).await["tunnel"], "on");
+        assert!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pyo.activity WHERE team_id = $1 AND data->>'title' LIKE '%goes only through the Cloudflare Tunnel'")
+            .bind(&team).fetch_one(&db).await.unwrap() >= 1);
+        // Asked again: nothing to do.
+        assert_eq!(crate::ops::run_json(&s, admin, finish("dom_shop")).await.unwrap()["status"], "active");
         q("UPDATE pyo.dns_records SET updated_at = now() - interval '91 seconds' WHERE service_id = $1").bind(&svc).execute(&db).await.unwrap();
         tunnel_loop::pass(&s).await.unwrap();
         assert_eq!(domain(&db, &svc).await["tunnel"], "on");

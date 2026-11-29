@@ -3008,17 +3008,24 @@ export const api = {
   /**
    * Serve a domain through the cluster's tunnel, or switch it back.
    * `replace` replaces records in the way, `restore` puts a kept one back.
+   * `finish` (Finish now) closes the direct path without waiting for
+   * Cloudflare's edge.
    */
   setDomainTunnel(
     serviceId: string,
     domainId: string,
-    opts: { on: boolean; replace?: boolean; restore?: boolean },
+    opts: { on: boolean; replace?: boolean; restore?: boolean; finish?: boolean },
   ) {
     update((s) => {
       const d = s.services
         .find((a) => a.id === serviceId)
         ?.domains.find((x) => x.id === domainId);
       if (!d) return;
+      if (opts.on && opts.finish) {
+        d.tunnel = "on";
+        delete d.tunnelLate;
+        return;
+      }
       if (opts.on) {
         d.tunnel ??= "switching";
         delete d.tunnelLeaving;

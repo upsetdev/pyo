@@ -712,6 +712,18 @@ fn a_domain_off_the_tunnel_forgets_it_was_leaving() {
 }
 
 #[test]
+fn finish_now_only_ends_a_switch_waiting_for_the_edge() {
+    let waiting = json!({ "id": "d1", "hostname": HOST, "tunnel": "switching", "tunnelLate": LATE_IN });
+    assert!(can_finish(&waiting, "tunnel", "created"));
+    // The record hasn't moved yet, or waits for a yes: nothing to finish.
+    assert!(!can_finish(&waiting, "direct", "switching"));
+    assert!(!can_finish(&waiting, "direct", "conflict"));
+    // Already only through the tunnel, or on its way off it.
+    assert!(!can_finish(&json!({ "tunnel": "on" }), "tunnel", "created"));
+    assert!(!can_finish(&json!({ "tunnel": "switching", "tunnelLeaving": 1 }), "tunnel", "created"));
+}
+
+#[test]
 fn switch_back_gives_the_domains_own_certificate_back_at_once() {
     // On the tunnel with its Origin CA certificate; Let's Encrypt's before.
     let mut d = json!({ "id": "d1", "hostname": "blog.example.com", "tunnel": "on", "tunnelLate": LATE_IN,

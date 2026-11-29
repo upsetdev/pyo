@@ -471,6 +471,9 @@ enum DomainCommand {
         /// Moving back: don't put back the records the tunnel replaced.
         #[arg(long, requires = "back")]
         no_restore: bool,
+        /// Finish now: close the direct path without waiting for Cloudflare. Visitors it still sends the old way get 404. Owners and admins.
+        #[arg(long, conflicts_with_all = ["back", "replace"])]
+        finish: bool,
     },
     /// Create a domain's DNS record in Cloudflare, or try again. Never overwrites a record.
     Dns {
@@ -1318,7 +1321,8 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                     replace,
                     back,
                     no_restore,
-                } => cloudflare::domain_tunnel(&api, s, &hostname, !back, replace, !no_restore).await,
+                    finish,
+                } => cloudflare::domain_tunnel(&api, s, &hostname, !back, replace, finish, !no_restore).await,
             }
         }
         Command::Cluster { command, team } => {
