@@ -67,11 +67,62 @@ pub(crate) async fn me(SessionUser(user): SessionUser) -> Json<User> {
     Json(user)
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct TeamQuery {
+    /// The team's id.
+    team: String,
+}
+
+/// Whether a team may add a server.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CanAddServer {
+    allowed: bool,
+    /// Why not, when it may not. Null when it may.
+    message: Option<String>,
+}
+
+/// Whether the team may add a server
+///
+/// The same check Pyo makes as a new server, cluster or builder server is
+/// added. Always yes when self-hosted. On Pyo Cloud, no without a
+/// subscription that covers one more server, with the reason.
+#[utoipa::path(get, path = "/can-add-server", operation_id = "getCanAddServer", tag = "Servers",
+    params(TeamQuery),
+    responses(
+        (status = 200, description = "Whether it may, and why not.", body = CanAddServer),
+        (status = 404, description = "No such team, or you aren't in it.", body = ErrorBody),
+    ),
+    extensions(("x-pyo-access" = json!("read"))))]
+pub(crate) async fn can_add_server(
+    State(s): State<AppState>,
+    SessionUser(user): SessionUser,
+    crate::error::Query(q): crate::error::Query<TeamQuery>,
+) -> ApiResult<Json<CanAddServer>> {
+    let mut tx = crate::rls::begin(&s.db, &user).await?;
+    require_role(&mut tx, &user, &q.team, Role::Viewer).await?;
+    let answer = match crate::check_add_server(&mut tx, &q.team).await {
+        Ok(()) => CanAddServer {
+            allowed: true,
+            message: None,
+        },
+        Err(e) if e.status == axum::http::StatusCode::PAYMENT_REQUIRED => CanAddServer {
+            allowed: false,
+            message: Some(e.message),
+        },
+        Err(e) => return Err(e),
+    };
+    tx.commit().await?;
+    Ok(Json(answer))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/state", get(state))
         .route("/meta", get(meta))
         .route("/me", get(me))
+        .route("/can-add-server", get(can_add_server))
         .route("/ops", post(run))
         .route("/services/{id}/logs", get(service_logs))
         .route("/volumes/{id}/snapshots", get(crate::volumes::snapshots))

@@ -638,6 +638,9 @@ async fn run_endpoint(s: &AppState, user: &User, id: &str, args: &Value) -> Resu
             .map(plain_text),
         "getMe" => serde_json::to_value(ops::me(me()).await.0).map_err(|e| e.to_string()),
         "getMeta" => serde_json::to_value(ops::meta().await.0).map_err(|e| e.to_string()),
+        "getCanAddServer" => {
+            json_of(ops::can_add_server(st(), me(), Query(args_as(args)?)).await)
+        }
         "getServicePreview" => json_of(ops::service_preview(st(), me(), path_id()?).await),
         "getServiceTraffic" => json_of(crate::traffic::get(st(), me(), path_id()?).await),
         "listVolumeSnapshots" => json_of(crate::volumes::snapshots(st(), me(), path_id()?).await),
