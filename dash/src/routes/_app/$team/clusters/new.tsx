@@ -1,5 +1,6 @@
 import { NeedsTailscale } from "~/components/pyo/Tailscale";
 import { useHosted } from "~/components/pyo/Managed";
+import { AddServerGate } from "~/components/pyo/AddServerGate";
 import { ClusterChecklist } from "~/components/pyo/ClusterChecklist";
 import { TagInput } from "~/components/ui/TagInput";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -33,8 +34,23 @@ export const Route = createFileRoute("/_app/$team/clusters/new")({
 // machine up. The cluster is made as the page opens (that issues its agent
 // token); edits after that rename it. The checklist fills in from what the
 // agent reports. Leaving without Cancel or Finish later takes it back.
+// On Pyo Cloud the form waits for the team's plan to cover a new server.
 
 function AddServers() {
+  return (
+    <Page width="max-w-2xl">
+      <PageHeader
+        title="Add cluster"
+        description="Connect a server."
+      />
+      <AddServerGate>
+        <ClusterForm />
+      </AddServerGate>
+    </Page>
+  );
+}
+
+function ClusterForm() {
   const navigate = useNavigate();
   const [name, setName] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -65,11 +81,7 @@ function AddServers() {
   };
 
   return (
-    <Page width="max-w-2xl">
-      <PageHeader
-        title="Add cluster"
-        description="Connect a server."
-      />
+    <>
       {hosted === false ? (
         <Segmented
           label="Which machine"
@@ -232,7 +244,7 @@ function AddServers() {
           </div>
         </>
       )}
-    </Page>
+    </>
   );
 }
 
