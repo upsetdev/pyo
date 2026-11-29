@@ -10,8 +10,9 @@
 #
 # Needs gcc, make, strip, flex, bison, bc, perl, libelf and OpenSSL headers
 # (on Ubuntu: build-essential flex bison bc libelf-dev libssl-dev). The
-# release workflow caches the result by this file and firecracker.env, so
-# a change to either builds it again. To update the kernel: the new 6.1
+# release workflow keeps the result by a hash of this file and
+# firecracker.env (scripts/image-tags.sh sandbox-kernel), so a change to
+# either builds it again. To update the kernel: the new 6.1
 # release and its sha256 from https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

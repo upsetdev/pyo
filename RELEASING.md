@@ -69,7 +69,14 @@ each with its `.sha256`, beside `deploy/sandbox.sh`, which installs them.
 the daemon and `pyo-envd` (static, musl), Firecracker and its jailer at the
 release pinned in `crates/pyo-sandbox/scripts/firecracker.env`, and the guest
 kernel from `crates/pyo-sandbox/scripts/guest-kernel.sh` (Linux 6.1 with
-Firecracker's microVM config, cached until either file changes).
+Firecracker's microVM config). The kernel is built only when either file
+changes. Its tag is a hash of the two (`scripts/image-tags.sh
+sandbox-kernel`). A release keeps each kernel it builds at
+`ghcr.io/upsetdev/pyo-build/sandbox-kernel:<tag>-<arch>`, signed as
+`sandbox.yml` at the release's tag, with the tag and arch in the
+signature. The next release takes it from there once that signature
+checks out. A release stops when one is there without it. Installs never
+pull it. The package can stay private.
 `crates/pyo-sandbox/scripts/bundle.sh` packs them, locally as well:
 
 ```bash

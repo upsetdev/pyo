@@ -174,10 +174,16 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # A sandbox server's files for each architecture (sandbox.yml).
+  # A sandbox server's files for each architecture (sandbox.yml). It keeps
+  # the guest kernel it builds on ghcr.io, signed, so the next release
+  # doesn't build it again.
   sandbox:
     name: Sandbox
     needs: verify
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     uses: ./.github/workflows/sandbox.yml
 
   images:

@@ -13,6 +13,11 @@
 #   mysql-operator  a hash of what MOCO's images are built from:
 #   mysql-backup    deploy/images/moco without its README (one tag for both)
 #
+# sandbox-kernel isn't an image installs run. It's the sandbox server's
+# guest kernel (crates/pyo-sandbox/scripts/guest-kernel.sh), which
+# .github/workflows/sandbox.yml keeps on ghcr.io by this tag: a hash of
+# that script and firecracker.env. The list above doesn't print it.
+#
 # The pods that run them (the proxies, the WAF, the traffic store) restart
 # when their image's reference changes. With these tags it changes only
 # when the image does. The release workflow publishes an image under its
@@ -49,6 +54,10 @@ tag_of() {
       ;;
     mysql-operator | mysql-backup)
       tag=$(find deploy/images/moco -type f ! -name '*.md' | hash_files "$1")
+      ;;
+    sandbox-kernel)
+      tag=$(printf '%s\n' crates/pyo-sandbox/scripts/guest-kernel.sh crates/pyo-sandbox/scripts/firecracker.env |
+        hash_files "$1")
       ;;
     *)
       [ -z "${2:-}" ] || { echo "$2"; return 0; }

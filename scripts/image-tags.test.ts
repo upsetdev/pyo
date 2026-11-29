@@ -38,6 +38,22 @@ test("geoip is tagged with its database's date, waf and MOCO's with a hash of th
   expect(run(["bash", "scripts/image-tags.sh", "waf", "0.1.0"]).stdout.trim()).toBe(tags.waf);
 });
 
+// The sandbox server's guest kernel isn't an image installs run, so the
+// list leaves it out. Its tag follows guest-kernel.sh and firecracker.env,
+// and sandbox.yml keeps it on ghcr.io by that tag.
+test("the guest kernel is tagged with a hash of what it's built from", () => {
+  const out = run(["bash", "scripts/image-tags.sh", "sandbox-kernel"]);
+  expect(out.code).toBe(0);
+  expect(out.stdout.trim()).toMatch(/^[0-9a-f]{16}$/);
+  expect(run(["bash", "scripts/image-tags.sh"]).stdout).not.toContain("sandbox-kernel");
+  const workflow = readFileSync(join(root, ".github/workflows/sandbox.yml"), "utf8");
+  expect(workflow).toContain("scripts/image-tags.sh sandbox-kernel");
+  // The script reads nothing else that changes the kernel.
+  const script = readFileSync(join(root, "crates/pyo-sandbox/scripts/guest-kernel.sh"), "utf8");
+  const sourced = [...script.matchAll(/^\. "\$here\/([^"]+)"$/gm)].map((m) => m[1]);
+  expect(sourced).toEqual(["firecracker.env"]);
+});
+
 // Both Dockerfiles pin the same database, and every image they start from
 // by digest: the WAF's tag is a hash of its Dockerfile, so an unpinned base
 // would change the image without changing the tag.

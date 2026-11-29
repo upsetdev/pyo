@@ -185,8 +185,14 @@ jobs:
         run: crane tag "$IMAGE" "$TAG"
 
   # A sandbox server's files for each architecture, as a release has them.
+  # It takes the guest kernel a release kept, and keeps nothing itself. Its
+  # kernel job asks for what a release's needs.
   sandbox:
     name: Sandbox
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     uses: ./.github/workflows/sandbox.yml
 
   # The commit's dev release.json, signed, in the artifact
