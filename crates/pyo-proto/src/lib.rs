@@ -1816,8 +1816,11 @@ pub const DEV_IMAGES: &str = "ghcr.io/upsetdev/pyo-dev/";
 
 /// An image of [`DEV_IMAGES`], in any case, so no spelling of it passes.
 pub fn is_dev_image(image: &str) -> bool {
-    let image = image.trim();
-    image.len() >= DEV_IMAGES.len() && image[..DEV_IMAGES.len()].eq_ignore_ascii_case(DEV_IMAGES)
+    image
+        .trim()
+        .as_bytes()
+        .get(..DEV_IMAGES.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(DEV_IMAGES.as_bytes()))
 }
 
 /// An image reference without its tag and digest: "ghcr.io/a/b:1@sha256:…"
@@ -3627,6 +3630,8 @@ mod release_tests {
             "ghcr.io/upsetdev/pyo-dev:1",
             "ghcr.io/upsetdev/pyo-devx/agent:1",
             "docker.io/upsetdev/pyo-agent:0.2.0",
+            "ghcr.io/upsetdev/pyo-d€v/agent:1",
+            "",
         ] {
             assert!(!is_dev_image(other), "{other}");
         }
