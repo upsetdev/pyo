@@ -3503,7 +3503,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-agent"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-api"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "argon2 0.6.0",
@@ -3589,7 +3589,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-builder"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3610,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-cli"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3638,7 +3638,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-db-controller"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3660,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-envd"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "libc",
  "pyo-proto",
@@ -3669,7 +3669,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-flows"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-kv"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3700,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-proto"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "base64 0.23.1",
  "jiff",
@@ -3718,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-resp"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "futures",
  "socket2",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-sandbox"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3757,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-sigstore"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-static"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3791,7 +3791,7 @@ dependencies = [
 
 [[package]]
 name = "pyo-verify"
-version = "0.52.1-rc.1"
+version = "0.52.1"
 dependencies = [
  "hex",
  "pyo-sigstore",
