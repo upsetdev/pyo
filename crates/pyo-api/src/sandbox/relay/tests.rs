@@ -1239,3 +1239,73 @@ fn the_forms_server_follows_the_form_until_it_joins() {
         cleanup(&s, &t).await;
     })
 }
+
+/// On a hosted Pyo a new sandbox server is a server its team's plan must
+/// allow, as a cluster's is: refused with the plan's message when the code
+/// is made, when Reset access gives one to a server that never joined, and
+/// at the join when the plan changed since. A server that joined before
+/// gets its new command, and joins again.
+#[test]
+#[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+fn a_new_sandbox_server_needs_a_seat_in_the_plan() {
+    use crate::gate::test_plans::{NO_SEAT, NO_SEATS, install};
+    run_big(async {
+        let s = state().await;
+        install();
+        let signer = Local::new();
+        let t = team(&s.db, false).await;
+        let keys_ = signer.public_keys();
+        let full = |on: bool| {
+            let mut seats = NO_SEATS.lock().unwrap();
+            if on {
+                seats.insert(t.id.clone());
+            } else {
+                seats.remove(&t.id);
+            }
+        };
+        let refused = |e: ApiError| assert_eq!((e.status, e.message.as_str()), (StatusCode::PAYMENT_REQUIRED, NO_SEAT));
+
+        // No seat: no code, and no server is made.
+        full(true);
+        refused(create_join_code(&s, &signer, &t.admin, code_ask(&t, "sbx-a", None)).await.unwrap_err());
+        let servers: i64 = sqlx::query_scalar("SELECT count(*) FROM pyo.sandbox_servers WHERE team_id = $1")
+            .bind(&t.id)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+        assert_eq!(servers, 0);
+
+        // A code made while there was a seat: the join is refused once
+        // there's none, and the code still works when there is again.
+        full(false);
+        let j = create_join_code(&s, &signer, &t.admin, code_ask(&t, "sbx-a", None)).await.unwrap();
+        full(true);
+        let key = new_key();
+        let join = |code: String| {
+            let (db, sealer, keys_, server, key) = (s.db.clone(), s.sealer.clone(), keys_.clone(), j.server_id.clone(), key.public_key());
+            async move {
+                let mut a = ask(&server, &code, &key, "", "");
+                a.address = String::new();
+                outbound::join(&db, &sealer, &keys_, "https://agent.example.com", true, &a).await
+            }
+        };
+        refused(join(j.code.clone()).await.unwrap_err());
+        let joined: bool = sqlx::query_scalar("SELECT joined_at IS NOT NULL FROM pyo.sandbox_servers WHERE id = $1")
+            .bind(&j.server_id)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+        assert!(!joined);
+        // Reset access for a server that never joined is refused too.
+        refused(reset_access(&s, &signer, &t.admin, &j.server_id, &Mode::Hosted).await.unwrap_err());
+        full(false);
+        join(j.code.clone()).await.unwrap();
+
+        // Joined once: Reset access and the join again need no seat.
+        full(true);
+        let again = reset_access(&s, &signer, &t.admin, &j.server_id, &Mode::Hosted).await.unwrap();
+        join(again.code).await.unwrap();
+        full(false);
+        cleanup(&s, &t).await;
+    })
+}
