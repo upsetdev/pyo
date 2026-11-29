@@ -41,6 +41,26 @@ test("release.yml builds each image the list has, under its flat name", () => {
   expect(built.filter((b) => b.name === "pyo-postgres").length).toBe(postgres.keys.length);
 });
 
+// CI's development images (dev-images.yml) are release.yml's images, by
+// their old nested names under ghcr.io/upsetdev/pyo-dev/: the Rust ones in
+// one job, the others with release.yml's matrix entries as they are.
+test("dev-images.yml builds every image release.yml builds", () => {
+  type Entry = { image: string; rust?: boolean };
+  const yaml = (f: string) => Bun.YAML.parse(readFileSync(join(root, ".github/workflows", f), "utf8")) as any;
+  const release: Entry[] = yaml("release.yml").jobs.images.strategy.matrix.include;
+  const dev = yaml("dev-images.yml");
+  expect(dev.env.DEV_IMAGES).toBe("ghcr.io/upsetdev/pyo-dev");
+  const rust = String(dev.jobs.rust.env.RUST_IMAGES).split(" ");
+  expect(rust).toEqual(release.filter((e) => e.rust).map((e) => e.image));
+  expect(dev.jobs.images.strategy.matrix.include).toEqual(release.filter((e) => !e.rust));
+  // On a push to dev, once every other CI job passed.
+  const ci = yaml("ci.yml");
+  const call = ci.jobs["dev-images"];
+  expect(call.uses).toBe("./.github/workflows/dev-images.yml");
+  expect(call.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/dev'");
+  expect([...call.needs].sort()).toEqual(Object.keys(ci.jobs).filter((j) => j !== "dev-images").sort());
+});
+
 test("the sandbox templates' images are built elsewhere", () => {
   for (const i of own.filter((i) => i.builtBy)) {
     expect(i.builtBy).toBe("upsetdev/pyo-sandbox-images");
