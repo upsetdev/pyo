@@ -7,8 +7,8 @@
 //! - [`DaemonCommand`] and [`DaemonResult`] are what Pyo sends the daemon.
 //! - [`token`] is the short-lived signed token clients show the daemon.
 //! - [`wire`] is the framed protocol between the daemon and `pyo-envd`.
-//! - [`outbound`] is how a sandbox server on Pyo Cloud joins and gets its
-//!   commands over HTTPS.
+//! - [`outbound`] is how a sandbox server joins and gets its commands over
+//!   HTTPS, and how client calls reach one that has no tailnet.
 //!
 //! JSON is camelCase with timestamps in epoch milliseconds, like the rest of
 //! pyo-proto.
@@ -887,6 +887,14 @@ pub enum DaemonCommand {
         path: String,
         data: String,
     },
+    /// One client call for a server with no tailnet: the daemon dials
+    /// Pyo's `/relay/{session}` ([`outbound::RELAY_PATH`]) and serves the
+    /// call on that socket. Answered [`DaemonResult::Relaying`] as soon as
+    /// it starts dialing. Only over the channel.
+    Relay {
+        /// Pyo's id for the call (`sbr_…`).
+        session: String,
+    },
 }
 
 /// A private key in a command: never printed.
@@ -934,7 +942,8 @@ impl DaemonCommand {
             | DaemonCommand::SetEdgeCert { .. }
             | DaemonCommand::PrepareTemplate { .. }
             | DaemonCommand::DeleteTemplate { .. }
-            | DaemonCommand::Template { .. } => None,
+            | DaemonCommand::Template { .. }
+            | DaemonCommand::Relay { .. } => None,
         }
     }
 }
@@ -984,6 +993,9 @@ pub enum DaemonResult {
     Written {
         bytes: u64,
     },
+    /// A [`DaemonCommand::Relay`]'s answer: the daemon started dialing.
+    /// When it can't, the answer is an `error`.
+    Relaying,
     Error {
         error: DaemonError,
     },
@@ -1319,6 +1331,9 @@ mod tests {
             },
             DaemonCommand::Template {
                 template: "stp_abc".into(),
+            },
+            DaemonCommand::Relay {
+                session: "sbr_abc".into(),
             },
         ];
         for c in cmds {

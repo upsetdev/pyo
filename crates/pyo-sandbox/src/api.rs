@@ -491,6 +491,13 @@ pub async fn run(st: &AppState, who: Caller<'_>, cmd: DaemonCommand) -> ApiResul
                 .map_err(file_error)?;
             DaemonResult::Written { bytes }
         }
+        // Not built yet: calls through Pyo, for a server with no tailnet.
+        DaemonCommand::Relay { .. } => {
+            return Err(fail(
+                ErrorCode::Forbidden,
+                "This server doesn't take calls through Pyo.",
+            ));
+        }
     })
 }
 
