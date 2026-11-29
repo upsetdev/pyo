@@ -16,6 +16,7 @@ on:
       - "ci/**"
       - "refactor/**"
       - "perf/**"
+      - "style/**"
     paths-ignore:
       - "*.md"
       - "docs/**"
@@ -553,3 +554,16 @@ jobs:
       # It says what went wrong itself, before it removes k3s.
       - name: The fallback on a real k3s
         run: sudo bash scripts/registry-fallback-e2e.sh
+
+  # A push to dev that passes everything above publishes development
+  # images and files for its commit (dev-images.yml): ghcr.io/upsetdev/pyo-dev/.
+  # They're no release. Other branches and pull requests publish nothing.
+  dev-images:
+    name: Dev images
+    needs: [migrations, dashboard, templates, rust, lockfiles, images, cargo-deny, sandbox, gvisor, waf, install, registry-fallback]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/dev-images.yml

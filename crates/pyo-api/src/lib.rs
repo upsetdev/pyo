@@ -659,7 +659,10 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
             }
         });
     }
-    tracing::info!(role = ?role, version = env!("CARGO_PKG_VERSION"), "pyo starting");
+    match crate::updates::dev_commit() {
+        Some(commit) => tracing::info!(role = ?role, version = env!("CARGO_PKG_VERSION"), commit, "pyo starting (development build)"),
+        None => tracing::info!(role = ?role, version = env!("CARGO_PKG_VERSION"), "pyo starting"),
+    }
     if dev_txt {
         tracing::warn!("PYO_DEV_TXT_FILE is set: domain proofs come from that file, not DNS. For tests only");
     }

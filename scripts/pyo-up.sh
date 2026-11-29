@@ -13,6 +13,21 @@
 #                                      # release (runs deploy/install.sh);
 #                                      # needs cosign, or
 #                                      # --insecure-skip-verify after it
+#   scripts/pyo-up.sh --ci [COMMIT]    # deploy CI's images of a commit on
+#                                      # dev (HEAD by default) instead of
+#                                      # building; needs cosign, or
+#                                      # --insecure-skip-verify after it
+#
+# --ci takes the images .github/workflows/dev-images.yml publishes for each
+# commit on dev that passes CI, at ghcr.io/upsetdev/pyo-dev/<image>, signed
+# by that workflow on dev. They're no release. It runs the commit's own
+# copy of this script and its manifests (git archive), so the checkout's
+# uncommitted changes aren't deployed.
+#
+# A build here marks itself as a development build (PYO_DEV_COMMIT): its
+# sandbox server commands install the sandbox files CI published for the
+# newest commit on dev at or before this checkout's fork from it
+# (origin/dev), not the last release's. PYO_UP_DEV_COMMIT picks the commit.
 #
 # Pyo's built-in sandbox templates (base and desktop) take the images
 # upsetdev/pyo-sandbox-images publishes, which Pyo finds itself.
@@ -42,6 +57,12 @@ IMAGES=127.0.0.1:5005/pyo
 RELEASE_IMAGES=ghcr.io/upsetdev
 RELEASE_SIGNER='^https://github\.com/upsetdev/pyo/\.github/workflows/release\.yml@refs/tags/v'
 SANDBOX_SIGNER='^https://github\.com/upsetdev/pyo-sandbox-images/\.github/workflows/'
+# CI's development images, one set per commit on dev, and their
+# dev-release.json in the OCI artifact DEV_FILES:<commit>, all signed by
+# .github/workflows/dev-images.yml on dev (exactly that identity).
+DEV_IMAGES=ghcr.io/upsetdev/pyo-dev
+DEV_FILES=upsetdev/pyo-dev/release
+DEV_SIGNER=https://github.com/upsetdev/pyo/.github/workflows/dev-images.yml@refs/heads/dev
 
 TTY="" BOLD="" RED="" GREEN="" CYAN="" DIM="" RESET=""
 if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
@@ -66,6 +87,110 @@ case "${PYO_UP_SANDBOX_IMAGES:-published}" in
     exit 2
     ;;
 esac
+
+# An anonymous pull token for ghcr.io's $1, as anyone pulls a public package.
+ghcr_token() {
+  { curl -fsS --proto '=https' --max-time 20 "https://ghcr.io/token?scope=repository:$1:pull" 2>/dev/null || true; } |
+    sed -n 's/.*"token":"\([^"]*\)".*/\1/p'
+}
+# The HTTP code of DEV_FILES' manifest at commit $1, with token $2: 200
+# when CI published it, 404 when it didn't. ghcr.io gives no token ($2
+# empty, then 401) for a package that's private or isn't there yet.
+dev_published() {
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -I -H "Authorization: Bearer $2" \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://ghcr.io/v2/$DEV_FILES/manifests/$1" 2>/dev/null || true
+}
+
+# CI's images of a commit on dev, instead of building. The commit's own
+# copy of this script runs it, from a copy of the commit (git archive):
+# its manifests are the ones its images were built with.
+CI_COMMIT=""
+if [ "${1:-}" = "--ci" ]; then
+  shift
+  CI_COMMIT=HEAD
+  case "${1:-}" in "" | --*) ;; *) CI_COMMIT=$1; shift ;; esac
+  SKIP_VERIFY=""
+  if [ "${1:-}" = "--insecure-skip-verify" ]; then
+    SKIP_VERIFY=1
+    shift
+  fi
+  [ $# -eq 0 ] || { echo "pyo-up: --ci takes a commit and --insecure-skip-verify, not $1" >&2; exit 2; }
+  [ -z "$SANDBOX_SRC" ] || { echo "pyo-up: PYO_UP_SANDBOX_IMAGES=local builds images here, so it doesn't go with --ci." >&2; exit 2; }
+  if [ "${PYO_UP_CI_TREE:-}" != "$CI_COMMIT" ]; then
+    commit=$(git rev-parse --verify --quiet "$CI_COMMIT^{commit}") ||
+      { echo "pyo-up: $CI_COMMIT isn't a commit in this checkout. Run git fetch, then try again." >&2; exit 2; }
+    CI_COMMIT=$commit
+    tree=$(mktemp -d)
+    git archive "$CI_COMMIT" | tar -x -C "$tree"
+    if ! grep -q 'PYO_UP_CI_TREE' "$tree/scripts/pyo-up.sh"; then
+      rm -rf "$tree"
+      echo "pyo-up: ${CI_COMMIT:0:12} is older than CI's dev images. Pick a newer commit on dev." >&2
+      exit 1
+    fi
+    exec env PYO_UP_CI_TREE="$CI_COMMIT" PYO_UP_CI_DIR="$tree" bash "$tree/scripts/pyo-up.sh" --ci "$CI_COMMIT" ${SKIP_VERIFY:+--insecure-skip-verify}
+  fi
+  short=${CI_COMMIT:0:12}
+  CI_DIR=$(mktemp -d)
+  trap 'rm -rf "$CI_DIR" "${PYO_UP_CI_DIR:-}"' EXIT
+  token=$(ghcr_token "$DEV_FILES")
+  code=$(dev_published "$CI_COMMIT" "$token")
+  case "$code" in
+    200) ;;
+    404) echo "pyo-up: CI hasn't published images for $short. It publishes each commit on dev that passes CI: see the Dev images job of its CI run." >&2; exit 1 ;;
+    401 | 403) echo "pyo-up: ghcr.io/$DEV_FILES can't be pulled without logging in: CI hasn't published it yet, or it's private. Make the pyo-dev packages public in their package settings on GitHub." >&2; exit 1 ;;
+    *) echo "pyo-up: couldn't reach ghcr.io (HTTP $code). Check this machine's internet connection." >&2; exit 1 ;;
+  esac
+  ghcr_get() { curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$2" "https://ghcr.io/v2/$DEV_FILES/$1"; }
+  ghcr_get "manifests/$CI_COMMIT" "$CI_DIR/manifest.json"
+  for f in release.json release.json.sigstore.json; do
+    digest=$(tr -d ' \n\r\t' <"$CI_DIR/manifest.json" |
+      grep -o '"digest":"sha256:[0-9a-f]\{64\}","size":[0-9]*,"annotations":{[^}]*"org.opencontainers.image.title":"'"$f"'"' |
+      sed -n 's/^"digest":"\(sha256:[0-9a-f]*\)".*/\1/p' | head -n1)
+    [ -n "$digest" ] || { echo "pyo-up: CI's files for $short have no $f." >&2; exit 1; }
+    ghcr_get "blobs/$digest" "$CI_DIR/$f"
+  done
+  grep -qx "  \"commit\": \"$CI_COMMIT\"," "$CI_DIR/release.json" ||
+    { echo "pyo-up: CI's files for $short are another commit's." >&2; exit 1; }
+  mapfile -t refs < <(sed -n '/^  "images": {/,/^  }/s/^    "\([^"]*\)": "\([^"]*\)",*$/\1 \2/p' "$CI_DIR/release.json")
+  [ "${#refs[@]}" -gt 0 ] || { echo "pyo-up: CI's files for $short list no images." >&2; exit 1; }
+  if [ -n "$SKIP_VERIFY" ]; then
+    echo "--insecure-skip-verify: not checking the signatures of CI's files and images." >&2
+  elif ! command -v cosign >/dev/null; then
+    echo "cosign isn't installed, so the signatures of CI's images can't be checked." >&2
+    echo "Install it (https://docs.sigstore.dev/cosign/system_config/installation/), or" >&2
+    echo "run this with --insecure-skip-verify to deploy without checking them." >&2
+    exit 1
+  else
+    log "Checking the signature of CI's files for $short"
+    cosign verify-blob --bundle "$CI_DIR/release.json.sigstore.json" --certificate-identity "$DEV_SIGNER" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com "$CI_DIR/release.json" >/dev/null
+  fi
+  # Each image, as scripts/build-images.sh names them, at its tag and digest:
+  # the tag deploy/k8s/pyo.yaml's __TAG__ becomes (postgres-16 → the tag
+  # after "16-").
+  CI_TAGS=$(mktemp)
+  for line in "${refs[@]}"; do
+    key=${line%% *} ref=${line#* }
+    case "$key" in
+      dbController) image=db-controller ;;
+      mysqlOperator) image=mysql-operator ;;
+      mysqlBackup) image=mysql-backup ;;
+      postgres1[6-8]) image=postgres-${key#postgres} ;;
+      *) image=$key ;;
+    esac
+    case "$image" in postgres-*) repo=postgres prefix=${image#postgres-}- ;; *) repo=$image prefix="" ;; esac
+    [[ "$ref" == "$DEV_IMAGES/$repo:$prefix"*@sha256:* ]] ||
+      { echo "pyo-up: CI's files for $short have an image from elsewhere: $ref" >&2; exit 1; }
+    if [ -z "$SKIP_VERIFY" ]; then
+      log "Checking the signature of $repo"
+      cosign verify "$ref" --certificate-identity "$DEV_SIGNER" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+    fi
+    echo "$image ${ref#"$DEV_IMAGES/$repo:$prefix"}" >>"$CI_TAGS"
+  done
+  IMAGES=$DEV_IMAGES
+  set --
+fi
 
 # A published release goes in the way every install and update does: its
 # release.json, images pinned by digest, applied by its own upgrader. Its
@@ -163,6 +288,8 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
+# --ci's copy of the commit and its files.
+[ -z "$CI_COMMIT" ] || CLEANUP+=("$CI_DIR" "$CI_TAGS" ${PYO_UP_CI_DIR:+"$PYO_UP_CI_DIR"})
 
 fmt_time() { printf '%d:%02d' "$(($1 / 60))" "$(($1 % 60))"; }
 
@@ -1218,7 +1345,7 @@ log "Waiting for registry, BuildKit, Postgres and ClickHouse"
 wait_rollout deployment/registry 300s
 # The registry on this machine's 127.0.0.1:5005, where the builds below push.
 wait_rollout deployment/pyo-host 300s
-if [ -z "$NO_BUILD_TAG" ]; then
+if [ -z "$NO_BUILD_TAG$CI_COMMIT" ]; then
   # Stopped between builds; its cache volume keeps warm builds fast.
   BUILDKIT_UP=1
   kubectl -n "$NS" scale deployment/buildkitd --replicas=1 >/dev/null
@@ -1233,19 +1360,44 @@ wait_rollout statefulset/pyo-backup-store 300s
 # last build's if nothing it's made of changed (or --only left it out).
 TAGS=$(mktemp)
 CLEANUP+=("$TAGS")
-if [ -n "$NO_BUILD_TAG" ]; then
+if [ -n "$CI_COMMIT" ]; then
+  # CI's, at their digests (each tag is "<tag>@sha256:…").
+  cp "$CI_TAGS" "$TAGS"
+elif [ -n "$NO_BUILD_TAG" ]; then
   for image in pyo agent builder flows db-controller kv static waf geoip postgres-16 postgres-17 postgres-18 mysql-operator mysql-backup; do
     echo "$image $NO_BUILD_TAG"
   done >"$TAGS"
 else
-  BUILDCTL="$BUILDCTL" PYO_IMAGES="$IMAGES" PYO_BUILDKIT_ADDR=tcp://127.0.0.1:1234 PYO_SANDBOX_IMAGES_SRC="$SANDBOX_SRC" \
+  # A development build: its sandbox server commands install the sandbox
+  # files of the newest commit on dev, at or before this checkout's fork
+  # from it, that CI published (PYO_UP_DEV_COMMIT picks one).
+  DEV_COMMIT=""
+  if [ -n "${PYO_UP_DEV_COMMIT:-}" ]; then
+    DEV_COMMIT=$(git rev-parse --verify --quiet "$PYO_UP_DEV_COMMIT^{commit}") ||
+      { echo "pyo-up: PYO_UP_DEV_COMMIT=$PYO_UP_DEV_COMMIT isn't a commit here." >&2; exit 2; }
+  elif base=$(git merge-base HEAD origin/dev 2>/dev/null); then
+    token=$(ghcr_token "$DEV_FILES")
+    for c in $(git rev-list --first-parent --max-count=20 "$base"); do
+      if [ -n "$token" ] && [ "$(dev_published "$c" "$token")" = 200 ]; then DEV_COMMIT=$c; break; fi
+    done
+    if [ -z "$DEV_COMMIT" ]; then
+      DEV_COMMIT=$base
+      echo "pyo-up: CI's sandbox files for ${base:0:12} (where this checkout leaves dev) aren't on ghcr.io, nor for the 19 commits before it. Sandbox servers added from this build can't install until they are." >&2
+    fi
+  else
+    DEV_COMMIT=$(git rev-parse HEAD)
+    echo "pyo-up: no origin/dev here, so sandbox servers added from this build install CI's files of ${DEV_COMMIT:0:12}, if CI published them." >&2
+  fi
+  log "Sandbox servers added from this build install CI's files of ${DEV_COMMIT:0:12}"
+  BUILDCTL="$BUILDCTL" PYO_IMAGES="$IMAGES" PYO_BUILDKIT_ADDR=tcp://127.0.0.1:1234 PYO_SANDBOX_IMAGES_SRC="$SANDBOX_SRC" PYO_DEV_COMMIT="$DEV_COMMIT" \
     scripts/build-images.sh --tag "$(date +%Y%m%d%H%M%S)" --out "$TAGS" "${BUILD_ARGS[@]}" "${VERBOSE[@]}"
   kubectl -n "$NS" scale deployment/buildkitd --replicas=0 >/dev/null
   BUILDKIT_UP=""
 fi
 declare -A TAG_OF=()
 while read -r image tag; do TAG_OF[$image]=$tag; done <"$TAGS"
-TAG=${TAG_OF[pyo]}
+TAG=${TAG_OF[pyo]%%@*}
+[ -z "$CI_COMMIT" ] || TAG=${CI_COMMIT:0:12}
 
 # ── Deploy ─────────────────────────────────────────────────────────────────
 log "Deploying pyo:$TAG"

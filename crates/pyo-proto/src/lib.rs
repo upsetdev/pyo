@@ -1721,10 +1721,16 @@ impl Release {
     /// What's wrong with it, if anything: a release Pyo would apply must
     /// name its version and pin every one of Pyo's images by digest, and
     /// its manifests may only use those (or images that aren't Pyo's).
+    /// None of them may be a development image ([`DEV_IMAGES`]).
     pub fn problems(&self) -> Vec<String> {
         let mut out = vec![];
         if parse_version(&self.version).is_none() {
             out.push(format!("\"{}\" isn't a release version.", self.version));
+        }
+        for (name, image) in self.images.all() {
+            if is_dev_image(image) {
+                out.push(format!("The {name} image is a development image, not a release's: {image}"));
+            }
         }
         // pyo, agent and builder are required; any other image the release
         // names must be pinned too. Manifests may use only these.
@@ -1752,6 +1758,10 @@ impl Release {
             let mut images = vec![];
             collect_images(o, &mut images);
             for i in images {
+                if is_dev_image(&i) {
+                    out.push(format!("A manifest uses {i}, a development image, not a release's."));
+                    continue;
+                }
                 let is_ours = !prefix.is_empty() && i.starts_with(&prefix);
                 if is_ours && !ours.contains(&i.as_str()) {
                     out.push(format!(
@@ -1796,6 +1806,21 @@ impl Release {
             (Some(_), None) => false,
         }
     }
+}
+
+/// Where CI publishes development images, one set per commit on dev
+/// (.github/workflows/dev-images.yml): `ghcr.io/upsetdev/pyo-dev/<image>`.
+/// They're signed by that workflow, not the release workflow, and a
+/// release never names one ([`Release::problems`]).
+pub const DEV_IMAGES: &str = "ghcr.io/upsetdev/pyo-dev/";
+
+/// An image of [`DEV_IMAGES`], in any case, so no spelling of it passes.
+pub fn is_dev_image(image: &str) -> bool {
+    image
+        .trim()
+        .as_bytes()
+        .get(..DEV_IMAGES.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(DEV_IMAGES.as_bytes()))
 }
 
 /// An image reference without its tag and digest: "ghcr.io/a/b:1@sha256:…"
@@ -3573,6 +3598,43 @@ mod release_tests {
         let mut r = release();
         r.manifests.pyo.clear();
         assert!(!r.problems().is_empty());
+    }
+
+    /// CI's development images are never a release's, pinned or not, as
+    /// an image of the release or in its manifests (issue #46's dev
+    /// images: ghcr.io/upsetdev/pyo-dev/).
+    #[test]
+    fn releases_never_take_development_images() {
+        let dev = |n: &str| format!("ghcr.io/upsetdev/pyo-dev/{n}:0123456789ab@sha256:{D}");
+        assert!(release().problems().is_empty(), "{:?}", release().problems());
+        let mut r = release();
+        r.images.agent = dev("agent");
+        assert!(
+            r.problems().iter().any(|p| p.contains("agent image is a development image")),
+            "{:?}",
+            r.problems()
+        );
+        // Even when the manifests use it as the release's pinned image.
+        let mut r = release();
+        r.images.pyo = dev("pyo");
+        r.manifests.pyo[0]["spec"]["template"]["spec"]["containers"][0]["image"] = json!(dev("pyo"));
+        assert!(r.problems().iter().any(|p| p.contains("pyo image is a development image")), "{:?}", r.problems());
+        assert!(r.problems().iter().any(|p| p.contains("a development image, not a release's.")), "{:?}", r.problems());
+        let mut r = release();
+        r.manifests.pyo[0]["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] =
+            json!(dev("agent").to_uppercase().replacen("SHA256", "sha256", 1));
+        assert!(r.problems().iter().any(|p| p.contains("development image")), "{:?}", r.problems());
+        assert!(is_dev_image(&dev("waf")));
+        for other in [
+            "ghcr.io/upsetdev/pyo-agent:0.2.0",
+            "ghcr.io/upsetdev/pyo-dev:1",
+            "ghcr.io/upsetdev/pyo-devx/agent:1",
+            "docker.io/upsetdev/pyo-agent:0.2.0",
+            "ghcr.io/upsetdev/pyo-d€v/agent:1",
+            "",
+        ] {
+            assert!(!is_dev_image(other), "{other}");
+        }
     }
 
     /// v0.1.0's release.json as published: its upgrader refused it, as

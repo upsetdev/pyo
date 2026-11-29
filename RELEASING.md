@@ -796,6 +796,30 @@ balancer images) from `docker.io/rancher` when it first starts. Pyo
 doesn't pin those. Docker Hub sends them without rate limit headers
 today, so they don't count toward its anonymous limit.
 
+## Development images
+
+CI publishes images and sandbox server files for each commit on `dev`
+that passes. They're at `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, with
+`:dev` on the newest. The commit's files are in the OCI artifact
+`ghcr.io/upsetdev/pyo-dev/release:<commit>`. They aren't releases:
+
+- They're signed as `dev-images.yml` on `dev`, never as `release.yml` at
+  a tag. Installs, updates, the verifier and `scripts/copy-image.sh` take
+  only the release workflow's signature.
+- `Release::problems` refuses a release with any image under
+  `ghcr.io/upsetdev/pyo-dev/`.
+- They're not copied to Docker Hub, and a release never reuses one.
+  `waf` and `geoip` are published under their own tags in each place.
+
+A release build sets no `PYO_DEV_COMMIT`, so its sandbox server commands
+stay a release's: `pyo.dev/v/<version>/sandbox.sh` with `--version`. See
+[docs/dev-images.md](docs/dev-images.md) for the paths, tags, triggers
+and what a development build does.
+
+GitHub makes each new package private. After the first run on `dev`,
+make each `pyo-dev/*` package public in its package settings. The run's
+**Dev release files** job lists the ones that aren't.
+
 ## Image names
 
 Pyo's own images have flat names, the same on every registry. Only the

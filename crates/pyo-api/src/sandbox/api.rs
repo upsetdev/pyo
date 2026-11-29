@@ -445,7 +445,7 @@ fn joining_view(j: &super::outbound::Joining, server: Option<Value>) -> Value {
     let base = crate::join::scripts_url_before_tailnet();
     json!({
         "server": server,
-        "command": j.command(&base, env!("CARGO_PKG_VERSION")),
+        "command": j.command(&base, crate::join::SandboxFiles::current()),
         "expiresAt": j.expires_at,
         "pyoUrl": j.pyo_url,
     })
