@@ -361,7 +361,7 @@ None. No column or table is used only by the direct path, so nothing is dropped,
 
 ## Without Tailscale
 
-Status: decided 2026-11-29. The wire types (pyo-proto) are built. The API, the daemon, sandbox.sh and the dashboard are next.
+Status: decided 2026-11-29, for 0.52.1. The wire types (pyo-proto) and the API are built, with unit, Postgres and end-to-end tests against a stand-in daemon. The daemon, sandbox.sh and the dashboard are built on their own branches.
 
 Decided 2026-11-29: Tailscale becomes optional for a sandbox server. A server without it joins with its one-time code only, and the terminal, exec, files and ports calls of its sandboxes go through Pyo.
 
@@ -573,3 +573,45 @@ No change is needed: it builds every call from `connection.url`. One message say
 
 - **The daemon's config type** (`OutboundConfig`) lives in `crates/pyo-sandbox`, not pyo-proto. Its `relay` field is added there.
 - **The limits' types.** `RELAY_BODY_CAP` and `RELAY_MAX_OPEN` are `usize`, like the channel's other caps. The three times are `u64` seconds.
+- **Where the server listens.** A relay server's config has `listen: ":7070"`, no address. The daemon reads that as nowhere.
+- **Errors on the client route** are in the daemon's shape, with the daemon's nearest code: 401 `unauthorized`, 402 and 403 `forbidden`, 404 `notFound`, 409 `conflict`, 413 `invalidSpec`, 429 `noCapacity`, 502 and 504 `runtime`. A WebSocket is accepted and closed with 4000 plus the status, whatever the refusal.
+- **A token for another sandbox or server** is 403, as the daemon answers it. Only a token Pyo can't take at all is 401.
+- **A server that isn't ready.** One waiting to join answers 409 "The sandbox's server hasn't joined yet." One that stopped reporting answers the 504 at once, without waiting for a socket.
+- **A daemon that refuses the call's command** (too many calls open, or it isn't a relay server) ends the wait early. Its error goes to the client as it is.
+- **The call's command goes when the call ends**, answered or not. Calls would otherwise leave a row each for a day.
+- **A session's row is swept after 5 minutes.** A WebSocket open longer than that no longer counts toward Pyo's `RELAY_MAX_OPEN` check. The daemon keeps the real count and refuses past it.
+- **Rate limits.** 600 calls a minute for a sandbox and 1800 for a server (ratelimit.rs `SANDBOX_CALLS`, `SANDBOX_SERVER_CALLS`).
+- **A held plan.** A team whose plan holds its commands back gets 402 with the plan's message on the client route, before anything is queued. `relay` isn't among the kinds that still go out.
+- **The body cap.** A request with a `content-length` over 64 MiB gets the 413 before anything is queued. One that grows past it while streaming gets it then. An answer past it is cut off.
+- **Request headers.** `host` is `pyo-sandbox` on the tunnel. For a WebSocket Pyo offers the daemon `pyo` and the token subprotocol only, and answers the client as the daemon would.
+- **The answer's `content-length`** is set again from the daemon's when it gave one. Every other header is Pyo's own.
+- **The caller's address** is kept per request (`relay::remember_origin`) for the sandbox routes under `/api/v1`. MCP tools and background work fall back to Pyo's public URL.
+- **The client route is outside CORS.** A page on another origin can't call it. The daemon's own port allows any origin, since it never reads cookies either. Left as it is until someone needs it.
+- **Tailscale that's set up but can't be used** still stops an add: on self-hosted a team with a `team_tailscale` row and no usable cluster gets today's "Set up Tailscale on the cluster first", never a server without Tailscale.
+- **Templates from Pyo's own registry** don't reach a server without Tailscale, as on Pyo Cloud: that registry is on Pyo's tailnet. Public images do, `base` and `desktop` among them.
+- **No web URL to refuse.** The API and MCP hand out a web address only as `connection.webUrl`, which is left out. The dashboard says why the desktop is off.
+
+## The command shows at once
+
+Decided 2026-11-29, for 0.52.1: Add sandbox server shows its join command as the form opens, like Add cluster. The dashboard makes the server with an id of its own and asks again as the fields change.
+
+### The API
+
+- **`id` on `addSandboxServer` and `createSandboxJoinCode`** (optional): `sbs_` then 4 to 40 lowercase letters, digits, dashes or underscores.
+  - No server has it: the server is made with that id, as a draft.
+  - A server of the same team (or the installation's, for its admin) has it and never joined: it's renamed, its edge domain is set to what's asked, its older codes stop working, and the answer has a new code, with a new Tailscale key when it joins a tailnet. The mode is picked again.
+  - It joined already: 409 "This sandbox server has joined already. Add another one." Nothing changes.
+  - It's another team's: 404, as if it weren't there. Nothing changes.
+  - The name is taken only when another server has it.
+  - Without `id`, both calls work as before.
+- **`DELETE /api/v1/sandbox-servers/{id}?draft=true`** removes the server only if it never joined (`joined_at` empty, joining or refused, no cloud server). The answer has `removed` and `joined`. One that joined, even a moment before, is left alone: `removed: false, joined: true`. A server that's gone already answers `removed: false`. Without `draft`, removing works as before, and its answer has `removed: true` too.
+- **`keepSandboxServer`** (`POST /api/v1/sandbox-servers/{id}/keep`) keeps a draft for good: the form's "Finish later".
+- **The limit on join codes** is 120 an hour for a team (it was 20). Each change of the form takes one. The wrong-code limits on the join are unchanged. A cluster's Add server form has no limit of its own beyond the operations' 300 a minute for a person.
+
+### Drafts
+
+- **A draft** is a server the form made (`sandbox_servers.draft`). It stops being one when it joins, when someone keeps it (`keepSandboxServer`), when someone presses **Reset access** on it, or when it's added again by name.
+- **The sweep** removes a draft that never joined, has no cloud server, is more than a day old, and whose last code ran out more than a day ago. It runs with the sandbox runner's other sweeps.
+- **Why only drafts.** The rule as first written removed any server that never joined a day after its last code. That would take a server someone added by API, CLI or an older dashboard and meant to finish next week. Those are never swept now, as before.
+- **"Finish later"** has to call `keepSandboxServer`. Without it the server stays a draft, and goes a day after its last code ran out. Until then **Reset access** on it still gives a new command, and keeps it.
+- **The activity** says "Added the sandbox server" once for a draft: when it's kept, when someone resets its access, or when it joins. Not for each change of the form.
