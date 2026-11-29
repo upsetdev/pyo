@@ -114,7 +114,7 @@ function SandboxesPage() {
       : []),
   ];
   const newMenu = newItems.length ? (
-    <NewButton width="w-48" variant="secondary" caret items={newItems} />
+    <NewButton width="w-48" variant="secondary" items={newItems} />
   ) : undefined;
 
   // Nothing yet: the same empty state as the databases'.

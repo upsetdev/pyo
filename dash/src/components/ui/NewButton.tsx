@@ -1,25 +1,22 @@
-import { CaretDownIcon, PlusIcon } from "@phosphor-icons/react";
+import { PlusIcon } from "@phosphor-icons/react";
 import { Button } from "./Button";
 import { Menu, type MenuItem } from "./Menu";
 
 /**
  * A "New" button whose menu opens on hover, and on click, tap or Enter. The
- * top bar's and the pages' New buttons are this one. The top bar's is primary
- * with a plus, and small screens show only the plus. A page header's is the
- * outline button with a caret after the label (`variant="secondary"` and
- * `caret`), and its label always shows.
+ * top bar's and the pages' New buttons are this one, with a plus before the
+ * label. The top bar's is primary, and small screens show only the plus. A
+ * page header's is the outline button (`variant="secondary"`), and its label
+ * always shows.
  */
 export function NewButton({
   items,
   width = "w-56",
   variant = "primary",
-  caret = false,
 }: {
   items: MenuItem[];
   width?: string;
   variant?: "primary" | "secondary";
-  /** A caret after the label instead of the plus before it. */
-  caret?: boolean;
 }) {
   return (
     <Menu
@@ -28,17 +25,10 @@ export function NewButton({
       hover
       trigger={(p) => (
         <Button size="sm" variant={variant} {...p}>
-          {caret ? (
-            <>
-              New
-              <CaretDownIcon size={12} weight="bold" />
-            </>
-          ) : (
-            <>
-              <PlusIcon size={13} weight="bold" />
-              <span className="hidden sm:inline">New</span>
-            </>
-          )}
+          <PlusIcon size={13} weight="bold" />
+          <span className={variant === "primary" ? "hidden sm:inline" : undefined}>
+            New
+          </span>
         </Button>
       )}
       items={items}
