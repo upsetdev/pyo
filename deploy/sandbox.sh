@@ -15,6 +15,10 @@
 #   --code           a one-time join code, valid 15 minutes
 #   --tailscale-key  joins the tailnet when the machine isn't on it yet
 #   --version        the Pyo release whose sandbox files it installs
+#   --dev-commit C   instead of --version: the sandbox files CI published
+#                    for commit C of Pyo's dev branch (a development build
+#                    of Pyo gives this). Checked against that commit's
+#                    dev-release.json, signed by Pyo's dev images workflow.
 #   --bundle X       the sandbox files from a file or URL instead of the
 #                    release (PYO_SANDBOX_BUNDLE). Checked like the
 #                    release's: against --bundle-sha256, else against the
@@ -36,7 +40,7 @@
 # Pyo never connects to it. It answers browsers and SDKs on the tailnet at
 # https://<name>.<tailnet>.ts.net:7443.
 #
-# Run it again with --version to update the daemon. A server that has joined
+# Run it again with --version (or --dev-commit) to update the daemon. A server that has joined
 # needs no code then. Running sandboxes keep running. A server that joined
 # with --pyo before 0.52.0 needs the command from Update in Pyo instead:
 # this script no longer takes --pyo.
@@ -354,12 +358,18 @@ COSIGN_SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4
 COSIGN_SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
 RELEASE_SIGNER='^https://github\.com/upsetdev/pyo/\.github/workflows/release\.yml@refs/tags/v'
 RELEASE_ISSUER=https://token.actions.githubusercontent.com
+# A development build's files (--dev-commit): on ghcr.io, in the OCI
+# artifact DEV_FILES:<commit>, which .github/workflows/dev-images.yml
+# publishes for each commit on dev and signs as itself on dev. They're no
+# release: a release's signature is release.yml's at a v* tag.
+DEV_FILES=upsetdev/pyo-dev/release
+DEV_SIGNER=https://github.com/upsetdev/pyo/.github/workflows/dev-images.yml@refs/heads/dev
 
 defaults() {
   SERVER="" NAME="" CODE="" VERSION=${PYO_VERSION:-} BUNDLE=${PYO_SANDBOX_BUNDLE:-}
   BUNDLE_SHA256=${PYO_SANDBOX_BUNDLE_SHA256:-} DEV=${PYO_SANDBOX_DEV:-}
   GVISOR_BUNDLE=${PYO_SANDBOX_GVISOR_BUNDLE:-} RUNTIME="" KVM="" BOOT="" REASON=""
-  TS_AUTHKEY=${TS_AUTHKEY:-} UNINSTALL="" PYO_URL="" COMMAND_KEY=""
+  TS_AUTHKEY=${TS_AUTHKEY:-} UNINSTALL="" PYO_URL="" COMMAND_KEY="" DEV_COMMIT=""
   RELEASES=${PYO_RELEASES:-https://github.com/upsetdev/pyo/releases/download}
   LIB=/usr/local/lib/pyo-sandbox BIN=/usr/local/bin/pyo-sandbox
   ETC=/etc/pyo-sandbox DATA=/var/lib/pyo-sandbox
@@ -388,6 +398,7 @@ parse_args() {
       --code) CODE="${2:-}"; shift 2 ;;
       --tailscale-key) TS_AUTHKEY="${2:-}"; shift 2 ;;
       --version) VERSION="${2:-}"; shift 2 ;;
+      --dev-commit) DEV_COMMIT="${2:-}"; shift 2 ;;
       --bundle) BUNDLE="${2:-}"; shift 2 ;;
       --bundle-sha256) BUNDLE_SHA256="${2:-}"; shift 2 ;;
       --gvisor-bundle) GVISOR_BUNDLE="${2:-}"; shift 2 ;;
@@ -398,6 +409,7 @@ parse_args() {
       --uninstall) UNINSTALL=1; shift ;;
       -h | --help)
         echo "Usage: sandbox.sh --pyo-url URL --command-key KEYS --server ID --name NAME --code CODE --version X --tailscale-key KEY"
+        echo "                  [--dev-commit COMMIT instead of --version]"
         echo "                  [--bundle FILE|URL [--bundle-sha256 SUM | --dev]] [--gvisor-bundle FILE|URL]"
         echo "                  [--edge-domain DOMAIN [--edge-cert FILE] [--edge-key FILE]]"
         echo "       sandbox.sh --uninstall"
@@ -415,10 +427,12 @@ parse_args() {
     [ -z "$f" ] || [[ $f == /* && $f != *[\"\\]* ]] || fail "\"$f\" isn't a full path, like /etc/ssl/sbx.pem."
   done
   VERSION=${VERSION#v}
-  [ -n "$VERSION" ] || [ -n "$BUNDLE" ] || fail "Give the Pyo release with --version, like 0.4.0. Copy the full command from Pyo."
+  [ -n "$VERSION$DEV_COMMIT" ] || [ -n "$BUNDLE" ] || fail "Give the Pyo release with --version, like 0.4.0. Copy the full command from Pyo."
+  [ -z "$VERSION" ] || [ -z "$DEV_COMMIT" ] || fail "Give --version or --dev-commit, not both. Copy the full command from Pyo."
+  [ -z "$DEV_COMMIT" ] || [[ $DEV_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "--dev-commit takes a full commit hash: 40 hex digits. Copy the full command from Pyo."
   BUNDLE_SHA256=${BUNDLE_SHA256,,}
   [ -z "$BUNDLE_SHA256" ] || [[ $BUNDLE_SHA256 =~ ^[0-9a-f]{64}$ ]] || fail "--bundle-sha256 takes the files' SHA-256: 64 hex digits."
-  [ -z "$BUNDLE" ] || [ -n "$BUNDLE_SHA256$VERSION$DEV" ] ||
+  [ -z "$BUNDLE" ] || [ -n "$BUNDLE_SHA256$VERSION$DEV_COMMIT$DEV" ] ||
     fail "--bundle needs a checksum to check it against: --bundle-sha256 SUM, or --version X for a release's files. For files you built yourself, add --dev."
   [ -z "$VERSION" ] || [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "\"$VERSION\" isn't a release version, like 0.4.0."
   if [ -z "$CODE" ] && joined; then
@@ -457,7 +471,7 @@ needs_update() {
 # the script travels as its functions plus the settings it sets outside them
 # (SETTINGS, which scripts/sandbox.test.sh checks against the script). sudo
 # clears the environment, so every PYO_* variable goes along too.
-SETTINGS="TAILSCALE_KEY NVIDIA_KEY COSIGN_VERSION COSIGN_SHA256_AMD64 COSIGN_SHA256_ARM64 RELEASE_SIGNER RELEASE_ISSUER"
+SETTINGS="TAILSCALE_KEY NVIDIA_KEY COSIGN_VERSION COSIGN_SHA256_AMD64 COSIGN_SHA256_ARM64 RELEASE_SIGNER RELEASE_ISSUER DEV_FILES DEV_SIGNER"
 become_root() {
   [ "$(id -u)" = 0 ] && return 0
   command -v sudo >/dev/null || fail "Run this as root (there's no sudo)."
@@ -523,6 +537,53 @@ release_json() {
     fail "release.json's signature doesn't check out: it isn't the one Pyo's release workflow signed. Nothing was changed."
 }
 
+# A development build's dev-release.json, once its signature checks out:
+# the one .github/workflows/dev-images.yml signed on dev (exactly that
+# identity), for this commit. It's an OCI artifact on ghcr.io, which
+# anyone may pull with an anonymous token. Its manifest names each file's
+# blob (oras: "org.opencontainers.image.title").
+dev_release_json() {
+  local short=${DEV_COMMIT:0:12} f digest
+  local none="ghcr.io has no sandbox files for the development build $short. CI publishes them for commits on dev that pass. Use a build of a newer commit, or a release."
+  # No token: the files aren't there (or aren't public), or ghcr.io
+  # didn't answer.
+  DEV_TOKEN=$(curl -fsS --proto '=https' --retry 3 "https://ghcr.io/token?scope=repository:$DEV_FILES:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p') || DEV_TOKEN=""
+  [ -n "$DEV_TOKEN" ] || fail "$none"
+  quietly "Downloading the development build's checksums…" dev_get "manifests/$DEV_COMMIT" "$WORK/dev-manifest.json" || fail "$none"
+  for f in release.json release.json.sigstore.json; do
+    digest=$(tr -d ' \n\r\t' <"$WORK/dev-manifest.json" |
+      grep -o '"digest":"sha256:[0-9a-f]\{64\}","size":[0-9]*,"annotations":{[^}]*"org.opencontainers.image.title":"'"$f"'"' |
+      sed -n 's/^"digest":"\(sha256:[0-9a-f]*\)".*/\1/p' | head -n1)
+    [ -n "$digest" ] || fail "The development build $short has no $f. Use a build of a newer commit, or a release."
+    dev_get "blobs/$digest" "$WORK/$f" ||
+      fail "Couldn't download $f of the development build $short. Run the same command again."
+  done
+  find_cosign
+  quietly "Checking the development build's signature…" "$COSIGN" verify-blob --bundle "$WORK/release.json.sigstore.json" \
+    --certificate-identity "$DEV_SIGNER" --certificate-oidc-issuer "$RELEASE_ISSUER" "$WORK/release.json" ||
+    fail "The development build's signature doesn't check out: it isn't the one Pyo's dev images workflow signed. Nothing was changed."
+  grep -qx "  \"commit\": \"$DEV_COMMIT\"," "$WORK/release.json" ||
+    fail "The development build's files are for another commit than $short. Nothing was changed."
+}
+
+# One of DEV_FILES' manifests or blobs (by digest) into a file. A blob
+# redirects to GitHub's storage, which gets no token.
+dev_get() {
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -H "Authorization: Bearer $DEV_TOKEN" \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$2" "https://ghcr.io/v2/$DEV_FILES/$1"
+}
+
+# The signed checksums the files are checked against: the release.json
+# of --version, or with --dev-commit that commit's dev-release.json (in
+# $WORK/release.json too).
+signed_sums() {
+  [ ! -s "$WORK/release.json" ] || return 0
+  if [ -n "$DEV_COMMIT" ]; then dev_release_json; else release_json; fi
+}
+
+# What the checksums are of, for messages.
+sums_of() { if [ -n "$DEV_COMMIT" ]; then echo "The development build ${DEV_COMMIT:0:12}"; else echo "Pyo $VERSION"; fi; }
+
 # The SHA-256 of this architecture's files under a key of release.json:
 # "sandbox" (the default) or "sandboxGvisor". scripts/release-manifest.ts
 # writes it pretty-printed.
@@ -535,16 +596,20 @@ release_sum() {
 # pyo-sandbox, pyo-envd, firecracker, jailer and vmlinux. The release's are
 # checked against its signed release.json. Files from --bundle against
 # --bundle-sha256, or the release.json of --version, or not at all with
-# --dev.
+# --dev. With --dev-commit, that commit's, checked against its
+# dev-release.json.
 fetch_bundle() {
   local tgz=$WORK/bundle.tar.gz src=$BUNDLE sum=$BUNDLE_SHA256
-  if [ -z "$sum" ] && [ -n "$VERSION" ] && [ -z "$DEV" ]; then
-    release_json
+  if [ -z "$sum" ] && [ -n "$VERSION$DEV_COMMIT" ] && [ -z "$DEV" ]; then
+    signed_sums
     sum=$(release_sum)
-    [ -n "$sum" ] || fail "Pyo $VERSION doesn't list the sandbox files' checksum, so they can't be checked. Use a newer release."
+    [ -n "$sum" ] || fail "$(sums_of) doesn't list the sandbox files' checksum, so they can't be checked. Use a newer release."
   fi
   if [ -n "$src" ] && [ -f "$src" ]; then
     cp "$src" "$tgz"
+  elif [ -z "$src" ] && [ -n "$DEV_COMMIT" ] && [ -n "$sum" ]; then
+    quietly "Downloading the sandbox files…" dev_get "blobs/sha256:$sum" "$tgz" ||
+      fail "Couldn't download the development build's sandbox files from ghcr.io. Run the same command again."
   else
     # The release's own: .github/workflows/sandbox.yml packs it with
     # crates/pyo-sandbox/scripts/bundle.sh.
@@ -572,13 +637,16 @@ fetch_bundle() {
 fetch_gvisor() {
   local tgz=$WORK/gvisor.tar.gz src=$GVISOR_BUNDLE sum=""
   if [ -z "$DEV" ]; then
-    [ -n "$VERSION" ] || fail "gVisor's files are checked against a release: give --version X, or --dev for files you built yourself."
-    [ -s "$WORK/release.json" ] || release_json
+    [ -n "$VERSION$DEV_COMMIT" ] || fail "gVisor's files are checked against a release: give --version X, or --dev for files you built yourself."
+    signed_sums
     sum=$(release_sum sandboxGvisor)
-    [ -n "$sum" ] || fail "Pyo $VERSION doesn't list gVisor's checksum, so it can't be checked. Use a newer release."
+    [ -n "$sum" ] || fail "$(sums_of) doesn't list gVisor's checksum, so it can't be checked. Use a newer release."
   fi
   if [ -n "$src" ] && [ -f "$src" ]; then
     cp "$src" "$tgz"
+  elif [ -z "$src" ] && [ -n "$DEV_COMMIT" ] && [ -n "$sum" ]; then
+    quietly "Downloading gVisor…" dev_get "blobs/sha256:$sum" "$tgz" ||
+      fail "Couldn't download the development build's gVisor files from ghcr.io. Run the same command again."
   else
     [ -n "$src" ] || src=$(release_url "pyo-sandbox-gvisor-linux-$ARCH.tar.gz")
     quietly "Downloading gVisor…" curl -fsSL --proto '=https,http' --retry 3 -o "$tgz" "$src" ||

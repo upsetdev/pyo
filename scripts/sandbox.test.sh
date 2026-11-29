@@ -225,6 +225,77 @@ check "unchecked gVisor needs --dev" "$out" "give --version X, or --dev" has
 unset -f curl cosign
 rm -f "$tmp/urls"
 
+# ── A development build's files (--dev-commit) ──
+# On ghcr.io: an anonymous token, the artifact's manifest at the commit,
+# then each file's blob. dev-release.json lists the files' sums, and its
+# signature must be the dev images workflow's on dev, exactly.
+commit=$(printf 'a%.0s' {1..40})
+out=$( (defaults; ETC=$tmp/etc; parse_args --pyo-url https://p.example --command-key "$ckey" --server sbs_a --name n --code "$code" --dev-commit "$commit" && echo "dev=$DEV_COMMIT version=$VERSION") 2>&1)
+check "a development build's command parses" "$out" "^dev=$commit version=$" has
+out=$( (defaults; ETC=$tmp/etc; parse_args --pyo-url https://p.example --command-key "$ckey" --server sbs_a --name n --code "$code" --dev-commit abc123) 2>&1)
+check "--dev-commit takes a full hash" "$out" "40 hex digits" has
+out=$( (defaults; ETC=$tmp/etc; parse_args --pyo-url https://p.example --command-key "$ckey" --server sbs_a --name n --code "$code" --dev-commit "$commit" --version 0.4.0) 2>&1)
+check "not with --version" "$out" "not both" has
+dev_json() { # $1: commit, $2: sandbox sum, $3: gVisor sum
+  printf '{\n  "commit": "%s",\n  "version": "0.52.1",\n  "sandbox": {\n    "x86_64": "%s"\n  },\n  "sandboxGvisor": {\n    "x86_64": "%s"\n  }\n}\n' "$1" "$2" "$3"
+}
+rj=$(printf '1%.0s' {1..64}) rs=$(printf '2%.0s' {1..64})
+curl() {
+  local a o="" url=""
+  for a in "$@"; do case "$a" in http*) url=$a ;; esac; done
+  echo "$url" >>"$tmp/urls"
+  case "$url" in
+    https://ghcr.io/token*) echo '{"token":"anon"}'; return 0 ;;
+  esac
+  for a in "$@"; do
+    if [ "$o" = 1 ]; then
+      case "$url" in
+        */manifests/*)
+          [ -z "${no_manifest:-}" ] || return 22
+          printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"sha256:%s","size":10,"annotations":{"org.opencontainers.image.title":"release.json"}},\n {"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"sha256:%s","size":2,"annotations":{"org.opencontainers.image.title":"release.json.sigstore.json"}}]}' "$rj" "$rs" >"$a" ;;
+        */blobs/sha256:"$rj") dev_json "$dev_for" "$good" "$gv_good" >"$a" ;;
+        */blobs/sha256:"$rs") echo '{}' >"$a" ;;
+        */blobs/sha256:"$good") cp "$tmp/release-bundle" "$a" ;;
+        */blobs/sha256:"$gv_good") cp "$tmp/gvisor.tar.gz" "$a" ;;
+        *) return 22 ;;
+      esac
+      o=""
+    fi
+    [ "$a" = -o ] && o=1
+  done
+  return 0
+}
+cosign() { echo "$*" >"$tmp/cosign-args"; }
+defaults
+ARCH=x86_64 DEV_COMMIT=$commit LIB=$tmp/lib-dev WORK=$tmp/work-dev1 dev_for=$commit
+mkdir -p "$WORK"
+out=$( (fetch_bundle && fetch_gvisor && ls "$WORK/bundle" "$WORK/gvisor") 2>&1)
+check "a development build's files are used" "$out" "vmlinux" has
+check "with its gVisor" "$out" "runsc" has
+check "from its commit's artifact on ghcr.io" "$(cat "$tmp/urls")" "^https://ghcr.io/v2/upsetdev/pyo-dev/release/manifests/$commit$" has
+check "by the sums it lists" "$(cat "$tmp/urls")" "^https://ghcr.io/v2/upsetdev/pyo-dev/release/blobs/sha256:$good$" has
+check "never from a release" "$(cat "$tmp/urls")" "releases/download|pyo\\.dev/" lacks
+check "signed by the dev workflow on dev, exactly" "$(cat "$tmp/cosign-args")" "verify-blob --bundle .*release.json.sigstore.json --certificate-identity https://github.com/upsetdev/pyo/.github/workflows/dev-images.yml@refs/heads/dev --certificate-oidc-issuer https://token.actions.githubusercontent.com .*release.json$" has
+rm -f "$tmp/urls"
+WORK=$tmp/work-dev2 dev_for=$(printf 'b%.0s' {1..40})
+mkdir -p "$WORK"
+out=$( (fetch_bundle && echo "went on") 2>&1)
+check "another commit's files are refused" "$out" "for another commit than aaaaaaaaaaaa" has
+check "before they're used" "$out" "went on" lacks
+WORK=$tmp/work-dev3 dev_for=$commit no_manifest=1
+mkdir -p "$WORK"
+out=$( (fetch_bundle) 2>&1)
+check "a commit CI didn't publish says so" "$out" "ghcr.io has no sandbox files for the development build aaaaaaaaaaaa" has
+no_manifest=""
+cosign() { echo "none of the expected identities matched" >&2; return 1; }
+WORK=$tmp/work-dev4
+mkdir -p "$WORK"
+out=$( (fetch_bundle && echo "went on") 2>&1)
+check "a release's or a branch's signature isn't the dev one" "$out" "isn't the one Pyo's dev images workflow signed" has
+check "and stops it" "$out" "went on" lacks
+unset -f curl cosign dev_json
+rm -f "$tmp/urls"
+
 # ── Detection ──
 defaults
 WORK=$tmp/work3 JAIL_UID=998 JAIL_GID=997 BIN=$tmp/pyo-sandbox LIB=$tmp/lib-detect
