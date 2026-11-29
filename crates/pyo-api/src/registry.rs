@@ -268,14 +268,14 @@ pub async fn tag_digest(
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
             return Err(TagProblem::Refused);
         }
-        s => return Err(TagProblem::Unreachable(format!("it answered {s}"))),
+        s => return Err(TagProblem::Answered(format!("it answered {s}"))),
     }
     res.headers()
         .get("docker-content-digest")
         .and_then(|v| v.to_str().ok())
         .filter(|d| crate::deploy::check_reference(d).is_ok() && d.starts_with("sha256:"))
         .map(str::to_owned)
-        .ok_or_else(|| TagProblem::Unreachable("it sent no digest".into()))
+        .ok_or_else(|| TagProblem::Answered("it sent no digest".into()))
 }
 
 /// The ports a public image EXPOSEs, read from its config in the registry

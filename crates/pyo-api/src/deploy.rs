@@ -453,6 +453,7 @@ pub fn build_spec(
     Ok(DeploySpec {
         fallback: None,
         resolve_tag: None,
+        pull_always: false,
         pull_login_id: String::new(),
         network_isolation: false,
         firewall: None,
@@ -665,6 +666,55 @@ fn tag_at(image: &str, in_this_cluster: bool) -> Option<TagAt> {
     }))
 }
 
+/// A tag deploy to a cluster whose agent doesn't look tags up.
+pub const OLD_AGENT_TAG: &str = "This cluster's agent is older than 0.52.1, so it may run an older image already on the server for this tag. Update the cluster, or deploy a digest.";
+
+/// The cluster's agent has reported, and is older than 0.52.1: it runs a
+/// tag as a server has it ([`pyo_proto::Capabilities::resolve_tag`]). A
+/// cluster that never reported isn't said to be old.
+async fn agent_predates_tag_lookup(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT capabilities IS NOT NULL AND capabilities ? 'ingressController'
+                AND NOT coalesce((capabilities->>'resolveTag')::boolean, false)
+           FROM pyo.clusters WHERE id = $1",
+    )
+    .bind(cluster_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false))
+}
+
+/// What a deployment says to look out for, made by [`create`]: one line,
+/// for an operation's or a hook's `warning`.
+pub async fn warning_of(
+    tx: &mut Transaction<'_, Postgres>,
+    deployment_id: &str,
+) -> ApiResult<Option<String>> {
+    let w: Option<Value> =
+        sqlx::query_scalar::<_, Option<Value>>("SELECT data->'warnings' FROM pyo.deployments WHERE id = $1")
+            .bind(deployment_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+    Ok(join_warnings(
+        w.as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    ))
+}
+
+/// Warnings as one line, or none.
+pub fn join_warnings(w: impl IntoIterator<Item = String>) -> Option<String> {
+    let all: Vec<String> = w.into_iter().filter(|w| !w.is_empty()).collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 /// What a deployment needs of its service: team, project, cluster, spec,
 /// namespace, status, current deployment.
 type ServiceRow = (
@@ -724,6 +774,9 @@ pub async fn create(
     // changes: the repository and registry stay the service's, so a deploy
     // key or a hook can't point it at another image. Kept on the service,
     // so the next deploy and the dashboard have it.
+    // The service's reference before this deploy, for when it fails
+    // (`settle_service`).
+    let reference_before = str_at(&spec, &["source", "reference"]).trim().to_owned();
     if let Some(r) = req.reference {
         if req.rollback_of.is_some() || req.retry_of.is_some() || req.upload.is_some() {
             return Err(ApiError::bad_request(
@@ -984,7 +1037,10 @@ pub async fn create(
     // the exact image it pinned instead, and other sources are built and
     // pushed by digest.
     deploy_spec.resolve_tag = None;
+    deploy_spec.pull_always = false;
     let mut resolved_here = false;
+    // Why the tag couldn't be looked up here, when the servers pull it fresh.
+    let mut unresolved: Option<String> = None;
     if service_kind == "image" && req.rollback_of.is_none() {
         match tag_at(&deploy_spec.image, in_this_cluster) {
             Some(TagAt::Here { repository, tag }) => {
@@ -1000,20 +1056,36 @@ pub async fn create(
                     .unwrap_or(&deploy_spec.image)
                     .to_owned();
                 // Said by the name the team gave it, not the one servers pull.
-                let digest = digest.map_err(|p| {
-                    ApiError::conflict(p.message(
-                        str_at(&spec, &["source", "image"]).trim(),
-                        &tag,
-                        false,
-                    ))
-                })?;
-                // As Pyo pins what ran: the name and the digest.
-                deploy_spec.image = format!("{name}@{digest}");
-                resolved_here = true;
+                let said = str_at(&spec, &["source", "image"]).trim().to_owned();
+                match digest {
+                    Ok(digest) => {
+                        // As Pyo pins what ran: the name and the digest.
+                        deploy_spec.image = format!("{name}@{digest}");
+                        resolved_here = true;
+                    }
+                    // Not reachable from here: the servers pull it fresh,
+                    // as the agent does for other registries.
+                    Err(pyo_proto::TagProblem::Unreachable(why)) => {
+                        deploy_spec.pull_always = true;
+                        unresolved = Some(pyo_proto::TagProblem::pulled_fresh(&said, &tag, &why));
+                    }
+                    Err(p) => return Err(ApiError::conflict(p.message(&said, &tag, false))),
+                }
             }
             Some(TagAt::Agent(l)) => deploy_spec.resolve_tag = Some(l),
             None => {}
         }
+    }
+    let mut warnings: Vec<String> = vec![];
+    // An agent before 0.52.1 ignores both and runs the tag as a server has
+    // it. Said, not refused: the deploy goes on.
+    if (deploy_spec.resolve_tag.is_some() || deploy_spec.pull_always)
+        && agent_predates_tag_lookup(tx, &cluster_id).await?
+    {
+        warnings.push(OLD_AGENT_TAG.to_owned());
+    }
+    if let Some(u) = &unresolved {
+        warnings.push(u.clone());
     }
     let mut source = source;
     if let Some(c) = req.commit.filter(|c| !c.is_empty()) {
@@ -1098,6 +1170,20 @@ pub async fn create(
     // What runs, known already (the agent reports it for a tag it looks up).
     if resolved_here {
         data["imageId"] = json!(deploy_spec.image);
+    }
+    // The digest isn't known before the rollout: the pods' own says it.
+    if unresolved.is_some() {
+        data["tagUnresolved"] = json!(true);
+    }
+    if !warnings.is_empty() {
+        data["warnings"] = json!(warnings);
+    }
+    // This deploy changed the service's reference: a failure puts the one
+    // before back (`settle_service`), so the next plain deploy doesn't
+    // retry it.
+    let reference_now = str_at(&spec, &["source", "reference"]).trim().to_owned();
+    if service_kind == "image" && reference_now != reference_before {
+        data["referenceBefore"] = json!(reference_before);
     }
     sqlx::query("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7)")
         .bind(req.deployment_id)
@@ -1479,8 +1565,10 @@ async fn with_fallback(
         prev.fallback = None;
         // Exactly what runs now, even if its tag has moved since: never
         // looked up again.
+        // A tag that was pulled fresh, too: its digest is pinned once it ran.
         if let Some(p) = pinned.filter(|p| !p.is_empty()) {
             prev.image = p;
+            prev.pull_always = false;
         }
         prev.resolve_tag = None;
         // The volumes as they are now, as the rollout has them.
@@ -1564,6 +1652,16 @@ pub async fn apply_progress(
     }
     if let Some(rb) = p.rolled_back {
         data["autoRolledBack"] = json!(rb);
+    }
+    // Its tag couldn't be looked up: pulled fresh, the digest known once
+    // the pods run (`revision`).
+    if let Some(why) = &p.tag_unresolved {
+        data["tagUnresolved"] = json!(true);
+        let mut w: Vec<Value> = data["warnings"].as_array().cloned().unwrap_or_default();
+        if !w.contains(&json!(why)) {
+            w.push(json!(why));
+        }
+        data["warnings"] = Value::Array(w);
     }
 
     // A late report for a rollout that already settled only adds logs.
@@ -1758,6 +1856,7 @@ async fn settle_service(
                 ctx,
             )
             .await?;
+            restore_reference(tx, service_id, deployment_id, &name, data).await?;
         }
         _ => {
             let prev = data["prevServiceStatus"].as_str().unwrap_or("stopped");
@@ -1788,10 +1887,54 @@ async fn settle_service(
                 ctx,
             )
             .await?;
+            restore_reference(tx, service_id, deployment_id, &name, data).await?;
         }
     }
     crate::sites::sync(tx, &cluster_id).await?;
     Ok(vec![])
+}
+
+/// A deploy that set a new reference and didn't succeed (failed, rolled
+/// back by the agent, or cancelled): the service gets the one before
+/// back, so its next plain deploy doesn't try the failed one again. Not
+/// when the reference was changed again since (in the dashboard, by
+/// another deploy): that one stays.
+async fn restore_reference(
+    tx: &mut Transaction<'_, Postgres>,
+    service_id: &str,
+    deployment_id: &str,
+    name: &str,
+    data: &Value,
+) -> ApiResult<()> {
+    let Some(before) = data.get("referenceBefore").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let tried = str_at(data, &["source", "reference"]).trim();
+    let restored = sqlx::query(
+        "UPDATE pyo.services SET spec = CASE WHEN $2 = '' THEN spec #- '{source,reference}'
+                                             ELSE jsonb_set(spec, '{source,reference}', to_jsonb($2::text)) END
+          WHERE id = $1 AND coalesce(trim(spec->'source'->>'reference'), '') = $3",
+    )
+    .bind(service_id)
+    .bind(before)
+    .bind(tried)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if restored {
+        let label = |r: &str| reference_label(if r.is_empty() { "latest" } else { r });
+        sqlx::query("INSERT INTO pyo.deployment_logs (deployment_id, at, level, source, message) VALUES ($1, now(), 'info', 'pyo', $2)")
+            .bind(deployment_id)
+            .bind(format!(
+                "{name} is set back to {}. The next deploy runs it, not {}.",
+                label(before),
+                label(tried)
+            ))
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// "nginx:1.27-alpine" + "docker.io/library/nginx@sha256:ab…" ->

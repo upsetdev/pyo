@@ -89,7 +89,7 @@ async fn digest_with(
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
             return Err(Problem::Refused);
         }
-        s => return Err(Problem::Unreachable(format!("it answered {s}"))),
+        s => return Err(Problem::Answered(format!("it answered {s}"))),
     }
     if let Some(d) = res
         .headers()
@@ -102,11 +102,11 @@ async fn digest_with(
     // No digest on the HEAD: the manifest's own bytes, hashed.
     let res = ask(auth, false).await.map_err(unreachable)?;
     if !res.status().is_success() {
-        return Err(Problem::Unreachable(format!("it answered {}", res.status())));
+        return Err(Problem::Answered(format!("it answered {}", res.status())));
     }
     let body = res.bytes().await.map_err(unreachable)?;
     if body.len() > 4 << 20 {
-        return Err(Problem::Unreachable("its manifest is too big".into()));
+        return Err(Problem::Answered("its manifest is too big".into()));
     }
     Ok(format!("sha256:{}", hex::encode(Sha256::digest(&body))))
 }
@@ -159,12 +159,12 @@ async fn authorize(
         let v: serde_json::Value = res
             .json()
             .await
-            .map_err(|_| Problem::Unreachable("its token service sent no token".into()))?;
+            .map_err(|_| Problem::Answered("its token service sent no token".into()))?;
         return v["token"]
             .as_str()
             .or_else(|| v["access_token"].as_str())
             .map(|t| Auth::Bearer(t.to_owned()))
-            .ok_or_else(|| Problem::Unreachable("its token service sent no token".into()));
+            .ok_or_else(|| Problem::Answered("its token service sent no token".into()));
     }
     match login {
         Some(l) if challenge.starts_with("Basic") => {
@@ -323,6 +323,23 @@ mod tests {
         assert_eq!(digest(&lookup(&base, "v1"), None).await, Ok(want));
     }
 
+    /// A registry that answers, but with an error, isn't "unreachable":
+    /// that deploy still fails. Only one that can't be reached goes on
+    /// with the tag pulled fresh (rollout.rs `resolve_tag`).
+    #[tokio::test]
+    async fn a_registry_that_answers_badly_isnt_unreachable() {
+        let app = Router::new().route(
+            "/v2/acme/web/manifests/{tag}",
+            get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let e = digest(&lookup(&format!("http://{addr}"), "v1"), None).await.unwrap_err();
+        assert_eq!(e, Problem::Answered("it answered 503 Service Unavailable".into()));
+        assert_eq!(e.reason(), "TagLookupFailed");
+    }
+
     #[tokio::test]
     async fn an_unreachable_registry_fails_plainly() {
         let e = digest(&lookup("http://127.0.0.1:1", "v1"), None).await.unwrap_err();
@@ -330,6 +347,11 @@ mod tests {
         assert_eq!(
             e.message("registry.example.com/acme/web", "v1", false),
             "Couldn't ask the registry what tag v1 of registry.example.com/acme/web is now (it couldn't be reached). Deploy again, or deploy a digest."
+        );
+        // What the deploy says instead, as it goes on.
+        assert_eq!(
+            Problem::pulled_fresh("registry.example.com/acme/web", "v1", "it couldn't be reached"),
+            "Couldn't ask the registry what tag v1 of registry.example.com/acme/web is now (it couldn't be reached). The servers pull the tag fresh instead, and Pyo records its digest once it runs."
         );
     }
 }
