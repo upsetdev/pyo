@@ -16,18 +16,17 @@ import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
 import { Callout, Meter } from "~/components/ui/Panel";
 import { cloudflareZoneFor, refresh, roleIn, sandboxServersIn, usePyo } from "~/lib/pyo/store";
-import { NEEDS_UPDATE, THROUGH_PYO, sandboxApi, type SandboxServer } from "~/lib/pyo/sandbox";
-import { toast } from "~/lib/pyo/toast";
 import {
-  JoinCommandView,
-  RuntimeBadge,
-  ServerState,
+  NEEDS_UPDATE,
+  THROUGH_PYO,
   joiningOf,
-  serverCapacity,
-  serverUse,
-  useJoined,
+  sandboxApi,
   type Joining,
-} from "./common";
+  type SandboxServer,
+} from "~/lib/pyo/sandbox";
+import { toast } from "~/lib/pyo/toast";
+import { useJoined } from "~/lib/pyo/useSandboxServerDraft";
+import { JoinCommandView, RuntimeBadge, ServerState, serverCapacity, serverUse } from "./common";
 
 /**
  * Sandbox servers on the servers page, next to the clusters: a third kind,

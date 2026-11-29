@@ -251,6 +251,26 @@ export type SandboxServer = {
 /** A command that makes a machine a sandbox server, and when its code runs out. */
 export type JoinCommand = { server: SandboxServer | null; command: string; expiresAt: number };
 
+/** A join command on its way to a server: which server, and when its code runs out. */
+export type Joining = {
+  id: string;
+  name: string;
+  command: string;
+  expiresAt: number;
+  /** When the server joined before, to tell a new join from that one. */
+  joinedAt: number | null;
+};
+
+export function joiningOf(r: JoinCommand, name: string): Joining {
+  return {
+    id: r.server?.id ?? "",
+    name: r.server?.name ?? name,
+    command: r.command,
+    expiresAt: r.expiresAt,
+    joinedAt: r.server?.joinedAt ?? null,
+  };
+}
+
 export type SandboxServerCloud = {
   /** The cloud server's id, `cs_…`. */
   id: string;
@@ -385,13 +405,13 @@ export const sandboxApi = {
     request<{ servers: SandboxServer[] }>(
       `/api/v1/sandbox-servers?${new URLSearchParams({ team })}`,
     ),
-  addServer: (body: { teamId?: string; name: string; edgeDomain?: string }) =>
-    request<{ server: SandboxServer | null; command: string; expiresAt: number }>(
-      "/api/v1/sandbox-servers",
-      { method: "POST", body },
-    ),
-  /** Pyo Cloud's add: the server joins the team's tailnet, then Pyo over HTTPS. */
-  createJoinCode: (body: { teamId: string; name: string; edgeDomain?: string }) =>
+  /** Self-hosted. `id`: a server id made here (`newId("sbs")`). One that
+   * hasn't joined is replaced under it: renamed, with a new code. */
+  addServer: (body: { id?: string; teamId?: string; name: string; edgeDomain?: string }) =>
+    request<JoinCommand>("/api/v1/sandbox-servers", { method: "POST", body }),
+  /** Pyo Cloud's add: the server joins the team's tailnet when there is
+   * one, then Pyo over HTTPS. `id` as for `addServer`. */
+  createJoinCode: (body: { id?: string; teamId: string; name: string; edgeDomain?: string }) =>
     request<JoinCommand>("/api/v1/sandbox-servers/join-codes", { method: "POST", body }),
   /** The server's key stops working, and a new command joins it again. On a server that needs an update: the command that updates it. */
   resetAccess: (id: string) =>
@@ -431,6 +451,29 @@ export const sandboxApi = {
       method: "DELETE",
     }),
 };
+
+/**
+ * Take back the server an add form made (`useSandboxServerDraft`). Pyo
+ * removes it only if it never joined. `keepalive` lets it finish after the
+ * page is gone, and nothing fails on it: a server left behind is removed by
+ * Pyo's own cleanup.
+ */
+export function discardServerDraft(id: string): Promise<void> {
+  try {
+    return fetch(`/api/v1/sandbox-servers/${enc(id)}?draft=true`, {
+      method: "DELETE",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "x-pyo-csrf": "1" },
+    }).then(
+      () => undefined,
+      () => undefined,
+    );
+  } catch {
+    // Too late to send.
+    return Promise.resolve();
+  }
+}
 
 // ── Client tokens ──────────────────────────────────────────────────────────
 
