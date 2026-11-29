@@ -1028,8 +1028,8 @@ fn missing_apis(gateway_api: bool, envoy_api: bool) -> Option<String> {
     }
 }
 
-/// Apply a service's routes and remove what it no longer has. Notes for the
-/// deployment log come back.
+/// [`apply_with`] without progress lines, for tests.
+#[cfg(test)]
 pub async fn apply(
     client: &Client,
     pyo: &PyoApi,
@@ -1038,8 +1038,9 @@ pub async fn apply(
     apply_with(client, pyo, spec, None).await
 }
 
-/// [`apply`], with a line to `progress` while a write waits for an
-/// admission webhook that doesn't answer yet (webhook.rs).
+/// Apply a service's routes and remove what it no longer has. Notes for the
+/// deployment log come back. A line goes to `progress` while a write waits
+/// for an admission webhook that doesn't answer yet (webhook.rs).
 pub async fn apply_with(
     client: &Client,
     pyo: &PyoApi,
