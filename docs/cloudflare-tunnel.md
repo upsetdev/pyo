@@ -161,7 +161,8 @@ Decisions after moving a site with paths on 0.52.0 (2026-11-29):
 - **Switch back keeps the tunnel until the edge has moved.** Once the
   record is back, the domain stays `tunnel: "switching"` with
   `tunnelLeaving` (a time in ms) on the domain. Both paths answer, the
-  tunnel keeps its route for the name and its certificate. Then
+  tunnel keeps its route for the name (since 2026-11-29 the domain gets
+  its own certificate back at once, see the next Decisions list). Then
   `tunnel_loop::release` takes it off the tunnel. The wait
   (`back_grace_secs`): 90 s when every record put back is proxied
   (Cloudflare's addresses stay, only its edge has to follow). Otherwise
@@ -264,6 +265,31 @@ Decisions after a real-Cloudflare test of Replace and switch (2026-11-29):
   open." The tunnel keeps the route.
 - **Every tunnel's routes change once** with this release (the probe
   rules), on the first pass after the update, like any route change.
+- **Finish now.** Owners and admins can end a switch that waits for the
+  edge: `setDomainTunnel` with `on` and `finish`, **Finish now** next to
+  the late line in the dashboard, `pyo domain tunnel <name> --finish`.
+  It works once the record is on the tunnel and the domain is still
+  `"switching"` on the way in. The domain goes `"on"` at once, as
+  `promote` does (`tunnel_loop::only_through_tunnel`): the direct path
+  closes, and visitors Cloudflare still sends the old way get 404. The
+  confirm says so. Any other domain is refused: "<name> isn't waiting for
+  Cloudflare. Finish now works once its record is on the tunnel." For a
+  zone whose security settings challenge the probe (Bot Fight Mode,
+  "Under Attack", WAF rules), it's the way to finish.
+- **Switch back gives the domain's certificate back at once.** Before,
+  a domain kept the tunnel's Origin CA certificate until `release`, 90 s
+  or 330 s after its record was back, and Let's Encrypt's certificate was
+  only asked for then. Direct visitors of a DNS-only record put back saw
+  an untrusted certificate for that long plus the issuance. Now
+  `linger_on_tunnel` puts back `tlsModeBefore` and `certificateIdBefore`
+  as soon as the record is back, and `take_certificate` leaves a domain
+  with `tunnelLeaving` alone. An uploaded certificate is served at once.
+  For Let's Encrypt, cert-manager issues into the same Secret, which keeps
+  the Origin CA certificate until then, so the tunnel path keeps working
+  (the connector trusts it). cert-manager's own check of the challenge
+  waits until DNS sends the name to the cluster, so an early order
+  doesn't fail. A domain without HTTPS before (`tlsMode` "off") keeps the
+  tunnel's certificate until `release`: the connector only speaks HTTPS.
 
 Decisions after the real-Cloudflare test (2026-11-22):
 
@@ -525,12 +551,15 @@ pyo cloudflare tunnel remove --cluster eu [--keep-records]
 pyo cloudflare tunnel rotate --cluster eu
 pyo domain tunnel <hostname> [--service web] [--replace]
 pyo domain tunnel <hostname> --back
+pyo domain tunnel <hostname> --finish
 ```
 
 - `status` prints the tunnel, its connectors (server, colo, since) and each
   domain's state.
 - `domain tunnel` without `--replace` stops at a found record, prints it and
   says "Run again with --replace to replace it. Pyo keeps a copy." (exit 1).
+- `domain tunnel --finish` is Finish now (see Decisions): the direct path
+  closes without waiting for Cloudflare's edge. Owners and admins.
 - `pyo cloudflare test` output adds the tunnel columns per zone.
 
 ### 3.3 API
@@ -2075,13 +2104,18 @@ a request to the name arrives through the tunnel, 3 times in a row.
 Through the tunnel the connector answers the check itself, so it never
 reaches your service. Until then it goes the old way, like a visitor, to
 `/.well-known/pyo-tunnel/…`. If Cloudflare still sends visitors the old way after 15
-more minutes, the domain says so, and both ways stay open.
+more minutes, the domain says so, and both ways stay open. Owners and
+admins can then select **Finish now** to close the old way at once.
+Visitors Cloudflare still sends the old way get 404. From the CLI:
+`pyo domain tunnel app.example.com --finish`.
 
 **Switch back** puts the record back first. The tunnel keeps answering
 for the name until Cloudflare and DNS resolvers have the record: 90
 seconds when the record is proxied, 5 and a half minutes when it isn't.
 After that, Pyo also waits until requests to the name no longer arrive
-through the tunnel.
+through the tunnel. The domain's own certificate comes back as soon as
+the record is back: the one you uploaded, or a new one from Let's
+Encrypt.
 
 ## Move sites from Traefik with no downtime
 
