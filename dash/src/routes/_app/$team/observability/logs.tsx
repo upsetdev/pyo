@@ -33,6 +33,7 @@ import {
   type AccessLogSummary,
 } from "~/lib/pyo/backend";
 import { useQuery } from "~/lib/pyo/query";
+import { oneByHostname } from "~/lib/pyo/hosts";
 import { servicesIn, usePyo } from "~/lib/pyo/store";
 import type { TimeRange } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -71,8 +72,10 @@ function LogsPage() {
   const s = usePyo();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const sites = servicesIn(s).flatMap((a) =>
-    a.domains.map((d) => ({ id: d.id, host: d.hostname })),
+  const sites = oneByHostname(
+    servicesIn(s).flatMap((a) =>
+      a.domains.map((d) => ({ id: d.id, host: d.hostname, primary: d.primary })),
+    ),
   );
   const site = sites.some((x) => x.id === search.site) ? search.site! : "all";
   const range = search.range ?? "24h";
