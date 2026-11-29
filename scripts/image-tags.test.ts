@@ -9,9 +9,10 @@ const run = (cmd: string[]) => {
   return { code: out.exitCode, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
 };
 
-// The two images a release doesn't tag with its version: the pods that run
-// them restart when the tag changes, so it follows the image alone.
-test("geoip is tagged with its database's date, waf with a hash of its sources", () => {
+// The images a release doesn't tag with its version: the pods that run
+// them restart when the tag changes, so it follows the image alone, and a
+// release builds them only when it changes.
+test("geoip is tagged with its database's date, waf and MOCO's with a hash of their sources", () => {
   const all = run(["bash", "scripts/image-tags.sh"]);
   expect(all.code).toBe(0);
   const tags = Object.fromEntries(
@@ -20,14 +21,37 @@ test("geoip is tagged with its database's date, waf with a hash of its sources",
       .split("\n")
       .map((l) => l.split(" ")),
   );
-  expect(Object.keys(tags).sort()).toEqual(["geoip", "waf"]);
+  expect(Object.keys(tags).sort()).toEqual(["geoip", "mysql-backup", "mysql-operator", "waf"]);
   expect(tags.geoip).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   expect(tags.waf).toMatch(/^[0-9a-f]{16}$/);
+  // MOCO's two come from one Dockerfile: one hash of deploy/images/moco.
+  expect(tags["mysql-operator"]).toMatch(/^[0-9a-f]{16}$/);
+  expect(tags["mysql-backup"]).toBe(tags["mysql-operator"]);
   const dockerfile = readFileSync(join(root, "deploy/images/geoip.Dockerfile"), "utf8");
   expect(dockerfile).toContain(`\nARG GEOIP_DATE=${tags.geoip}\n`);
   expect(run(["bash", "scripts/image-tags.sh", "waf"]).stdout.trim()).toBe(tags.waf);
-  // Any other image is tagged with the version.
+  // Any other image is tagged with the version: it fails without one,
+  // and prints the one it's given.
   expect(run(["bash", "scripts/image-tags.sh", "pyo"]).code).toBe(2);
+  expect(run(["bash", "scripts/image-tags.sh", "pyo", "0.1.0"]).stdout.trim()).toBe("0.1.0");
+  expect(run(["bash", "scripts/image-tags.sh", "postgres", "16-0.1.0"]).stdout.trim()).toBe("16-0.1.0");
+  expect(run(["bash", "scripts/image-tags.sh", "waf", "0.1.0"]).stdout.trim()).toBe(tags.waf);
+});
+
+// The sandbox server's guest kernel isn't an image installs run, so the
+// list leaves it out. Its tag follows guest-kernel.sh and firecracker.env,
+// and sandbox.yml keeps it on ghcr.io by that tag.
+test("the guest kernel is tagged with a hash of what it's built from", () => {
+  const out = run(["bash", "scripts/image-tags.sh", "sandbox-kernel"]);
+  expect(out.code).toBe(0);
+  expect(out.stdout.trim()).toMatch(/^[0-9a-f]{16}$/);
+  expect(run(["bash", "scripts/image-tags.sh"]).stdout).not.toContain("sandbox-kernel");
+  const workflow = readFileSync(join(root, ".github/workflows/sandbox.yml"), "utf8");
+  expect(workflow).toContain("scripts/image-tags.sh sandbox-kernel");
+  // The script reads nothing else that changes the kernel.
+  const script = readFileSync(join(root, "crates/pyo-sandbox/scripts/guest-kernel.sh"), "utf8");
+  const sourced = [...script.matchAll(/^\. "\$here\/([^"]+)"$/gm)].map((m) => m[1]);
+  expect(sourced).toEqual(["firecracker.env"]);
 });
 
 // Both Dockerfiles pin the same database, and every image they start from
@@ -56,7 +80,21 @@ test("the GeoIP databases and the base images are pinned", () => {
   }
 });
 
-test("release.json pins waf and geoip under their own tags", () => {
+// MOCO's Dockerfile starts from images pinned by digest and a commit of
+// MOCO's checked by its id, so a hash of deploy/images/moco follows what
+// the images are built from.
+test("MOCO's Dockerfile pins what it builds from", () => {
+  const moco = readFileSync(join(root, "deploy/images/moco/moco.Dockerfile"), "utf8");
+  const arg = (name: string) => moco.match(new RegExp(`^ARG ${name}=(\\S+)$`, "m"))?.[1];
+  for (const name of ["GOLANG", "UBUNTU", "MYSQL"]) expect(arg(name)).toMatch(/@sha256:[0-9a-f]{64}$/);
+  expect(arg("MOCO_COMMIT")).toMatch(/^[0-9a-f]{40}$/);
+  expect(moco).toContain('test "$(git rev-parse HEAD)" = "$MOCO_COMMIT"');
+  for (const line of moco.split("\n").filter((l) => l.startsWith("FROM "))) {
+    expect(line).toMatch(/^FROM --platform=\$\w+ (scratch|\$\{(GOLANG|UBUNTU|MYSQL)\}) AS \w+$/);
+  }
+});
+
+test("release.json pins waf, geoip and MOCO's under their own tags", () => {
   const dir = mkdtempSync(join(tmpdir(), "pyo-image-tags-"));
   try {
     // Any Linux program for each architecture does as a verifier here.
@@ -92,16 +130,22 @@ test("release.json pins waf and geoip under their own tags", () => {
     const tag = (image: string) => run(["bash", "scripts/image-tags.sh", image]).stdout.trim();
     expect(release.images.waf).toBe(`ghcr.io/upsetdev/pyo-waf:${tag("waf")}@${digest}`);
     expect(release.images.geoip).toBe(`ghcr.io/upsetdev/pyo-geoip:${tag("geoip")}@${digest}`);
+    expect(release.images.mysqlOperator).toBe(`ghcr.io/upsetdev/pyo-mysql-operator:${tag("mysql-operator")}@${digest}`);
+    expect(release.images.mysqlBackup).toBe(`ghcr.io/upsetdev/pyo-mysql-backup:${tag("mysql-backup")}@${digest}`);
     expect(release.images.pyo).toBe(`ghcr.io/upsetdev/pyo:${version}@${digest}`);
     expect(release.images.agent).toBe(`ghcr.io/upsetdev/pyo-agent:${version}@${digest}`);
     expect(release.images.postgres18).toBe(`ghcr.io/upsetdev/pyo-postgres:18-${version}@${digest}`);
     expect(release.mirrors["registry:3.1.2"]).toMatch(/^docker\.io\/library\/registry:3\.1\.2@sha256:[0-9a-f]{64}$/);
     // The manifests hand Pyo and its worker the same two references.
     const manifests = JSON.stringify(release.manifests);
-    for (const image of ["waf", "geoip"]) {
+    for (const [image, key] of [
+      ["waf", "waf"],
+      ["geoip", "geoip"],
+      ["mysql-operator", "mysqlOperator"],
+    ]) {
       const refs = manifests.match(new RegExp(`ghcr\\.io/upsetdev/pyo-${image}:[^"]+`, "g")) ?? [];
       expect(refs.length).toBeGreaterThan(0);
-      expect(new Set(refs)).toEqual(new Set([release.images[image]]));
+      expect(new Set(refs)).toEqual(new Set([release.images[key]]));
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

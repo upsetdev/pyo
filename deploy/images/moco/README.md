@@ -21,8 +21,11 @@ upstream's image, pinned in `crates/pyo-proto/system/databases/moco.yaml`.
 - Built with Pyo's other images: `scripts/pyo-up.sh` (local, into
   `127.0.0.1:5005/pyo/mysql-operator` and `mysql-backup`),
   `.github/workflows/release.yml` and `scripts/release-manifest.ts`
-  (`mysqlOperator`, `mysqlBackup`). The installation passes them on as
-  `PYO_MYSQL_OPERATOR_IMAGE` and `PYO_MYSQL_BACKUP_IMAGE`, and the
+  (`mysqlOperator`, `mysqlBackup`). A release tags both with a hash of this
+  directory without this README (`scripts/image-tags.sh`), and builds them
+  only when that changes (RELEASING.md, Images with their own tag). The
+  installation passes them on as `PYO_MYSQL_OPERATOR_IMAGE` and
+  `PYO_MYSQL_BACKUP_IMAGE`, and the
   databases bundle puts them in for `__MYSQL_OPERATOR_IMAGE__` and
   `__MYSQL_BACKUP_IMAGE__` in `moco.yaml`.
 

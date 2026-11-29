@@ -25,8 +25,8 @@ name: Dev images
 #
 # The Rust images are built for every commit, with the quicker dev-release
 # profile and PYO_DEV_COMMIT set, in one job. The others carry a tag of
-# what they're built from too (waf and geoip: scripts/image-tags.sh;
-# Postgres and MOCO: their Dockerfile's git hash): one already published
+# what they're built from too (waf, geoip and MOCO: scripts/image-tags.sh;
+# Postgres: its Dockerfile's git hash): one already published
 # under it, signed by this workflow on dev, is tagged with the commit
 # instead of being built again.
 #
@@ -133,17 +133,16 @@ jobs:
           REPO: ${{ env.DEV_IMAGES }}/${{ matrix.repo || matrix.image }}
           PREFIX: ${{ matrix.tag }}
         run: |
+          # A release tags Postgres with its version, so its source tag is
+          # this workflow's own. The others' are a release's.
           case "$IMAGE" in
-            waf | geoip) key=$(scripts/image-tags.sh "$IMAGE") ;;
             postgres-*) key=$(git rev-parse HEAD:deploy/images/postgres.Dockerfile | cut -c1-16) ;;
-            mysql-*) key=$(git rev-parse HEAD:deploy/images/moco | cut -c1-16) ;;
-            *) echo "::error::$IMAGE has no source tag."; exit 1 ;;
+            *) key=$(scripts/image-tags.sh "$IMAGE") || { echo "::error::$IMAGE has no source tag."; exit 1; } ;;
           esac
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
           echo "source=$PREFIX$key" >> "$GITHUB_OUTPUT"
-          if out=$(docker buildx imagetools inspect "$REPO:$PREFIX$key" --format '{{json .Manifest}}' 2>&1); then
-            digest=$(jq -r .digest <<<"$out")
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Couldn't read the digest of $REPO:$PREFIX$key: $out"; exit 1; }
+          digest=$(.github/scripts/published.sh --denied-is-missing "$REPO:$PREFIX$key")
+          if [ -n "$digest" ]; then
             if cosign verify "$REPO@$digest" --certificate-identity "$DEV_SIGNER" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
               echo "published=$digest" >> "$GITHUB_OUTPUT"
@@ -151,9 +150,6 @@ jobs:
               exit 0
             fi
             echo "::warning::$REPO:$PREFIX$key isn't signed by this workflow on dev. Building it again."
-          elif ! grep -qiE 'not found|manifest unknown|denied|unauthorized' <<<"$out"; then
-            echo "::error::Couldn't tell whether $REPO:$PREFIX$key is published: $out"
-            exit 1
           fi
           echo "$IMAGE:$PREFIX$key isn't published yet. Building it."
       - name: Build and push
@@ -189,8 +185,14 @@ jobs:
         run: crane tag "$IMAGE" "$TAG"
 
   # A sandbox server's files for each architecture, as a release has them.
+  # It takes the guest kernel a release kept, and keeps nothing itself. Its
+  # kernel job asks for what a release's needs.
   sandbox:
     name: Sandbox
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     uses: ./.github/workflows/sandbox.yml
 
   # The commit's dev release.json, signed, in the artifact

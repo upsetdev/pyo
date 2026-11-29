@@ -235,6 +235,55 @@ PYO_WAF_CONFIG=/tmp/waf.json cargo test -p pyo-api waf_harness_config -- --ignor
 waf/test/rules.sh /tmp/waf.json <GeoLite2-Country.mmdb>
 ```
 
+## Build with little memory
+
+`cargo test` builds with the `dev` profile, which writes full debug info.
+Building `pyo-api`'s tests that way can take more memory than a small
+machine has. The `local` profile in `Cargo.toml` leaves out debug info
+and incremental state, and keeps codegen units small. With one build job
+it's made to fit in about 4 GB:
+
+```bash
+CARGO_BUILD_JOBS=1 cargo test --profile local --locked -p pyo-proto
+```
+
+To hold a build to a memory limit, run it in a systemd scope without swap.
+A build that goes over the limit is stopped, not the machine: the kernel
+kills rustc, and cargo reports `signal: 9, SIGKILL`.
+
+```bash
+systemd-run --user --scope -p MemoryMax=5G -p MemorySwapMax=0 \
+  env CARGO_BUILD_JOBS=1 cargo test --profile local --locked -p pyo-api
+```
+
+The profile builds into `target/local/`, beside `dev`'s `target/debug/`,
+so switching between them rebuilds neither. Its backtraces name
+functions but have no line numbers. Use `dev` to debug. CI and the images
+don't use it.
+
+### Target directories
+
+Each worktree builds into its own `target/`, cargo's default. Don't point
+`CARGO_TARGET_DIR` at a directory other worktrees use. Their builds wait
+on each other's lock, and the binaries cargo writes to
+`target/debug/<name>` are whichever branch built last.
+`.cargo/config.toml` can't prevent it: `CARGO_TARGET_DIR` takes precedence
+over it.
+
+Each `target/` holds its own copy of the dependencies, several GB. To free
+disk, `scripts/clean-targets.sh` removes the `target/` of each worktree
+whose branch is merged into `origin/dev`:
+
+```bash
+git fetch origin
+scripts/clean-targets.sh           # lists them with their size, removes nothing
+scripts/clean-targets.sh --delete  # removes them
+```
+
+It keeps a `target/` that changed in the last 2 days (`--days`): a branch
+just made from `dev` looks merged too. `--base origin/main` compares with
+`main` instead.
+
 ## Database migrations
 
 Migrations run while the previous release is still serving, so the previous
