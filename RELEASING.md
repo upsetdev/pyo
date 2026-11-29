@@ -4,7 +4,11 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
 
 ## Cut a release
 
-1. Set `version` in `Cargo.toml` and run `cargo check` to update `Cargo.lock`.
+1. Set `version` in `Cargo.toml`, and the same version on each crate's
+   `pyo-proto = { version = …, path = … }` line (`crates/*/Cargo.toml`).
+   Then run `cargo check` to update `Cargo.lock`. A pin left on the old
+   version fails CI with "failed to select a version for the requirement
+   `pyo-proto`".
 2. Write what installations should know in `deploy/release-notices.json`
    (see [Notices](#notices)), with `"version"` set to the new version.
 3. Check whether `agentAccess` changed since the last release: compare
@@ -666,8 +670,10 @@ it's published, that the draft's `pyo-verify-*` assets match them.
 A release candidate tests the verifier before a release. It's the same
 build, published as a GitHub pre-release.
 
-1. Branch from `main`, set `version` in `Cargo.toml` to `X.Y.Z-rc.N` (and
-   `cargo check`), commit it as `chore(release): X.Y.Z-rc.N`.
+1. Branch from `main`, set `version` in `Cargo.toml` and the `pyo-proto`
+   pins in `crates/*/Cargo.toml` to `X.Y.Z-rc.N` (and `cargo check`),
+   commit it as `chore(release): X.Y.Z-rc.N`. A pin of `X.Y.Z` doesn't
+   match a pre-release.
 2. Tag that commit `vX.Y.Z-rc.N` and push the tag. Keep the branch out of
    `main`: the release itself is `X.Y.Z`.
 
