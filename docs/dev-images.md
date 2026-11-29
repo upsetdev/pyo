@@ -34,7 +34,7 @@ A release is signed as `release.yml` at a `v*` tag. These things keep a developm
 
 - GitHub's standard runners: `ubuntu-24.04`, and `ubuntu-24.04-arm` for the arm64 sandbox files.
 - The seven Rust images are built in one job. They share one build of the binaries, with the `dev-release` profile.
-- `waf`, `geoip`, the three Postgres images and the two MOCO images also carry a tag of what they're built from. That's `scripts/image-tags.sh` for `waf` and `geoip`, and the Dockerfile's git hash for Postgres and MOCO. When that tag is already published and signed on `dev`, the commit gets the existing image under its own tag, and the image isn't built again.
+- `waf`, `geoip`, the three Postgres images and the two MOCO images also carry a tag of what they're built from. That's `scripts/image-tags.sh` for `waf`, `geoip` and MOCO, as releases tag them, and the Dockerfile's git hash for Postgres. When that tag is already published and signed on `dev`, the commit gets the existing image under its own tag, and the image isn't built again.
 - The guest kernel comes from `sandbox.yml`'s cache.
 - There is no CVE scan, provenance or SBOM. Releases have them.
 

@@ -17,10 +17,11 @@
 // Images are pinned by digest, each at the release's version as its tag,
 // under their flat names (deploy/pyo-images.json): --images
 // ghcr.io/upsetdev gives ghcr.io/upsetdev/pyo-agent:0.1.0@sha256:….
-// Two have a tag of their own, from scripts/image-tags.sh: geoip (its
-// database's date) and waf (a hash of its sources). Their tag, and so
-// their reference, changes only when the image does, so the pods that run
-// them don't restart with every release.
+// Four have a tag of their own, from scripts/image-tags.sh: geoip (its
+// database's date), waf, mysql-operator and mysql-backup (a hash of their
+// sources). Their tag, and so their reference, changes only when the image
+// does, so the pods that run them don't restart with every release, and
+// the release workflow builds them only then.
 // deploy/k8s/{platform,pyo}.yaml become JSON objects. The sandbox templates' images (sandboxBase, sandboxDesktop) are
 // the ones Pyo ships with, from crates/pyo-api/assets/sandbox-images/. Notices for this release come from
 // deploy/release-notices.json when its "version" is this one; the k3s a
@@ -100,7 +101,7 @@ const ownTags: Record<string, string> = (() => {
   const lines = run.stdout.toString().trim().split("\n");
   return Object.fromEntries(lines.map((l) => l.split(" ")));
 })();
-for (const name of ["geoip", "waf"]) {
+for (const name of ["geoip", "waf", "mysql-operator", "mysql-backup"]) {
   if (!ownTags[name]) fail(`scripts/image-tags.sh gave no tag for ${name}`);
 }
 // Pyo's own images (deploy/pyo-images.json): each one's flat name, its

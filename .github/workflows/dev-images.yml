@@ -25,8 +25,8 @@ name: Dev images
 #
 # The Rust images are built for every commit, with the quicker dev-release
 # profile and PYO_DEV_COMMIT set, in one job. The others carry a tag of
-# what they're built from too (waf and geoip: scripts/image-tags.sh;
-# Postgres and MOCO: their Dockerfile's git hash): one already published
+# what they're built from too (waf, geoip and MOCO: scripts/image-tags.sh;
+# Postgres: its Dockerfile's git hash): one already published
 # under it, signed by this workflow on dev, is tagged with the commit
 # instead of being built again.
 #
@@ -133,11 +133,11 @@ jobs:
           REPO: ${{ env.DEV_IMAGES }}/${{ matrix.repo || matrix.image }}
           PREFIX: ${{ matrix.tag }}
         run: |
+          # A release tags Postgres with its version, so its source tag is
+          # this workflow's own. The others' are a release's.
           case "$IMAGE" in
-            waf | geoip) key=$(scripts/image-tags.sh "$IMAGE") ;;
             postgres-*) key=$(git rev-parse HEAD:deploy/images/postgres.Dockerfile | cut -c1-16) ;;
-            mysql-*) key=$(git rev-parse HEAD:deploy/images/moco | cut -c1-16) ;;
-            *) echo "::error::$IMAGE has no source tag."; exit 1 ;;
+            *) key=$(scripts/image-tags.sh "$IMAGE") || { echo "::error::$IMAGE has no source tag."; exit 1; } ;;
           esac
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
           echo "source=$PREFIX$key" >> "$GITHUB_OUTPUT"

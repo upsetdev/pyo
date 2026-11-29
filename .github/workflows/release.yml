@@ -229,15 +229,16 @@ jobs:
           password: ${{ github.token }}
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - uses: ./.github/actions/crane
-      # The image's tag: the release's version, except for waf and geoip,
-      # which have a tag of their own (scripts/image-tags.sh: a hash of
-      # the WAF's sources, the GeoIP database's date). The pods that run
-      # those two restart when their image's reference changes, so one
-      # that's published under its tag already is used again as it is:
-      # checked to be signed by this workflow, scanned, and not built,
-      # pushed or signed again. Only "not found" counts as not published.
-      # One published only under its old nested name is copied to its flat
-      # name with its signature (scripts/copy-image.sh), same digest.
+      # The image's tag: the release's version, except for waf, geoip and
+      # MOCO's two, which have a tag of their own (scripts/image-tags.sh: a
+      # hash of their sources, the GeoIP database's date). The pods that
+      # run waf and geoip restart when their image's reference changes, and
+      # MOCO's take minutes to build. So one that's published under its
+      # tag already is used again as it is: checked to be signed by this
+      # workflow, scanned, and not built, pushed or signed again. Only "not
+      # found" counts as not published. One published only under its old
+      # nested name is copied to its flat name with its signature
+      # (scripts/copy-image.sh), same digest.
       - name: Tag
         id: tag
         env:
@@ -247,10 +248,7 @@ jobs:
           VERSIONED: ${{ matrix.tag }}${{ needs.verify.outputs.version }}
           SCAN: pyo-scan/${{ matrix.image }}:${{ needs.verify.outputs.version }}
         run: |
-          case "$IMAGE" in
-            waf | geoip) tag=$(scripts/image-tags.sh "$IMAGE") ;;
-            *) tag=$VERSIONED ;;
-          esac
+          tag=$(scripts/image-tags.sh "$IMAGE" "$VERSIONED")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           [ "$tag" != "$VERSIONED" ] || exit 0
           # The digest of $1:$tag, empty when it isn't published.
@@ -424,7 +422,7 @@ jobs:
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          tag() { case "$1" in waf | geoip) scripts/image-tags.sh "$1" ;; *) echo "$2$VERSION" ;; esac; }
+          tag() { scripts/image-tags.sh "$1" "$2$VERSION"; }
           private=()
           while read -r name placeholder; do
             case "$placeholder" in postgres) prefixes=(16- 17- 18-) ;; *) prefixes=("") ;; esac
@@ -519,8 +517,8 @@ jobs:
           done
           sha256sum verifier/pyo-verify-linux-*
       # What Pyo needs to update itself from the dashboard: the images
-      # pinned by the digests that were just signed (waf's and geoip's may
-      # be an earlier release's, signed then), and the manifests.
+      # pinned by the digests that were just signed (waf's, geoip's and
+      # MOCO's may be an earlier release's, signed then), and the manifests.
       # Also the install scripts as the release publishes them, written to
       # release-scripts/ (connect.sh, join.sh and sandbox.sh with this
       # version on their pyo:release-version line, connect.sh with the
@@ -530,9 +528,10 @@ jobs:
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          # waf and geoip under their own tags (scripts/image-tags.sh), each
-          # under its flat name (deploy/pyo-images.json).
-          tag() { case "$1" in waf | geoip) scripts/image-tags.sh "$1" ;; *) echo "$VERSION" ;; esac; }
+          # waf, geoip and MOCO's two under their own tags
+          # (scripts/image-tags.sh), each under its flat name
+          # (deploy/pyo-images.json).
+          tag() { scripts/image-tags.sh "$1" "$VERSION"; }
           name() { jq -er --arg p "$1" '.images[] | select(.placeholder == $p) | .name' deploy/pyo-images.json; }
           digest() { docker buildx imagetools inspect "$IMAGES/$(name "$1"):$(tag "$1")" --format '{{json .Manifest}}' | jq -r .digest; }
           tagged() { docker buildx imagetools inspect "$IMAGES/$(name "$1"):$2$VERSION" --format '{{json .Manifest}}' | jq -r .digest; }
