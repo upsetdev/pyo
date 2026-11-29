@@ -62,7 +62,23 @@ scripts/pyo-up.sh --no-build TAG    # redeploy images already built with TAG
 scripts/pyo-up.sh --dry-run         # print what would be built, and stop
 scripts/pyo-up.sh --verbose         # stream the builds' output as they run
 scripts/pyo-up.sh --release 0.1.0   # install a published release instead
+scripts/pyo-up.sh --ci [COMMIT]     # deploy CI's images of a commit on dev, no build
 ```
+
+`--ci` deploys the images CI published for a commit on `dev` (HEAD by
+default) from `ghcr.io/upsetdev/pyo-dev/`. It runs that commit's own
+`pyo-up.sh` and manifests, so uncommitted changes aren't deployed. It needs
+`cosign` to check their signatures, or `--insecure-skip-verify`. CI
+publishes a commit once every CI job passed on `dev`. See
+[docs/dev-images.md](docs/dev-images.md).
+
+A build from `pyo-up.sh` is a development build. Its sandbox server
+command installs `sandbox.sh` and the sandbox files CI published for a
+commit on `dev`, not the last release's. `pyo-up.sh` picks the newest
+commit on `origin/dev` at or before the point where your branch leaves it.
+It goes back up to 20 commits to the first one CI published. It prints the
+commit it picked. `PYO_UP_DEV_COMMIT=<commit>` picks one yourself. Your
+local changes to `sandbox.sh` or the daemon aren't in those files.
 
 When it's done, the dashboard is on <http://localhost:8000>. On a fresh
 install, the script prints a one-time login for `admin@pyo.local`.

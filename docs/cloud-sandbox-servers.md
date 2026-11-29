@@ -180,6 +180,8 @@ Self-hosted keeps today's flow. This is only for a multi-tenant Pyo (`hosted()`)
 
   `<url>` is Pyo's `PYO_AGENT_API_URL`. `<keys>` are the signer's public keys, base64url and comma separated.
 
+  On a development build, `--version '<version>'` is `--dev-commit '<commit>'`, and `<scripts>` is that commit's `deploy/` folder on raw.githubusercontent.com unless Pyo serves the script itself. See [dev-images.md](dev-images.md).
+
 ### sandbox.sh (stage 3)
 
 - Takes the flags above. `--pyo-url` instead of `--pyo` means the outbound mode.
