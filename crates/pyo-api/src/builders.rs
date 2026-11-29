@@ -283,7 +283,7 @@ pub async fn add_on_server(
 ) -> ApiResult<()> {
     let registry_host = registry_for(&mut **tx, cluster_id).await?;
     let (token, hash) = door_login(&registry_host);
-    sqlx::query("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, info) VALUES ($1, $2, $3, 'cluster', $4, $5, $6, jsonb_build_object('specVersion', $7::int, 'image', $8::text))")
+    sqlx::query("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, info) VALUES ($1, $2, $3, 'cluster', $4, $5, $6, jsonb_build_object('specVersion', $7::int, 'image', $8::text, 'agentVersion', (SELECT agent_version FROM pyo.clusters WHERE id = $4))))")
         .bind(id)
         .bind(team_id)
         .bind(name)
@@ -399,7 +399,9 @@ pub async fn watcher(s: AppState) {
 }
 
 /// Builders whose pod spec is re-sent: made with an older one, or with
-/// another builder image (Pyo was updated), or without a key of their own
+/// another builder image (Pyo was updated), or by another version of the
+/// cluster's agent (it picks BuildKit's image, so an agent updated after
+/// Pyo has a newer one), or without a key of their own
 /// where the agent gives them one (an agent updated since, or keys revoked
 /// by a new connect command). Also builders on a new server, once it has
 /// joined its cluster and is ready (they start at spec version 0). A
@@ -409,6 +411,8 @@ const OUTDATED_BUILDERS: &str = "SELECT b.id, b.cluster_id, b.server FROM pyo.bu
       WHERE b.kind IN ('cluster', 'server') AND b.status <> 'removing' AND b.server IS NOT NULL
         AND (coalesce((b.info->>'specVersion')::int, 1) < $1
              OR (b.info->>'image' IS DISTINCT FROM $2 AND b.info->>'busyWith' IS NULL AND b.status = 'ready')
+             OR (c.agent_version IS NOT NULL AND b.info->>'agentVersion' IS DISTINCT FROM c.agent_version
+                 AND b.info->>'busyWith' IS NULL AND b.status = 'ready')
              OR (coalesce((c.capabilities->>'componentKeys')::bool, false) AND b.info->>'busyWith' IS NULL
                  AND coalesce((b.info->>'keyAskedAt')::bigint, 0) < pyo.ms(now() - interval '10 minutes')
                  AND NOT EXISTS (SELECT 1 FROM pyo.agent_keys k WHERE k.builder_id = b.id AND k.revoked_at IS NULL AND k.expires_at > now())))
@@ -428,7 +432,8 @@ async fn refresh_cluster_builders(s: &AppState) -> anyhow::Result<()> {
         let registry_host = registry_for(&mut *tx, &cluster_id).await?;
         let (token, hash) = door_login(&registry_host);
         sqlx::query(
-            "UPDATE pyo.builders SET token_hash = $2, info = info || jsonb_build_object('specVersion', $3::int, 'image', $4::text, 'keyAskedAt', pyo.ms(now())),
+            "UPDATE pyo.builders SET token_hash = $2, info = info || jsonb_build_object('specVersion', $3::int, 'image', $4::text, 'keyAskedAt', pyo.ms(now()),
+                        'agentVersion', (SELECT agent_version FROM pyo.clusters c WHERE c.id = pyo.builders.cluster_id)),
                     status_message = CASE WHEN kind = 'server' THEN 'Starting the builder.' ELSE status_message END WHERE id = $1",
         )
             .bind(&id)
@@ -960,6 +965,64 @@ mod key_tests {
             .collect();
         assert!(due.contains(&keyless) && due.contains(&old_spec), "{due:?}");
         for not in [&keyed, &busy, &asked, &older] {
+            assert!(!due.contains(not), "{not} isn't due: {due:?}");
+        }
+    }
+
+    /// Against a throwaway Postgres: a builder whose spec an older agent
+    /// applied gets it again once the cluster's agent is another version,
+    /// as it picks BuildKit's image. Not mid-build, and not before the
+    /// cluster says which agent it runs.
+    #[tokio::test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    async fn builders_get_their_spec_again_from_an_updated_agent() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap()).await.unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        let run = crate::ids::random_string(8);
+        let team = format!("team_v{run}");
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        let (known, unknown) = (format!("cl_k{run}"), format!("cl_u{run}"));
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, agent_version) VALUES ($1, $2, $1, $1, '0.52.1')")
+            .bind(&known).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash) VALUES ($1, $2, $1, $1)")
+            .bind(&unknown).bind(&team).execute(&db).await.unwrap();
+        let image = "builder@sha256:00";
+        let add = |id: String, cluster: String, info: Value| {
+            let (db, team) = (db.clone(), team.clone());
+            async move {
+                sqlx::query("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, status, info) VALUES ($1, $2, $1, 'cluster', $3, 's', $1, 'ready', $4)")
+                    .bind(&id).bind(&team).bind(&cluster).bind(info).execute(&db).await.unwrap();
+                id
+            }
+        };
+        let spec = |agent: Option<&str>, busy: bool| {
+            let mut v = json!({ "specVersion": CLUSTER_BUILDER_SPEC, "image": image });
+            if let Some(a) = agent {
+                v["agentVersion"] = json!(a);
+            }
+            if busy {
+                v["busyWith"] = json!("job_1");
+            }
+            v
+        };
+        let older = add(format!("bld_a{run}"), known.clone(), spec(Some("0.52.0"), false)).await;
+        let never = add(format!("bld_b{run}"), known.clone(), spec(None, false)).await;
+        let same = add(format!("bld_c{run}"), known.clone(), spec(Some("0.52.1"), false)).await;
+        let busy = add(format!("bld_d{run}"), known.clone(), spec(Some("0.52.0"), true)).await;
+        let not_said = add(format!("bld_e{run}"), unknown.clone(), spec(Some("0.52.0"), false)).await;
+        let due: Vec<String> = sqlx::query_as::<_, (String, String, String)>(OUTDATED_BUILDERS)
+            .bind(CLUSTER_BUILDER_SPEC)
+            .bind(image)
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.0)
+            .filter(|id| id.ends_with(&run))
+            .collect();
+        assert!(due.contains(&older) && due.contains(&never), "{due:?}");
+        for not in [&same, &busy, &not_said] {
             assert!(!due.contains(not), "{not} isn't due: {due:?}");
         }
     }
