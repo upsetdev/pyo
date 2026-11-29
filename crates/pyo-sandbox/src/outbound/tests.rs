@@ -1,6 +1,11 @@
 //! The outbound client against a stand-in Pyo on this machine: what it
 //! runs and refuses, its key's renewal, and how it stops when the key is
 //! revoked. No VMs: the work is a stand-in too.
+//!
+//! Calls through Pyo, for a server with no tailnet, go to the daemon's
+//! own handlers over a pool with one paused sandbox, which needs no VM
+//! either: the stand-in hands out `relay` commands, takes the sockets the
+//! daemon dials and speaks HTTP/1.1 on them, as Pyo does.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -10,16 +15,19 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{OriginalUri, Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use futures::StreamExt;
 use pyo_proto::agentauth::{self, RequestKey};
 use pyo_proto::sandbox::outbound::{self as wire, CommandEnvelope};
-use pyo_proto::sandbox::wire::Cmd;
+use pyo_proto::sandbox::token::{ANY_SANDBOX, Claims, SigningKey};
+use pyo_proto::sandbox::wire::{Cmd, Scope};
 use pyo_proto::sandbox::{
     CapabilityReport, CapacityReport, DaemonCommand, DaemonResult, ErrorCode, ExecRequest,
-    ExecResult, ServerReport,
+    ExecResult, NetworkMode, Runtime, SandboxSpec, SandboxState, SandboxStatus, ServerReport,
 };
 use pyo_proto::signing::{SandboxClaims, Signer, sha256_hex};
 use serde_json::json;
@@ -49,6 +57,11 @@ struct Fake {
     /// Joins answered 409 before one is taken.
     not_listed: AtomicUsize,
     join_answer: Mutex<Option<serde_json::Value>>,
+    /// Whether servers join with no tailnet: no address and no names.
+    no_tailnet: AtomicBool,
+    /// Where the daemon's ends of calls through Pyo go, by their call.
+    /// With nowhere to go, Pyo doesn't know the call.
+    sockets: Mutex<Option<tokio::sync::mpsc::UnboundedSender<(String, WebSocket)>>>,
 }
 
 type F = State<Arc<Fake>>;
@@ -166,13 +179,18 @@ async fn renew(
 
 async fn join(State(f): F, b: Bytes) -> Response {
     let ask: wire::JoinRequest = serde_json::from_slice(&b).unwrap();
+    let on_tailnet = if f.no_tailnet.load(Ordering::SeqCst) {
+        ("", "", "")
+    } else {
+        ("100.64.0.20", "sbx-1", "sbx-1.tail1234.ts.net")
+    };
     assert_eq!(
         (
             ask.address.as_str(),
             ask.hostname.as_str(),
             ask.tailnet_name.as_str()
         ),
-        ("100.64.0.20", "sbx-1", "sbx-1.tail1234.ts.net")
+        on_tailnet
     );
     assert!(ask.capability.is_some());
     if f.not_listed.load(Ordering::SeqCst) > 0 {
@@ -199,6 +217,31 @@ async fn join(State(f): F, b: Bytes) -> Response {
     axum::Json(a).into_response()
 }
 
+/// The daemon's end of a call through Pyo: taken when its request is
+/// signed and Pyo knows the call, and handed to the test.
+async fn relay(
+    State(f): F,
+    Path(session): Path<String>,
+    h: HeaderMap,
+    m: Method,
+    OriginalUri(u): OriginalUri,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if let Err(r) = f.check(&h, &m, &u, b"") {
+        return r;
+    }
+    let Some(tx) = f.sockets.lock().unwrap().clone() else {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({ "error": "That call is over." })),
+        )
+            .into_response();
+    };
+    ws.on_upgrade(move |socket| async move {
+        let _ = tx.send((session, socket));
+    })
+}
+
 /// Serves the stand-in on this machine: its URL.
 async fn serve(f: Arc<Fake>) -> String {
     let api = Router::new()
@@ -207,6 +250,7 @@ async fn serve(f: Arc<Fake>) -> String {
         .route("/commands/{id}", post(result))
         .route(wire::REPORT_PATH, post(report))
         .route(wire::RENEW_KEY_PATH, post(renew))
+        .route("/relay/{session}", get(relay))
         .with_state(f);
     let app = Router::new().nest(wire::API_PREFIX, api);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -252,6 +296,8 @@ fn timing() -> Timing {
         report_every: Duration::from_millis(100),
         backoff_max: Duration::from_millis(200),
         backoff_min: Duration::from_millis(20),
+        relay_ping: relay::KEEPALIVE,
+        relay_life: Duration::from_secs(wire::RELAY_SOCKET_SECS),
     }
 }
 
@@ -306,15 +352,15 @@ fn envelope(
     }
 }
 
-/// A client of a server that joined the stand-in, with a key good for
-/// `life_ms`, trusting `trusted`.
-async fn client(
+/// What a server that joined the stand-in at `url` keeps on disk, with a
+/// key good for `life_ms`, trusting `trusted`. And its config.
+fn joined(
     name: &str,
     fake: &Arc<Fake>,
+    url: String,
     trusted: &Signer,
     life_ms: i64,
-) -> (Arc<Client<Ran>>, Arc<Ran>, Store) {
-    let url = serve(fake.clone()).await;
+) -> (Store, OutboundConfig) {
     let store = Store::new(&dir(name));
     let pkcs8 = RequestKey::generate_pkcs8().unwrap();
     let pk = RequestKey::from_pkcs8(&pkcs8).unwrap().public_key();
@@ -335,7 +381,21 @@ async fn client(
         pyo_url: url,
         team_id: TEAM.into(),
         tailnet_name: "sbx-1.tail1234.ts.net".into(),
+        relay: false,
     };
+    (store, cfg)
+}
+
+/// A client of a server that joined the stand-in, with a key good for
+/// `life_ms`, trusting `trusted`.
+async fn client(
+    name: &str,
+    fake: &Arc<Fake>,
+    trusted: &Signer,
+    life_ms: i64,
+) -> (Arc<Client<Ran>>, Arc<Ran>, Store) {
+    let url = serve(fake.clone()).await;
+    let (store, cfg) = joined(name, fake, url, trusted, life_ms);
     let work = Arc::new(Ran::default());
     let c = Client::load(work.clone(), store.clone(), &cfg, SERVER, timing()).unwrap();
     (c, work, store)
@@ -517,6 +577,13 @@ async fn a_revoked_key_stops_it() {
     let (c, _, store) = client("revoke", &fake, &s, 3_600_000).await;
     let run = tokio::spawn(c.clone().run());
     until("a report", || fake.reports.load(Ordering::SeqCst) > 0).await;
+    // The first one Pyo took is noted with this process, for sandbox.sh.
+    let noted = store.dir.join(store::REPORTED_FILE);
+    until("the note of it", || noted.exists()).await;
+    assert_eq!(
+        std::fs::read_to_string(&noted).unwrap(),
+        std::process::id().to_string()
+    );
     fake.revoked.store(true, Ordering::SeqCst);
     tokio::time::timeout(Duration::from_secs(5), run)
         .await
@@ -654,6 +721,7 @@ async fn a_join_keeps_the_key_and_the_config() {
     let opts = || join::Options {
         retry: Duration::from_millis(20),
         deadline: Duration::from_secs(5),
+        tailscale: "tailscale".into(),
     };
     let config = d.join("config.json");
     write_join("the-code", &s.public_key());
@@ -714,10 +782,776 @@ async fn a_join_keeps_the_key_and_the_config() {
         join::Options {
             retry: Duration::from_millis(20),
             deadline: Duration::from_millis(200),
+            tailscale: "tailscale".into(),
         },
     )
     .await
     .unwrap_err();
     assert!(e.to_string().contains("ran out"), "{e}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A server with no tailnet joins with its code alone: no address and no
+/// names go to Pyo, `tailscale` never runs, and its config keeps the way
+/// it joined. A command for the other way is refused.
+#[tokio::test]
+async fn a_join_with_no_tailnet_never_asks_tailscale() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Arc::new(Fake::default());
+    fake.no_tailnet.store(true, Ordering::SeqCst);
+    let url = serve(fake.clone()).await;
+    let s = signer();
+    let d = dir("join-relay");
+    let pool = d.join("pool");
+    // A `tailscale` that leaves a mark when it runs.
+    let ran = d.join("tailscale-ran");
+    let tailscale = d.join("tailscale");
+    std::fs::write(
+        &tailscale,
+        format!(
+            "#!/bin/sh\ntouch '{}'\necho '{{\"Self\": {{\"HostName\": \"sbx-1\", \"DNSName\": \"sbx-1.tail1234.ts.net.\", \"TailscaleIPs\": [\"100.64.0.20\"]}}}}'\n",
+            ran.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&tailscale, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let opts = || join::Options {
+        retry: Duration::from_millis(20),
+        deadline: Duration::from_secs(5),
+        tailscale: tailscale.display().to_string(),
+    };
+    let answer = |relay: bool| {
+        let mut a = answer_config(&pool);
+        a["commandKeys"] = json!(s.public_key());
+        a["config"]["listen"] = json!(":7070");
+        a["config"]["outbound"] =
+            json!({ "pyoUrl": "https://pyo.example", "teamId": TEAM, "tailnetName": "" });
+        if relay {
+            a["config"]["outbound"]["relay"] = json!(true);
+        }
+        a
+    };
+    let join_file = d.join("join.json");
+    // As sandbox.sh writes it with --no-tailscale: no address and no names.
+    let write_join = || {
+        let j = json!({
+            "pyoUrl": url, "serverId": SERVER, "code": "the-code", "commandKeys": s.public_key(),
+            "relay": true, "jailUid": 998, "jailGid": 997, "capability": CapabilityReport::default(),
+        });
+        crate::edge::write_private(&join_file, j.to_string().as_bytes()).unwrap();
+    };
+    let config = d.join("config.json");
+
+    *fake.join_answer.lock().unwrap() = Some(answer(true));
+    write_join();
+    // Pyo's stand-in checks that the address and the names came empty.
+    let a = join::join(&config, &join_file, None, opts()).await.unwrap();
+    assert_eq!(a.key_id, "sbsk_joined");
+    assert!(!join_file.exists());
+    assert!(!ran.exists(), "tailscale ran");
+    let cfg = crate::config::Config::load(&config).unwrap();
+    let out = cfg.outbound.unwrap();
+    assert!(out.relay);
+    assert_eq!(out.tailnet_name, "");
+    assert!(cfg.listen.ip().is_unspecified());
+    assert!(Store::new(&pool).joined());
+
+    // A 409 isn't a tailnet to wait for: it ends the join with Pyo's reason.
+    fake.not_listed.store(1, Ordering::SeqCst);
+    write_join();
+    let e = join::join(&config, &join_file, None, opts())
+        .await
+        .unwrap_err();
+    assert_eq!(e.to_string(), "Pyo refused this server. not listed yet");
+    assert_eq!(fake.not_listed.load(Ordering::SeqCst), 0);
+
+    // Pyo answers for a server on the tailnet: the command joined it the
+    // other way, and nothing of the answer is kept.
+    let before = std::fs::read(&config).unwrap();
+    *fake.join_answer.lock().unwrap() = Some(answer(false));
+    write_join();
+    let e = join::join(&config, &join_file, None, opts())
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("on your tailnet"), "{e}");
+    assert!(e.to_string().contains("fresh command"), "{e}");
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+    assert!(!ran.exists(), "tailscale ran");
+
+    // And the other way round: a command for the tailnet, a server Pyo
+    // keeps with no tailnet. Here `tailscale` is asked, as before.
+    fake.no_tailnet.store(false, Ordering::SeqCst);
+    *fake.join_answer.lock().unwrap() = Some(answer(true));
+    let j = json!({
+        "pyoUrl": url, "serverId": SERVER, "code": "the-code", "commandKeys": s.public_key(),
+        "jailUid": 998, "jailGid": 997, "capability": CapabilityReport::default(),
+    });
+    crate::edge::write_private(&join_file, j.to_string().as_bytes()).unwrap();
+    let e = join::join(&config, &join_file, None, opts())
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("without Tailscale"), "{e}");
+    assert!(ran.exists(), "tailscale didn't run");
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// ── Calls through Pyo ──────────────────────────────────────────────────────
+
+/// The sandbox the daemon has: paused, so it's there without a VM.
+const SANDBOX: &str = "sbx_abcdefghijklmnop";
+
+/// A client token for `sbx`, as Pyo signs one.
+fn token(key: &SigningKey, sbx: &str, team: &str, scopes: &[Scope]) -> String {
+    let now = crate::now_ms() / 1000;
+    key.sign(&Claims {
+        kid: String::new(),
+        sbx: sbx.into(),
+        team: team.into(),
+        srv: SERVER.into(),
+        iat: now,
+        exp: now + 600,
+        scopes: scopes.to_vec(),
+    })
+}
+
+/// The daemon's own handlers over the pool `root`, with [`SANDBOX`] left
+/// there paused by a daemon before. They take tokens signed by `tokens`.
+async fn handlers(root: &std::path::Path, tokens: &SigningKey) -> Arc<crate::api::AppState> {
+    let cfg: crate::config::Config = serde_json::from_value(json!({
+        "serverId": SERVER,
+        "listen": "127.0.0.1:0",
+        "root": root,
+        "firecracker": "/nonexistent/firecracker",
+        "kernel": "/nonexistent/vmlinux",
+        "envd": "/nonexistent/pyo-envd",
+        "keys": [tokens.verifying_key()],
+    }))
+    .unwrap();
+    let layout = crate::storage::Layout::new(root, false);
+    let fc = crate::firecracker::Firecracker {
+        firecracker: "/nonexistent/firecracker".into(),
+        kernel: "/nonexistent/vmlinux".into(),
+        jailer: None,
+        cpu_template: None,
+        serial: false,
+    };
+    let status = SandboxStatus {
+        id: SANDBOX.into(),
+        team: TEAM.into(),
+        template: "node-22".into(),
+        state: SandboxState::Paused,
+        runtime: Runtime::Firecracker,
+        cpus: 1,
+        memory_mib: 512,
+        disk_mib: 2048,
+        network: NetworkMode::None,
+        labels: Default::default(),
+        created_at: 1,
+        started_at: Some(1),
+        expires_at: None,
+        start_ms: None,
+        from_snapshot: false,
+        memory_used: None,
+        error: None,
+        ports: Vec::new(),
+    };
+    let record = json!({
+        "spec": SandboxSpec::new(SANDBOX, TEAM, "node-22"),
+        "status": status,
+        "pid": null,
+    });
+    let vm = layout.vm_dir(SANDBOX);
+    std::fs::create_dir_all(&vm).unwrap();
+    std::fs::write(vm.join("sandbox.json"), record.to_string()).unwrap();
+    let capability = CapabilityReport {
+        runtime: Runtime::Firecracker,
+        ..Default::default()
+    };
+    let keys = cfg.keys.clone();
+    let mgr = crate::manager::Manager::new(cfg, layout, fc, capability);
+    assert_eq!(mgr.adopt().await, 1);
+    Arc::new(crate::api::AppState {
+        mgr: Arc::new(mgr),
+        keys,
+        server_id: SERVER.into(),
+    })
+}
+
+/// A daemon that joined the stand-in, with its own handlers. `relay`: it
+/// has no tailnet, so its clients come through Pyo.
+async fn daemon(
+    name: &str,
+    fake: &Arc<Fake>,
+    trusted: &Signer,
+    tokens: &SigningKey,
+    relay: bool,
+    timing: Timing,
+) -> (Arc<Client<crate::api::AppState>>, Store) {
+    let url = serve(fake.clone()).await;
+    let (store, mut cfg) = joined(name, fake, url, trusted, 3_600_000);
+    if relay {
+        cfg.relay = true;
+        cfg.tailnet_name = String::new();
+    }
+    let work = handlers(&store.dir, tokens).await;
+    let c = Client::load(work, store.clone(), &cfg, SERVER, timing).unwrap();
+    (c, store)
+}
+
+/// Pyo's side of calls through it: it queues `relay` commands and takes
+/// the sockets the daemon dials for them.
+struct Calls {
+    fake: Arc<Fake>,
+    signer: Signer,
+    seq: u64,
+    sockets: tokio::sync::mpsc::UnboundedReceiver<(String, WebSocket)>,
+}
+
+impl Calls {
+    fn new(fake: &Arc<Fake>, signer: Signer) -> Calls {
+        let (tx, sockets) = tokio::sync::mpsc::unbounded_channel();
+        *fake.sockets.lock().unwrap() = Some(tx);
+        Calls {
+            fake: fake.clone(),
+            signer,
+            seq: 0,
+            sockets,
+        }
+    }
+
+    /// Queues the command for one more call: the command's id.
+    fn ask(&mut self) -> String {
+        self.seq += 1;
+        let id = format!("sbc_{}", self.seq);
+        let cmd = DaemonCommand::Relay {
+            session: format!("sbr_{}", self.seq),
+        };
+        let env = envelope(&self.signer, &id, SERVER, TEAM, self.seq, &cmd, 0);
+        self.fake.queue.lock().unwrap().push(env);
+        id
+    }
+
+    /// The next socket the daemon dialed, and the call it's for.
+    async fn dialed(&mut self) -> (String, WebSocket) {
+        tokio::time::timeout(Duration::from_secs(10), self.sockets.recv())
+            .await
+            .expect("the daemon dials")
+            .expect("the stand-in is there")
+    }
+
+    /// Asks for one call and takes the daemon's socket for it.
+    async fn open(&mut self) -> WebSocket {
+        self.ask();
+        let (session, ws) = self.dialed().await;
+        assert_eq!(session, format!("sbr_{}", self.seq));
+        ws
+    }
+
+    /// The daemon's answer to the command `id`.
+    async fn answer(&self, id: &str) -> DaemonResult {
+        let found = || {
+            let all = self.fake.results.lock().unwrap();
+            all.iter().find(|(i, _)| i == id).map(|(_, r)| r.clone())
+        };
+        until("a command's answer", || found().is_some()).await;
+        found().unwrap()
+    }
+}
+
+/// Pyo's end of a call as the bytes of its connection: binary messages
+/// either way, and a close once the stream is dropped.
+fn bytes(mut ws: WebSocket) -> tokio::io::DuplexStream {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (near, far) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (mut rd, mut wr) = tokio::io::split(far);
+        let mut buf = vec![0u8; 16 * 1024];
+        loop {
+            tokio::select! {
+                m = ws.recv() => match m {
+                    Some(Ok(WsMessage::Binary(b))) => {
+                        if wr.write_all(&b).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break,
+                    _ => {}
+                },
+                n = rd.read(&mut buf) => match n {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let m = WsMessage::Binary(buf[..n].to_vec().into());
+                        if ws.send(m).await.is_err() {
+                            break;
+                        }
+                    }
+                },
+            }
+        }
+        let _ = ws.send(WsMessage::Close(None)).await;
+    });
+    near
+}
+
+/// One plain call on a tunnel, as Pyo makes it: the status, whether the
+/// daemon ends the connection with it, and the body.
+async fn call(
+    io: tokio::io::DuplexStream,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+) -> (StatusCode, bool, Vec<u8>) {
+    use http_body_util::BodyExt;
+    let (mut sender, conn) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
+            .await
+            .unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let mut req = hyper::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "sandbox");
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let req = req.body(http_body_util::Empty::<Bytes>::new()).unwrap();
+    let res = tokio::time::timeout(Duration::from_secs(10), sender.send_request(req))
+        .await
+        .expect("the daemon answers")
+        .unwrap();
+    let status = res.status();
+    let closes = res
+        .headers()
+        .get("connection")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"close"));
+    let body = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, closes, body)
+}
+
+/// The daemon's error in an answer's body: its code and message.
+fn refusal(body: &[u8]) -> (String, String) {
+    let v: serde_json::Value = serde_json::from_slice(body)
+        .unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(body)));
+    assert_eq!(v["type"], "error", "{v}");
+    (
+        v["error"]["code"].as_str().unwrap().to_owned(),
+        v["error"]["message"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// A client's WebSocket to the sandbox on a tunnel, its token named as a
+/// subprotocol: the code and reason the daemon closes it with.
+async fn connect(io: tokio::io::DuplexStream, token: &str) -> (u16, String) {
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut req = format!("ws://sandbox/v1/sandboxes/{SANDBOX}/connect")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        "sec-websocket-protocol",
+        format!("pyo, pyo.token.{token}").parse().unwrap(),
+    );
+    let (mut ws, res) = tokio_tungstenite::client_async(req, io).await.unwrap();
+    assert_eq!(res.headers()["sec-websocket-protocol"], "pyo");
+    match tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .expect("the daemon closes it")
+    {
+        Some(Ok(Message::Close(Some(c)))) => (u16::from(c.code), c.reason.to_string()),
+        other => panic!("expected a close, got {other:?}"),
+    }
+}
+
+/// Stops a client and removes what it kept.
+async fn stop<W: Work>(fake: &Arc<Fake>, run: tokio::task::JoinHandle<()>, c: &Client<W>, store: &Store) {
+    fake.revoked.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(c.stopped());
+    let _ = std::fs::remove_dir_all(&store.dir);
+}
+
+/// A call through Pyo reaches the daemon's client API with the checks it
+/// makes on the tailnet: a token Pyo signed for the sandbox opens it, and
+/// anything else is refused in the daemon's own words. Coming through Pyo
+/// opens nothing by itself.
+#[tokio::test]
+async fn calls_through_pyo_are_checked_like_on_the_tailnet() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let (c, store) = daemon("relay-calls", &fake, &s, &tokens, true, timing()).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    let sandbox = format!("/v1/sandboxes/{SANDBOX}");
+    let good = token(&tokens, SANDBOX, TEAM, &[Scope::Exec]);
+
+    // A valid token: the sandbox, as on the tailnet. The connection ends
+    // with the answer, and the call with it.
+    let (status, closes, body) = call(bytes(calls.open().await), "GET", &sandbox, Some(&good)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["type"], "sandbox", "{v}");
+    assert_eq!(v["sandbox"]["id"], SANDBOX, "{v}");
+    assert_eq!(v["sandbox"]["state"], json!(SandboxState::Paused), "{v}");
+    assert!(closes, "one call a socket");
+    // The command was answered once the socket was open.
+    assert_eq!(calls.answer("sbc_1").await, DaemonResult::Relaying);
+    until("the call to end", || c.calls_open() == 0).await;
+
+    // No token, or one Pyo didn't sign: the daemon's usual 401.
+    let (status, _, body) = call(bytes(calls.open().await), "GET", &sandbox, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        refusal(&body),
+        ("unauthorized".into(), "A sandbox token is needed.".into())
+    );
+    let forged = token(&SigningKey::generate("k1"), SANDBOX, TEAM, &[Scope::Exec]);
+    let (status, _, body) = call(bytes(calls.open().await), "GET", &sandbox, Some(&forged)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (code, why) = refusal(&body);
+    assert_eq!(code, "unauthorized");
+    assert!(why.contains("signature is wrong"), "{why}");
+    // A token for another team, and one of Pyo's own from before 0.52.0.
+    let other = token(&tokens, SANDBOX, "team_two", &[Scope::Exec]);
+    let (status, _, body) = call(bytes(calls.open().await), "GET", &sandbox, Some(&other)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(refusal(&body).1.contains("another team"));
+    let admin = token(&tokens, ANY_SANDBOX, "", &[Scope::Admin]);
+    let (status, _, body) = call(bytes(calls.open().await), "GET", &sandbox, Some(&admin)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refusal(&body).1, crate::api::ADMIN_REFUSED);
+    // A token without the scope a call needs.
+    let files = format!("{sandbox}/files/list?path=/");
+    let (status, _, body) = call(bytes(calls.open().await), "GET", &files, Some(&good)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refusal(&body).0, "forbidden");
+
+    // The web pages never come through Pyo: no such route, with any token.
+    let ports = token(&tokens, SANDBOX, TEAM, &[Scope::Ports]);
+    for page in ["web/6080", "web/6080/", "web/6080/vnc.html?pyo_token=x"] {
+        let path = format!("{sandbox}/{page}");
+        let (status, closes, body) = call(bytes(calls.open().await), "GET", &path, Some(&ports)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+        assert!(body.is_empty(), "{page}: {}", String::from_utf8_lossy(&body));
+        assert!(closes, "{page}");
+    }
+    // The health check needs no token, as on the tailnet.
+    let (status, _, _) = call(bytes(calls.open().await), "GET", "/v1/health", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The WebSocket upgrades on the tunnel, and the daemon closes it with
+    // the reason, as it does on the tailnet: a bad token, then a good one
+    // for a sandbox that's paused.
+    let (code, why) = connect(bytes(calls.open().await), &forged).await;
+    assert_eq!(code, 4401, "{why}");
+    assert!(why.contains("signature is wrong"), "{why}");
+    let (code, why) = connect(bytes(calls.open().await), &good).await;
+    assert_eq!(code, 4409, "{why}");
+    assert!(why.contains("paused"), "{why}");
+
+    until("every call to end", || c.calls_open() == 0).await;
+    // Every one of them was answered `relaying`.
+    let answers = fake.results.lock().unwrap().clone();
+    assert_eq!(answers.len() as u64, calls.seq);
+    assert!(
+        answers.iter().all(|(_, r)| *r == DaemonResult::Relaying),
+        "{answers:?}"
+    );
+    stop(&fake, run, &c, &store).await;
+}
+
+/// The socket carries one connection: binary messages are its bytes, text
+/// is ignored, pings are answered, and the daemon pings too. It ends when
+/// Pyo's side closes, and after its time limit.
+#[tokio::test]
+async fn a_call_ends_when_pyo_closes_it_or_its_time_is_over() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let quick = Timing {
+        relay_ping: Duration::from_millis(50),
+        ..timing()
+    };
+    let (c, store) = daemon("relay-ends", &fake, &s, &tokens, true, quick).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    async fn next(ws: &mut WebSocket) -> Option<Result<WsMessage, axum::Error>> {
+        tokio::time::timeout(Duration::from_secs(10), ws.recv())
+            .await
+            .expect("a message from the daemon")
+    }
+
+    let mut ws = calls.open().await;
+    until("the call to open", || c.calls_open() == 1).await;
+    // The daemon pings a quiet socket.
+    assert!(matches!(next(&mut ws).await, Some(Ok(WsMessage::Ping(_)))));
+    // It answers a ping itself, and takes text for nothing.
+    ws.send(WsMessage::Ping("are you there".into())).await.unwrap();
+    ws.send(WsMessage::Text("not part of the connection".into()))
+        .await
+        .unwrap();
+    loop {
+        match next(&mut ws).await {
+            Some(Ok(WsMessage::Pong(p))) => {
+                assert_eq!(&p[..], b"are you there");
+                break;
+            }
+            Some(Ok(WsMessage::Ping(_))) => {}
+            other => panic!("expected a pong, got {other:?}"),
+        }
+    }
+    // The request in two messages, split anywhere: its bytes are one stream.
+    let good = token(&tokens, SANDBOX, TEAM, &[Scope::Exec]);
+    let request =
+        format!("GET /v1/sandboxes/{SANDBOX} HTTP/1.1\r\nhost: sandbox\r\nauthorization: Bearer {good}\r\n\r\n");
+    let (head, tail) = request.as_bytes().split_at(request.len() / 2);
+    ws.send(WsMessage::Binary(head.to_vec().into())).await.unwrap();
+    ws.send(WsMessage::Binary(tail.to_vec().into())).await.unwrap();
+    let mut answer = Vec::new();
+    loop {
+        match next(&mut ws).await {
+            Some(Ok(WsMessage::Binary(b))) => answer.extend_from_slice(&b),
+            Some(Ok(WsMessage::Ping(_))) => {}
+            // The daemon closes the socket after the answer.
+            Some(Ok(WsMessage::Close(_))) | None => break,
+            other => panic!("expected the answer, got {other:?}"),
+        }
+    }
+    let answer = String::from_utf8_lossy(&answer).into_owned();
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    assert!(answer.contains("\"type\":\"sandbox\""), "{answer}");
+    until("the answered call to end", || c.calls_open() == 0).await;
+
+    // Pyo's side closes a call before it asked anything: the call is over.
+    let mut ws = calls.open().await;
+    until("the call to open", || c.calls_open() == 1).await;
+    ws.send(WsMessage::Close(None)).await.unwrap();
+    until("the closed call to end", || c.calls_open() == 0).await;
+    // And when its connection just goes away.
+    let ws = calls.open().await;
+    until("the call to open", || c.calls_open() == 1).await;
+    drop(ws);
+    until("the dropped call to end", || c.calls_open() == 0).await;
+    stop(&fake, run, &c, &store).await;
+
+    // A call that stays open ends at its time limit: the daemon closes it.
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let short = Timing {
+        relay_life: Duration::from_millis(300),
+        ..timing()
+    };
+    let (c, store) = daemon("relay-life", &fake, &s, &tokens, true, short).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    let mut ws = calls.open().await;
+    let opened = tokio::time::Instant::now();
+    loop {
+        match next(&mut ws).await {
+            Some(Ok(WsMessage::Close(_))) | None => break,
+            Some(Ok(WsMessage::Ping(_))) => {}
+            other => panic!("expected a close, got {other:?}"),
+        }
+    }
+    assert!(opened.elapsed() >= Duration::from_millis(250));
+    until("the call past its time to end", || c.calls_open() == 0).await;
+    stop(&fake, run, &c, &store).await;
+}
+
+/// The daemon may answer before Pyo sent the whole request: a body over
+/// the limit is refused partway. The answer still arrives whole, though
+/// Pyo keeps sending the rest of the body, which nothing reads any more.
+#[tokio::test]
+async fn an_answer_sent_before_the_request_ended_arrives_whole() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let (c, store) = daemon("relay-early", &fake, &s, &tokens, true, timing()).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    let good = token(&tokens, SANDBOX, TEAM, &[Scope::Exec]);
+
+    // A few times: the answer and the rest of the body cross each other.
+    for _ in 0..8 {
+        let mut ws = calls.open().await;
+        // An exec with a body twice what the daemon takes.
+        let chunk = vec![b' '; 64 * 1024];
+        let chunks = 64;
+        let head = format!(
+            "POST /v1/sandboxes/{SANDBOX}/exec HTTP/1.1\r\nhost: sandbox\r\nauthorization: Bearer {good}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+            chunk.len() * chunks
+        );
+        ws.send(WsMessage::Binary(head.into_bytes().into()))
+            .await
+            .unwrap();
+        for _ in 0..chunks {
+            // The daemon may have closed the call already.
+            if ws.send(WsMessage::Binary(chunk.clone().into())).await.is_err() {
+                break;
+            }
+        }
+        let mut answer = Vec::new();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), ws.recv())
+                .await
+                .expect("a message from the daemon");
+            match next {
+                Some(Ok(WsMessage::Binary(b))) => answer.extend_from_slice(&b),
+                Some(Ok(WsMessage::Ping(_))) => {}
+                // The daemon closes the socket after the answer.
+                Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break,
+                other => panic!("expected the answer, got {other:?}"),
+            }
+        }
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        assert!(
+            answer.starts_with("HTTP/1.1 413 "),
+            "the answer was lost or cut: {answer:?}"
+        );
+        let (head, body) = answer.split_once("\r\n\r\n").expect("the answer's head");
+        let length: usize = head
+            .lines()
+            .find_map(|l| {
+                let (name, value) = l.split_once(':')?;
+                if name.eq_ignore_ascii_case("content-length") {
+                    value.trim().parse().ok()
+                } else {
+                    None
+                }
+            })
+            .expect("the answer's content-length");
+        assert_eq!(body.len(), length, "{answer:?}");
+        until("the call to end", || c.calls_open() == 0).await;
+    }
+    stop(&fake, run, &c, &store).await;
+}
+
+/// At most `RELAY_MAX_OPEN` calls are open at once: one more is answered
+/// with an error, and a slot is free again once a call ends. A call Pyo
+/// doesn't know (the dial is refused) is an error too, and holds no slot.
+#[tokio::test]
+async fn open_calls_are_capped() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let (c, store) = daemon("relay-cap", &fake, &s, &tokens, true, timing()).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+
+    let ids: Vec<String> = (0..=wire::RELAY_MAX_OPEN).map(|_| calls.ask()).collect();
+    let mut open = Vec::new();
+    for _ in 0..wire::RELAY_MAX_OPEN {
+        open.push(calls.dialed().await.1);
+    }
+    let mut relaying = 0;
+    let mut refused = Vec::new();
+    for id in &ids {
+        match calls.answer(id).await {
+            DaemonResult::Relaying => relaying += 1,
+            DaemonResult::Error { error } => refused.push(error),
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+    assert_eq!(relaying, wire::RELAY_MAX_OPEN);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].code, ErrorCode::NoCapacity);
+    assert_eq!(refused[0].message, relay::TOO_MANY);
+    assert_eq!(c.calls_open(), wire::RELAY_MAX_OPEN);
+    // No socket was dialed for the one over.
+    assert!(calls.sockets.try_recv().is_err());
+
+    // One ends: there's room for one more, and only one.
+    drop(open.pop());
+    until("a slot to free", || c.calls_open() == wire::RELAY_MAX_OPEN - 1).await;
+    open.push(calls.open().await);
+    let id = calls.ask();
+    assert!(matches!(
+        calls.answer(&id).await,
+        DaemonResult::Error { error } if error.code == ErrorCode::NoCapacity
+    ));
+    drop(open);
+    until("every call to end", || c.calls_open() == 0).await;
+
+    // Pyo doesn't know the call: the dial is refused, the answer says so
+    // in Pyo's words, and no slot is held.
+    *fake.sockets.lock().unwrap() = None;
+    let id = calls.ask();
+    match calls.answer(&id).await {
+        DaemonResult::Error { error } => {
+            assert_eq!(error.code, ErrorCode::Runtime, "{error}");
+            assert!(error.message.contains("That call is over."), "{error}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(c.calls_open(), 0);
+    stop(&fake, run, &c, &store).await;
+}
+
+/// A daemon that browsers and SDKs call on the tailnet refuses the
+/// command, and dials nothing.
+#[tokio::test]
+async fn a_server_on_the_tailnet_takes_no_calls_through_pyo() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let (c, store) = daemon("relay-off", &fake, &s, &tokens, false, timing()).await;
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    let id = calls.ask();
+    match calls.answer(&id).await {
+        DaemonResult::Error { error } => {
+            assert_eq!(error.code, ErrorCode::Forbidden, "{error}");
+            assert_eq!(error.message, relay::REFUSED);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(calls.sockets.try_recv().is_err());
+    assert_eq!(c.calls_open(), 0);
+    // Its other commands run as before.
+    let seq = calls.seq + 1;
+    let env = envelope(&calls.signer, "sbc_get", SERVER, TEAM, seq, &DaemonCommand::Get { id: SANDBOX.into() }, 0);
+    fake.queue.lock().unwrap().push(env);
+    assert!(matches!(
+        calls.answer("sbc_get").await,
+        DaemonResult::Sandbox { .. }
+    ));
+    stop(&fake, run, &c, &store).await;
+}
+
+/// A call is dialed with the key in use, also one that was just renewed.
+#[tokio::test]
+async fn a_call_is_dialed_with_the_renewed_key() {
+    let fake = Arc::new(Fake::default());
+    let s = signer();
+    let tokens = SigningKey::generate("k1");
+    let url = serve(fake.clone()).await;
+    // A key at half its life at once: it renews right away.
+    let (store, mut cfg) = joined("relay-renew", &fake, url, &s, 400);
+    cfg.relay = true;
+    let work = handlers(&store.dir, &tokens).await;
+    let c = Client::load(work, store.clone(), &cfg, SERVER, timing()).unwrap();
+    let mut calls = Calls::new(&fake, s);
+    let run = tokio::spawn(c.clone().run());
+    until("a renewal", || fake.renewals.load(Ordering::SeqCst) == 1).await;
+    until("the new key in use", || c.key_id() == "sbsk_new1").await;
+    // Past the first key's life.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before = fake.seen.lock().unwrap().len();
+    let ws = calls.open().await;
+    assert_eq!(calls.answer("sbc_1").await, DaemonResult::Relaying);
+    // The stand-in took the dial's signature under the new key.
+    assert!(
+        fake.seen.lock().unwrap()[before..]
+            .iter()
+            .all(|k| k == "sbsk_new1")
+    );
+    drop(ws);
+    until("the call to end", || c.calls_open() == 0).await;
+    stop(&fake, run, &c, &store).await;
 }

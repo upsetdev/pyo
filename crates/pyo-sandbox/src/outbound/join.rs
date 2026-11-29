@@ -1,5 +1,6 @@
 //! `pyo-sandbox join`: a server joins Pyo over HTTPS with its one-time
-//! code. sandbox.sh runs it once the server is on the team's tailnet.
+//! code. sandbox.sh runs it once the server is on the team's tailnet, or
+//! right away for a server that joins without one.
 //!
 //! sandbox.sh hands over the code, the command keys and the server's
 //! tailnet address and names in a file only root can read ([`JoinFile`],
@@ -7,6 +8,10 @@
 //! the code and the server's tailnet address and names, and gets its
 //! config back. It writes that config, its key and its state (store.rs),
 //! and removes the join file.
+//!
+//! A server with no tailnet (`"relay": true` in the join file) sends no
+//! address and no names, and `tailscale` never runs. Its config comes
+//! back with `outbound.relay`: browsers and SDKs reach it through Pyo.
 //!
 //! Pyo answers 409 while the team's tailnet doesn't list the server yet:
 //! the join asks again every few seconds until the code runs out. A
@@ -34,7 +39,7 @@ const CODE_LIFE: Duration = Duration::from_secs(15 * 60);
 /// What sandbox.sh hands the daemon for its join (root only, 0600): the
 /// join request without its public key, plus Pyo's URL and the command
 /// keys. Left out, the server's tailnet address and names come from
-/// `tailscale status`.
+/// `tailscale status`, unless it joins with no tailnet (`relay`).
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinFile {
@@ -54,6 +59,10 @@ pub struct JoinFile {
     pub hostname: Option<String>,
     #[serde(default)]
     pub tailnet_name: Option<String>,
+    /// The server joins with no tailnet (sandbox.sh's `--no-tailscale`):
+    /// no address or names are sent, and `tailscale` isn't asked.
+    #[serde(default)]
+    pub relay: bool,
     /// The `pyo-sandbox` system user the jailer drops VMs to.
     pub jail_uid: u32,
     pub jail_gid: u32,
@@ -133,11 +142,14 @@ pub fn parse_status(json: &[u8]) -> anyhow::Result<Tailnet> {
     })
 }
 
-/// The server on its tailnet, from the `tailscale` command
-/// (`PYO_SANDBOX_TAILSCALE` names another one).
-pub async fn tailnet() -> anyhow::Result<Tailnet> {
-    let bin = std::env::var("PYO_SANDBOX_TAILSCALE").unwrap_or_else(|_| "tailscale".into());
-    let out = tokio::process::Command::new(&bin)
+/// The `tailscale` command (`PYO_SANDBOX_TAILSCALE` names another one).
+fn tailscale() -> String {
+    std::env::var("PYO_SANDBOX_TAILSCALE").unwrap_or_else(|_| "tailscale".into())
+}
+
+/// The server on its tailnet, from the `tailscale` command `bin`.
+pub async fn tailnet(bin: &str) -> anyhow::Result<Tailnet> {
+    let out = tokio::process::Command::new(bin)
         .args(["status", "--json"])
         .output()
         .await
@@ -170,6 +182,9 @@ pub struct Options {
     /// server yet.
     pub retry: Duration,
     pub deadline: Duration,
+    /// The `tailscale` command, asked for the server's address and names
+    /// when the join file has none.
+    pub tailscale: String,
 }
 
 impl Default for Options {
@@ -177,6 +192,7 @@ impl Default for Options {
         Options {
             retry: Duration::from_secs(5),
             deadline: CODE_LIFE,
+            tailscale: tailscale(),
         }
     }
 }
@@ -196,9 +212,18 @@ pub async fn join(
     TrustedKeys::parse(&j.command_keys)
         .map_err(|e| anyhow::anyhow!("The command key in the join command can't be read: {e}"))?;
     let http = Http::new(&j.pyo_url)?;
-    let tailnet = match j.tailnet() {
-        Some(t) => t,
-        None => tailnet().await?,
+    // With no tailnet there's no address and no names to send: empty.
+    let tailnet = if j.relay {
+        Tailnet {
+            address: String::new(),
+            hostname: String::new(),
+            name: String::new(),
+        }
+    } else {
+        match j.tailnet() {
+            Some(t) => t,
+            None => tailnet(&opts.tailscale).await?,
+        }
     };
     let pkcs8 = RequestKey::generate_pkcs8().map_err(anyhow::Error::msg)?;
     let key = RequestKey::from_pkcs8(&pkcs8).map_err(anyhow::Error::msg)?;
@@ -231,7 +256,9 @@ pub async fn join(
             Ok((s, b)) if s.is_success() => {
                 break serde_json::from_slice(&b).context("Pyo's answer can't be read.")?;
             }
-            Ok((StatusCode::CONFLICT, _)) => {
+            // Only a tailnet makes a server wait: with none, a 409 is a
+            // refusal like any other.
+            Ok((StatusCode::CONFLICT, _)) if !j.relay => {
                 if !waiting {
                     println!("Waiting for your tailnet to list this server…");
                     waiting = true;
@@ -267,6 +294,21 @@ pub async fn join(
     {
         bail!(
             "Pyo's answer has no config for this mode. Update the server and run the command again."
+        );
+    }
+    // The config says how browsers and SDKs reach the server, and the
+    // command set it up for one way.
+    let relay = answer.config["outbound"]["relay"]
+        .as_bool()
+        .unwrap_or(false);
+    if relay != j.relay {
+        let way = if relay {
+            "without Tailscale"
+        } else {
+            "on your tailnet"
+        };
+        bail!(
+            "Pyo expects this server {way}, and this command joins it the other way. Copy a fresh command from Pyo and run it again."
         );
     }
     // The config first, so the pool's place is the one it names.

@@ -5,6 +5,9 @@
 //!   stops working. Replaced whole on renewal.
 //! - `outbound.json`: its server and team, the keys it trusts for
 //!   commands (from the join command) and the last command number it ran.
+//! - `reported`: the process id of the daemon whose report Pyo took last
+//!   after a start. sandbox.sh waits for it to match the running daemon
+//!   on a server it can't ask over the tailnet.
 //!
 //! Each is written to a new file and renamed, so a crash leaves the old
 //! one or the new one, never half of either.
@@ -18,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub const KEY_FILE: &str = "key";
 pub const STATE_FILE: &str = "outbound.json";
+pub const REPORTED_FILE: &str = "reported";
 
 /// The server's key, as kept.
 #[derive(Clone, Serialize, Deserialize)]
@@ -100,6 +104,14 @@ impl Store {
         write(&self.dir.join(STATE_FILE), s)
     }
 
+    /// Notes that this process got a report through to Pyo.
+    pub fn save_reported(&self) -> anyhow::Result<()> {
+        crate::edge::write_private(
+            &self.dir.join(REPORTED_FILE),
+            std::process::id().to_string().as_bytes(),
+        )
+    }
+
     /// Whether the server joined: both files are there.
     pub fn joined(&self) -> bool {
         self.dir.join(KEY_FILE).exists() && self.dir.join(STATE_FILE).exists()
@@ -146,7 +158,12 @@ mod tests {
             !format!("{back:?}").contains(&back.pkcs8),
             "the key never prints"
         );
-        for f in [KEY_FILE, STATE_FILE] {
+        st.save_reported().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join(REPORTED_FILE)).unwrap(),
+            std::process::id().to_string()
+        );
+        for f in [KEY_FILE, STATE_FILE, REPORTED_FILE] {
             let mode = std::fs::metadata(dir.join(f)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{f}");
         }

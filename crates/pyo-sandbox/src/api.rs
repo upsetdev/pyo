@@ -6,6 +6,11 @@
 //! `pyo.token.<token>` (next to `pyo`, which the daemon then answers with),
 //! or put it in `?token=<token>`.
 //!
+//! A server with no tailnet answers the same calls through Pyo, each on
+//! a socket it dials (outbound/relay.rs, [`tunnel_router`]): the same
+//! routes and the same token checks, without the web pages. Pyo's own
+//! check of the token doesn't replace the daemon's.
+//!
 //! Pyo's own calls (create, delete, pause, resume, lifetimes, reports,
 //! templates, edge certificates) come as signed commands over the outbound
 //! channel (outbound/, [`run`] with [`Caller::Pyo`]), never here. A token
@@ -111,7 +116,42 @@ fn fail(code: ErrorCode, msg: impl Into<String>) -> ApiError {
     ApiError(DaemonError::new(code, msg))
 }
 
+/// The API on the tailnet: every route, for browsers and SDKs.
 pub fn router(state: Arc<AppState>) -> Router {
+    client_routes()
+        .route("/v1/sandboxes/{id}/web/{port}", any(web))
+        .route("/v1/sandboxes/{id}/web/{port}/", any(web))
+        .route("/v1/sandboxes/{id}/web/{port}/{*path}", any(web))
+        .layer(axum::middleware::from_fn(cors))
+        .with_state(state)
+}
+
+/// The API for one call through Pyo (outbound/relay.rs): the same routes
+/// and token checks, without the web pages, which Pyo must never serve
+/// from its own address (they answer 404 here). No CORS headers: the
+/// browser talks to Pyo.
+pub fn tunnel_router(state: Arc<AppState>) -> Router {
+    client_routes()
+        .layer(axum::middleware::from_fn(one_call))
+        .with_state(state)
+}
+
+/// One call a socket: the connection ends with its answer. An upgrade
+/// keeps it, as the WebSocket it became.
+async fn one_call(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let mut res = next.run(req).await;
+    if res.status() != StatusCode::SWITCHING_PROTOCOLS {
+        res.headers_mut().insert(
+            header::CONNECTION,
+            header::HeaderValue::from_static("close"),
+        );
+    }
+    res
+}
+
+/// What clients call with a sandbox token, on the tailnet and through
+/// Pyo alike.
+fn client_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/sandboxes/{id}", get(get_one))
@@ -132,11 +172,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/sandboxes/{id}/files/stat", get(stat_file))
         .route("/v1/sandboxes/{id}/files/mkdir", post(mkdir))
         .route("/v1/sandboxes/{id}/connect", get(connect))
-        .route("/v1/sandboxes/{id}/web/{port}", any(web))
-        .route("/v1/sandboxes/{id}/web/{port}/", any(web))
-        .route("/v1/sandboxes/{id}/web/{port}/{*path}", any(web))
-        .layer(axum::middleware::from_fn(cors))
-        .with_state(state)
 }
 
 /// Lets the dashboard call the daemon from the browser. Every call carries
@@ -491,11 +526,13 @@ pub async fn run(st: &AppState, who: Caller<'_>, cmd: DaemonCommand) -> ApiResul
                 .map_err(file_error)?;
             DaemonResult::Written { bytes }
         }
-        // Not built yet: calls through Pyo, for a server with no tailnet.
+        // A call through Pyo is the channel's to dial, with the server's
+        // key (outbound's `relay`): it never comes this far on a server
+        // with no tailnet, and any other server refuses it.
         DaemonCommand::Relay { .. } => {
             return Err(fail(
                 ErrorCode::Forbidden,
-                "This server doesn't take calls through Pyo.",
+                crate::outbound::relay::REFUSED,
             ));
         }
     })
