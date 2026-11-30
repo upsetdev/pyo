@@ -42,6 +42,7 @@ mod room;
 mod runs;
 mod scope;
 mod sites;
+mod sitestore;
 mod tailnet;
 mod tags;
 mod tailscale;
@@ -247,6 +248,8 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(operators::run(agent.kube.clone()));
         // pyo-static's key, when the one it has was revoked (trust.rs).
         tokio::spawn(sites::renew_login(agent.clone()));
+        // The static sites' store, where the cluster has one (sitestore.rs).
+        tokio::spawn(sitestore::keeper(agent.clone()));
         // Vector's data goes to Pyo through this agent (relay.rs).
         tokio::spawn(relay::serve(agent.clone()));
         // The door of the cluster's own registry (registrydoor.rs): not on

@@ -43,6 +43,8 @@ pub struct Deploy {
     pub index_fallback: bool,
     pub headers: Vec<HeaderRule>,
     pub redirects: Vec<Redirect>,
+    /// Its files are in the cluster's own store, else read through Pyo.
+    on_cluster: bool,
     last_used: AtomicI64,
 }
 
@@ -56,6 +58,7 @@ impl Deploy {
             index_fallback,
             headers: vec![],
             redirects,
+            on_cluster: false,
             last_used: AtomicI64::new(0),
         }
     }
@@ -78,6 +81,9 @@ enum Login {
 pub struct Cache {
     dir: PathBuf,
     login: PathBuf,
+    /// Its key to the cluster's store (a folder with `key-id` and
+    /// `secret`) and the store's address, where the cluster has one.
+    store: Option<(PathBuf, String)>,
     http: reqwest::Client,
     deploys: Mutex<HashMap<String, Arc<Deploy>>>,
     /// One load per deploy at a time.
@@ -131,12 +137,55 @@ impl Cache {
         Ok(Self {
             dir,
             login,
+            store: None,
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .build()?,
             deploys: Mutex::new(HashMap::new()),
             loading: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Reads files in the cluster's store at `base` with the key in `dir`.
+    pub fn with_store(mut self, dir: PathBuf, base: String) -> Self {
+        self.store = Some((dir, base));
+        self
+    }
+
+    /// A file in the cluster's store (pyo-proto system.rs
+    /// `static_store_object`), with `pyo-static`'s key, re-read each time.
+    async fn read_store(&self, deploy: &str, path: &str) -> anyhow::Result<reqwest::Response> {
+        use pyo_proto::system::{STATIC_STORE_BUCKET, STATIC_STORE_REGION};
+        let (dir, base) = self.store.as_ref().context("this server has no key to its cluster's store")?;
+        let read = |k: &str| {
+            std::fs::read_to_string(dir.join(k))
+                .map(|s| s.trim().to_owned())
+                .ok()
+                .filter(|s| !s.is_empty())
+        };
+        let (Some(id), Some(secret)) = (read("key-id"), read("secret")) else {
+            bail!("no key to the cluster's store yet (the pyo-static-store-read Secret is empty)");
+        };
+        let key = pyo_proto::s3::Key { id, secret };
+        let (url, headers) = pyo_proto::s3::signed(
+            "GET",
+            base,
+            STATIC_STORE_BUCKET,
+            &pyo_proto::system::static_store_object(deploy, path),
+            pyo_proto::s3::EMPTY_SHA256,
+            STATIC_STORE_REGION,
+            &key,
+        );
+        let res = headers
+            .into_iter()
+            .fold(self.http.get(&url), |r, (k, v)| r.header(k, v))
+            .timeout(Duration::from_secs(300))
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            bail!("the cluster's store answered {}", res.status());
+        }
+        Ok(res)
     }
 
     /// Pyo's address and how to prove who this is, from the login Secret
@@ -234,15 +283,18 @@ impl Cache {
         {
             return Ok(path);
         }
-        let res = self
-            .get(&format!(
+        let res = if d.on_cluster {
+            self.read_store(&d.deploy, &f.path).await
+        } else {
+            self.get(&format!(
                 "sites/{}/deploys/{}/files/{}",
                 d.site,
                 d.deploy,
                 encode_path(&f.path)
             ))
             .await
-            .with_context(|| format!("couldn't fetch {}", f.path))?;
+        }
+        .with_context(|| format!("couldn't fetch {}", f.path))?;
         let tmp = self.dir.join("tmp").join(format!(
             "{}.{}",
             f.sha256,
@@ -317,6 +369,7 @@ impl Cache {
             index_fallback: m.index_fallback,
             headers: vec![],
             redirects: vec![],
+            on_cluster: m.on_cluster,
             last_used: AtomicI64::new(now()),
         };
         if let Some(text) = self.rules_file(&d, "_headers").await {
@@ -501,7 +554,7 @@ mod tests {
                     sha256: (*sha).to_owned(),
                 })
                 .collect(),
-            index_fallback: false,
+            ..Default::default()
         }
     }
 
@@ -545,6 +598,7 @@ mod tests {
                 sha256: sha.clone(),
             }],
             index_fallback: true,
+            ..Default::default()
         };
         let mp = cache.manifest_path("svc_1", "dpl_1");
         std::fs::create_dir_all(mp.parent().unwrap()).unwrap();
@@ -559,6 +613,57 @@ mod tests {
         assert_eq!(cache.blob(&d, &d.files["index.html"]).await.unwrap(), bp);
         // A deploy that isn't cached needs Pyo.
         assert!(cache.deploy("svc_1", "dpl_2").await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn files_in_the_clusters_store_are_read_there() {
+        use axum::{Router, http::Request, response::IntoResponse};
+        let body = b"<h1>from the store</h1>".to_vec();
+        let sha = hex::encode(Sha256::digest(&body));
+        let asked = Arc::new(Mutex::new(vec![]));
+        let store = {
+            let (body, asked) = (body.clone(), asked.clone());
+            Router::new().fallback(move |req: Request<axum::body::Body>| {
+                let (body, asked) = (body.clone(), asked.clone());
+                async move {
+                    let auth = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_owned());
+                    asked.lock().unwrap().push((req.uri().path().to_owned(), auth));
+                    body.into_response()
+                }
+            })
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, store).await.unwrap() });
+
+        let dir = std::env::temp_dir().join(format!("pyo-static-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("key")).unwrap();
+        std::fs::write(dir.join("key/key-id"), "GKread\n").unwrap();
+        std::fs::write(dir.join("key/secret"), "s").unwrap();
+        // No login to Pyo: the manifest is cached, the file is in the store.
+        let cache = Cache::open(dir.join("cache"), dir.join("no-login"))
+            .unwrap()
+            .with_store(dir.join("key"), format!("http://{addr}"));
+        let manifest = SiteManifest {
+            files: vec![SiteFile {
+                path: "index.html".into(),
+                size: body.len() as u64,
+                sha256: sha.clone(),
+            }],
+            on_cluster: true,
+            ..Default::default()
+        };
+        let mp = cache.manifest_path("svc_1", "dpl_1");
+        std::fs::create_dir_all(mp.parent().unwrap()).unwrap();
+        std::fs::write(&mp, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(cache.warm("svc_1", "dpl_1").await.unwrap(), (1, 1));
+        assert_eq!(std::fs::read(cache.blob_path(&sha)).unwrap(), body);
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked[0].0, "/pyo-sites/sites/dpl_1/index.html");
+        assert!(asked[0].1.as_deref().unwrap().contains("Credential=GKread/"));
+        server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
