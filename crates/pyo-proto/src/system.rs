@@ -336,6 +336,10 @@ pub const STATIC_STORE_MOUNT: &str = "/etc/pyo-static-store";
 /// The builders' key, read and write (`key-id`, `secret`), in pyo-system:
 /// copied into each builder's settings when the agent starts it.
 pub const SITE_STORE_WRITE: &str = "pyo-builder-site-store";
+/// The agent's own copy of the store's secrets, in pyo-system: it may
+/// write the bundle's Secrets but not read them back, so it keeps them
+/// here (`rpc-secret`, `admin-token`, `read-key-id`, `read-secret`).
+pub const STATIC_STORE_KEYS: &str = "pyo-static-store-keys";
 /// Garage, from Docker Hub by digest (deploy/mirrors.txt), as Pyo's own store.
 pub const STATIC_STORE_IMAGE: &str = "docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5";
 

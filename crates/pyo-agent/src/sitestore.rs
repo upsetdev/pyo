@@ -2,11 +2,13 @@
 //! `STATIC_STORE_*`), on a Pyo with no store of its own (Pyo Cloud):
 //! Garage, in Pyo Static's bundle.
 //!
-//! - Its secrets and keys are made here and never leave the cluster: its
-//!   RPC secret and admin token and `pyo-static`'s read key, filled into
-//!   the bundle's empty Secrets before it's applied and kept across applies
-//!   ([`fill`]); and the builders' key ([`write_key`], in pyo-system),
-//!   copied into each builder's settings (builder.rs).
+//! - Its secrets and keys are made here and never leave the cluster. The
+//!   agent may write the bundle's Secrets but not read them back, so it
+//!   keeps its own copy in pyo-system ([`store_keys`]: the RPC secret, the
+//!   admin token and `pyo-static`'s read key) and fills the bundle's empty
+//!   Secrets from it before each apply ([`fill`]): the same each time. The
+//!   builders' key is kept there too ([`write_key`]), copied into each
+//!   builder's settings (builder.rs).
 //! - Once Garage runs, [`setup`] puts its node in the layout, imports both
 //!   keys and makes the bucket: the builders' key reads and writes it,
 //!   `pyo-static`'s only reads. Each step only when needed.
@@ -16,14 +18,14 @@
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use k8s_openapi::api::core::v1::Secret;
+use k8s_openapi::api::{apps::v1::StatefulSet, core::v1::Secret};
 use kube::{Api, api::PostParams};
 use pyo_proto::{
     bundles::SystemBundle,
     s3::{self, Key},
     system::{
-        SITE_STORE_WRITE, STATIC_NS, STATIC_STORE_ADMIN, STATIC_STORE_BUCKET, STATIC_STORE_READ,
-        STATIC_STORE_REGION,
+        SITE_STORE_WRITE, STATIC_NS, STATIC_STORE_ADMIN, STATIC_STORE_BUCKET, STATIC_STORE_KEYS,
+        STATIC_STORE_NAME, STATIC_STORE_READ, STATIC_STORE_REGION,
     },
 };
 use serde_json::{Map, Value, json};
@@ -48,87 +50,139 @@ async fn read(kube: &kube::Client, ns: &str, name: &str) -> anyhow::Result<Optio
         .await?)
 }
 
-/// What a Secret of the bundle holds, made new.
-fn fresh(name: &str) -> Map<String, Value> {
-    let mut m = Map::new();
-    if name == STATIC_STORE_ADMIN {
-        m.insert("rpc-secret".into(), json!(s3::random_hex(32)));
-        m.insert("admin-token".into(), json!(s3::random_hex(32)));
-    } else {
-        let k = s3::new_key();
-        m.insert("key-id".into(), json!(k.id));
-        m.insert("secret".into(), json!(k.secret));
-    }
-    m
-}
-
-/// The fields a Secret of the bundle has.
-fn fields(name: &str) -> Option<&'static [&'static str]> {
-    match name {
-        STATIC_STORE_ADMIN => Some(&["rpc-secret", "admin-token"]),
-        STATIC_STORE_READ => Some(&["key-id", "secret"]),
-        _ => None,
-    }
-}
-
-/// Fills in the bundle's store Secrets: what they hold already, else new
-/// values (the first install, before the agent may read its namespace).
-pub async fn fill(agent: &Agent, bundle: &mut SystemBundle) {
-    for o in &mut bundle.objects {
-        let name = o["metadata"]["name"].as_str().unwrap_or("").to_owned();
-        let Some(want) = (o["kind"] == "Secret").then(|| fields(&name)).flatten() else {
-            continue;
-        };
-        let have = match read(&agent.kube, STATIC_NS, &name).await {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::debug!(secret = %name, error = %format!("{e:#}"), "couldn't read the store's secret: making it new");
-                None
-            }
-        };
-        let kept: Option<Map<String, Value>> = have.and_then(|s| {
-            want.iter()
-                .map(|f| field(&s, f).map(|v| ((*f).to_owned(), json!(v))))
-                .collect()
-        });
-        o["stringData"] = Value::Object(kept.unwrap_or_else(|| fresh(&name)));
-    }
-}
-
-/// The builders' key to the store: the one kept in pyo-system, else a new
-/// one kept there (the first made wins when two are made at once).
-pub async fn write_key(kube: &kube::Client) -> anyhow::Result<Key> {
-    let of = |s: &Secret| {
-        Some(Key {
-            id: field(s, "key-id")?,
-            secret: field(s, "secret")?,
-        })
+/// A Secret of the agent's in pyo-system with these `fields`: what it
+/// holds, else made with `fresh` (the first made wins when two are made at
+/// once).
+async fn kept(
+    kube: &kube::Client,
+    name: &str,
+    fields: &[&str],
+    fresh: impl Fn() -> Map<String, Value>,
+) -> anyhow::Result<Map<String, Value>> {
+    let of = |s: &Secret| -> Option<Map<String, Value>> {
+        fields
+            .iter()
+            .map(|f| field(s, f).map(|v| ((*f).to_owned(), json!(v))))
+            .collect()
     };
-    if let Some(k) = read(kube, SYSTEM_NS, SITE_STORE_WRITE)
-        .await?
-        .as_ref()
-        .and_then(of)
-    {
-        return Ok(k);
+    if let Some(m) = read(kube, SYSTEM_NS, name).await?.as_ref().and_then(of) {
+        return Ok(m);
     }
-    let k = s3::new_key();
+    let m = fresh();
     let secret: Secret = serde_json::from_value(json!({
         "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-        "metadata": { "name": SITE_STORE_WRITE, "namespace": SYSTEM_NS, "labels": { "app.kubernetes.io/managed-by": MANAGER } },
-        "stringData": { "key-id": k.id, "secret": k.secret },
+        "metadata": { "name": name, "namespace": SYSTEM_NS, "labels": { "app.kubernetes.io/managed-by": MANAGER } },
+        "stringData": m,
     }))?;
     match Api::<Secret>::namespaced(kube.clone(), SYSTEM_NS)
         .create(&PostParams::default(), &secret)
         .await
     {
-        Ok(_) => Ok(k),
-        Err(kube::Error::Api(e)) if e.code == 409 => read(kube, SYSTEM_NS, SITE_STORE_WRITE)
+        Ok(_) => Ok(m),
+        Err(kube::Error::Api(e)) if e.code == 409 => read(kube, SYSTEM_NS, name)
             .await?
             .as_ref()
             .and_then(of)
-            .context("the builders' store key was made meanwhile but can't be read"),
+            .with_context(|| format!("{name} was made meanwhile but can't be read")),
         Err(e) => Err(e.into()),
     }
+}
+
+/// The store's secrets, new: its RPC secret, admin token and
+/// `pyo-static`'s read key.
+fn fresh_keys() -> Map<String, Value> {
+    let k = s3::new_key();
+    let mut m = Map::new();
+    m.insert("rpc-secret".into(), json!(s3::random_hex(32)));
+    m.insert("admin-token".into(), json!(s3::random_hex(32)));
+    m.insert("read-key-id".into(), json!(k.id));
+    m.insert("read-secret".into(), json!(k.secret));
+    m
+}
+
+/// The store's secrets, kept in pyo-system ([`STATIC_STORE_KEYS`]).
+async fn store_keys(kube: &kube::Client) -> anyhow::Result<Map<String, Value>> {
+    kept(
+        kube,
+        STATIC_STORE_KEYS,
+        &["rpc-secret", "admin-token", "read-key-id", "read-secret"],
+        fresh_keys,
+    )
+    .await
+}
+
+/// What each of the bundle's store Secrets holds, from the kept secrets.
+fn bundle_secret(name: &str, keys: &Map<String, Value>) -> Option<Value> {
+    let pick = |pairs: &[(&str, &str)]| {
+        Value::Object(
+            pairs
+                .iter()
+                .map(|(to, from)| ((*to).to_owned(), keys[*from].clone()))
+                .collect(),
+        )
+    };
+    match name {
+        STATIC_STORE_ADMIN => Some(pick(&[
+            ("rpc-secret", "rpc-secret"),
+            ("admin-token", "admin-token"),
+        ])),
+        STATIC_STORE_READ => Some(pick(&[
+            ("key-id", "read-key-id"),
+            ("secret", "read-secret"),
+        ])),
+        _ => None,
+    }
+}
+
+/// Fills in the bundle's store Secrets from the kept secrets. Without them
+/// (pyo-system unreadable) they stay empty, and Garage waits for them.
+pub async fn fill(agent: &Agent, bundle: &mut SystemBundle) {
+    if !bundle
+        .objects
+        .iter()
+        .any(|o| o["kind"] == "Secret" && o["metadata"]["name"] == STATIC_STORE_ADMIN)
+    {
+        return;
+    }
+    let keys = match store_keys(&agent.kube).await {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "couldn't keep the static sites' store secrets");
+            return;
+        }
+    };
+    for o in &mut bundle.objects {
+        let name = o["metadata"]["name"].as_str().unwrap_or("").to_owned();
+        if o["kind"] == "Secret"
+            && let Some(data) = bundle_secret(&name, &keys)
+        {
+            o["stringData"] = data;
+        }
+    }
+}
+
+/// The builders' key to the store, kept in pyo-system.
+pub async fn write_key(kube: &kube::Client) -> anyhow::Result<Key> {
+    let m = kept(kube, SITE_STORE_WRITE, &["key-id", "secret"], || {
+        let k = s3::new_key();
+        let mut m = Map::new();
+        m.insert("key-id".into(), json!(k.id));
+        m.insert("secret".into(), json!(k.secret));
+        m
+    })
+    .await?;
+    Ok(Key {
+        id: m["key-id"].as_str().unwrap_or("").to_owned(),
+        secret: m["secret"].as_str().unwrap_or("").to_owned(),
+    })
+}
+
+/// Whether this cluster has the store: its StatefulSet is there.
+async fn installed(kube: &kube::Client) -> anyhow::Result<bool> {
+    Ok(Api::<StatefulSet>::namespaced(kube.clone(), STATIC_NS)
+        .get_opt(STATIC_STORE_NAME)
+        .await?
+        .is_some())
 }
 
 /// The store's admin API (v2), with its token.
@@ -201,19 +255,12 @@ fn in_layout(layout: &Value, node: &str) -> bool {
 /// needed, so it's safe to run again.
 pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
     use reqwest::Method;
-    let admin = read(kube, STATIC_NS, STATIC_STORE_ADMIN)
-        .await?
-        .context("this cluster has no store for its static sites")?;
-    let token = field(&admin, "admin-token").context("the store's admin token isn't there yet")?;
-    let read_key = read(kube, STATIC_NS, STATIC_STORE_READ)
-        .await?
-        .and_then(|s| {
-            Some(Key {
-                id: field(&s, "key-id")?,
-                secret: field(&s, "secret")?,
-            })
-        })
-        .context("pyo-static's store key isn't there yet")?;
+    let keys = store_keys(kube).await?;
+    let token = keys["admin-token"].as_str().unwrap_or("").to_owned();
+    let read_key = Key {
+        id: keys["read-key-id"].as_str().unwrap_or("").to_owned(),
+        secret: keys["read-secret"].as_str().unwrap_or("").to_owned(),
+    };
     let write = write_key(kube).await?;
     let a = Admin {
         http: reqwest::Client::new(),
@@ -341,13 +388,20 @@ pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
 /// minutes (its image may still be coming), after the bundle is applied.
 pub async fn setup_when_ready(kube: kube::Client) {
     let mut last = String::new();
-    for _ in 0..90 {
+    for i in 0..90 {
         match setup(&kube).await {
             Ok(()) => {
                 tracing::info!("static sites' store is set up");
                 return;
             }
-            Err(e) => last = format!("{e:#}"),
+            Err(e) => {
+                let why = format!("{e:#}");
+                // Said when it changes, and each minute, while it's tried.
+                if why != last || i % 6 == 0 {
+                    tracing::info!(error = %why, "static sites' store isn't set up yet");
+                }
+                last = why;
+            }
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
@@ -425,8 +479,8 @@ pub async fn keeper(agent: Agent) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        let store = match read(&agent.kube, STATIC_NS, STATIC_STORE_ADMIN).await {
-            Ok(s) => s.is_some(),
+        let store = match installed(&agent.kube).await {
+            Ok(s) => s,
             // Not known: nothing deleted, nothing confirmed.
             Err(_) => continue,
         };
@@ -446,18 +500,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_stores_secrets_are_made_with_what_they_need() {
-        let admin = fresh(STATIC_STORE_ADMIN);
-        assert_eq!(admin["rpc-secret"].as_str().unwrap().len(), 64);
-        assert_eq!(admin["admin-token"].as_str().unwrap().len(), 64);
-        let read = fresh(STATIC_STORE_READ);
-        assert!(read["key-id"].as_str().unwrap().starts_with("GK"));
-        assert_eq!(read["secret"].as_str().unwrap().len(), 64);
+    fn the_bundles_secrets_come_from_the_kept_ones() {
+        let keys = fresh_keys();
+        assert_eq!(keys["rpc-secret"].as_str().unwrap().len(), 64);
+        assert_eq!(keys["admin-token"].as_str().unwrap().len(), 64);
+        assert!(keys["read-key-id"].as_str().unwrap().starts_with("GK"));
+        let admin = bundle_secret(STATIC_STORE_ADMIN, &keys).unwrap();
         assert_eq!(
-            fields(STATIC_STORE_ADMIN).unwrap(),
-            ["rpc-secret", "admin-token"]
+            admin,
+            json!({ "rpc-secret": keys["rpc-secret"], "admin-token": keys["admin-token"] })
         );
-        assert!(fields("pyo-static-login").is_none());
+        let read = bundle_secret(STATIC_STORE_READ, &keys).unwrap();
+        assert_eq!(
+            read,
+            json!({ "key-id": keys["read-key-id"], "secret": keys["read-secret"] })
+        );
+        // The same kept secrets give the same Secrets each apply.
+        assert_eq!(bundle_secret(STATIC_STORE_READ, &keys).unwrap(), read);
+        assert!(bundle_secret("pyo-static-login", &keys).is_none());
         let layout = json!({ "roles": [{ "id": "n1" }] });
         assert!(in_layout(&layout, "n1") && !in_layout(&layout, "n2"));
     }
