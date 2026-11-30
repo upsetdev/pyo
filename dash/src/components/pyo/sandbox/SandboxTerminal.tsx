@@ -158,7 +158,7 @@ export function SandboxTerminal({
           <div
             className={`${zoomed ? "min-h-0 flex-1" : "h-[60vh] min-h-[320px]"} flex flex-col items-center justify-center gap-3 px-4 text-center`}
           >
-            {running && sandbox.throughPyo ? null : (
+            {running && sandbox.proxied ? null : (
               <p className="max-w-sm text-[13px] text-muted-foreground">
                 {running ? "Needs your tailnet for now." : "Resume the sandbox to open a terminal."}
               </p>

@@ -73,7 +73,7 @@ function useReach(urls: string[]) {
  * it opens on its server's tailnet name, so only from devices on the team's
  * tailnet: a browser that doesn't reach the server gets that note. On a
  * server without Tailscale it never opens, and the sandbox says so itself
- * (`throughPyo`), so the note is there as soon as the button is. `list`:
+ * (`proxied`), so the note is there as soon as the button is. `list`:
  * the sandboxes that show a desktop button.
  */
 export function useDesktopNotes(list: Sandbox[]) {
@@ -81,7 +81,7 @@ export function useDesktopNotes(list: Sandbox[]) {
   const serverOf = (x: Sandbox) => s.sandboxServers.find((v) => v.id === x.serverId);
   const ok = useReach(list.flatMap((x) => tailnetUrl(serverOf(x)) ?? []));
   return (x: Sandbox) => {
-    if (x.throughPyo) return NEEDS_TAILSCALE;
+    if (x.proxied) return NEEDS_TAILSCALE;
     const server = serverOf(x);
     const url = tailnetUrl(server);
     return desktopBlocked(server) ?? (url && ok[url] === false ? OFF_TEAM_TAILNET : null);

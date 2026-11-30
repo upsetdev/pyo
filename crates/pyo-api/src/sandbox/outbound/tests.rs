@@ -223,12 +223,12 @@ fn sandboxes_on_it_open_on_its_tailnet_name() {
         let c = crate::sandbox::connection(&s, &id, &t.id, &j.server_id).await.unwrap();
         assert_eq!(c.url, want);
         assert_eq!(c.web_url.as_deref(), Some(want.as_str()));
-        assert!(!c.through_pyo);
-        assert!(serde_json::to_value(&c).unwrap().get("throughPyo").is_none());
+        assert!(!c.proxied);
+        assert!(serde_json::to_value(&c).unwrap().get("proxied").is_none());
         let v = crate::sandbox::sandbox_views(&s.db, std::slice::from_ref(&t.id), Some(id.as_str()), false).await.unwrap();
         assert_eq!(v[0]["url"], want);
         assert!(v[0].get("tailnetUrl").is_none());
-        assert!(v[0].get("throughPyo").is_none(), "only said for a server without Tailscale");
+        assert!(v[0].get("proxied").is_none(), "only said for a server without Tailscale");
     })
 }
 

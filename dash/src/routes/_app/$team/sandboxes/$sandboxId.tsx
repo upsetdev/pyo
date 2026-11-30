@@ -394,7 +394,7 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
               ["Isolation", x.isolation === "vm" ? "VM only" : "Auto"],
               [
                 "Address",
-                x.throughPyo ? (
+                x.proxied ? (
                   THROUGH_PYO
                 ) : x.url ? (
                   <span key="a" className="inline-flex flex-col items-end">

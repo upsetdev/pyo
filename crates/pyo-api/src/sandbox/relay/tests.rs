@@ -951,7 +951,7 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         let mut c = s.db.acquire().await.unwrap();
         let v = crate::sandbox::server_views(&mut c, std::slice::from_ref(&t.id), Some(&j.server_id)).await.unwrap().remove(0);
         drop(c);
-        assert_eq!((v["throughPyo"].clone(), v["tailnetName"].clone(), v["outbound"].clone()), (json!(true), Value::Null, json!(true)), "{v}");
+        assert_eq!((v["proxied"].clone(), v["tailnetName"].clone(), v["outbound"].clone()), (json!(true), Value::Null, json!(true)), "{v}");
         let id = sandbox_on(&s, &t.id, &j.server_id).await;
         let (conn, view) = reached_at("https://pyo.example", async {
             let conn = crate::sandbox::connection(&s, &id, &t.id, &j.server_id).await.unwrap();
@@ -960,12 +960,12 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         })
         .await;
         assert_eq!(conn.url, "https://pyo.example/api/sandbox-proxy");
-        assert!(conn.through_pyo && conn.web_url.is_none());
+        assert!(conn.proxied && conn.web_url.is_none());
         let conn = serde_json::to_value(&conn).unwrap();
-        assert_eq!(conn["throughPyo"], true);
+        assert_eq!(conn["proxied"], true);
         assert!(conn.get("webUrl").is_none(), "web pages need the tailnet: {conn}");
         assert_eq!(view["url"], "https://pyo.example/api/sandbox-proxy");
-        assert_eq!(view["throughPyo"], true);
+        assert_eq!(view["proxied"], true);
         // The token Pyo hands out is one it takes.
         let verifying = keys::verifying_keys(&s.db, &s.sealer).await.unwrap();
         let claims = keys::check_client_token(&verifying, conn["token"].as_str().unwrap(), &id).unwrap();
@@ -1020,7 +1020,7 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         let mut c = s.db.acquire().await.unwrap();
         let v = crate::sandbox::server_views(&mut c, std::slice::from_ref(&t.id), Some(&j.server_id)).await.unwrap().remove(0);
         drop(c);
-        assert_eq!((v["throughPyo"].clone(), v["tailnetName"].clone()), (json!(true), Value::Null), "{v}");
+        assert_eq!((v["proxied"].clone(), v["tailnetName"].clone()), (json!(true), Value::Null), "{v}");
 
         // A self-hosted Pyo: with no Tailscale for the team's server at
         // all, it joins without, at Pyo's public HTTPS address, or not at

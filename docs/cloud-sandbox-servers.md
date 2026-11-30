@@ -512,9 +512,9 @@ The daemon's config: its `outbound` part gets `relay` (boolean, false when left 
 
 #### What the API shows
 
-- `listSandboxServers`: `throughPyo` (boolean) on each server, from the `relay` column. `tailnetName` is null for a relay server.
-- `connection` (`createSandbox`, `getSandbox`, `createSandboxToken`): for a relay server `url` is `<origin>/api/sandbox-proxy`. `<origin>` is the scheme and host the caller reached Pyo at, falling back to Pyo's public URL. `webUrl` is left out. A new field `throughPyo: true`, left out when false.
-- `listSandboxes` and `getSandbox`: `url` the same way, and `throughPyo: true`.
+- `listSandboxServers`: `proxied` (boolean) on each server, from the `relay` column. `tailnetName` is null for a relay server.
+- `connection` (`createSandbox`, `getSandbox`, `createSandboxToken`): for a relay server `url` is `<origin>/api/sandbox-proxy`. `<origin>` is the scheme and host the caller reached Pyo at, falling back to Pyo's public URL. `webUrl` is left out. A new field `proxied: true`, left out when false.
+- `listSandboxes` and `getSandbox`: `url` the same way, and `proxied: true`.
 - Opening the desktop or a web page on such a sandbox, wherever the API or MCP hands out a web URL: a plain refusal, "The desktop opens on your tailnet. Set up Tailscale, then press Reset access on the server."
 - OpenAPI descriptions and MCP tool texts that say "on your tailnet" say both ways.
 
@@ -543,8 +543,8 @@ The daemon's config: its `outbound` part gets `relay` (boolean, false when left 
 - **Add sandbox server.** No "set up Tailscale first" block when there's no Tailscale. On Pyo Cloud the form shows for every team. On self-hosted it shows too, and the API's 409 (no HTTPS address) is shown as it is. The block for a team with Tailscale whose Pyo isn't on Tailscale stays.
 - **One line on the add form** when the server will join without Tailscale: "Without Tailscale, the terminal and files go through Pyo. The desktop needs Tailscale." with the existing Set up Tailscale link.
 - **Server list.** Where a tailnet name shows, a relay server shows "Through Pyo".
-- **Terminal, exec and files** build every call from `connection.url`, so they work unchanged. For a `throughPyo` connection the "reachable" probe and the "answers only on your tailnet" messages don't show. It says "Can't reach the sandbox server. Is it online?" instead.
-- **Desktop and web page buttons** on a `throughPyo` sandbox are off, with "Needs Tailscale" as the reason. Nothing flashes while the connection loads.
+- **Terminal, exec and files** build every call from `connection.url`, so they work unchanged. For a `proxied` connection the "reachable" probe and the "answers only on your tailnet" messages don't show. It says "Can't reach the sandbox server. Is it online?" instead.
+- **Desktop and web page buttons** on a `proxied` sandbox are off, with "Needs Tailscale" as the reason. Nothing flashes while the connection loads.
 
 ### The SDK
 
@@ -598,7 +598,7 @@ No change is needed: it builds every call from `connection.url`. One message say
 - **One request a socket.** The daemon answers with `Connection: close`, and an upgrade keeps the socket as the WebSocket.
 - **Reset access** stops the server's key and refuses new calls (409, the server hasn't joined yet). A socket that's open already stays until either side closes it, as a terminal on a tailnet server does.
 - **The CLI** says "Couldn't reach Pyo at <url>: <why>." when a call through Pyo doesn't connect. A tailnet server keeps its wording.
-- **No "relay" in the public API** (decided 2026-11-29). The client path is `/api/sandbox-proxy` (`CLIENT_PREFIX`), and a server's field is `throughPyo`, as on a connection and a sandbox. Internal names keep `relay`: the column, the command kind, `DaemonResult::Relaying`, the daemon's end `/api/sandbox-agent/v1/relay/{session}`, `outbound.relay` in the daemon's config and join file, and Rust names. The daemon and the signer are built against them.
+- **No "relay" in the public API** (decided 2026-11-29). The client path is `/api/sandbox-proxy` (`CLIENT_PREFIX`), and a server's field is `proxied`, as on a connection and a sandbox. Internal names keep `relay`: the column, the command kind, `DaemonResult::Relaying`, the daemon's end `/api/sandbox-agent/v1/relay/{session}`, `outbound.relay` in the daemon's config and join file, and Rust names. The daemon and the signer are built against them.
 - **The plan's seats** (2026-11-29). On Pyo Cloud a new sandbox server needs the team's plan to allow another server, as a cluster's does (`check_add_server`, 402 with the plan's message). It's checked when the code is made, when Reset access gives a code to a server that never joined, and in the join's transaction before the server counts as joined, so a plan that ran out after the code was made stops it. A refused join leaves the code working. A server that joined before needs no seat to join again. Self-hosted has no plans, so `addSandboxServer` doesn't ask.
 - **The dashboard's Content Security Policy** needs no change: calls and the WebSocket go to the page's own origin, which `connect-src 'self'` covers.
 

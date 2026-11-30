@@ -634,10 +634,10 @@ fn a_server_without_tailscale_is_reached_through_pyo() {
         let conn = &made["connection"];
         let through = format!("{pyo_url}{}", wire::CLIENT_PREFIX);
         assert_eq!(conn["url"], through.as_str());
-        assert_eq!(conn["throughPyo"], true);
+        assert_eq!(conn["proxied"], true);
         assert!(conn.get("webUrl").is_none(), "{conn}");
         assert_eq!(made["sandbox"]["url"], through.as_str());
-        assert_eq!(made["sandbox"]["throughPyo"], true);
+        assert_eq!(made["sandbox"]["proxied"], true);
         let token = conn["token"].as_str().unwrap().to_owned();
         let http = reqwest::Client::new();
         let url = format!("{through}/v1/sandboxes/{id}");
