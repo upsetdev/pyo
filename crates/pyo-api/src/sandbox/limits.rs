@@ -441,7 +441,7 @@ mod tests {
 
         // Only its own server: the team's admin sets them.
         assert!(
-            !installation_sets(&mut *db.acquire().await.unwrap())
+            !installation_sets(&mut db.acquire().await.unwrap())
                 .await
                 .unwrap()
         );
@@ -457,7 +457,7 @@ mod tests {
         // A server every team shares: the installation's admin only.
         server("sbs_shared", None).execute(&db).await.unwrap();
         assert!(
-            installation_sets(&mut *db.acquire().await.unwrap())
+            installation_sets(&mut db.acquire().await.unwrap())
                 .await
                 .unwrap()
         );
