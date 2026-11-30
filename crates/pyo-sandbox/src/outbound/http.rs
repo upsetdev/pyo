@@ -2,7 +2,8 @@
 //! the public web's roots, no proxy. Plain HTTP only to this machine
 //! (tests and a Pyo on the same host) or to a tailnet address (a
 //! self-hosted Pyo without its HTTPS name yet), where WireGuard encrypts
-//! it.
+//! it. A WebSocket ([`Http::socket`]) follows the same rule: `wss://`,
+//! and `ws://` only where plain HTTP is allowed.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,14 +11,22 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
-use hyper::header::{self, HeaderValue};
+use hyper::header::{self, HeaderName, HeaderValue};
 use hyper::{Method, Request, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most an answer may weigh (a poll's commands).
 const MAX_BODY: usize = 64 << 20;
 const USER_AGENT: &str = concat!("pyo-sandbox/", env!("CARGO_PKG_VERSION"));
+
+/// A connection to Pyo: TCP, under TLS unless Pyo's URL is plain HTTP.
+pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
+/// A WebSocket to Pyo.
+pub type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
 
 /// Where Pyo is.
 #[derive(Clone)]
@@ -137,6 +146,11 @@ impl Http {
     }
 
     async fn send_now(&self, req: Request<Full<Bytes>>) -> anyhow::Result<(StatusCode, Vec<u8>)> {
+        send_on(self.connect().await?, req).await
+    }
+
+    /// A new connection to Pyo.
+    async fn connect(&self) -> anyhow::Result<Box<dyn Io>> {
         let tcp = tokio::time::timeout(
             CONNECT_TIMEOUT,
             tokio::net::TcpStream::connect((self.host.as_str(), self.port)),
@@ -145,23 +159,60 @@ impl Http {
         .with_context(|| format!("connecting to {} timed out", self.authority))?
         .with_context(|| format!("connecting to {}", self.authority))?;
         let _ = tcp.set_nodelay(true);
-        if self.https {
-            let name = rustls_pki_types::ServerName::try_from(self.host.clone())
-                .with_context(|| format!("{} isn't a host name", self.host))?;
-            let tls = tokio::time::timeout(CONNECT_TIMEOUT, self.tls.connect(name, tcp))
-                .await
-                .with_context(|| format!("TLS with {} timed out", self.authority))?
-                .with_context(|| format!("TLS with {}", self.authority))?;
-            send_on(tls, req).await
-        } else {
-            send_on(tcp, req).await
+        if !self.https {
+            return Ok(Box::new(tcp));
         }
+        let name = rustls_pki_types::ServerName::try_from(self.host.clone())
+            .with_context(|| format!("{} isn't a host name", self.host))?;
+        let tls = tokio::time::timeout(CONNECT_TIMEOUT, self.tls.connect(name, tcp))
+            .await
+            .with_context(|| format!("TLS with {} timed out", self.authority))?
+            .with_context(|| format!("TLS with {}", self.authority))?;
+        Ok(Box::new(tls))
+    }
+
+    /// A WebSocket to `path`, the full path ([`Http::path`]), on a
+    /// connection of its own. When Pyo answers the upgrade with a
+    /// refusal, its status and body.
+    pub async fn socket(
+        &self,
+        path: &str,
+        headers: &[(&str, String)],
+        timeout: Duration,
+    ) -> anyhow::Result<Result<Socket, (StatusCode, Vec<u8>)>> {
+        use tokio_tungstenite::tungstenite::Error;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let scheme = if self.https { "wss" } else { "ws" };
+        let mut req = format!("{scheme}://{}{path}", self.authority)
+            .into_client_request()
+            .with_context(|| format!("{path} isn't a path"))?;
+        req.headers_mut()
+            .insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
+        for (k, v) in headers {
+            req.headers_mut().insert(
+                HeaderName::from_bytes(k.as_bytes())?,
+                HeaderValue::from_str(v)?,
+            );
+        }
+        let dial = async {
+            let io = self.connect().await?;
+            match tokio_tungstenite::client_async(req, io).await {
+                Ok((ws, _)) => Ok(Ok(ws)),
+                Err(Error::Http(res)) => {
+                    Ok(Err((res.status(), res.into_body().unwrap_or_default())))
+                }
+                Err(e) => Err(anyhow::Error::new(e).context("opening the socket")),
+            }
+        };
+        tokio::time::timeout(timeout, dial)
+            .await
+            .context("Pyo didn't answer in time.")?
     }
 }
 
 async fn send_on<T>(io: T, req: Request<Full<Bytes>>) -> anyhow::Result<(StatusCode, Vec<u8>)>
 where
-    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
     tokio::spawn(async move {

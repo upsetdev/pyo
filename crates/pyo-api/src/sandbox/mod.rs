@@ -1,7 +1,8 @@
 //! Pyo Sandbox, the control plane: records, keys, limits, metering and the
 //! scheduler. Sandboxes run on dedicated sandbox servers (the `pyo-sandbox`
 //! daemon), which clients then talk to directly with a short-lived token
-//! Pyo signs, so Pyo isn't in the hot path.
+//! Pyo signs, so Pyo isn't in the hot path. A server without Tailscale
+//! has no address clients can call: their calls go through Pyo ([`relay`]).
 //!
 //! - [`keys`]: the installation's signing key and the tokens.
 //! - [`join`]: a sandbox server's one-time join code and sandbox.sh.
@@ -41,6 +42,7 @@ pub mod mcp;
 pub mod names;
 pub mod outbound;
 pub mod pages;
+pub mod relay;
 pub mod runner;
 pub mod scheduler;
 pub mod templates;
@@ -65,6 +67,8 @@ use crate::{
 /// doesn't call sandbox servers any more, so it takes no commands until
 /// **Update** moves it to the outbound channel.
 pub const NEEDS_UPDATE: &str = "This server needs an update. Press Update to reconnect it.";
+/// What a sandbox's clients are told while its server waits to join (again).
+pub const NOT_JOINED: &str = "The sandbox's server hasn't joined yet.";
 
 /// "7d", "1h", "1h30m", "90s".
 pub fn format_ttl(secs: u64) -> String {
@@ -340,7 +344,8 @@ pub async fn sandbox_views_matching<'e, E: sqlx::PgExecutor<'e>>(
             'labels', coalesce(x.spec->'labels', '{}'),
             'pauseWhenIdleSecs', x.spec->'pauseWhenIdleSecs',
             'env', (SELECT coalesce(jsonb_agg(k ORDER BY k), '[]') FROM jsonb_object_keys(coalesce(x.spec->'env', '{}')) k),
-            'tailnetUrl', CASE WHEN sv.outbound THEN sv.tailnet_name END,
+            'tailnetUrl', CASE WHEN sv.outbound AND NOT sv.relay THEN sv.tailnet_name END,
+            'proxied', coalesce(sv.outbound AND sv.relay, false),
             'serverNeedsUpdate', coalesce(NOT sv.outbound, false),
             'edgeUrl', sv.capability->>'edgeUrl', 'ports', x.ports,
             'error', x.error, 'createdBy', x.created_by,
@@ -378,15 +383,21 @@ pub async fn sandbox_views_matching<'e, E: sqlx::PgExecutor<'e>>(
             });
         }
         // The daemon's URL, HTTPS on its server's tailnet name (none for
-        // a server that needs an update), and each open port's URL on its
-        // edge proxy.
+        // a server that needs an update), or Pyo's own for a server
+        // without Tailscale, and each open port's URL on its edge proxy.
         for r in &mut rows {
+            let proxied = r["proxied"] == true;
             r["url"] = match r["tailnetUrl"].as_str() {
+                _ if proxied => json!(relay::client_url()),
                 Some(name) => json!(outbound::tailnet_url(name)),
                 None => Value::Null,
             };
             if let Some(o) = r.as_object_mut() {
                 o.remove("tailnetUrl");
+                // Only said when it's so.
+                if !proxied {
+                    o.remove("proxied");
+                }
             }
             let edge = proto::CapabilityReport {
                 edge_url: r["edgeUrl"].as_str().map(str::to_owned),
@@ -422,7 +433,8 @@ pub async fn server_views(
             'daemonVersion', s.daemon_version, 'lastReportAt', pyo.ms(s.last_report_at),
             'error', s.error, 'createdBy', s.created_by, 'createdAt', pyo.ms(s.created_at),
             'joinedAt', pyo.ms(s.joined_at), 'edgeDomain', s.edge_domain,
-            'outbound', s.outbound, 'tailnetName', s.tailnet_name,
+            'outbound', s.outbound, 'proxied', s.relay,
+            'tailnetName', CASE WHEN NOT s.relay THEN s.tailnet_name END,
             'needsUpdate', NOT s.outbound AND NOT $4,
             'sandboxes', (SELECT count(*) FROM pyo.sandboxes x WHERE x.server_id = s.id AND x.state NOT IN ('stopped', 'failed')),
             'cloud', (SELECT jsonb_build_object('id', c.id, 'provider', c.provider, 'location', c.location,
@@ -742,7 +754,7 @@ async fn candidates_on(
         id: String,
         name: String,
         team_id: Option<String>,
-        address: Option<String>,
+        joined: bool,
         outbound: bool,
         state: String,
         enabled: bool,
@@ -753,7 +765,8 @@ async fn candidates_on(
         pending_mib: i64,
     }
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT s.id, s.name, s.team_id, s.address, s.outbound, s.state, s.enabled, s.capability, s.capacity, s.templates,
+        "SELECT s.id, s.name, s.team_id,
+                (s.address IS NOT NULL OR (s.relay AND s.joined_at IS NOT NULL)) AS joined, s.outbound, s.state, s.enabled, s.capability, s.capacity, s.templates,
                 extract(epoch FROM now() - s.last_report_at)::bigint AS age,
                 coalesce((SELECT sum((x.spec->>'memoryMib')::bigint) FROM pyo.sandboxes x
                            WHERE x.server_id = s.id AND x.state NOT IN ('stopped', 'failed', 'paused')
@@ -776,7 +789,7 @@ async fn candidates_on(
                 // It gets its work as commands it polls for
                 // (outbound/channel.rs), through daemon.rs. One that
                 // joined the old way gets none until it's updated.
-                ready: r.state == "ready" && r.address.is_some() && r.outbound,
+                ready: r.state == "ready" && r.joined && r.outbound,
                 needs_update: !r.outbound,
                 report_age_secs: r.age.unwrap_or(i64::MAX),
                 capability: r
@@ -805,8 +818,10 @@ pub fn new_sandbox_id() -> String {
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
-    /// The sandbox server's daemon, on your tailnet: HTTPS on the server's
-    /// tailnet name.
+    /// Where to call the sandbox's server. On your tailnet: HTTPS on the
+    /// server's tailnet name. For a server without Tailscale: this Pyo,
+    /// at `/api/sandbox-proxy`, which passes the calls on. Add
+    /// `/v1/sandboxes/{id}/…` either way.
     pub url: String,
     pub sandbox_id: String,
     /// `Authorization: Bearer <token>` for exec, terminals, files and ports.
@@ -816,37 +831,42 @@ pub struct Connection {
     pub expires_at: u64,
     /// Where its ports' web pages open over HTTPS on your tailnet, like the
     /// desktop's screen: `<webUrl>/v1/sandboxes/{id}/web/{port}/`, with the
-    /// token once as `?pyo_token=`. The same as `url`.
+    /// token once as `?pyo_token=`. The same as `url`. Left out for a
+    /// server without Tailscale: web pages need the tailnet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_url: Option<String>,
+    /// The calls go through Pyo, since the server has no Tailscale. Left
+    /// out otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub proxied: bool,
 }
 
 async fn connection(s: &AppState, sandbox: &str, team: &str, server: &str) -> ApiResult<Connection> {
     // Browsers and SDKs reach the daemon on its server's own tailnet name,
     // pages included. A server that joined the old way has none yet.
-    let row: Option<(bool, Option<String>)> =
-        sqlx::query_as("SELECT outbound, tailnet_name FROM pyo.sandbox_servers WHERE id = $1")
+    // One without Tailscale has no name there: its clients call Pyo,
+    // where the caller reached it, and its web pages open nowhere.
+    let row: Option<(bool, bool, Option<String>)> =
+        sqlx::query_as("SELECT outbound, relay, tailnet_name FROM pyo.sandbox_servers WHERE id = $1")
             .bind(server)
             .fetch_optional(&s.db)
             .await?;
-    let url = match row {
-        Some((true, Some(name))) => outbound::tailnet_url(&name),
-        Some((false, _)) => return Err(ApiError::conflict(NEEDS_UPDATE)),
-        Some((true, None)) => {
-            return Err(ApiError::conflict(
-                "The sandbox's server hasn't joined yet.",
-            ));
-        }
+    let (url, proxied) = match row {
+        Some((false, ..)) => return Err(ApiError::conflict(NEEDS_UPDATE)),
+        Some((true, true, _)) => (relay::client_url(), true),
+        Some((true, false, Some(name))) => (outbound::tailnet_url(&name), false),
+        Some((true, false, None)) => return Err(ApiError::conflict(NOT_JOINED)),
         None => return Err(ApiError::conflict("The sandbox's server was removed.")),
     };
     let key = keys::signing_key(&s.db, &s.sealer).await?;
     let t = keys::client_token(&key, sandbox, team, server);
     Ok(Connection {
-        url: url.clone(),
+        web_url: (!proxied).then(|| url.clone()),
+        url,
         sandbox_id: sandbox.to_owned(),
         token: t.token,
         expires_at: t.expires_at,
-        web_url: Some(url),
+        proxied,
     })
 }
 
@@ -1307,6 +1327,15 @@ pub struct AddServer {
     /// /etc/pyo-sandbox/edge on the server.
     #[serde(default)]
     pub edge_domain: Option<String>,
+    /// A new id you choose, for a form that shows the command as it's
+    /// filled in: `sbs_` then 4 to 40 lowercase letters, digits, dashes or
+    /// underscores. Ask again with the same id to rename the server or
+    /// change its edge domain until it joins: its older codes stop
+    /// working and the answer has a new command. A server added this way
+    /// that never joins is removed a day after its last code runs out,
+    /// unless `keepSandboxServer` or `resetSandboxServerAccess` kept it.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 /// An edge domain as given, lowercase with no trailing dot. None when blank.
@@ -1360,7 +1389,13 @@ pub async fn add_server(s: &AppState, user: &User, req: AddServer) -> ApiResult<
     let signer = outbound::signer::get()
         .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, outbound::NO_SIGNER))?;
     let at = outbound::Where::now();
-    let j = outbound::add(s, signer.as_ref(), user, req.team_id.as_deref(), &req.name, edge, &at).await?;
+    let ask = outbound::Add {
+        team: req.team_id.as_deref(),
+        name: &req.name,
+        edge,
+        id: req.id.as_deref(),
+    };
+    let j = outbound::add(s, signer.as_ref(), user, ask, &at).await?;
     let base = crate::join::scripts_url_before_tailnet();
     let command = j.command(&base, crate::join::SandboxFiles::current());
     let teams: Vec<String> = req.team_id.iter().cloned().collect();
@@ -1404,17 +1439,56 @@ pub async fn forget_server(
 /// there. One Pyo made at a cloud
 /// provider is deleted there too, which takes `confirm` (409 with the
 /// monthly cost that stops until then).
-pub async fn remove_server(s: &AppState, user: &User, id: &str, confirm: bool) -> ApiResult<Value> {
-    let row: Option<(Option<String>, String)> =
-        sqlx::query_as("SELECT team_id, name FROM pyo.sandbox_servers WHERE id = $1")
+///
+/// `draft`: only takes back a server that never joined, as the Add sandbox
+/// server form does when it's left. One that joined is left alone, and
+/// the answer says so (`removed: false`, `joined: true`).
+pub async fn remove_server(
+    s: &AppState,
+    user: &User,
+    id: &str,
+    confirm: bool,
+    draft: bool,
+) -> ApiResult<Value> {
+    let row: Option<(Option<String>, String, bool)> =
+        sqlx::query_as("SELECT team_id, name, draft FROM pyo.sandbox_servers WHERE id = $1")
             .bind(id)
             .fetch_optional(&s.db)
             .await?;
-    let (team_id, name) = row.ok_or_else(|| ApiError::not_found("Sandbox server"))?;
+    let Some((team_id, name, was_draft)) = row else {
+        // Taken back already: the form may ask twice as it's left.
+        if draft {
+            return Ok(json!({ "ok": true, "removed": false, "joined": false, "stopped": 0, "deleting": false }));
+        }
+        return Err(ApiError::not_found("Sandbox server"));
+    };
     let mut tx = s.db.begin().await?;
     match &team_id {
         Some(t) => require(&mut tx, user, t, Need::Manage).await?,
         None => require_install_admin(user)?,
+    }
+    if draft {
+        let removed = outbound::discard_draft(&mut tx, id).await?;
+        // A server someone added by name and took back is in the
+        // activity, as its adding was. The form's own drafts never were.
+        if removed
+            && !was_draft
+            && let Some(t) = &team_id
+        {
+            crate::ops::log_activity(
+                &mut tx,
+                t,
+                &user.name,
+                "sandbox.server",
+                "info",
+                &format!("Removed the sandbox server {name}"),
+                json!({ "kind": "sandboxServer", "id": id, "label": name }),
+                json!({}),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        return Ok(json!({ "ok": true, "removed": removed, "joined": !removed, "stopped": 0, "deleting": false }));
     }
     let cloud: Option<(String, f64, String)> = sqlx::query_as(
         "SELECT id, monthly, currency FROM pyo.cloud_servers
@@ -1462,7 +1536,30 @@ pub async fn remove_server(s: &AppState, user: &User, id: &str, confirm: bool) -
         .await?;
     }
     tx.commit().await?;
-    Ok(json!({ "ok": true, "stopped": stopped, "deleting": cloud.is_some() }))
+    Ok(json!({ "ok": true, "removed": true, "stopped": stopped, "deleting": cloud.is_some() }))
+}
+
+/// Keeps a server the Add sandbox server form made, after the form is
+/// left ("Finish later"): it stays until it's removed, with Reset access
+/// for a new command. Fine for a server that's kept already.
+pub async fn keep_server(s: &AppState, user: &User, id: &str) -> ApiResult<Value> {
+    let row: Option<(Option<String>, String)> =
+        sqlx::query_as("SELECT team_id, name FROM pyo.sandbox_servers WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&s.db)
+            .await?;
+    let (team_id, name) = row.ok_or_else(|| ApiError::not_found("Sandbox server"))?;
+    let mut tx = s.db.begin().await?;
+    match &team_id {
+        Some(t) => require(&mut tx, user, t, Need::Manage).await?,
+        None => require_install_admin(user)?,
+    }
+    let kept = outbound::keep(&mut tx, id).await?;
+    if kept && let Some(t) = &team_id {
+        outbound::log_added(&mut tx, t, &user.name, id, &name).await?;
+    }
+    tx.commit().await?;
+    Ok(json!({ "ok": true }))
 }
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
@@ -1537,8 +1634,11 @@ pub async fn add_cloud_server(s: &AppState, user: &User, req: AddCloudServer) ->
         .map(|x| x.public_keys())
         .filter(|k| !k.trim().is_empty())
         .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, outbound::NO_SIGNER))?;
+    // One Pyo makes at a cloud provider still joins a tailnet.
     let (via, pyo_url) =
-        outbound::self_hosted_reach(&s.db, Some(&req.team_id), &outbound::Where::now()).await?;
+        outbound::self_hosted_reach(&s.db, Some(&req.team_id), &outbound::Where::now())
+            .await?
+            .on_tailnet()?;
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pyo.sandbox_servers WHERE team_id = $1 AND name = $2)",
     )

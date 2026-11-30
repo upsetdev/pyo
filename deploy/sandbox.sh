@@ -14,6 +14,10 @@
 #   --name           its name on the tailnet
 #   --code           a one-time join code, valid 15 minutes
 #   --tailscale-key  joins the tailnet when the machine isn't on it yet
+#   --no-tailscale   instead of --tailscale-key: the server joins Pyo with
+#                    the code alone, and the terminal and files open
+#                    through Pyo. Pyo gives this when the team has no
+#                    Tailscale.
 #   --version        the Pyo release whose sandbox files it installs
 #   --dev-commit C   instead of --version: the sandbox files CI published
 #                    for commit C of Pyo's dev branch (a development build
@@ -40,6 +44,13 @@
 # Pyo never connects to it. It answers browsers and SDKs on the tailnet at
 # https://<name>.<tailnet>.ts.net:7443.
 #
+# With --no-tailscale nothing about Tailscale is installed or changed, and
+# nothing listens for browsers and SDKs: the daemon takes their calls
+# through Pyo, on connections it opens to Pyo itself. The desktop and web
+# pages of sandboxes need Tailscale. A run without a code keeps the way
+# the server joined. A new command from Pyo moves it the other way: onto
+# the tailnet, or off it (Tailscale itself stays then).
+#
 # Run it again with --version (or --dev-commit) to update the daemon. A server that has joined
 # needs no code then. Running sandboxes keep running. A server that joined
 # with --pyo before 0.52.0 needs the command from Update in Pyo instead:
@@ -49,13 +60,14 @@
 #
 #   curl -fsSL https://your-pyo/install/sandbox.sh | bash -s -- --uninstall
 #
-# It joins your tailnet, installs the daemon (pyo-sandbox), pyo-envd,
+# It joins your tailnet (not with --no-tailscale), installs the daemon
+# (pyo-sandbox), pyo-envd,
 # Firecracker, its jailer and the guest kernel, and checks what this server
 # can run: Firecracker where it has KVM, gVisor elsewhere. A server without
 # KVM gets gVisor's runsc too, from pyo-sandbox-gvisor-linux-<arch>.tar.gz
 # beside the sandbox files, and is checked again. Then the daemon trades
 # the code for its config at Pyo, and starts. The daemon answers only on
-# the tailnet.
+# the tailnet, or nowhere without Tailscale.
 #
 # This server's own settings go in /etc/pyo-sandbox/local.json: the
 # sandboxes' network (their address pool, DNS and blocked ranges) and, with
@@ -370,6 +382,7 @@ defaults() {
   BUNDLE_SHA256=${PYO_SANDBOX_BUNDLE_SHA256:-} DEV=${PYO_SANDBOX_DEV:-}
   GVISOR_BUNDLE=${PYO_SANDBOX_GVISOR_BUNDLE:-} RUNTIME="" KVM="" BOOT="" REASON=""
   TS_AUTHKEY=${TS_AUTHKEY:-} UNINSTALL="" PYO_URL="" COMMAND_KEY="" DEV_COMMIT=""
+  NO_TAILSCALE="" TS_FLAG=""
   RELEASES=${PYO_RELEASES:-https://github.com/upsetdev/pyo/releases/download}
   LIB=/usr/local/lib/pyo-sandbox BIN=/usr/local/bin/pyo-sandbox
   ETC=/etc/pyo-sandbox DATA=/var/lib/pyo-sandbox
@@ -396,7 +409,8 @@ parse_args() {
       --server) SERVER="${2:-}"; shift 2 ;;
       --name) NAME="${2:-}"; shift 2 ;;
       --code) CODE="${2:-}"; shift 2 ;;
-      --tailscale-key) TS_AUTHKEY="${2:-}"; shift 2 ;;
+      --tailscale-key) TS_AUTHKEY="${2:-}" TS_FLAG=1; shift 2 ;;
+      --no-tailscale) NO_TAILSCALE=1; shift ;;
       --version) VERSION="${2:-}"; shift 2 ;;
       --dev-commit) DEV_COMMIT="${2:-}"; shift 2 ;;
       --bundle) BUNDLE="${2:-}"; shift 2 ;;
@@ -409,6 +423,7 @@ parse_args() {
       --uninstall) UNINSTALL=1; shift ;;
       -h | --help)
         echo "Usage: sandbox.sh --pyo-url URL --command-key KEYS --server ID --name NAME --code CODE --version X --tailscale-key KEY"
+        echo "                  [--no-tailscale instead of --tailscale-key]"
         echo "                  [--dev-commit COMMIT instead of --version]"
         echo "                  [--bundle FILE|URL [--bundle-sha256 SUM | --dev]] [--gvisor-bundle FILE|URL]"
         echo "                  [--edge-domain DOMAIN [--edge-cert FILE] [--edge-key FILE]]"
@@ -419,6 +434,8 @@ parse_args() {
     esac
   done
   [ -n "$UNINSTALL" ] && return 0
+  [ -z "$NO_TAILSCALE" ] || [ -z "$TS_FLAG" ] ||
+    fail "--tailscale-key and --no-tailscale don't go together. Copy the full command from Pyo."
   EDGE_DOMAIN=${EDGE_DOMAIN%.} EDGE_DOMAIN=${EDGE_DOMAIN,,}
   [ -z "$EDGE_DOMAIN" ] || [[ $EDGE_DOMAIN =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$ ]] || fail "\"$EDGE_DOMAIN\" isn't a domain, like sbx.example.com."
   [ -n "$EDGE_DOMAIN" ] || [ -z "$EDGE_CERT$EDGE_KEY" ] || fail "--edge-cert and --edge-key go with --edge-domain."
@@ -460,6 +477,14 @@ tailnet_url() {
 
 # Joined before: the daemon's config is there.
 joined() { [ -s "${ETC:-/etc/pyo-sandbox}/config.json" ]; }
+
+# Whether this server works without Tailscale: joining that way now
+# (--no-tailscale), or, on a run without a code, joined that way before.
+# A command with a code always says which way it joins.
+no_tailscale() {
+  [ -n "$NO_TAILSCALE" ] && return 0
+  [ -z "$CODE" ] && grep -Eq '"relay": *true' "${ETC:-/etc/pyo-sandbox}/config.json" 2>/dev/null
+}
 
 # A server that joined at Pyo's tailnet door before 0.52.0 (--pyo): Pyo
 # no longer calls it, and this script no longer joins that way.
@@ -755,14 +780,26 @@ UNIT
   systemctl enable --now pyo-sandbox-cert.timer >/dev/null 2>&1 || true
 }
 
+# A server that moves off the tailnet: no certificate, and no timer for
+# it. Tailscale itself stays.
+remove_cert_units() {
+  [ -e "$CERT_UNIT.timer" ] || [ -e "$CERT_UNIT.service" ] || [ -d "$ETC/tailnet" ] || return 0
+  systemctl disable --now pyo-sandbox-cert.timer >/dev/null 2>&1 || true
+  rm -f "$CERT_UNIT.service" "$CERT_UNIT.timer"
+  rm -rf "$ETC/tailnet"
+  systemctl daemon-reload || true
+}
+
 # The daemon joins Pyo over HTTPS. The code and the command key
 # go to it in a root-only file, never in its arguments. It makes its own
 # key, trades the code for its config and writes it, and waits while the
 # tailnet doesn't list this server yet. Its last line says why when it
-# fails.
+# fails. Without Tailscale there's no address or names to send.
 join_file() {
-  printf '{"pyoUrl": "%s", "serverId": "%s", "code": "%s", "commandKeys": "%s", "address": "%s", "hostname": "%s", "tailnetName": "%s", "jailUid": %s, "jailGid": %s, "capability": ' \
-    "$PYO_URL" "$SERVER" "$CODE" "$COMMAND_KEY" "$TS_IP" "$TS_HOST" "$TS_NAME" "$JAIL_UID" "$JAIL_GID"
+  local relay=false
+  ! no_tailscale || relay=true
+  printf '{"pyoUrl": "%s", "serverId": "%s", "code": "%s", "commandKeys": "%s", "address": "%s", "hostname": "%s", "tailnetName": "%s", "relay": %s, "jailUid": %s, "jailGid": %s, "capability": ' \
+    "$PYO_URL" "$SERVER" "$CODE" "$COMMAND_KEY" "$TS_IP" "$TS_HOST" "$TS_NAME" "$relay" "$JAIL_UID" "$JAIL_GID"
   cat "$WORK/capability.json"
   printf '}\n'
 }
@@ -889,12 +926,14 @@ edge_on() { grep -q '"edge"' "$ETC/local.json" 2>/dev/null; }
 # only the daemon, and the sandboxes (VMs it started) keep running. The new
 # daemon adopts them.
 write_unit() {
+  local after="network-online.target tailscaled.service"
+  ! no_tailscale || after=network-online.target
   cat > "$UNIT.new" <<UNIT
 [Unit]
 Description=Pyo Sandbox daemon
 Documentation=https://pyo.dev/docs
-After=network-online.target tailscaled.service
-Wants=network-online.target tailscaled.service
+After=$after
+Wants=$after
 
 [Service]
 ExecStart=$BIN serve --config $ETC/config.json
@@ -913,10 +952,15 @@ UNIT
 
 # The daemon over the tailnet only (HTTPS, :7443), and the edge proxy (80
 # and 443) to everyone when it's on. Only ufw is managed here. The plain
-# HTTP port Pyo called before 0.52.0 closes.
+# HTTP port Pyo called before 0.52.0 closes. Without Tailscale nothing
+# listens for the daemon's API, so its port closes too.
 firewall() {
   if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-    ufw allow in on tailscale0 to any port "$TLS_PORT" proto tcp comment 'Pyo sandbox daemon over Tailscale' >/dev/null
+    if no_tailscale; then
+      ufw delete allow in on tailscale0 to any port "$TLS_PORT" proto tcp >/dev/null 2>&1 || true
+    else
+      ufw allow in on tailscale0 to any port "$TLS_PORT" proto tcp comment 'Pyo sandbox daemon over Tailscale' >/dev/null
+    fi
     ufw delete allow in on tailscale0 to any port "$OLD_PORT" proto tcp >/dev/null 2>&1 || true
     if edge_on; then
       ufw allow "$EDGE_HTTP/tcp" comment 'Pyo sandbox edge' >/dev/null
@@ -928,7 +972,15 @@ firewall() {
 }
 
 # The daemon answers its health check over HTTPS on its tailnet name.
+# Without Tailscale nothing here can ask it, so it's up once Pyo took a
+# report from the daemon running now: it notes that in $DATA/reported.
 daemon_up() {
+  if no_tailscale; then
+    local pid
+    pid=$(systemctl show -p MainPID --value pyo-sandbox 2>/dev/null || true)
+    [ -n "$pid" ] && [ "$pid" != 0 ] && [ "$(cat "$DATA/reported" 2>/dev/null)" = "$pid" ]
+    return
+  fi
   curl -fsS -m 2 --resolve "$TS_NAME:$TLS_PORT:$TS_IP" "https://$TS_NAME:$TLS_PORT/v1/health" >/dev/null 2>&1
 }
 
@@ -936,9 +988,13 @@ daemon_up() {
 start_daemon() {
   systemctl daemon-reload
   systemctl enable pyo-sandbox >/dev/null 2>&1
+  rm -f "$DATA/reported"
   systemctl restart pyo-sandbox
   wait_until -f "Starting the sandbox daemon…" 60 daemon_up && return 0
   journalctl -u pyo-sandbox -n 20 --no-pager >&2 || true
+  if no_tailscale && systemctl is-active --quiet pyo-sandbox; then
+    fail "The sandbox daemon started but can't reach Pyo. Its last log lines are above. Check this server's internet connection and run the same command again."
+  fi
   fail "The sandbox daemon didn't start. Its last log lines are above. Run the same command again."
 }
 
@@ -988,7 +1044,9 @@ uninstall() {
     fi
   fi
   ok_line "Removed the Pyo sandbox daemon"
-  echo "This machine is still on your tailnet. You can remove it in the Tailscale admin console."
+  if command -v tailscale >/dev/null && [ -n "$(tailscale ip -4 2>/dev/null)" ]; then
+    echo "This machine is still on your tailnet. You can remove it in the Tailscale admin console."
+  fi
 }
 
 cleanup() { [ -z "${WORK:-}" ] || rm -rf "$WORK"; }
@@ -1009,8 +1067,10 @@ main() {
   WORK=$(mktemp -d)
   trap cleanup EXIT
   fetch_bundle
-  join_tailnet
-  tailnet_cert
+  if ! no_tailscale; then
+    join_tailnet
+    tailnet_cert
+  fi
   make_user
   install_files
   # A gVisor server's runsc follows the release too.
@@ -1023,7 +1083,11 @@ main() {
   fi
   write_local_config
   write_unit
-  write_cert_units
+  if no_tailscale; then
+    remove_cert_units
+  else
+    write_cert_units
+  fi
   firewall
   start_daemon
   if [ -n "$CODE" ]; then
@@ -1031,6 +1095,7 @@ main() {
   else
     ok_line "The sandbox daemon is updated. Its sandboxes kept running."
   fi
+  ! no_tailscale || echo "The terminal and files open in Pyo."
 }
 
 # >>> pyo:release (the same in connect.sh, join.sh and deploy/sandbox.sh)

@@ -45,6 +45,7 @@ import { useQuery } from "~/lib/pyo/query";
 import {
   LIFETIMES,
   NO_LIFETIME,
+  PROXIED,
   connectionFor,
   daemonApi,
   openDesktop,
@@ -73,8 +74,9 @@ export const Route = createFileRoute("/_app/$team/sandboxes/$sandboxId")({
   component: SandboxPage,
 });
 
-// One sandbox: its overview, and a terminal, files and commands straight to
-// its server's daemon with the client token.
+// One sandbox: its overview, and a terminal, files and commands to its
+// server's daemon with the client token (straight to it on the tailnet, or
+// through Pyo when the server has no Tailscale).
 
 function SandboxPage() {
   const { sandboxId } = Route.useParams();
@@ -392,7 +394,9 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
               ["Isolation", x.isolation === "vm" ? "VM only" : "Auto"],
               [
                 "Address",
-                x.url ? (
+                x.proxied ? (
+                  PROXIED
+                ) : x.url ? (
                   <span key="a" className="inline-flex flex-col items-end">
                     <span className="font-mono text-[11.5px]">{x.url}</span>
                     <span className="text-[11.5px] text-muted-foreground">On your tailnet</span>

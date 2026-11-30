@@ -258,7 +258,7 @@ function PendingServers({ servers }: { servers: SandboxServer[] }) {
               ) : (
                 <>
                   <p className="text-[12px] text-muted-foreground">Waiting for its command to run on the server.</p>
-                  <TailnetLockWait name={x.name} />
+                  {x.proxied ? null : <TailnetLockWait name={x.name} />}
                 </>
               )}
             </li>

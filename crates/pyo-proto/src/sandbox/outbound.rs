@@ -8,6 +8,11 @@
 //! `pyosbx1` prefix (pyo-proto `signing`, [`crate::signing`] with the
 //! `command-signing` feature): the daemon runs only the signed JSON, and
 //! only when it's for its own server and team.
+//!
+//! A server with no tailnet has nothing browsers and SDKs can call. Their
+//! calls go through Pyo instead: for each one Pyo sends a `relay` command,
+//! and the daemon dials a WebSocket back to Pyo ([`RELAY_PATH`]) that
+//! carries that one call.
 
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +51,30 @@ pub const EXEC_MAX_MS: u64 = 5 * 60 * 1000;
 /// The largest command Pyo queues (its JSON).
 pub const MAX_COMMAND: usize = 3 << 20;
 
-/// What the daemon sends with its code, over HTTPS.
+// ── A server with no tailnet: client calls go through Pyo ──────────────────
+
+/// The daemon's end of one client call: a WebSocket it dials at
+/// `/relay/{session}`, signed like its other requests. Each binary message
+/// is the next bytes of one HTTP/1.1 connection, with Pyo as its client.
+pub const RELAY_PATH: &str = "/relay";
+/// What a client's URL ends in for a server with no tailnet, under the
+/// address the client reached Pyo at. Clients add `/v1/sandboxes/{id}/…`
+/// to it as they do to a daemon's own URL.
+pub const CLIENT_PREFIX: &str = "/api/sandbox-proxy";
+/// The largest request or response body of a call through Pyo.
+pub const RELAY_BODY_CAP: usize = 64 << 20;
+/// The longest a plain call through Pyo takes, in seconds.
+pub const RELAY_HTTP_SECS: u64 = 10 * 60;
+/// The longest a WebSocket through Pyo stays open, in seconds.
+pub const RELAY_SOCKET_SECS: u64 = 4 * 60 * 60;
+/// How long Pyo waits for the daemon's socket, in seconds.
+pub const RELAY_DIAL_SECS: u64 = 20;
+/// The most calls through Pyo a server has open at once.
+pub const RELAY_MAX_OPEN: usize = 64;
+
+/// What the daemon sends with its code, over HTTPS. A server with no
+/// tailnet sends `address`, `hostname` and `tailnetName` empty, or leaves
+/// them out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinRequest {
@@ -56,10 +84,13 @@ pub struct JoinRequest {
     /// The Ed25519 key the daemon made, base64url (32 bytes).
     pub public_key: String,
     /// Its tailnet IP.
+    #[serde(default)]
     pub address: String,
     /// Its hostname as the tailnet lists it (`tailscale status`, Self.HostName).
+    #[serde(default)]
     pub hostname: String,
     /// Its full name on the tailnet, like `sbx-1.tail1234.ts.net`.
+    #[serde(default)]
     pub tailnet_name: String,
     /// The `pyo-sandbox` system user the jailer drops VMs to.
     pub jail_uid: u32,
@@ -149,5 +180,43 @@ mod tests {
         assert!(j.capability.is_none());
         let back = serde_json::to_value(&j).unwrap();
         assert!(back.get("capability").is_none());
+    }
+
+    #[test]
+    fn a_join_with_no_tailnet_reads() {
+        let j: JoinRequest = serde_json::from_value(serde_json::json!({
+            "serverId": "sbs_one", "code": "abc", "publicKey": "AAAA", "jailUid": 998, "jailGid": 997,
+        }))
+        .unwrap();
+        assert_eq!((j.address.as_str(), j.hostname.as_str(), j.tailnet_name.as_str()), ("", "", ""));
+        // An older Pyo needs all three, so they're always sent.
+        let back = serde_json::to_value(&j).unwrap();
+        assert_eq!(back["address"], "");
+        assert_eq!(back["hostname"], "");
+        assert_eq!(back["tailnetName"], "");
+        let empty: JoinRequest = serde_json::from_value(back).unwrap();
+        assert_eq!(empty, j);
+    }
+
+    #[test]
+    fn a_call_through_pyo_reads_as_pyo_sends_it() {
+        use crate::sandbox::{DaemonCommand, DaemonResult};
+        let c = DaemonCommand::Relay { session: "sbr_one".into() };
+        let j = serde_json::to_value(&c).unwrap();
+        assert_eq!(j, serde_json::json!({ "type": "relay", "session": "sbr_one" }));
+        assert_eq!(serde_json::from_value::<DaemonCommand>(j).unwrap(), c);
+        assert_eq!(c.sandbox_id(), None);
+        let r = serde_json::to_value(DaemonResult::Relaying).unwrap();
+        assert_eq!(r, serde_json::json!({ "type": "relaying" }));
+        assert_eq!(serde_json::from_value::<DaemonResult>(r).unwrap(), DaemonResult::Relaying);
+    }
+
+    #[test]
+    fn where_calls_through_pyo_go() {
+        assert_eq!(format!("{API_PREFIX}{RELAY_PATH}/sbr_one"), "/api/sandbox-agent/v1/relay/sbr_one");
+        assert_eq!(
+            format!("https://pyo.example{CLIENT_PREFIX}/v1/sandboxes/sbx_1/exec"),
+            "https://pyo.example/api/sandbox-proxy/v1/sandboxes/sbx_1/exec"
+        );
     }
 }

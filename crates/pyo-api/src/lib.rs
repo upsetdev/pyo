@@ -693,7 +693,14 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
                     .merge(github::api_routes())
                     .merge(git::api_routes())
                     .merge(cli::routes())
-                    .merge(sandbox::api::routes())
+                    // Where the caller reached Pyo: a sandbox on a server
+                    // without Tailscale is called there (sandbox/relay.rs).
+                    .merge(sandbox::api::routes().layer(
+                        axum::middleware::from_fn_with_state(
+                            state.config.cookie_secure,
+                            sandbox::relay::remember_origin,
+                        ),
+                    ))
                     .layer(CompressionLayer::new())
                     .merge(terminal::routes())
                     .merge(logfollow::routes())
@@ -745,6 +752,13 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
             .nest(
                 pyo_proto::sandbox::outbound::API_PREFIX,
                 sandbox::outbound::channel::routes(state.clone(), sandbox::outbound::signer::get()),
+            )
+            // Client calls to sandboxes on servers without Tailscale,
+            // passed on to their server. Their only credential is the
+            // sandbox token: no cookie or API key is read there.
+            .nest(
+                pyo_proto::sandbox::outbound::CLIENT_PREFIX,
+                sandbox::relay::routes(),
             )
             .merge(extra_routes)
             .route("/api/{*rest}", get(error::not_found).post(error::not_found))
