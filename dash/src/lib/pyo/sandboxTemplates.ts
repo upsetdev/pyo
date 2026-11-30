@@ -142,7 +142,7 @@ export const OFF_TAILNET = "Can't reach the sandbox server. It answers only on y
 export const SERVER_OFFLINE = "Can't reach the sandbox server. Is it online?";
 
 /** Where a server without Tailscale shows instead of a tailnet name. */
-export const THROUGH_PYO = "Through Pyo";
+export const PROXIED = "Proxied";
 
 /** Why the desktop is off on a server that joined without Tailscale: its
  * pages open on a tailnet only. */

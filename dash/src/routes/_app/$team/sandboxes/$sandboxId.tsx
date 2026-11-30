@@ -45,7 +45,7 @@ import { useQuery } from "~/lib/pyo/query";
 import {
   LIFETIMES,
   NO_LIFETIME,
-  THROUGH_PYO,
+  PROXIED,
   connectionFor,
   daemonApi,
   openDesktop,
@@ -395,7 +395,7 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
               [
                 "Address",
                 x.proxied ? (
-                  THROUGH_PYO
+                  PROXIED
                 ) : x.url ? (
                   <span key="a" className="inline-flex flex-col items-end">
                     <span className="font-mono text-[11.5px]">{x.url}</span>

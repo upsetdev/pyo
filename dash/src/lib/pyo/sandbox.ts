@@ -56,7 +56,7 @@ export {
   templateProgress,
   templateStatus,
   tailnetUrl,
-  THROUGH_PYO,
+  PROXIED,
   usable,
   type Progress,
 } from "./sandboxTemplates";

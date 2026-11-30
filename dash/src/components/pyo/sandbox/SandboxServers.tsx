@@ -18,7 +18,7 @@ import { Callout, Meter } from "~/components/ui/Panel";
 import { cloudflareZoneFor, refresh, roleIn, sandboxServersIn, usePyo } from "~/lib/pyo/store";
 import {
   NEEDS_UPDATE,
-  THROUGH_PYO,
+  PROXIED,
   joiningOf,
   sandboxApi,
   type Joining,
@@ -146,7 +146,7 @@ export function SandboxServers() {
                 </div>
                 <p className="truncate text-[12px] text-muted-foreground">
                   {x.proxied ? (
-                    <span>{THROUGH_PYO} · </span>
+                    <span>{PROXIED} · </span>
                   ) : x.outbound && x.tailnetName ? (
                     <span className="font-mono text-[11.5px]">{x.tailnetName} · </span>
                   ) : x.address ? (
