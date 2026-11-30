@@ -45,6 +45,18 @@ retry() {
   return 1
 }
 
+# The copy's signature, waited for: cosign finds it through the registry's
+# referrers list, which Docker Hub can fill in minutes after the copy (it
+# took over 2.5 minutes for v0.52.2-rc.1). Up to 10 minutes.
+retry_long() {
+  local n
+  for n in $(seq 1 20); do
+    "$@" && return 0
+    [ "$n" = 20 ] || { echo "  no signature yet, trying again in 30 s" >&2; sleep 30; }
+  done
+  return 1
+}
+
 # Only an image the release workflow signed is copied.
 retry cosign verify "$src" --certificate-identity-regexp "$SIGNER" --certificate-oidc-issuer "$ISSUER" >/dev/null \
   || die "$src isn't signed by the release workflow, so it isn't copied"
@@ -60,6 +72,6 @@ got=$(retry crane digest "$dst") || die "$dst can't be read back"
 
 crane digest "$src_repo:$sig_tag" >/dev/null 2>&1 || die "$src has no signature under $src_repo:$sig_tag"
 retry crane copy "$src_repo:$sig_tag" "$dst_repo:$sig_tag" || die "couldn't copy the signature of $src to $dst_repo"
-retry cosign verify "$dst_repo@$digest" --certificate-identity-regexp "$SIGNER" --certificate-oidc-issuer "$ISSUER" >/dev/null \
+retry_long cosign verify "$dst_repo@$digest" --certificate-identity-regexp "$SIGNER" --certificate-oidc-issuer "$ISSUER" >/dev/null \
   || die "$dst_repo@$digest has no signature from the release workflow after the copy"
 echo "$dst  same digest, signed"
