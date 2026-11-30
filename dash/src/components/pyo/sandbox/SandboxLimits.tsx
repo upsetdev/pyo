@@ -9,8 +9,9 @@ import { toast } from "~/lib/pyo/toast";
 import { useSandboxes } from "./common";
 import { CustomLifetimeInput, customError, customSecs, toCustom, type CustomLifetime } from "./Lifetime";
 
-// A team's sandbox limits. Only the installation's admin sets them
-// (setSandboxLimits). Memory and disk show in GB. The longest lifetime is a
+// A team's sandbox limits (setSandboxLimits). Its owners and admins set
+// them when every sandbox server it can use is its own. Otherwise the
+// installation's admin. Memory and disk show in GB. The longest lifetime is a
 // preset, a custom one up to 365 days, or no limit.
 
 const MAX_LIFETIMES = [
@@ -89,7 +90,7 @@ export function SandboxLimitsPanel({ teamId }: { teamId: string }) {
     </Field>
   );
   return (
-    <Panel title="Sandboxes" description="Limits for this team. Only the installation's admin sets them.">
+    <Panel title="Sandboxes" description="Limits for this team's sandboxes.">
       <div className="grid gap-4 p-4 sm:grid-cols-3">
         {field("running", "Sandboxes at once", "Paused ones count. 0 turns sandboxes off.")}
         {field("cpus", "CPUs")}

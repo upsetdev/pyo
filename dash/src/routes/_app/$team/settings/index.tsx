@@ -156,7 +156,9 @@ function TeamSettings({ ws }: { ws: Team }) {
           </div>
         </Panel>
       ) : null}
-      {s.user.isAdmin && sandboxServersIn(s, ws.id).length ? (
+      {sandboxServersIn(s, ws.id).length &&
+      (s.user.isAdmin ||
+        (admin && sandboxServersIn(s, ws.id).every((x) => x.teamId))) ? (
         <SandboxLimitsPanel teamId={ws.id} />
       ) : null}
       {owner ? (
