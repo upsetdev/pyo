@@ -154,7 +154,7 @@ impl Cache {
 
     /// A file in the cluster's store (pyo-proto system.rs
     /// `static_store_object`), with `pyo-static`'s key, re-read each time.
-    async fn from_store(&self, deploy: &str, path: &str) -> anyhow::Result<reqwest::Response> {
+    async fn read_store(&self, deploy: &str, path: &str) -> anyhow::Result<reqwest::Response> {
         use pyo_proto::system::{STATIC_STORE_BUCKET, STATIC_STORE_REGION};
         let (dir, base) = self.store.as_ref().context("this server has no key to its cluster's store")?;
         let read = |k: &str| {
@@ -284,7 +284,7 @@ impl Cache {
             return Ok(path);
         }
         let res = if d.on_cluster {
-            self.from_store(&d.deploy, &f.path).await
+            self.read_store(&d.deploy, &f.path).await
         } else {
             self.get(&format!(
                 "sites/{}/deploys/{}/files/{}",
