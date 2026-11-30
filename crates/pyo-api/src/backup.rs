@@ -1002,6 +1002,34 @@ mod tests {
         assert_eq!(stamp(951_782_400_000), "20000229T000000Z");
     }
 
+    /// The builder, pyo-static and the agent sign with pyo-proto's s3.rs:
+    /// the same as this, which Pyo's own store takes.
+    #[test]
+    fn the_shared_signer_signs_the_same() {
+        let sha = hex::encode(Sha256::digest(b"<h1>hi</h1>"));
+        let r = Request {
+            method: "PUT",
+            host: "pyo-static-store.pyo-static.svc.cluster.local:3900",
+            path: &enc("/pyo-sites/sites/dpl_1/a b.html", true),
+            query: "",
+            body: &[],
+            service: "s3",
+            region: "garage",
+            access_key: "GK0123456789abcdef01234567",
+            secret: "secret",
+        };
+        let ours = sigv4_hashed(&r, &sha);
+        let key = pyo_proto::s3::Key {
+            id: r.access_key.into(),
+            secret: r.secret.into(),
+        };
+        assert_eq!(
+            pyo_proto::s3::authorization(r.method, r.host, r.path, "", &sha, &ours.amz_date, r.region, &key),
+            ours.authorization
+        );
+        assert_eq!(pyo_proto::s3::amz_date(1_793_408_723_000), stamp(1_793_408_723_000));
+    }
+
     #[test]
     fn sigv4_encoding() {
         assert_eq!(enc("a b/c~d", true), "a%20b/c~d");

@@ -1,4 +1,5 @@
 import { useHosted } from "~/components/pyo/Managed";
+import { AddServerRefused, useAddServerGate } from "~/components/pyo/AddServerGate";
 import { NeedsTailscale } from "~/components/pyo/Tailscale";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -141,9 +142,11 @@ function BuilderForm({ hosted }: { hosted: boolean }) {
   const joined =
     !!draft?.clusterId &&
     serversOf(s, draft.clusterId).some((n) => n.name === draft.server);
+  // A new server: on Pyo Cloud, only when the team's plan covers one more.
+  const gate = useAddServerGate();
   const live = useLiveCommand(
     `${name}|${joinTarget}|${node}`,
-    kind === "server" && !nameError && !blocked && !joined,
+    kind === "server" && gate.kind === "open" && !nameError && !blocked && !joined,
     async () => {
       const r = await api.draftServerBuilder({
         id: draftId,
@@ -285,7 +288,9 @@ function BuilderForm({ hosted }: { hosted: boolean }) {
               </Callout>
             )
           ) : kind === "server" ? (
-            joinable.length ? (
+            gate.kind === "wait" && !joined ? null : gate.kind === "refused" && !joined ? (
+              <AddServerRefused message={gate.message} />
+            ) : joinable.length ? (
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Server name" error={nodeError || undefined}>

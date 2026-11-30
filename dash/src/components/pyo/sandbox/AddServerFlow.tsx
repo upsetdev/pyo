@@ -11,6 +11,7 @@ import {
   useCloudOptions,
   type CloudChoice,
 } from "~/components/pyo/Hetzner";
+import { AddServerGate } from "~/components/pyo/AddServerGate";
 import { useHosted } from "~/components/pyo/Managed";
 import { NeedsTailscale } from "~/components/pyo/Tailscale";
 import { Button, ButtonLink } from "~/components/ui/Button";
@@ -20,34 +21,35 @@ import { OptionTile, OptionTiles } from "~/components/ui/OptionTile";
 import { Callout, Panel } from "~/components/ui/Panel";
 import { DNS_LABEL } from "~/lib/pyo/format";
 import { sandboxApi } from "~/lib/pyo/sandbox";
+import { EDGE_DOMAIN, freeServerName } from "~/lib/pyo/sandboxServerDraft";
 import { refresh, roleIn, sandboxServersIn, usePyo } from "~/lib/pyo/store";
 import { useHeld } from "~/lib/pyo/useHeld";
 import { AddSandboxServer, RuntimeBadge } from "./common";
 
 // Add a sandbox server: two square tiles first. "Hetzner" has Pyo buy the
 // server and set it up (or connects Hetzner first). "Command line" is the
-// one-line sandbox.sh for a server you have. On Pyo Cloud only the command
-// shows: the server joins the team's tailnet, then Pyo over HTTPS.
+// one-line sandbox.sh for a server you have, shown as soon as it's picked.
+// On Pyo Cloud only the command shows, as the page opens, once the team's
+// plan covers a new server. A server joins the tailnet when there's one,
+// then Pyo over HTTPS. Hetzner still needs Tailscale.
 
 type How = "hetzner" | "command";
-
-/** What sandbox.sh takes for --edge-domain. */
-const EDGE_DOMAIN = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
 
 export function AddSandboxServerFlow() {
   const [how, setHow] = useState<How | null>(null);
   // Once Pyo is buying one, only its progress shows.
   const [made, setMade] = useState<{ id: string; name: string } | null>(null);
+  const s = usePyo();
+  // Picked before either form makes a server, so both suggest the same name.
+  const [suggested] = useState(() => freeServerName(sandboxServersIn(s).map((x) => x.name)));
   const hosted = useHosted();
   if (made) return <CloudSetup id={made.id} name={made.name} />;
   if (hosted === undefined) return null;
   if (hosted)
     return (
-      <Panel>
-        <div className="p-5">
-          <AddSandboxServer />
-        </div>
-      </Panel>
+      <AddServerGate>
+        <AddSandboxServer suggested={suggested} />
+      </AddServerGate>
     );
   return (
     <div className="space-y-5">
@@ -67,30 +69,26 @@ export function AddSandboxServerFlow() {
           onSelect={() => setHow("command")}
         />
       </OptionTiles>
-      {how === "hetzner" ? (
-        <CloudServer onMade={setMade} />
-      ) : how === "command" ? (
-        <Panel>
-          <div className="p-5">
-            <AddSandboxServer />
-          </div>
-        </Panel>
-      ) : null}
+      {how === "hetzner" ? <CloudServer suggested={suggested} onMade={setMade} /> : null}
+      {/* Kept while Hetzner is picked, so its fields come back as they were.
+          Its server is made only while it shows, and taken back when it doesn't. */}
+      <AddSandboxServer suggested={suggested} shown={how === "command"} />
     </div>
   );
 }
 
-/** The first free "sandbox-<n>". */
-function freeName(taken: string[]) {
-  for (let i = taken.length + 1; ; i++) if (!taken.includes(`sandbox-${i}`)) return `sandbox-${i}`;
-}
-
-function CloudServer({ onMade }: { onMade: (m: { id: string; name: string }) => void }) {
+function CloudServer({
+  suggested,
+  onMade,
+}: {
+  /** The name it starts on. */
+  suggested: string;
+  onMade: (m: { id: string; name: string }) => void;
+}) {
   const s = usePyo();
   const role = roleIn(s);
   const canManage = role === "owner" || role === "admin";
   const servers = sandboxServersIn(s);
-  const [suggested] = useState(() => freeName(servers.map((x) => x.name)));
   const [name, setName] = useState("");
   const [edge, setEdge] = useState("");
   const [choice, setChoice] = useState<CloudChoice>({ location: "", serverType: "", sshKey: "" });

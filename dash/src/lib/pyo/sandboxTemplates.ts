@@ -117,7 +117,7 @@ export function desktopUrl(
 }
 
 
-type OutboundLike = { outbound?: boolean; tailnetName?: string | null } | null | undefined;
+type OutboundLike = { outbound?: boolean; proxied?: boolean; tailnetName?: string | null } | null | undefined;
 
 /** Where a sandbox server answers browsers: HTTPS on its own tailnet name. */
 export const TAILNET_PORT = 7443;
@@ -126,17 +126,56 @@ export const TAILNET_PORT = 7443;
  * updated. The API says the same (sandbox/mod.rs `NEEDS_UPDATE`). */
 export const NEEDS_UPDATE = "This server needs an update. Press Update to reconnect it.";
 
-/** That server's address for browsers, or null until it has one. */
+/** That server's address for browsers, or null until it has one. A server
+ * that joined without Tailscale never has one: its calls go through Pyo. */
 export function tailnetUrl(x: OutboundLike) {
-  return x?.outbound && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
+  return x?.outbound && !x.proxied && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
 }
 
 /** On Pyo Cloud the desktop, terminal and files open only from the team's tailnet. */
 export const OFF_TEAM_TAILNET = "Opens from devices on your team's tailnet.";
 
+/** The daemon answers only on the tailnet for now. */
+export const OFF_TAILNET = "Can't reach the sandbox server. It answers only on your tailnet for now.";
+
+/** A server that joined without Tailscale didn't answer through Pyo. */
+export const SERVER_OFFLINE = "Can't reach the sandbox server. Is it online?";
+
+/** Where a server without Tailscale shows instead of a tailnet name. */
+export const PROXIED = "Proxied";
+
+/** Why the desktop is off on a server that joined without Tailscale: its
+ * pages open on a tailnet only. */
+export const NEEDS_TAILSCALE = "Needs Tailscale";
+
+/** The same, where there's room to say what to do. The API says the same
+ * when asked for a web URL there. */
+export const DESKTOP_NEEDS_TAILSCALE =
+  "The desktop opens on your tailnet. Set up Tailscale, then press Reset access on the server.";
+
+type ReachLike = { url?: string | null; proxied?: boolean } | null | undefined;
+
+/** Why a call to a sandbox's server didn't get there. Through Pyo, it's
+ * the server that didn't answer. Else the browser isn't on the tailnet:
+ * Pyo Cloud's servers (HTTPS on their tailnet name) open from the team's. */
+export function offTailnet(x: ReachLike) {
+  if (x?.proxied) return SERVER_OFFLINE;
+  return x?.url?.startsWith("https:") ? OFF_TEAM_TAILNET : OFF_TAILNET;
+}
+
+/** What a refused call says. The daemon answers `{ error: { message } }`.
+ * Through Pyo, Pyo may refuse first, in its own shape: `{ error: "…" }`. */
+export function callError(body: unknown, status: number) {
+  const e = (body as { error?: unknown } | null)?.error;
+  const message = typeof e === "string" ? e : (e as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && message ? message : `The sandbox server answered ${status}.`;
+}
+
 /** Why the desktop can't open yet, or null when it can: it opens over
- * HTTPS on the sandbox's server's own tailnet name only (`server`). */
+ * HTTPS on the sandbox's server's own tailnet name only (`server`), so
+ * never on a server that joined without Tailscale. */
 export function desktopBlocked(server?: OutboundLike) {
+  if (server?.proxied) return NEEDS_TAILSCALE;
   if (server && !server.outbound) return NEEDS_UPDATE;
   return server?.tailnetName ? null : "Its address on your tailnet isn't ready yet.";
 }
@@ -260,17 +299,27 @@ export function serverRefusal(x: ServerLike, memoryMib: number, network: "intern
   return "";
 }
 
+type AddServerLike = { hosted: boolean; pyoTailnet: boolean; teamTailscale: boolean };
+
 /**
  * Why a sandbox server can't be added yet, or "" when it can.
  * Self-hosted, a new one joins at Pyo's own door on the tailnet
  * (`pyoTailnet`: Pyo's server is on Tailscale), and a team without its own
  * Tailscale (`teamTailscale`) uses Pyo's. On Pyo Cloud it joins the team's
- * own tailnet, then Pyo over HTTPS: only the team's Tailscale counts.
+ * own tailnet, then Pyo over HTTPS. With no Tailscale at all it joins
+ * without (`joinsWithoutTailscale`), so that never blocks.
  * - "pyo": the team has Tailscale, but Pyo's own server isn't on Tailscale.
- * - "tailscale": no Tailscale to join. Self-hosted, NeedsTailscale says so.
  */
-export function addServerBlock(x: { hosted: boolean; pyoTailnet: boolean; teamTailscale: boolean }) {
-  if (x.hosted) return x.teamTailscale ? "" : "tailscale";
-  if (x.pyoTailnet) return "";
-  return x.teamTailscale ? "pyo" : "tailscale";
+export function addServerBlock(x: AddServerLike) {
+  return !x.hosted && !x.pyoTailnet && x.teamTailscale ? "pyo" : "";
+}
+
+/**
+ * Whether a new sandbox server joins without Tailscale: its terminal and
+ * files then go through Pyo. Pyo picks this itself each time it makes a
+ * join command, by the same rule: on Pyo Cloud the team has no Tailscale,
+ * self-hosted neither the team nor Pyo's own server has one.
+ */
+export function joinsWithoutTailscale(x: AddServerLike) {
+  return x.hosted ? !x.teamTailscale : !x.teamTailscale && !x.pyoTailnet;
 }

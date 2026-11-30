@@ -219,6 +219,22 @@ pub const GIT_WEBHOOK_CALLS: Limit = Limit {
     backoff_cap_secs: 0,
 };
 
+/// Calls to one sandbox that go through Pyo, for a server without
+/// Tailscale (sandbox/relay.rs). Each one costs its server a command.
+pub const SANDBOX_CALLS: Limit = Limit {
+    scope: "sandbox-calls:sandbox",
+    max: 600,
+    window_secs: MINUTE,
+    backoff_cap_secs: 0,
+};
+/// Those calls to all the sandboxes of one server together.
+pub const SANDBOX_SERVER_CALLS: Limit = Limit {
+    scope: "sandbox-calls:server",
+    max: 1800,
+    window_secs: MINUTE,
+    backoff_cap_secs: 0,
+};
+
 /// The client's address as a rate-limit key: the TCP peer, or, when the
 /// peer is Pyo's gateway, the address the gateway added to X-Forwarded-For
 /// ([`request_ip`]); IPv6 cut to its /64, which one client usually has whole.
@@ -428,7 +444,9 @@ pub fn too_many_for(limit: &Limit, retry_secs: i64) -> ApiError {
         | "ops:team"
         | "deploy-hook:hook"
         | "deploy-hook-status:hook"
-        | "git-webhook:source" => "requests",
+        | "git-webhook:source"
+        | "sandbox-calls:sandbox"
+        | "sandbox-calls:server" => "requests",
         "invite:team" => "invites",
         "signup:ip" => "sign-ups",
         _ => "attempts",

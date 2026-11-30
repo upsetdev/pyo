@@ -306,6 +306,36 @@ impl PyoApi {
         Ok(())
     }
 
+    /// Static sites' folders Pyo no longer keeps whose files are in this
+    /// cluster's store: (deployment, its files). Signed like any answer the
+    /// agent acts on.
+    pub async fn static_removed(&self) -> anyhow::Result<Vec<(String, Vec<String>)>> {
+        let v = self.reply(reqwest::Method::GET, "/static-sites/removed", None).await?;
+        Ok(v["deploys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| {
+                let files = d["files"].as_array()?.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect();
+                Some((d["deploy"].as_str()?.to_owned(), files))
+            })
+            .collect())
+    }
+
+    /// Those folders' files are gone from this cluster's store.
+    pub async fn static_removed_done(&self, deploys: &[String]) -> anyhow::Result<()> {
+        let res = self
+            .send(
+                reqwest::Method::POST,
+                "/static-sites/removed",
+                Self::json(&serde_json::json!({ "deploys": deploys })),
+                Duration::from_secs(30),
+            )
+            .await?;
+        Self::check(res).await?;
+        Ok(())
+    }
+
     /// Pyo's address, as this agent reaches it (for its components).
     pub fn base_url(&self) -> String {
         self.base.trim_end_matches("/api/agent/v1").to_owned()

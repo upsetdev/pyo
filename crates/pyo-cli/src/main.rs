@@ -273,7 +273,8 @@ enum Command {
         command: RegistryCommand,
     },
     /// Sandboxes: isolated machines on your sandbox servers. exec, shell and
-    /// cp reach the sandbox's server directly, over your tailnet for now.
+    /// cp reach the sandbox's server directly over your tailnet, or through
+    /// Pyo when the server has no Tailscale.
     Sandbox {
         #[command(subcommand)]
         command: sandbox::Command,

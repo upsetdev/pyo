@@ -156,11 +156,13 @@ jobs:
       # self-hosted: join codes, the join, the servers' keys and their
       # command channel, Pyo's own signer, the installation's servers, and
       # servers from the door, which take no commands until Update moves
-      # them, with a stand-in holder agent. A run of its own, as above.
+      # them, with a stand-in holder agent. And servers without Tailscale:
+      # who gets one, the form's drafts, and client calls through Pyo to a
+      # stand-in daemon. A run of its own, as above.
       - name: Outbound sandbox servers (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored sandbox::outbound::tests sandbox::outbound::self_hosted_tests
+        run: cargo test --locked -p pyo-api --lib -- --ignored sandbox::outbound::tests sandbox::outbound::self_hosted_tests sandbox::relay::tests
       # Volumes kept, attached, moved and deleted, which agents are due an
       # update, and which registry login a service's image is labeled with,
       # in the database.
@@ -390,7 +392,8 @@ jobs:
       # A sandbox server on Pyo Cloud: the daemon joins over HTTPS, takes
       # signed commands from Pyo's channel and serves HTTPS on its tailnet
       # name, with a stand-in signer and tailnet. And a self-hosted one from
-      # before 0.52.0, moved over by its Update command. A run of its own.
+      # before 0.52.0, moved over by its Update command. And a server
+      # without Tailscale, reached through Pyo. A run of its own.
       - name: pyo-api outbound sandbox e2e
         env:
           PYO_SANDBOX_E2E: "1"

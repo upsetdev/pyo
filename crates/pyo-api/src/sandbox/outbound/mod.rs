@@ -26,6 +26,19 @@
 //! team) too. Servers that joined at its door before take no commands
 //! from 0.52.0 (`super::NEEDS_UPDATE`) until **Update** ([`reset_access`])
 //! moves them over.
+//!
+//! Tailscale is optional (docs/cloud-sandbox-servers.md "Without
+//! Tailscale"). Nobody picks: each new join command is for a server on
+//! the tailnet when there's a Tailscale for it, and for one without
+//! (`relay` on its row) when there's none. Such a server joins with its
+//! code alone, and browsers and SDKs reach its sandboxes through Pyo
+//! (`super::relay`).
+//!
+//! The Add sandbox server form shows its command as it's filled in: it
+//! adds the server with an id of its own, and asks again with that id as
+//! its fields change ([`place`]). Such a server is a draft until it joins
+//! or someone keeps it ([`keep`]). Leaving the form takes it back
+//! ([`discard_draft`]), and a lost one is swept ([`sweep_drafts`]).
 
 pub mod channel;
 pub mod signer;
@@ -42,7 +55,7 @@ use axum::http::StatusCode;
 use pyo_proto::sandbox::{CapabilityReport, Runtime, outbound as wire};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::{Need, join};
 use crate::{
@@ -59,17 +72,21 @@ pub const KEY_HOURS: i32 = 24;
 /// How long a key stays good once a new one replaced it.
 pub const RENEWED_KEY_GRACE: Duration = Duration::from_secs(15 * 60);
 
-/// Join codes a team makes (new servers and Reset access).
+/// Join codes a team makes: new servers, Reset access, and each change of
+/// the Add sandbox server form, which asks again as its fields change.
 pub const CODES_PER_TEAM: Limit = Limit {
     scope: "sandbox-join-codes:team",
-    max: 20,
+    max: 120,
     window_secs: 60 * 60,
     backoff_cap_secs: 0,
 };
 
-/// Why a hosted Pyo can't take a team's sandbox servers yet.
-pub const TAILSCALE_NEEDED: &str =
-    "Sandbox servers join your tailnet. Set up Tailscale on Integrations first.";
+/// Why a self-hosted Pyo can't take a server without Tailscale: such a
+/// server reaches Pyo over the internet, and so do its sandboxes' clients.
+pub const NO_HTTPS: &str =
+    "Pyo has no HTTPS address this server can reach. Open the public dashboard or set up Tailscale, then add the server again.";
+/// Why the form's id can't be used: its server joined already.
+pub const JOINED_ALREADY: &str = "This sandbox server has joined already. Add another one.";
 /// Why there's no join for a server here.
 pub const SELF_HOSTED: &str = "This Pyo adds sandbox servers with addSandboxServer.";
 /// Where a server that joined over HTTPS answers browsers and SDKs on the
@@ -91,7 +108,8 @@ pub const NO_SIGNER: &str = "Pyo can't sign commands for sandbox servers right n
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateJoinCode {
-    /// The team whose server it is. It needs Tailscale (Integrations).
+    /// The team whose server it is. With Tailscale on Integrations it
+    /// joins the team's tailnet. Without, it joins with its code alone.
     pub team_id: String,
     /// Its name in Pyo: lowercase letters, digits and dashes. A server of
     /// that name that hasn't joined yet gets a new code.
@@ -100,6 +118,12 @@ pub struct CreateJoinCode {
     /// `addSandboxServer`.
     #[serde(default)]
     pub edge_domain: Option<String>,
+    /// A new id you choose, as for `addSandboxServer`: `sbs_` then 4 to 40
+    /// lowercase letters, digits, dashes or underscores. Ask again with
+    /// the same id to rename the server or change its edge domain until
+    /// it joins.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 /// A server waiting to join, and what its command carries.
@@ -110,7 +134,10 @@ pub struct Joining {
     pub team_id: Option<String>,
     pub name: String,
     pub code: String,
+    /// Empty for a server that joins without Tailscale.
     pub tailscale_key: String,
+    /// It joins without Tailscale: its sandboxes' clients go through Pyo.
+    pub relay: bool,
     /// The keys its commands are signed with (base64url, comma separated).
     pub command_keys: String,
     /// Where the daemon reaches Pyo.
@@ -131,16 +158,22 @@ impl Joining {
     /// a release's `--version`, or a development build's `--dev-commit`.
     /// `base` is where the other scripts come from: a development build's
     /// sandbox.sh may come from elsewhere ([`crate::join::SandboxFiles::script_base`]).
+    /// A server that joins without Tailscale gets `--no-tailscale` in
+    /// place of its Tailscale key.
     pub fn command(&self, base: &str, files: crate::join::SandboxFiles) -> String {
         let (flag, value) = files.arg();
+        let tailscale = if self.relay {
+            "--no-tailscale".to_owned()
+        } else {
+            format!("--tailscale-key {}", q(&self.tailscale_key))
+        };
         let mut c = format!(
-            "curl -fsSL {}/sandbox.sh | bash -s -- --pyo-url {} --server {} --name {} --code {} --tailscale-key {} --command-key {} {flag} {}",
+            "curl -fsSL {}/sandbox.sh | bash -s -- --pyo-url {} --server {} --name {} --code {} {tailscale} --command-key {} {flag} {}",
             files.script_base(base.to_owned()),
             q(&self.pyo_url),
             q(&self.server_id),
             q(&self.name),
             q(&self.code),
-            q(&self.tailscale_key),
             q(&self.command_keys),
             q(&value),
         );
@@ -151,11 +184,14 @@ impl Joining {
     }
 }
 
-/// The team's tailnet, ready to hand out a key: its holder, connected.
-async fn team_holder(db: &PgPool, team_id: &str) -> ApiResult<String> {
-    let t = crate::tailscale::team_tailnet(db, team_id)
-        .await?
-        .ok_or_else(|| ApiError::bad_request(TAILSCALE_NEEDED))?;
+/// On a hosted Pyo: the cluster that makes the Tailscale key of a team's
+/// new server, its holder, connected and with its tailnet read. None for
+/// a team with no Tailscale, whose server joins without. A Tailscale
+/// that's set up but can't hand out a key is an error, never a fallback.
+async fn hosted_via(db: &PgPool, team_id: &str) -> ApiResult<Option<String>> {
+    let Some(t) = crate::tailscale::team_tailnet(db, team_id).await? else {
+        return Ok(None);
+    };
     let Some(holder) = t.holder else {
         return Err(ApiError::bad_request(crate::tailscale::HOLDER_GONE));
     };
@@ -170,27 +206,196 @@ async fn team_holder(db: &PgPool, team_id: &str) -> ApiResult<String> {
             "Pyo hasn't read your tailnet yet. Try again in a minute.",
         ));
     }
-    Ok(holder)
+    Ok(Some(holder))
 }
 
-/// A new code and a Tailscale key for a server already in `tx`.
+/// A new code for a server already in `tx`, and a Tailscale key from
+/// `via` (empty with none: the server joins without Tailscale).
 async fn code_and_key(
     s: &AppState,
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    holder: &str,
+    tx: &mut Transaction<'_, Postgres>,
+    via: Option<&str>,
     server_id: &str,
     name: &str,
 ) -> ApiResult<(String, String)> {
     let code = join::new_code();
     join::keep(tx, server_id, &code).await?;
-    let key = crate::tailscale::join_key(
-        s,
-        holder,
-        &format!("Pyo: sandbox server {name}"),
-        "a sandbox server",
+    let key = match via {
+        Some(holder) => {
+            crate::tailscale::join_key(
+                s,
+                holder,
+                &format!("Pyo: sandbox server {name}"),
+                "a sandbox server",
+            )
+            .await?
+        }
+        None => String::new(),
+    };
+    Ok((code, key))
+}
+
+/// A server a new join command is for.
+struct Place<'a> {
+    /// None: the installation's (self-hosted only).
+    team: Option<&'a str>,
+    name: &'a str,
+    edge: Option<&'a str>,
+    /// The id the Add sandbox server form chose.
+    id: Option<&'a str>,
+    /// The cluster whose Tailscale makes its key. None: it joins without.
+    via: Option<&'a str>,
+    pyo_url: &'a str,
+    by: &'a str,
+}
+
+/// The row of the server a new join command is for, and its id.
+///
+/// Without an id: a new server, or the one of that name that hasn't
+/// joined yet.
+///
+/// With the form's id: a new server with that id, as a draft. Or, when a
+/// server of the same owner has the id and never joined, that server with
+/// the name and edge domain asked for now. The id of a server that joined
+/// is refused, and another owner's reads as not found. A name is taken
+/// when another server has it.
+///
+/// Either way the row says again how it joins (`relay`), where it reaches
+/// Pyo and through which cluster.
+async fn place(
+    tx: &mut Transaction<'_, Postgres>,
+    db: &PgPool,
+    p: &Place<'_>,
+) -> ApiResult<String> {
+    let relay = p.via.is_none();
+    let named: Option<(String, String)> = sqlx::query_as(
+        "SELECT id, state FROM pyo.sandbox_servers WHERE coalesce(team_id, '') = coalesce($1, '') AND name = $2",
+    )
+    .bind(p.team)
+    .bind(p.name)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let taken = || ApiError::conflict("A sandbox server has that name already.");
+    let waits = |state: &str| state == "joining" || state == "refused";
+    let Some(id) = p.id else {
+        return match named {
+            Some((id, state)) if waits(&state) => {
+                sqlx::query(
+                    "UPDATE pyo.sandbox_servers SET state = 'joining', error = NULL, edge_domain = $2, outbound = true,
+                            relay = $3, draft = false, via_cluster = $4, pyo_url = $5, updated_at = now() WHERE id = $1",
+                )
+                .bind(&id)
+                .bind(p.edge)
+                .bind(relay)
+                .bind(p.via)
+                .bind(p.pyo_url)
+                .execute(&mut **tx)
+                .await?;
+                Ok(id)
+            }
+            Some(_) => Err(taken()),
+            None => {
+                let id = crate::ids::new_id("sbs");
+                insert(tx, &id, p, false).await?;
+                Ok(id)
+            }
+        };
+    };
+    if !crate::ids::valid_client_id(id, "sbs") {
+        return Err(ApiError::bad_request("Invalid sbs id."));
+    }
+    // Whoever has the id, in any team: read outside the request's own.
+    let has: Option<(Option<String>, bool, String)> = sqlx::query_as(
+        "SELECT team_id, joined_at IS NOT NULL, state FROM pyo.sandbox_servers WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    if named.as_ref().is_some_and(|(other, _)| other != id) {
+        // Another owner's id says nothing more than that.
+        return Err(match &has {
+            Some((team, ..)) if team.as_deref() != p.team => ApiError::not_found("Sandbox server"),
+            _ => taken(),
+        });
+    }
+    match has {
+        None => insert(tx, id, p, true).await?,
+        Some((team, ..)) if team.as_deref() != p.team => {
+            return Err(ApiError::not_found("Sandbox server"));
+        }
+        Some((_, joined, state)) if joined || !waits(&state) => {
+            return Err(ApiError::conflict(JOINED_ALREADY));
+        }
+        Some(_) => {
+            // Still not joined, now that the row is ours.
+            let n = sqlx::query(
+                "UPDATE pyo.sandbox_servers SET name = $2, state = 'joining', error = NULL, edge_domain = $3, outbound = true,
+                        relay = $4, via_cluster = $5, pyo_url = $6, updated_at = now()
+                  WHERE id = $1 AND joined_at IS NULL AND state IN ('joining', 'refused')",
+            )
+            .bind(id)
+            .bind(p.name)
+            .bind(p.edge)
+            .bind(relay)
+            .bind(p.via)
+            .bind(p.pyo_url)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+            if n == 0 {
+                return Err(ApiError::conflict(JOINED_ALREADY));
+            }
+        }
+    }
+    Ok(id.to_owned())
+}
+
+/// A new server's row, waiting to join.
+async fn insert(
+    tx: &mut Transaction<'_, Postgres>,
+    id: &str,
+    p: &Place<'_>,
+    draft: bool,
+) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO pyo.sandbox_servers (id, team_id, name, state, created_by, edge_domain, outbound, relay, draft, via_cluster, pyo_url)
+         VALUES ($1, $2, $3, 'joining', $4, $5, true, $6, $7, $8, $9)",
+    )
+    .bind(id)
+    .bind(p.team)
+    .bind(p.name)
+    .bind(p.by)
+    .bind(p.edge)
+    .bind(p.via.is_none())
+    .bind(draft)
+    .bind(p.via)
+    .bind(p.pyo_url)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// "Added the sandbox server", in the team's activity. A draft's is
+/// written once it's kept or joins, with the name it has then.
+pub(crate) async fn log_added(
+    tx: &mut Transaction<'_, Postgres>,
+    team: &str,
+    by: &str,
+    id: &str,
+    name: &str,
+) -> ApiResult<()> {
+    crate::ops::log_activity(
+        tx,
+        team,
+        by,
+        "sandbox.server",
+        "info",
+        &format!("Added the sandbox server {name}"),
+        json!({ "kind": "sandboxServer", "id": id, "label": name }),
+        json!({}),
     )
     .await?;
-    Ok((code, key))
+    Ok(())
 }
 
 fn expires_at() -> u64 {
@@ -198,7 +403,7 @@ fn expires_at() -> u64 {
 }
 
 /// Adds a team's sandbox server that joins over HTTPS, or makes a new code
-/// for one that hasn't joined yet.
+/// for one that hasn't joined yet. With the form's `id`, see [`place`].
 pub async fn create_join_code(
     s: &AppState,
     signer: &dyn CommandSigner,
@@ -219,61 +424,28 @@ pub async fn create_join_code(
     if command_keys.trim().is_empty() {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, NO_SIGNER));
     }
-    let holder = team_holder(&s.db, &req.team_id).await?;
+    // A new server is a server about to join: the team's plan says.
+    crate::check_add_server(&mut tx, &req.team_id).await?;
+    let via = hosted_via(&s.db, &req.team_id).await?;
     ratelimit::take(&s.db, &[(CODES_PER_TEAM, req.team_id.as_str())]).await?;
-    let existing: Option<(String, String, bool)> = sqlx::query_as(
-        "SELECT id, state, outbound FROM pyo.sandbox_servers WHERE team_id = $1 AND name = $2",
-    )
-    .bind(&req.team_id)
-    .bind(&req.name)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let id = match existing {
-        Some((id, state, true)) if state == "joining" || state == "refused" => {
-            sqlx::query("UPDATE pyo.sandbox_servers SET state = 'joining', error = NULL, edge_domain = $2, via_cluster = $3, pyo_url = $4, updated_at = now() WHERE id = $1")
-                .bind(&id)
-                .bind(&edge)
-                .bind(&holder)
-                .bind(&s.config.agent_api_url)
-                .execute(&mut *tx)
-                .await?;
-            id
-        }
-        Some(_) => {
-            return Err(ApiError::conflict(
-                "A sandbox server has that name already.",
-            ));
-        }
-        None => {
-            let id = crate::ids::new_id("sbs");
-            sqlx::query(
-                "INSERT INTO pyo.sandbox_servers (id, team_id, name, state, created_by, edge_domain, outbound, via_cluster, pyo_url)
-                 VALUES ($1, $2, $3, 'joining', $4, $5, true, $6, $7)",
-            )
-            .bind(&id)
-            .bind(&req.team_id)
-            .bind(&req.name)
-            .bind(&user.name)
-            .bind(&edge)
-            .bind(&holder)
-            .bind(&s.config.agent_api_url)
-            .execute(&mut *tx)
-            .await?;
-            id
-        }
-    };
-    let (code, tailscale_key) = code_and_key(s, &mut tx, &holder, &id, &req.name).await?;
-    crate::ops::log_activity(
+    let id = place(
         &mut tx,
-        &req.team_id,
-        &user.name,
-        "sandbox.server",
-        "info",
-        &format!("Added the sandbox server {}", req.name),
-        json!({ "kind": "sandboxServer", "id": id, "label": req.name }),
-        json!({}),
+        &s.db,
+        &Place {
+            team: Some(&req.team_id),
+            name: &req.name,
+            edge: edge.as_deref(),
+            id: req.id.as_deref(),
+            via: via.as_deref(),
+            pyo_url: &s.config.agent_api_url,
+            by: &user.name,
+        },
     )
     .await?;
+    let (code, tailscale_key) = code_and_key(s, &mut tx, via.as_deref(), &id, &req.name).await?;
+    if req.id.is_none() {
+        log_added(&mut tx, &req.team_id, &user.name, &id, &req.name).await?;
+    }
     tx.commit().await?;
     Ok(Joining {
         server_id: id,
@@ -281,6 +453,7 @@ pub async fn create_join_code(
         name: req.name,
         code,
         tailscale_key,
+        relay: via.is_none(),
         command_keys,
         pyo_url: s.config.agent_api_url.clone(),
         edge_domain: edge,
@@ -296,6 +469,11 @@ pub async fn create_join_code(
 /// the door before: a command that moves it to this channel. It takes no
 /// commands until it runs there (`super::NEEDS_UPDATE`). Its sandboxes
 /// keep running.
+///
+/// The new command says again how the server joins: on the tailnet when
+/// there's a Tailscale for it now, else without. So it moves a server
+/// onto the tailnet once its team has Tailscale, and back. A draft the
+/// form made is kept from here on: someone came back for its command.
 pub async fn reset_access(
     s: &AppState,
     signer: &dyn CommandSigner,
@@ -307,20 +485,30 @@ pub async fn reset_access(
     // The installation's servers show to everyone (row security), and
     // others' don't: not found.
     let mut tx = crate::rls::begin(&s.db, user).await?;
-    let row: Option<(Option<String>, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT team_id, name, outbound, edge_domain FROM pyo.sandbox_servers WHERE id = $1",
+    // Its team, name, whether it's outbound, its edge domain, whether
+    // it's still the form's draft, and whether it ever joined.
+    type Row = (Option<String>, String, bool, Option<String>, bool, bool);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT team_id, name, outbound, edge_domain, draft, joined_at IS NOT NULL FROM pyo.sandbox_servers WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let (team, name, outbound, edge) = row.ok_or_else(|| ApiError::not_found("Sandbox server"))?;
+    let (team, name, outbound, edge, draft, joined) =
+        row.ok_or_else(|| ApiError::not_found("Sandbox server"))?;
     if hosted && (!outbound || team.is_none()) {
         return Err(ApiError::conflict(
             "Only a sandbox server that joined over HTTPS has access to reset.",
         ));
     }
     match &team {
-        Some(t) => super::require(&mut tx, user, t, Need::Manage).await?,
+        Some(t) => {
+            super::require(&mut tx, user, t, Need::Manage).await?;
+            // One that never joined is still a server about to join.
+            if !joined {
+                crate::check_add_server(&mut tx, t).await?;
+            }
+        }
         None => {
             super::require_install_admin(user)?;
             // Its row is no team's to change: outside the scope.
@@ -338,11 +526,15 @@ pub async fn reset_access(
     if command_keys.trim().is_empty() {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, NO_SIGNER));
     }
-    let (via, pyo_url) = match (mode, &team) {
+    let Reach { via, pyo_url } = match (mode, &team) {
         (Mode::SelfHosted(at), _) => self_hosted_reach(&s.db, team.as_deref(), at).await?,
-        (Mode::Hosted, Some(t)) => (team_holder(&s.db, t).await?, s.config.agent_api_url.clone()),
+        (Mode::Hosted, Some(t)) => Reach {
+            via: hosted_via(&s.db, t).await?,
+            pyo_url: s.config.agent_api_url.clone(),
+        },
         (Mode::Hosted, None) => return Err(ApiError::not_found("Sandbox server")),
     };
+    let relay = via.is_none();
     let limit_key = signer::claims_team(team.as_deref()).to_owned();
     ratelimit::take(&s.db, &[(CODES_PER_TEAM, limit_key.as_str())]).await?;
     if outbound {
@@ -356,15 +548,19 @@ pub async fn reset_access(
     // here. One without takes the key's.
     sqlx::query(
         "UPDATE pyo.sandbox_servers SET via_cluster = CASE WHEN outbound THEN $2 ELSE coalesce(via_cluster, $2) END,
-                pyo_url = $3 WHERE id = $1",
+                pyo_url = $3, relay = $4, draft = false WHERE id = $1",
     )
     .bind(id)
     .bind(&via)
     .bind(&pyo_url)
+    .bind(relay)
     .execute(&mut *tx)
     .await?;
-    let (code, tailscale_key) = code_and_key(s, &mut tx, &via, id, &name).await?;
+    let (code, tailscale_key) = code_and_key(s, &mut tx, via.as_deref(), id, &name).await?;
     if let Some(t) = &team {
+        if draft {
+            log_added(&mut tx, t, &user.name, id, &name).await?;
+        }
         let title = if outbound {
             format!("Reset the access of the sandbox server {name}")
         } else {
@@ -390,6 +586,7 @@ pub async fn reset_access(
         name,
         code,
         tailscale_key,
+        relay,
         command_keys,
         pyo_url,
         edge_domain: edge,
@@ -483,11 +680,52 @@ pub fn pick_pyo_url(
     }
 }
 
+/// Pyo's public HTTPS address, when it has one.
+fn public_https(at: &Where) -> Option<String> {
+    at.public
+        .as_deref()
+        .map(|u| u.trim().trim_end_matches('/'))
+        .filter(|u| u.starts_with("https://") && u.len() > "https://".len())
+        .map(str::to_owned)
+}
+
+/// How a new server joins and reaches Pyo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The cluster whose Tailscale makes its key (`via_cluster`). None: it
+    /// joins without Tailscale, and its clients go through Pyo.
+    pub via: Option<String>,
+    /// Where the daemon reaches Pyo.
+    pub pyo_url: String,
+}
+
+impl Reach {
+    /// For a server that still needs Tailscale (one Pyo makes at a cloud
+    /// provider): its cluster and Pyo's address, or why not.
+    pub fn on_tailnet(self) -> ApiResult<(String, String)> {
+        match self.via {
+            Some(via) => Ok((via, self.pyo_url)),
+            None => Err(ApiError::bad_request(crate::tailscale::NEEDED)),
+        }
+    }
+}
+
+/// A self-hosted Pyo's server with no Tailscale for it: it reaches Pyo
+/// at its public HTTPS address, as its sandboxes' clients do.
+pub(crate) fn without_tailscale(at: &Where) -> ApiResult<Reach> {
+    let pyo_url = public_https(at).ok_or_else(|| ApiError::conflict(NO_HTTPS))?;
+    Ok(Reach { via: None, pyo_url })
+}
+
 /// For a self-hosted Pyo's server of `team` (None: the installation's):
-/// the cluster whose Tailscale makes its key (`via_cluster`), and where
-/// the daemon reaches Pyo ([`pick_pyo_url`]).
-pub async fn self_hosted_reach(db: &PgPool, team: Option<&str>, at: &Where) -> ApiResult<(String, String)> {
-    let via = crate::tailscale::team_key_cluster(db, team).await?;
+/// the cluster whose Tailscale makes its key, and where the daemon
+/// reaches Pyo ([`pick_pyo_url`]). With no Tailscale for it at all (the
+/// team has none and neither has the cluster Pyo runs on), it joins
+/// without, at Pyo's public HTTPS address, or not at all ([`NO_HTTPS`]).
+pub async fn self_hosted_reach(db: &PgPool, team: Option<&str>, at: &Where) -> ApiResult<Reach> {
+    let Some(via) = crate::tailscale::team_key_cluster(db, team).await? else {
+        return without_tailscale(at);
+    };
     let via_team: Option<String> =
         sqlx::query_scalar("SELECT team_id FROM pyo.clusters WHERE id = $1")
             .bind(&via)
@@ -497,28 +735,38 @@ pub async fn self_hosted_reach(db: &PgPool, team: Option<&str>, at: &Where) -> A
         Some(t) => crate::tailscale::team_tailnet(db, &t).await?.and_then(|t| t.suffix),
         None => None,
     };
-    let url = pick_pyo_url(
+    let pyo_url = pick_pyo_url(
         suffix.as_deref(),
         at.pyo_name.as_deref(),
         at.tailnet_api.as_deref(),
         at.public.as_deref(),
     )
     .map_err(ApiError::conflict)?;
-    Ok((via, url))
+    Ok(Reach { via: Some(via), pyo_url })
+}
+
+/// A self-hosted Pyo's new server, as asked.
+#[derive(Debug, Clone)]
+pub struct Add<'a> {
+    /// None: the installation's, its admin's.
+    pub team: Option<&'a str>,
+    pub name: &'a str,
+    pub edge: Option<String>,
+    /// The id the Add sandbox server form chose ([`place`]).
+    pub id: Option<&'a str>,
 }
 
 /// A self-hosted Pyo's new sandbox server (`addSandboxServer`), or a new
-/// code for one that hasn't joined yet: a team's, or the installation's
-/// (None, its admin's). It joins over the channel.
+/// code for one that hasn't joined yet: a team's, or the installation's.
+/// It joins over the channel. With the form's `id`, see [`place`].
 pub async fn add(
     s: &AppState,
     signer: &dyn CommandSigner,
     user: &User,
-    team: Option<&str>,
-    name: &str,
-    edge: Option<String>,
+    ask: Add<'_>,
     at: &Where,
 ) -> ApiResult<Joining> {
+    let Add { team, name, edge, id } = ask;
     let mut tx = s.db.begin().await?;
     match team {
         Some(t) => super::require(&mut tx, user, t, Need::Manage).await?,
@@ -534,78 +782,98 @@ pub async fn add(
     if command_keys.trim().is_empty() {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, NO_SIGNER));
     }
-    let (via, pyo_url) = self_hosted_reach(&s.db, team, at).await?;
+    let Reach { via, pyo_url } = self_hosted_reach(&s.db, team, at).await?;
     ratelimit::take(&s.db, &[(CODES_PER_TEAM, signer::claims_team(team))]).await?;
-    let existing: Option<(String, String)> = sqlx::query_as(
-        "SELECT id, state FROM pyo.sandbox_servers WHERE coalesce(team_id, '') = coalesce($1, '') AND name = $2",
+    let server_id = place(
+        &mut tx,
+        &s.db,
+        &Place {
+            team,
+            name,
+            edge: edge.as_deref(),
+            id,
+            via: via.as_deref(),
+            pyo_url: &pyo_url,
+            by: &user.name,
+        },
     )
-    .bind(team)
-    .bind(name)
-    .fetch_optional(&mut *tx)
     .await?;
-    let id = match existing {
-        Some((id, state)) if state == "joining" || state == "refused" => {
-            sqlx::query(
-                "UPDATE pyo.sandbox_servers SET state = 'joining', error = NULL, edge_domain = $2, outbound = true,
-                        via_cluster = $3, pyo_url = $4, updated_at = now() WHERE id = $1",
-            )
-            .bind(&id)
-            .bind(&edge)
-            .bind(&via)
-            .bind(&pyo_url)
-            .execute(&mut *tx)
-            .await?;
-            id
-        }
-        Some(_) => {
-            return Err(ApiError::conflict(
-                "A sandbox server has that name already.",
-            ));
-        }
-        None => {
-            let id = crate::ids::new_id("sbs");
-            sqlx::query(
-                "INSERT INTO pyo.sandbox_servers (id, team_id, name, state, created_by, edge_domain, outbound, via_cluster, pyo_url)
-                 VALUES ($1, $2, $3, 'joining', $4, $5, true, $6, $7)",
-            )
-            .bind(&id)
-            .bind(team)
-            .bind(name)
-            .bind(&user.name)
-            .bind(&edge)
-            .bind(&via)
-            .bind(&pyo_url)
-            .execute(&mut *tx)
-            .await?;
-            id
-        }
-    };
-    let (code, tailscale_key) = code_and_key(s, &mut tx, &via, &id, name).await?;
-    if let Some(t) = team {
-        crate::ops::log_activity(
-            &mut tx,
-            t,
-            &user.name,
-            "sandbox.server",
-            "info",
-            &format!("Added the sandbox server {name}"),
-            json!({ "kind": "sandboxServer", "id": id, "label": name }),
-            json!({}),
-        )
-        .await?;
+    let (code, tailscale_key) = code_and_key(s, &mut tx, via.as_deref(), &server_id, name).await?;
+    if let Some(t) = team
+        && id.is_none()
+    {
+        log_added(&mut tx, t, &user.name, &server_id, name).await?;
     }
     tx.commit().await?;
     Ok(Joining {
-        server_id: id,
+        server_id,
         team_id: team.map(str::to_owned),
         name: name.to_owned(),
         code,
         tailscale_key,
+        relay: via.is_none(),
         command_keys,
         pyo_url,
         edge_domain: edge,
         expires_at: expires_at(),
     })
+}
+
+// ── Drafts ─────────────────────────────────────────────────────────────────
+
+/// How long a draft nobody kept stays once its last code ran out.
+pub const DRAFT_DAYS: i32 = 1;
+
+/// Takes back a server that never joined, as the Add sandbox server form
+/// does when it's left: whether it's gone. One that joined is left alone,
+/// even when it joined a moment ago. A server Pyo is making at a cloud
+/// provider isn't a draft.
+pub async fn discard_draft(tx: &mut Transaction<'_, Postgres>, id: &str) -> sqlx::Result<bool> {
+    let gone = sqlx::query(
+        "DELETE FROM pyo.sandbox_servers s
+          WHERE s.id = $1 AND s.joined_at IS NULL AND s.state IN ('joining', 'refused')
+            AND NOT EXISTS (SELECT 1 FROM pyo.cloud_servers c WHERE c.sandbox_server_id = s.id)",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    Ok(gone == 1)
+}
+
+/// Keeps a draft: the form's "Finish later". It stays until it's removed,
+/// with Reset access for a new command. Whether it was a draft.
+pub async fn keep(conn: &mut PgConnection, id: &str) -> sqlx::Result<bool> {
+    let n = sqlx::query("UPDATE pyo.sandbox_servers SET draft = false, updated_at = now() WHERE id = $1 AND draft")
+        .bind(id)
+        .execute(conn)
+        .await?
+        .rows_affected();
+    Ok(n == 1)
+}
+
+/// From the sandbox runner: drafts whose form went away without taking
+/// them back (a crash, a lost request). Only a server the form made, that
+/// never joined, that nobody kept, that has no cloud server, and whose
+/// last code ran out more than [`DRAFT_DAYS`] ago. A server added any
+/// other way is never swept.
+pub async fn sweep_drafts(db: &PgPool) -> sqlx::Result<()> {
+    let gone: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM pyo.sandbox_servers s
+          WHERE s.draft AND s.joined_at IS NULL AND s.state IN ('joining', 'refused')
+            AND s.created_at < now() - make_interval(days => $1)
+            AND NOT EXISTS (SELECT 1 FROM pyo.cloud_servers c WHERE c.sandbox_server_id = s.id)
+            AND NOT EXISTS (SELECT 1 FROM pyo.sandbox_join_codes j
+                             WHERE j.server_id = s.id AND j.expires_at > now() - make_interval(days => $1))
+          RETURNING s.id",
+    )
+    .bind(DRAFT_DAYS)
+    .fetch_all(db)
+    .await?;
+    for id in gone {
+        tracing::info!(server = %id, "sandbox server draft left behind: removed");
+    }
+    Ok(())
 }
 
 /// The server's keys stop working, and its commands that wait or are out
@@ -678,6 +946,12 @@ struct Found {
     tailnet_team: Option<String>,
     suffix: Option<String>,
     machines: Option<Value>,
+    /// It joins without Tailscale, as its command said.
+    relay: Option<bool>,
+    /// The Add sandbox server form made it, and nobody kept it yet.
+    draft: Option<bool>,
+    name: Option<String>,
+    created_by: Option<String>,
 }
 
 impl Found {
@@ -725,7 +999,9 @@ fn listed(machines: Option<&Value>, hostname: &str) -> bool {
 }
 
 /// Checks a found code against the ask: Ok when it may join now. Every
-/// refusal but [`Refusal::NotSeen`] burns the code.
+/// refusal but [`Refusal::NotSeen`] burns the code. A server that joins
+/// without Tailscale has no tailnet to be checked against: its code, its
+/// key and what it can run are all there is.
 fn check(f: &Found, ask: &wire::JoinRequest, hosted: bool) -> Result<(), Refusal> {
     if f.used {
         return Err(Refusal::Door(join::Refusal::Used));
@@ -742,13 +1018,17 @@ fn check(f: &Found, ask: &wire::JoinRequest, hosted: bool) -> Result<(), Refusal
     if !pyo_proto::agentauth::valid_public_key(&ask.public_key) {
         return Err(Refusal::BadKey);
     }
-    if !join::tailnet_address(ask.address.trim()) {
+    let relay = f.relay == Some(true);
+    if !relay && !join::tailnet_address(ask.address.trim()) {
         return Err(Refusal::Door(join::Refusal::BadAddress));
     }
     if let Some(c) = &ask.capability
         && c.runtime == Runtime::None
     {
         return Err(Refusal::Door(join::Refusal::NoRuntime(c.summary())));
+    }
+    if relay {
+        return Ok(());
     }
     let Some(suffix) = f.suffix.as_deref() else {
         return Err(Refusal::NotSeen);
@@ -832,7 +1112,8 @@ pub async fn join(
     let hash = sha256_hex(code);
     let found: Option<Found> = sqlx::query_as(
         "SELECT c.server_id, c.expires_at <= now() AS expired, c.used_at IS NOT NULL AS used,
-                s.state, s.team_id, s.outbound, s.pyo_url, t.team_id AS tailnet_team, t.suffix, t.machines
+                s.state, s.team_id, s.outbound, s.pyo_url, t.team_id AS tailnet_team, t.suffix, t.machines,
+                s.relay, s.draft, s.name, s.created_by
            FROM pyo.sandbox_join_codes c
            LEFT JOIN pyo.sandbox_servers s ON s.id = c.server_id
            LEFT JOIN pyo.clusters vc ON vc.id = s.via_cluster AND NOT $2
@@ -885,9 +1166,10 @@ pub async fn join(
     if !burn(&mut tx, &hash).await? {
         return Err(Refusal::Door(join::Refusal::Used).error());
     }
-    // Still waiting for it, in the same team, now that the code is ours.
-    let still: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM pyo.sandbox_servers WHERE id = $1 AND team_id IS NOT DISTINCT FROM $2
+    // Still waiting for it, in the same team, now that the code is ours,
+    // and whether it ever joined.
+    let still: Option<bool> = sqlx::query_scalar(
+        "SELECT joined_at IS NOT NULL FROM pyo.sandbox_servers WHERE id = $1 AND team_id IS NOT DISTINCT FROM $2
             AND ((outbound AND state = 'joining') OR (NOT outbound AND NOT $3 AND pyo_url IS NOT NULL AND state <> 'refused'))
             FOR UPDATE",
     )
@@ -896,36 +1178,61 @@ pub async fn join(
     .bind(hosted)
     .fetch_optional(&mut *tx)
     .await?;
-    if still.is_none() {
+    let Some(joined_before) = still else {
         tx.commit().await?;
         return Err(Refusal::Door(join::Refusal::Gone).error());
+    };
+    // A new server joins the team now: its plan may have changed since the
+    // code was made. Refused, the code isn't burnt and works once it allows.
+    if !joined_before && let Some(t) = &team {
+        crate::check_add_server(&mut tx, t).await?;
     }
     // One server, one daemon: a new join ends the keys before it.
     revoke(&mut tx, &found.server_id, "The server joined again.").await?;
     let (key_id, not_after) =
         add_key(&mut tx, &found.server_id, team.as_deref(), &ask.public_key).await?;
-    let address = ask.address.trim();
-    let tailnet_name = ask.tailnet_name.trim().trim_end_matches('.').to_ascii_lowercase();
+    // Without Tailscale it has no tailnet address or name: whatever it
+    // sent isn't kept, and its daemon listens nowhere.
+    let relay = found.relay == Some(true);
+    let (address, tailnet_name) = if relay {
+        (None, None)
+    } else {
+        (
+            Some(ask.address.trim().to_owned()),
+            Some(ask.tailnet_name.trim().trim_end_matches('.').to_ascii_lowercase()),
+        )
+    };
     // A server that joined at the door before works over this channel
-    // from now on, and takes commands again.
+    // from now on, and takes commands again. A draft is a server now.
     sqlx::query(
         "UPDATE pyo.sandbox_servers SET address = $2, tailnet_name = $3, capability = coalesce($4, capability),
-                outbound = true, joined_at = now(), error = NULL, updated_at = now() WHERE id = $1",
+                outbound = true, draft = false, joined_at = now(), error = NULL, updated_at = now() WHERE id = $1",
     )
     .bind(&found.server_id)
-    .bind(address)
+    .bind(&address)
     .bind(&tailnet_name)
     .bind(ask.capability.as_ref().map(|c: &CapabilityReport| json!(c)))
     .execute(&mut *tx)
     .await?;
+    if found.draft == Some(true)
+        && let Some(t) = &team
+    {
+        let by = found.created_by.as_deref().unwrap_or("pyo");
+        let name = found.name.as_deref().unwrap_or(&found.server_id);
+        log_added(&mut tx, t, by, &found.server_id, name).await?;
+    }
     tx.commit().await?;
-    tracing::info!(server = %found.server_id, team = %claims_team, key = %key_id, "sandbox server joined over HTTPS");
-    let mut config = join::daemon_config(&found.server_id, address, ask.jail_uid, ask.jail_gid, &keys);
+    tracing::info!(server = %found.server_id, team = %claims_team, key = %key_id, relay, "sandbox server joined over HTTPS");
+    let listen = address.as_deref().unwrap_or_default();
+    let mut config = join::daemon_config(&found.server_id, listen, ask.jail_uid, ask.jail_gid, &keys);
     config["outbound"] = json!({
         "pyoUrl": found.pyo_url.as_deref().filter(|u| !u.is_empty()).unwrap_or(pyo_url),
         "teamId": claims_team,
-        "tailnetName": tailnet_name,
+        "tailnetName": tailnet_name.as_deref().unwrap_or_default(),
     });
+    if relay {
+        config["outbound"]["relay"] = json!(true);
+    }
     Ok(wire::JoinAnswer {
         server_id: found.server_id,
         team_id: claims_team,

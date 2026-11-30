@@ -452,7 +452,7 @@ check "Cloud: the join file is root's only" "$(cat "$tmp/join-mode")" "^600$" ha
 check "Cloud: and is gone after" "$(ls "$ETC")" "join.json" lacks
 check "Cloud: it's valid JSON" "$(json_ok_early "$tmp/join-asked.json")" "^json$" has
 check "Cloud: with Pyo, the server, code and command key" "$(cat "$tmp/join-asked.json")" "\"pyoUrl\": \"https://agent.pyo.example\", \"serverId\": \"sbs_abc123\", \"code\": \"$code\", \"commandKeys\": \"$ckey\"" has
-check "Cloud: and its tailnet address and names" "$(cat "$tmp/join-asked.json")" "\"address\": \"100.64.0.9\", \"hostname\": \"sbx-1\", \"tailnetName\": \"sbx-1.tail1234.ts.net\", \"jailUid\": 998, \"jailGid\": 997, \"capability\": \{" has
+check "Cloud: and its tailnet address and names" "$(cat "$tmp/join-asked.json")" "\"address\": \"100.64.0.9\", \"hostname\": \"sbx-1\", \"tailnetName\": \"sbx-1.tail1234.ts.net\", \"relay\": false, \"jailUid\": 998, \"jailGid\": 997, \"capability\": \{" has
 check "Cloud: joining shows progress" "$out" "^→ Joining Pyo as sbx-1…$" has
 check "Cloud: then that it joined" "$out" "^✓ Joined Pyo as sbx-1$" has
 check "Cloud: it's in outbound mode from then on" "$( (PYO_URL=""; outbound && echo outbound) 2>&1)" "^outbound$" has
@@ -576,6 +576,104 @@ check "and changes nothing" "$out" "went on" lacks
 echo '{"serverId": "sbs_new", "outbound": {"pyoUrl": "https://pyo.tail1234.ts.net"}}' >"$tmp/etc-door/config.json"
 out=$(door_main --version 0.52.0 2>&1)
 check "an outbound server updates" "$out" "^went on$" has
+
+# ── Without Tailscale ──
+relay=(--pyo-url https://agent.pyo.example --server sbs_abc123 --name sbx-1 --code "$code" --no-tailscale --command-key "$ckey" --version 0.52.1)
+out=$( (defaults; ETC=$tmp/etc-relay; parse_args "${relay[@]}" && no_tailscale && echo "parsed $SERVER without") 2>&1)
+check "the command without Tailscale parses" "$out" "^parsed sbs_abc123 without$" has
+out=$( (defaults; ETC=$tmp/etc-relay; parse_args "${relay[@]}" --tailscale-key tskey-auth-x) 2>&1)
+check "and --tailscale-key with it is refused" "$out" "--tailscale-key and --no-tailscale don't go together. Copy the full command from Pyo\.$" has
+mkdir -p "$tmp/etc-relay"
+printf '{\n  "outbound": {\n    "pyoUrl": "https://agent.pyo.example",\n    "relay": true\n  }\n}\n' >"$tmp/etc-relay/config.json"
+out=$( (defaults; ETC=$tmp/etc-relay; parse_args --version 0.52.1 && no_tailscale && echo without) 2>&1)
+check "an update keeps the way the server joined" "$out" "^without$" has
+out=$( (defaults; ETC=$tmp/etc-relay; parse_args "${cloud[@]}" && { no_tailscale || echo tailnet; }) 2>&1)
+check "a command with a code and a key moves it onto the tailnet" "$out" "^tailnet$" has
+rm -f "$tmp/etc-relay/config.json"
+
+defaults
+ETC=$tmp/etc-relay WORK=$tmp/work-relay PYO_URL=https://agent.pyo.example SERVER=sbs_abc123 NAME=sbx-1
+CODE=$code COMMAND_KEY="$ckey" JAIL_UID=998 JAIL_GID=997 NO_TAILSCALE=1
+mkdir -p "$WORK"
+printf '{\n  "runtime": "firecracker"\n}\n' >"$WORK/capability.json"
+join_file >"$tmp/join-relay.json"
+check "the join file is valid JSON" "$(json_ok "$tmp/join-relay.json")" "^json$" has
+check "it sends no tailnet address or names" "$(cat "$tmp/join-relay.json")" '"address": "", "hostname": "", "tailnetName": "", "relay": true' has
+check "a tailnet join says it isn't one" "$( (NO_TAILSCALE=""; join_file) 2>&1)" '"relay": false' has
+
+UNIT=$tmp/pyo-sandbox-relay.service
+write_unit
+check "the unit doesn't wait for Tailscale" "$(cat "$UNIT")" "tailscaled" lacks
+check "but for the network" "$(cat "$UNIT")" "^After=network-online.target$" has
+
+systemctl() { echo "systemctl $*" >>"$tmp/sys-relay"; }
+CERT_UNIT=$tmp/cert-relay
+mkdir -p "$ETC/tailnet" && touch "$CERT_UNIT.service" "$CERT_UNIT.timer" "$ETC/tailnet/cert.pem"
+rm -f "$tmp/sys-relay"
+remove_cert_units
+check "off the tailnet: the certificate timer stops" "$(cat "$tmp/sys-relay")" "disable --now pyo-sandbox-cert.timer" has
+check "and its units and certificate go" "$(ls "$tmp" "$ETC")" "cert-relay\.|^tailnet$" lacks
+rm -f "$tmp/sys-relay"
+remove_cert_units
+check "and a second run does nothing" "$(cat "$tmp/sys-relay" 2>/dev/null)" "." lacks
+
+ufw() {
+  echo "ufw $*" >>"$tmp/ufw"
+  [ "$1" = status ] && echo "Status: active"
+  return 0
+}
+echo '{"network": {}}' >"$ETC/local.json"
+rm -f "$tmp/ufw"
+firewall
+check "ufw: without Tailscale the daemon's port isn't opened" "$(cat "$tmp/ufw")" "ufw allow in on tailscale0" lacks
+check "ufw: and closes if it was" "$(cat "$tmp/ufw")" "ufw delete allow in on tailscale0 to any port 7443 proto tcp" has
+unset -f ufw
+
+DATA=$tmp/data-relay
+mkdir -p "$DATA"
+systemctl() {
+  case "$1" in
+    show) echo 4242 ;;
+    is-active) return 0 ;;
+  esac
+  return 0
+}
+curl() { echo "asked" >"$tmp/curl-relay"; return 1; }
+journalctl() { echo "pyo-sandbox: can't reach Pyo"; }
+sleep() { SECONDS=$((SECONDS + ${1%.*})); }
+rm -f "$tmp/curl-relay"
+echo 4242 >"$DATA/reported"
+check "up once Pyo took a report from the daemon running now" "$( (daemon_up && echo up) 2>&1)" "^up$" has
+check "with nothing asked over the tailnet" "$(cat "$tmp/curl-relay" 2>/dev/null)" "asked" lacks
+echo 4141 >"$DATA/reported"
+check "not on a report from the daemon before" "$( (daemon_up || echo down) 2>&1)" "^down$" has
+out=$( (start_daemon && echo started) 2>&1)
+check "a daemon that can't reach Pyo says so" "$out" "can't reach Pyo. Its last log lines are above. Check this server's internet connection and run the same command again\.$" has
+check "and its last report note is cleared before it starts" "$(ls "$DATA")" "reported" lacks
+unset -f systemctl curl journalctl sleep
+
+# main up to the daemon, every step that changes the machine stubbed: what
+# runs, in order.
+flow_main() (
+  for f in check_system fetch_bundle join_tailnet tailnet_cert make_user install_files detect \
+    join_outbound write_local_config write_unit write_cert_units remove_cert_units firewall start_daemon; do
+    eval "$f() { echo $f; }"
+  done
+  become_root() { :; }
+  eval "real_$(declare -f defaults)"
+  defaults() { real_defaults; ETC=$tmp/etc-flow; }
+  main "$@"
+)
+mkdir -p "$tmp/etc-flow"
+out=$(flow_main "${relay[@]}" 2>&1)
+check "without Tailscale: no tailnet and no certificate" "$out" "^(join_tailnet|tailnet_cert|write_cert_units)$" lacks
+check "without Tailscale: the certificate timer goes" "$out" "^remove_cert_units$" has
+check "without Tailscale: it joins and starts" "$out" $'^join_outbound$' has
+check "without Tailscale: and says where the terminal is" "$out" "^The terminal and files open in Pyo\.$" has
+check "without Tailscale: and nothing about a tailnet" "$out" "tailnet" lacks
+out=$(flow_main "${cloud[@]}" 2>&1)
+check "with Tailscale: the tailnet, its certificate and its timer" "$(grep -E '^(join_tailnet|tailnet_cert|write_cert_units)$' <<<"$out" | tr '\n' ' ')" "^join_tailnet tailnet_cert write_cert_units $" has
+check "with Tailscale: no line about Pyo" "$out" "open in Pyo" lacks
 
 # ── sudo: the root shell gets the functions, SETTINGS and PYO_* ──
 bin=$tmp/fakebin

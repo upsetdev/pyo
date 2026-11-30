@@ -178,6 +178,42 @@ pub fn check_registry_token(keys: &[VerifyingKey], token: &str) -> Option<String
     (c.scopes == [Scope::Registry] && !c.team.is_empty()).then_some(c.team)
 }
 
+/// Checks a client's token for `sandbox` where Pyo takes it in the
+/// server's place, for a server without Tailscale (relay.rs): signed by
+/// one of Pyo's keys, in time and for that sandbox. Its claims name the
+/// server it's for and its team. Whether it's a client's: [`is_client`].
+pub fn check_client_token(
+    keys: &[VerifyingKey],
+    token: &str,
+    sandbox: &str,
+) -> Result<Claims, pyo_proto::sandbox::token::TokenError> {
+    use pyo_proto::sandbox::token::{Expect, TokenError, verify, verify_signature};
+    let unchecked = verify_signature(token, keys)?;
+    let scope = *unchecked
+        .scopes
+        .first()
+        .ok_or(TokenError::MissingScope(Scope::Exec))?;
+    verify(
+        token,
+        keys,
+        Expect {
+            server: &unchecked.srv,
+            sandbox: Some(sandbox),
+            scope,
+            now: now_secs(),
+        },
+    )
+}
+
+/// Whether a token opens one sandbox with a client's scopes and no more:
+/// never one for every sandbox, the registry, or Pyo's own calls of old.
+pub fn is_client(claims: &Claims) -> bool {
+    claims.sbx != pyo_proto::sandbox::token::ANY_SANDBOX
+        && !claims.team.is_empty()
+        && !claims.scopes.is_empty()
+        && claims.scopes.iter().all(|s| CLIENT_SCOPES.contains(s))
+}
+
 #[cfg(test)]
 pub(crate) fn reset_cache() {
     *KEY.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -241,6 +277,54 @@ mod tests {
             verify(&t.token, &stranger, expect(Some(SBX), Scope::Exec)),
             Err(TokenError::BadSignature)
         );
+    }
+
+    /// Where Pyo takes a client's token in the server's place: only a
+    /// good one for that sandbox, and only a client's.
+    #[test]
+    fn pyo_takes_only_a_clients_token_for_that_sandbox() {
+        let k = SigningKey::generate("sbk_test");
+        let keys = [k.verifying_key()];
+        let t = client_token(&k, SBX, "tm_one", "sbs_one");
+        let c = check_client_token(&keys, &t.token, SBX).unwrap();
+        assert_eq!((c.srv.as_str(), c.team.as_str()), ("sbs_one", "tm_one"));
+        assert!(is_client(&c));
+        assert_eq!(
+            check_client_token(&keys, &t.token, "sbx_otherotherother"),
+            Err(TokenError::WrongSandbox)
+        );
+        assert_eq!(check_client_token(&keys, "not a token", SBX), Err(TokenError::Malformed));
+        let stranger = SigningKey::generate("sbk_test");
+        let theirs = client_token(&stranger, SBX, "tm_one", "sbs_one");
+        assert_eq!(
+            check_client_token(&keys, &theirs.token, SBX),
+            Err(TokenError::BadSignature)
+        );
+        // Run out.
+        let now = now_secs();
+        let old = k.sign(&Claims {
+            kid: String::new(),
+            sbx: SBX.into(),
+            team: "tm_one".into(),
+            srv: "sbs_one".into(),
+            iat: now - 7200,
+            exp: now - 3600,
+            scopes: CLIENT_SCOPES.to_vec(),
+        });
+        assert_eq!(check_client_token(&keys, &old, SBX), Err(TokenError::Expired));
+        // Good tokens that aren't a client's: every sandbox, the registry,
+        // or a scope clients never get.
+        let admin = sign(&k, pyo_proto::sandbox::token::ANY_SANDBOX, "", "sbs_one", &[Scope::Admin], 300);
+        let c = check_client_token(&keys, &admin.token, SBX).unwrap();
+        assert!(!is_client(&c));
+        let lifecycle = sign(&k, SBX, "tm_one", "sbs_one", &[Scope::Exec, Scope::Lifecycle], 300);
+        let c = check_client_token(&keys, &lifecycle.token, SBX).unwrap();
+        assert!(!is_client(&c));
+        let registry = registry_token(&k, SBX, "tm_one");
+        let c = check_client_token(&keys, &registry, SBX).unwrap();
+        assert!(!is_client(&c));
+        let none = sign(&k, SBX, "tm_one", "sbs_one", &[], 300);
+        assert!(check_client_token(&keys, &none.token, SBX).is_err());
     }
 
     #[test]

@@ -16,9 +16,9 @@ export function LiveCommand({
 }: {
   command?: string;
   stale?: boolean;
-  error?: string;
+  error?: ReactNode;
   /** Shown instead of a command when the inputs aren't valid yet. */
-  waiting?: string;
+  waiting?: ReactNode;
   /** Notes under the command. */
   children?: ReactNode;
 }) {

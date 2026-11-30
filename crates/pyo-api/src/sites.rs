@@ -13,6 +13,14 @@
 //!   complete and not removed.
 //! - The newest [`KEEP`] folders of each service stay for rollbacks; older
 //!   ones, and those of deleted services, are removed by [`sweeper`].
+//! - A Pyo with no store of its own (Pyo Cloud, [`store_on_cluster`])
+//!   keeps the files in each cluster's own store instead, which only the
+//!   cluster reaches (pyo-proto system.rs `STATIC_STORE_*`, set up by the
+//!   agent): a builder in that cluster puts them there itself
+//!   (`siteOnCluster` jobs), the manifest says so (`onCluster`) and
+//!   `pyo-static` reads them there. Pyo keeps only the manifest. Its
+//!   removed folders are the agent's to delete: it asks for them in a
+//!   signed answer ([`removed_on_cluster`]) and says when they're gone.
 
 use crate::error::Json;
 use std::time::Duration;
@@ -48,9 +56,21 @@ pub fn builder_routes() -> Router<AppState> {
         .route("/jobs/{id}/site/done", post(finish_upload))
 }
 
-/// The agent's route, under `/api/agent/v1`: its `pyo-static`'s login.
+/// The agent's routes, under `/api/agent/v1`: its `pyo-static`'s login,
+/// and the folders to delete from the cluster's store.
 pub fn agent_routes() -> Router<AppState> {
-    Router::new().route("/static-login", get(static_login))
+    Router::new()
+        .route("/static-login", get(static_login))
+        .route(
+            "/static-sites/removed",
+            get(removed_on_cluster).post(removed_from_cluster),
+        )
+}
+
+/// Whether static sites' files are kept in each cluster's own store: this
+/// Pyo has no store of its own.
+pub fn store_on_cluster() -> bool {
+    crate::backup::local_store().is_none()
 }
 
 /// `pyo-static`'s routes, under `/api/static/v1`.
@@ -248,15 +268,24 @@ async fn start_upload(
     Json(m): Json<SiteManifest>,
 ) -> ApiResult<Json<Value>> {
     let (deployment, service, team, cluster) = upload_job(&s, &b, &id).await?;
-    if crate::backup::local_store().is_none() || reader_key().is_none() {
+    if m.on_cluster {
+        // Into the cluster's own store: only from a builder in it.
+        if !store_on_cluster() || !builder_in(&s.db, &b.id, &cluster).await? {
+            return Err(ApiError::bad_request(
+                "This build's files can't be kept in its cluster's store.",
+            ));
+        }
+    } else if crate::backup::local_store().is_none() || reader_key().is_none() {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "This installation has no storage of its own for static sites.",
         ));
     }
     let (files, bytes) = check_manifest(&m).map_err(ApiError::bad_request)?;
-    // The team's bucket and key, made on first use.
-    Store::for_team(&s.db, &team).await?;
+    if !m.on_cluster {
+        // The team's bucket and key, made on first use.
+        Store::for_team(&s.db, &team).await?;
+    }
     sqlx::query(
         "INSERT INTO pyo.static_sites (deployment_id, team_id, service_id, cluster_id, manifest, files, bytes)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -272,6 +301,17 @@ async fn start_upload(
     .execute(&s.db)
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Whether the builder is one of this cluster's.
+pub async fn builder_in(db: &PgPool, builder_id: &str, cluster_id: &str) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pyo.builders WHERE id = $1 AND cluster_id = $2)",
+    )
+    .bind(builder_id)
+    .bind(cluster_id)
+    .fetch_one(db)
+    .await?)
 }
 
 /// One file, streamed to the store. The builder sends its SHA-256
@@ -381,12 +421,16 @@ pub async fn site_for(
 }
 
 /// Whether `pyo-static` should run on a cluster: a service there (not being
-/// deleted) serves a folder, or a rollout of one is under way.
+/// deleted) serves a folder, or a rollout of one is under way, or a static
+/// build is whose files go to the cluster's store (`staticBuild`: the
+/// store must be up when they're ready).
 pub async fn wanted(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pyo.services s JOIN pyo.deployments d ON d.service_id = s.id
-          WHERE s.cluster_id = $1 AND NOT s.deleting AND jsonb_typeof(d.spec->'site') = 'object'
-            AND (d.id = s.current_deployment_id OR d.status NOT IN ('succeeded', 'failed', 'cancelled')))",
+          WHERE s.cluster_id = $1 AND NOT s.deleting
+            AND ((jsonb_typeof(d.spec->'site') = 'object'
+                  AND (d.id = s.current_deployment_id OR d.status NOT IN ('succeeded', 'failed', 'cancelled')))
+                 OR (coalesce((d.data->>'staticBuild')::boolean, false) AND d.status NOT IN ('succeeded', 'failed', 'cancelled'))))",
     )
     .bind(cluster_id)
     .fetch_one(&mut **tx)
@@ -539,6 +583,17 @@ async fn file(
         return Err(ApiError::not_found("File"));
     }
     let team = published(&s.db, &r, &site, &deploy).await?;
+    let on_cluster: bool = sqlx::query_scalar(
+        "SELECT coalesce((manifest->>'onCluster')::boolean, false) FROM pyo.static_sites WHERE deployment_id = $1",
+    )
+    .bind(&deploy)
+    .fetch_one(&s.db)
+    .await?;
+    if on_cluster {
+        return Err(ApiError::conflict(
+            "This site's files are in its cluster's own store.",
+        ));
+    }
     let store = Store::for_team(&s.db, &team).await?;
     let res = store
         .request(
@@ -588,7 +643,8 @@ async fn mark_removed(db: &PgPool) -> anyhow::Result<u64> {
 /// Deletes the files of folders marked removed, then their rows.
 async fn remove_files(db: &PgPool) -> anyhow::Result<()> {
     let rows: Vec<(String, String, String, Value)> = sqlx::query_as(
-        "SELECT deployment_id, team_id, service_id, manifest FROM pyo.static_sites WHERE removed_at IS NOT NULL ORDER BY removed_at LIMIT 20",
+        "SELECT deployment_id, team_id, service_id, manifest FROM pyo.static_sites
+          WHERE removed_at IS NOT NULL AND NOT coalesce((manifest->>'onCluster')::boolean, false) ORDER BY removed_at LIMIT 20",
     )
     .fetch_all(db)
     .await?;
@@ -612,10 +668,9 @@ async fn remove_files(db: &PgPool) -> anyhow::Result<()> {
 }
 
 /// Every 10 minutes: removes the folders no deployment will serve again.
+/// Those in a cluster's own store are only marked: the agent deletes them
+/// ([`removed_on_cluster`]).
 pub async fn sweeper(db: PgPool) {
-    if crate::backup::local_store().is_none() {
-        return;
-    }
     let mut tick = tokio::time::interval(Duration::from_secs(10 * 60));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -624,10 +679,76 @@ pub async fn sweeper(db: PgPool) {
             tracing::warn!(error = %format!("{e:#}"), "couldn't pick the static sites' folders to remove");
             continue;
         }
+        if crate::backup::local_store().is_none() {
+            continue;
+        }
         if let Err(e) = remove_files(&db).await {
             tracing::warn!(error = %format!("{e:#}"), "couldn't remove a static site's folder");
         }
     }
+}
+
+// ── A cluster's own store (the agent) ─────────────────────────────────────
+
+/// Folders at most handed to the agent at once.
+const REMOVED_AT_ONCE: i64 = 5;
+
+/// The removed folders whose files are in this cluster's store, with their
+/// files, for the agent to delete: `{ "deploys": [{ "deploy", "files" }] }`.
+/// Signed for the cluster where Pyo has a signer (agent.rs `signed_reply`):
+/// an agent deletes nothing on an answer it can't check.
+async fn removed_on_cluster(
+    State(s): State<AppState>,
+    cluster: crate::agent::AgentCluster,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let rows: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT deployment_id, manifest FROM pyo.static_sites
+          WHERE cluster_id = $1 AND removed_at IS NOT NULL AND coalesce((manifest->>'onCluster')::boolean, false)
+          ORDER BY removed_at LIMIT $2",
+    )
+    .bind(&cluster.id)
+    .bind(REMOVED_AT_ONCE)
+    .fetch_all(&s.db)
+    .await?;
+    let deploys: Vec<Value> = rows
+        .into_iter()
+        .map(|(deploy, manifest)| {
+            let m: SiteManifest = serde_json::from_value(manifest).unwrap_or_default();
+            json!({ "deploy": deploy, "files": m.files.into_iter().map(|f| f.path).collect::<Vec<_>>() })
+        })
+        .collect();
+    let reply = json!({ "deploys": deploys });
+    Ok(Json(
+        crate::agent::signed_reply(&cluster.id, &headers, reply).await,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct Removed {
+    deploys: Vec<String>,
+}
+
+/// The agent deleted these folders' files from the cluster's store: their
+/// rows go.
+async fn removed_from_cluster(
+    State(s): State<AppState>,
+    cluster: crate::agent::AgentCluster,
+    Json(r): Json<Removed>,
+) -> ApiResult<Json<Value>> {
+    let done = sqlx::query(
+        "DELETE FROM pyo.static_sites
+          WHERE cluster_id = $1 AND deployment_id = ANY($2) AND removed_at IS NOT NULL
+            AND coalesce((manifest->>'onCluster')::boolean, false)",
+    )
+    .bind(&cluster.id)
+    .bind(&r.deploys)
+    .execute(&s.db)
+    .await?;
+    if done.rows_affected() > 0 {
+        tracing::info!(cluster = %cluster.id, folders = done.rows_affected(), "removed static sites' folders from a cluster's store");
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[cfg(test)]
@@ -647,7 +768,7 @@ mod tests {
     fn a_folder_is_checked_before_its_upload() {
         let ok = SiteManifest {
             files: vec![file("index.html", 10), file("a/b.css", 5)],
-            index_fallback: false,
+            ..Default::default()
         };
         assert_eq!(check_manifest(&ok), Ok((2, 15)));
         let mut m = ok.clone();

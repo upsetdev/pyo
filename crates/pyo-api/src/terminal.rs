@@ -43,7 +43,8 @@ const AGENT_WAIT: Duration = Duration::from_secs(20);
 const RELAY_TICKET: &str = "x-pyo-relay-ticket";
 
 /// Sockets waiting for their agent's, by session id: terminals' and log
-/// follows' (logfollow.rs).
+/// follows' (logfollow.rs). Also a sandbox client's call waiting for its
+/// server's socket (sandbox/relay.rs).
 pub type Waiting = Arc<Mutex<HashMap<String, oneshot::Sender<WebSocket>>>>;
 
 pub fn routes() -> Router<AppState> {
@@ -379,7 +380,7 @@ async fn relayed(
 const KEEPALIVE: Duration = Duration::from_secs(30);
 
 /// A ticker for [`KEEPALIVE`], its first tick a whole period away.
-fn keepalive() -> tokio::time::Interval {
+pub(crate) fn keepalive() -> tokio::time::Interval {
     let mut t = tokio::time::interval_at(tokio::time::Instant::now() + KEEPALIVE, KEEPALIVE);
     t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     t

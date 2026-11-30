@@ -726,13 +726,15 @@ async fn save(s: &AppState, id: &str, domain: &str, issued: &Issued) -> Result<(
 /// Puts the saved certificate on the server.
 async fn deliver(s: &AppState, id: &str) -> Result<(), String> {
     let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT sv.address, e.cert_pem, e.key_sealed FROM pyo.sandbox_edges e
+        "SELECT coalesce(sv.address, CASE WHEN sv.relay AND sv.joined_at IS NOT NULL THEN '' END), e.cert_pem, e.key_sealed
+           FROM pyo.sandbox_edges e
            JOIN pyo.sandbox_servers sv ON sv.id = e.server_id WHERE e.server_id = $1",
     )
     .bind(id)
     .fetch_optional(&s.db)
     .await
     .map_err(|e| e.to_string())?;
+    // Joined: on its tailnet address, or without Tailscale.
     let Some((Some(_), Some(cert), Some(sealed))) = row else {
         return Err("The server hasn't joined, or there's no certificate.".into());
     };

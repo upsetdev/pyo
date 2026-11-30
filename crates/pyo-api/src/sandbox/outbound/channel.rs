@@ -13,6 +13,9 @@
 //! the signer when the server takes them (`pyosbx1`, the signer picks the
 //! sequence number), and answered with the daemon's [`DaemonResult`].
 //! [`ask`] queues one and waits for its answer.
+//!
+//! A server with no tailnet also dials a socket here for each client call
+//! that goes through Pyo (`/relay/{session}`, sandbox/relay.rs).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +55,7 @@ pub fn routes(state: AppState, signer: Option<Arc<dyn CommandSigner>>) -> Router
         .route(wire::COMMANDS_PATH, get(poll))
         .route("/commands/{id}", post(result))
         .route(wire::REPORT_PATH, post(report))
+        .merge(super::super::relay::daemon_routes())
         .layer(axum::middleware::from_fn_with_state(state, verify));
     Router::new()
         .route(
@@ -163,7 +167,7 @@ pub async fn verify(State(s): State<AppState>, req: Request, next: Next) -> Resp
 
 /// A transaction lowered to the server's team. An installation's server
 /// has none: its queries are bound to its server alone.
-async fn team_tx(s: &AppState, server: &SandboxServer) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
+pub(crate) async fn team_tx(s: &AppState, server: &SandboxServer) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
     let mut tx = s.db.begin().await?;
     if let Some(team) = &server.team_id {
         crate::rls::scope_team(&mut tx, team).await?;
@@ -217,7 +221,8 @@ async fn renew_key(
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Kinds a team whose plan holds commands back still gets: reads and
-/// removals (gate.rs).
+/// removals (gate.rs). Not `relay`: a call through Pyo is refused before
+/// its command is queued (sandbox/relay.rs), as an exec is held back here.
 const ALLOWED_WHEN_HELD: &[&str] = &["get", "list", "report", "template", "delete", "closePort", "deleteTemplate"];
 
 /// A command's `type`.
@@ -509,7 +514,8 @@ async fn report(
     }
     let mut tx = team_tx(&s, &server).await?;
     let state: Option<String> = sqlx::query_scalar(
-        "SELECT state FROM pyo.sandbox_servers WHERE id = $1 AND team_id IS NOT DISTINCT FROM $2 AND outbound AND address IS NOT NULL",
+        "SELECT state FROM pyo.sandbox_servers WHERE id = $1 AND team_id IS NOT DISTINCT FROM $2 AND outbound
+            AND (address IS NOT NULL OR (relay AND joined_at IS NOT NULL))",
     )
     .bind(&server.id)
     .bind(&server.team_id)
