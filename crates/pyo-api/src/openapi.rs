@@ -33,6 +33,7 @@ use crate::{auth::KeyAccess, error::ErrorBody, ops::Op};
         crate::ops::state,
         crate::ops::me,
         crate::ops::meta,
+        crate::ops::can_add_server,
         crate::ops::run,
         crate::ops::service_logs,
         crate::volumes::snapshots,

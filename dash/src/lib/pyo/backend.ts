@@ -15,6 +15,7 @@ import type {
   GitRepo,
   User,
 } from "./types";
+import type { CanAddServer } from "./addServerGate";
 
 export class ApiError extends Error {
   constructor(
@@ -937,6 +938,10 @@ export type Meta = {
   publicUrl: string | null;
 };
 export const fetchMeta = () => request<Meta>("/api/v1/meta");
+
+/** Whether a team may add a server (Pyo Cloud: its plan covers one more). */
+export const fetchCanAddServer = (team: string) =>
+  request<CanAddServer>(`/api/v1/can-add-server?${new URLSearchParams({ team })}`);
 
 /** How often a Pyo Cloud plan is paid. */
 export type BillingInterval = "month" | "year";

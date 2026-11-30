@@ -1,5 +1,6 @@
 import { NeedsTailscale } from "~/components/pyo/Tailscale";
 import { useHosted } from "~/components/pyo/Managed";
+import { AddServerGate } from "~/components/pyo/AddServerGate";
 import { TailnetLockWait } from "~/components/pyo/TailnetLock";
 import { TreeStructureIcon } from "@phosphor-icons/react";
 import { site } from "~/config/site";
@@ -63,8 +64,19 @@ function AddServer() {
         />
       </Page>
     );
-  // Keyed: picking another cluster starts its form afresh.
-  return <JoinForm key={c.id} clusterId={c.id} clusterName={c.name} />;
+  // Keyed: picking another cluster starts its form afresh. On Pyo Cloud it
+  // waits for the team's plan to cover a new server.
+  return (
+    <Page width="max-w-2xl">
+      <PageHeader
+        title="Add server"
+        description="Join a server to a cluster."
+      />
+      <AddServerGate>
+        <JoinForm key={c.id} clusterId={c.id} clusterName={c.name} />
+      </AddServerGate>
+    </Page>
+  );
 }
 
 function JoinForm({
@@ -145,11 +157,7 @@ function JoinForm({
   const base = `/clusters/${clusterName}`;
 
   return (
-    <Page width="max-w-2xl">
-      <PageHeader
-        title="Add server"
-        description="Join a server to a cluster."
-      />
+    <>
       {hosted === false ? (
         <Segmented
           label="How"
@@ -383,6 +391,6 @@ function JoinForm({
           </ButtonLink>
         )}
       </div>
-    </Page>
+    </>
   );
 }

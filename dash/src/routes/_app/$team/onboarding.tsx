@@ -9,6 +9,7 @@ import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Layered } from "~/components/ui/Layered";
 import { Callout, Page } from "~/components/ui/Panel";
 import { AgentInstall } from "~/components/pyo/AgentInstall";
+import { AddServerRefused, useAddServerGate } from "~/components/pyo/AddServerGate";
 import { ClusterChecklist } from "~/components/pyo/ClusterChecklist";
 import { LiveCommand } from "~/components/pyo/LiveCommand";
 import { SetupChecklist } from "~/components/pyo/SetupChecklist";
@@ -312,7 +313,22 @@ function StepRow({
   );
 }
 
+// On Pyo Cloud the step waits for the team's plan to cover a new server:
+// the command makes a cluster.
 function ConnectServer({ n }: { n: number }) {
+  const gate = useAddServerGate();
+  if (gate.kind === "wait") return null;
+  if (gate.kind === "open") return <ConnectForm n={n} />;
+  return (
+    <Layered title={<StepTitle n={n}>Connect a server</StepTitle>}>
+      <div className="p-5">
+        <AddServerRefused message={gate.message} />
+      </div>
+    </Layered>
+  );
+}
+
+function ConnectForm({ n }: { n: number }) {
   const c = useClusterDraft();
   return (
     <>

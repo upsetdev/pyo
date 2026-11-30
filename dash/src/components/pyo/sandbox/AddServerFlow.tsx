@@ -11,6 +11,7 @@ import {
   useCloudOptions,
   type CloudChoice,
 } from "~/components/pyo/Hetzner";
+import { AddServerGate } from "~/components/pyo/AddServerGate";
 import { useHosted } from "~/components/pyo/Managed";
 import { NeedsTailscale } from "~/components/pyo/Tailscale";
 import { Button, ButtonLink } from "~/components/ui/Button";
@@ -28,9 +29,9 @@ import { AddSandboxServer, RuntimeBadge } from "./common";
 // Add a sandbox server: two square tiles first. "Hetzner" has Pyo buy the
 // server and set it up (or connects Hetzner first). "Command line" is the
 // one-line sandbox.sh for a server you have, shown as soon as it's picked.
-// On Pyo Cloud only the command shows, as the page opens. A server joins the
-// tailnet when there's one, then Pyo over HTTPS. Hetzner still needs
-// Tailscale.
+// On Pyo Cloud only the command shows, as the page opens, once the team's
+// plan covers a new server. A server joins the tailnet when there's one,
+// then Pyo over HTTPS. Hetzner still needs Tailscale.
 
 type How = "hetzner" | "command";
 
@@ -44,7 +45,12 @@ export function AddSandboxServerFlow() {
   const hosted = useHosted();
   if (made) return <CloudSetup id={made.id} name={made.name} />;
   if (hosted === undefined) return null;
-  if (hosted) return <AddSandboxServer suggested={suggested} />;
+  if (hosted)
+    return (
+      <AddServerGate>
+        <AddSandboxServer suggested={suggested} />
+      </AddServerGate>
+    );
   return (
     <div className="space-y-5">
       <OptionTiles label="How">
