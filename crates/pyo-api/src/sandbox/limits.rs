@@ -350,133 +350,136 @@ mod tests {
     /// of its own: other tests leave installation servers behind). A team's
     /// owners and admins set its limits while every server is its own. Once
     /// the installation has a server every team shares, only its admin can.
-    #[tokio::test]
+    #[test]
     #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
-    async fn who_sets_a_teams_limits() {
-        use crate::auth::User;
-        use serde_json::json;
-        use sqlx::PgPool;
-        use sqlx::postgres::PgConnectOptions;
-        let opts: PgConnectOptions = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
-        let root = PgPool::connect_with(opts.clone()).await.unwrap();
-        let name = format!("pyo_limits_{}", std::process::id());
-        for q in [
-            format!("DROP DATABASE IF EXISTS {name}"),
-            format!("CREATE DATABASE {name}"),
-        ] {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(q))
-                .execute(&root)
-                .await
-                .unwrap();
-        }
-        let db = PgPool::connect_with(opts.database(&name)).await.unwrap();
-        crate::migrate::run(&db).await.unwrap();
-        let s = super::super::e2e::test_state(db.clone());
+    fn who_sets_a_teams_limits() {
+        // ops::run_json's future is too big for a test thread's stack.
+        crate::teamsec_tests::run_big(async {
+            use crate::auth::User;
+            use serde_json::json;
+            use sqlx::PgPool;
+            use sqlx::postgres::PgConnectOptions;
+            let opts: PgConnectOptions = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+            let root = PgPool::connect_with(opts.clone()).await.unwrap();
+            let name = format!("pyo_limits_{}", std::process::id());
+            for q in [
+                format!("DROP DATABASE IF EXISTS {name}"),
+                format!("CREATE DATABASE {name}"),
+            ] {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(q))
+                    .execute(&root)
+                    .await
+                    .unwrap();
+            }
+            let db = PgPool::connect_with(opts.database(&name)).await.unwrap();
+            crate::migrate::run(&db).await.unwrap();
+            let s = super::super::e2e::test_state(db.clone());
 
-        let user = |id: &str, is_admin: bool| User {
-            id: id.into(),
-            name: id.into(),
-            email: format!("{id}@limits.test"),
-            timezone: "UTC".into(),
-            is_admin,
-            must_set_up: false,
-            key: None,
-        };
-        let (owner, dev, other, install) = (
-            user("usr_owner", false),
-            user("usr_dev", false),
-            user("usr_other", false),
-            user("usr_install", true),
-        );
-        for u in [&owner, &dev, &other, &install] {
-            sqlx::query(
-                "INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $2, $1, '')",
-            )
-            .bind(&u.id)
-            .bind(&u.email)
-            .execute(&db)
-            .await
-            .unwrap();
-        }
-        for t in ["tm_a", "tm_b"] {
-            sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
-                .bind(t)
-                .execute(&db)
-                .await
-                .unwrap();
-        }
-        for (u, team, role) in [
-            (&owner, "tm_a", "admin"),
-            (&dev, "tm_a", "developer"),
-            (&other, "tm_b", "owner"),
-        ] {
-            sqlx::query("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $4, $5, 'active')")
-                .bind(format!("mem_{}", u.id))
-                .bind(team)
+            let user = |id: &str, is_admin: bool| User {
+                id: id.into(),
+                name: id.into(),
+                email: format!("{id}@limits.test"),
+                timezone: "UTC".into(),
+                is_admin,
+                must_set_up: false,
+                key: None,
+            };
+            let (owner, dev, other, install) = (
+                user("usr_owner", false),
+                user("usr_dev", false),
+                user("usr_other", false),
+                user("usr_install", true),
+            );
+            for u in [&owner, &dev, &other, &install] {
+                sqlx::query(
+                    "INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $2, $1, '')",
+                )
                 .bind(&u.id)
                 .bind(&u.email)
-                .bind(role)
                 .execute(&db)
                 .await
                 .unwrap();
-        }
-        let server = |id: &str, team: Option<&str>| {
-            sqlx::query("INSERT INTO pyo.sandbox_servers (id, team_id, name, state, created_by) VALUES ($1, $2, $1, 'ready', 'test')")
-                .bind(id.to_owned())
-                .bind(team.map(str::to_owned))
-        };
-        server("sbs_a", Some("tm_a")).execute(&db).await.unwrap();
+            }
+            for t in ["tm_a", "tm_b"] {
+                sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+                    .bind(t)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+            for (u, team, role) in [
+                (&owner, "tm_a", "admin"),
+                (&dev, "tm_a", "developer"),
+                (&other, "tm_b", "owner"),
+            ] {
+                sqlx::query("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $4, $5, 'active')")
+                    .bind(format!("mem_{}", u.id))
+                    .bind(team)
+                    .bind(&u.id)
+                    .bind(&u.email)
+                    .bind(role)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+            let server = |id: &str, team: Option<&str>| {
+                sqlx::query("INSERT INTO pyo.sandbox_servers (id, team_id, name, state, created_by) VALUES ($1, $2, $1, 'ready', 'test')")
+                    .bind(id.to_owned())
+                    .bind(team.map(str::to_owned))
+            };
+            server("sbs_a", Some("tm_a")).execute(&db).await.unwrap();
 
-        let set = |u: &User, running: i32| {
-            let op = json!({ "op": "setSandboxLimits", "teamId": "tm_a", "limits": {
-                "maxRunning": running, "maxCpus": 64, "maxMemoryMib": 65536, "maxDiskMib": 512000, "maxTtlSecs": null,
-            }});
-            let (s, u) = (s.clone(), u.clone());
-            async move { crate::ops::run_json(&s, &u, op).await }
-        };
-        let saved = || async {
-            let mut c = db.acquire().await.unwrap();
-            load(&mut c, "tm_a").await.unwrap()
-        };
+            let set = |u: &User, running: i32| {
+                let op = json!({ "op": "setSandboxLimits", "teamId": "tm_a", "limits": {
+                    "maxRunning": running, "maxCpus": 64, "maxMemoryMib": 65536, "maxDiskMib": 512000, "maxTtlSecs": null,
+                }});
+                let (s, u) = (s.clone(), u.clone());
+                async move { crate::ops::run_json(&s, &u, op).await }
+            };
+            let saved = || async {
+                let mut c = db.acquire().await.unwrap();
+                load(&mut c, "tm_a").await.unwrap()
+            };
 
-        // Only its own server: the team's admin sets them.
-        assert!(
-            !installation_sets(&mut db.acquire().await.unwrap())
-                .await
-                .unwrap()
-        );
-        set(&owner, 40).await.unwrap();
-        assert_eq!(saved().await.max_running, 40);
-        assert_eq!(saved().await.max_ttl_secs, None);
-        // A developer can't, nor another team's owner.
-        let e = set(&dev, 1).await.unwrap_err();
-        assert!(e.message.contains("owners and admins"), "{}", e.message);
-        assert!(set(&other, 1).await.is_err());
-        assert_eq!(saved().await.max_running, 40);
+            // Only its own server: the team's admin sets them.
+            assert!(
+                !installation_sets(&mut db.acquire().await.unwrap())
+                    .await
+                    .unwrap()
+            );
+            set(&owner, 40).await.unwrap();
+            assert_eq!(saved().await.max_running, 40);
+            assert_eq!(saved().await.max_ttl_secs, None);
+            // A developer can't, nor another team's owner.
+            let e = set(&dev, 1).await.unwrap_err();
+            assert!(e.message.contains("owners and admins"), "{}", e.message);
+            assert!(set(&other, 1).await.is_err());
+            assert_eq!(saved().await.max_running, 40);
 
-        // A server every team shares: the installation's admin only.
-        server("sbs_shared", None).execute(&db).await.unwrap();
-        assert!(
-            installation_sets(&mut db.acquire().await.unwrap())
-                .await
-                .unwrap()
-        );
-        let e = set(&owner, 5).await.unwrap_err();
-        assert!(
-            e.message.contains("installation's admin sets"),
-            "{}",
-            e.message
-        );
-        assert_eq!(saved().await.max_running, 40);
-        set(&install, 5).await.unwrap();
-        assert_eq!(saved().await.max_running, 5);
+            // A server every team shares: the installation's admin only.
+            server("sbs_shared", None).execute(&db).await.unwrap();
+            assert!(
+                installation_sets(&mut db.acquire().await.unwrap())
+                    .await
+                    .unwrap()
+            );
+            let e = set(&owner, 5).await.unwrap_err();
+            assert!(
+                e.message.contains("installation's admin sets"),
+                "{}",
+                e.message
+            );
+            assert_eq!(saved().await.max_running, 40);
+            set(&install, 5).await.unwrap();
+            assert_eq!(saved().await.max_running, 5);
 
-        db.close().await;
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "DROP DATABASE IF EXISTS {name}"
-        )))
-        .execute(&root)
-        .await
-        .unwrap();
+            db.close().await;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS {name}"
+            )))
+            .execute(&root)
+            .await
+            .unwrap();
+        });
     }
 }
