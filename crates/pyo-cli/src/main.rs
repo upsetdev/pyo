@@ -1665,6 +1665,7 @@ mod tests {
             })
         ));
         assert!(parse(&["pyo", "sandbox", "create", "x", "--network", "wifi"]).is_err());
+        assert!(parse(&["pyo", "sandbox", "exec", "sbx_a"]).is_err());
     }
 
     #[test]
@@ -1688,6 +1689,5 @@ mod tests {
             parse(&["pyo", "agents", "--dry-run"]),
             Ok(Command::Agents { dry_run: true, .. })
         ));
-        assert!(parse(&["pyo", "sandbox", "exec", "sbx_a"]).is_err());
     }
 }
