@@ -1,6 +1,6 @@
 # Development images
 
-CI builds Pyo's images and sandbox server files for each commit on `dev` and publishes them on ghcr.io. Development installs use them instead of building locally (`scripts/pyo-up.sh --ci`). A development build's sandbox servers install their files from them (`sandbox.sh --dev-commit`). They aren't releases, and an installed Pyo never takes them as one.
+CI builds Pyo's images and sandbox server files for each commit on `dev` and publishes them on ghcr.io. Development installs use them instead of building locally (`scripts/pyo-up.sh --ci`). A development build's sandbox servers install their files from them (`sandbox.sh --dev-commit`), and its servers take `pyo-server` from them (`server.sh --dev-commit`). They aren't releases, and an installed Pyo never takes them as one.
 
 ## Where they are
 
@@ -8,9 +8,9 @@ CI builds Pyo's images and sandbox server files for each commit on `dev` and pub
 | --- | --- |
 | Each image release.yml builds, by its old nested name | `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, such as `pyo-dev/agent:<commit>` and `pyo-dev/postgres:16-<commit>` |
 | The newest commit's images | the same, at `:dev` (`postgres:16-dev`) |
-| The commit's files: `release.json`, its Sigstore bundle, `sandbox.sh` and the four sandbox server tarballs | the OCI artifact `ghcr.io/upsetdev/pyo-dev/release:<commit>`, and `:dev` |
+| The commit's files: `release.json`, its Sigstore bundle, `sandbox.sh`, the four sandbox server tarballs, and `pyo-server-linux-x86_64` and `pyo-server-linux-aarch64` | the OCI artifact `ghcr.io/upsetdev/pyo-dev/release:<commit>`, and `:dev` |
 
-`<commit>` is the full commit hash. The artifact's `release.json` lists the commit, the crate version, each image pinned by digest, the SHA-256 of each sandbox tarball (`sandbox`, `sandboxGvisor`) and of `sandbox.sh`. It isn't a release's `release.json`: it has no manifests, and its version is the crate's version on `dev`.
+`<commit>` is the full commit hash. The artifact's `release.json` lists the commit, the crate version, each image pinned by digest, the SHA-256 of each sandbox tarball (`sandbox`, `sandboxGvisor`), of each `pyo-server` (`server`, by `linux-<arch>`) and of `sandbox.sh`. It isn't a release's `release.json`: it has no manifests, and its version is the crate's version on `dev`.
 
 Pull them without logging in once the packages are public. GitHub makes each new package private. The workflow's last job warns about each package that isn't public yet.
 
@@ -33,7 +33,7 @@ A release is signed as `release.yml` at a `v*` tag. These things keep a developm
 ## Cost
 
 - GitHub's standard runners: `ubuntu-24.04`, and `ubuntu-24.04-arm` for the arm64 sandbox files.
-- The seven Rust images are built in one job. They share one build of the binaries, with the `dev-release` profile.
+- The seven Rust images are built in one job. They share one build of the binaries, with the `dev-release` profile. `pyo-server` for x86-64 comes from the same build. `pyo-server` for arm64 is built on an `ubuntu-24.04-arm` runner.
 - `waf`, `geoip`, the three Postgres images and the two MOCO images also carry a tag of what they're built from. That's `scripts/image-tags.sh` for `waf`, `geoip` and MOCO, as releases tag them, and the Dockerfile's git hash for Postgres. When that tag is already published and signed on `dev`, the commit gets the existing image under its own tag, and the image isn't built again.
 - The guest kernel is the one the last release kept on ghcr.io for its tag (`scripts/image-tags.sh sandbox-kernel`), else `sandbox.yml`'s cache, else it's built.
 - There is no CVE scan, provenance or SBOM. Releases have them.
@@ -49,7 +49,9 @@ A development build's sandbox server command differs in two ways:
 
 `sandbox.sh` then takes the commit's artifact, checks its `release.json` against the dev workflow's signature and the commit, and checks each tarball against the SHA-256 it lists. A released build is unchanged: `pyo.dev/v/<version>/sandbox.sh` and `--version`.
 
-For a local build, `pyo-up.sh` picks the commit like this. It starts at the newest commit on `origin/dev` at or before the point where your branch leaves it. Then it goes back up to 20 commits to the first one CI published. `PYO_UP_DEV_COMMIT` picks the commit yourself. Your local changes to `sandbox.sh` or the sandbox daemon aren't in that commit's files.
+`pyo-server` works the same way. The bootstrap of a development build is `https://raw.githubusercontent.com/upsetdev/pyo/<commit>/deploy/server.sh`, run with `--dev-commit <commit>`. It takes the commit's artifact, checks its `release.json` against the dev workflow's signature and the commit, and checks `pyo-server` against its `server` sum. A `pyo-server` you built yourself runs with `--bin FILE --dev`, unchecked.
+
+For a local build, `pyo-up.sh` picks the commit like this. It starts at the newest commit on `origin/dev` at or before the point where your branch leaves it. Then it goes back up to 20 commits to the first one CI published. `PYO_UP_DEV_COMMIT` picks the commit yourself. Your local changes to `sandbox.sh`, the sandbox daemon or `pyo-server` aren't in that commit's files.
 
 ## Deploy CI's images
 

@@ -4,8 +4,9 @@ name: Release
 # ghcr.io/upsetdev/<name> (deploy/pyo-images.json), copied with their
 # signatures to Docker Hub (docker.io/upsetdev/<name>) and to their old
 # nested names, and a GitHub release with
-# the CLI for each platform, the verifier, the sandbox server files, the
-# install scripts and release.json (what the dashboard's updates apply).
+# the CLI for each platform, the verifier, pyo-server, the sandbox server
+# files, the install scripts and release.json (what the dashboard's
+# updates apply).
 # Then pyo.dev is rebuilt, to serve the release's install scripts. See
 # RELEASING.md.
 #
@@ -171,6 +172,42 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verifier-linux-aarch64
+          path: out/
+          if-no-files-found: error
+
+  # pyo-server for Linux on Arm, built on an Arm runner like the verifier.
+  # Linux x86-64's comes from pyo.Dockerfile's `server` target, in the
+  # release job. Static (musl): deploy/server.sh installs it on any
+  # customer's server.
+  server:
+    name: pyo-server (Linux on Arm)
+    needs: verify
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --release --locked -p pyo-server --target aarch64-unknown-linux-musl
+          mkdir out
+          cp target/aarch64-unknown-linux-musl/release/pyo-server out/pyo-server-linux-aarch64
+      # It runs on the platform it's for, and says the tag's version:
+      # server.sh compares it with the release it asked for.
+      - name: Check it runs
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          got=$(out/pyo-server-linux-aarch64 version)
+          [ "$got" = "$VERSION" ] || { echo "::error::pyo-server version says \"$got\", not $VERSION."; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-linux-aarch64
           path: out/
           if-no-files-found: error
 
@@ -445,7 +482,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [verify, images, dockerhub, cli, verifier, sandbox]
+    needs: [verify, images, dockerhub, cli, verifier, server, sandbox]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -512,13 +549,44 @@ jobs:
             file -b "verifier/pyo-verify-linux-$a" | grep -qE 'static(-pie)? linked|statically linked' || { echo "::error::pyo-verify-linux-$a isn't static: $(file -b "verifier/pyo-verify-linux-$a")"; exit 1; }
           done
           sha256sum verifier/pyo-verify-linux-*
+      # pyo-server for each architecture, as the verifier: Linux x86-64's
+      # from pyo.Dockerfile's `server` target, Linux on Arm's from the
+      # server job. release.json lists their sums, so they're signed with
+      # it, and server.sh gets the same sums on its pyo:server-pin lines.
+      - name: Build pyo-server
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/images/pyo.Dockerfile
+          target: server
+          platforms: linux/amd64
+          cache-from: type=gha,scope=rust-${{ github.run_id }}
+          outputs: type=local,dest=server-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-linux-aarch64
+          path: server
+      - name: Check pyo-server
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          cp server-build/pyo-server server/pyo-server-linux-x86_64
+          chmod 755 server/pyo-server-linux-*
+          got=$(server/pyo-server-linux-x86_64 version)
+          [ "$got" = "$VERSION" ] || { echo "::error::pyo-server version says \"$got\", not $VERSION."; exit 1; }
+          for a in x86_64 aarch64; do
+            file -b "server/pyo-server-linux-$a" | grep -qE 'static(-pie)? linked|statically linked' || { echo "::error::pyo-server-linux-$a isn't static: $(file -b "server/pyo-server-linux-$a")"; exit 1; }
+          done
+          ls -l server/pyo-server-linux-*
+          sha256sum server/pyo-server-linux-*
       # What Pyo needs to update itself from the dashboard: the images
       # pinned by the digests that were just signed (waf's, geoip's and
       # MOCO's may be an earlier release's, signed then), and the manifests.
       # Also the install scripts as the release publishes them, written to
-      # release-scripts/ (connect.sh, join.sh and sandbox.sh with this
-      # version on their pyo:release-version line, connect.sh with the
-      # verifier's sums on its pyo:verify-pin lines), and their SHA-256:
+      # release-scripts/ (connect.sh, join.sh, sandbox.sh and server.sh with
+      # this version on their pyo:release-version line, connect.sh with the
+      # verifier's sums on its pyo:verify-pin lines, server.sh with
+      # pyo-server's on its pyo:server-pin lines), and their SHA-256:
       # pyo.dev serves only scripts that match these signed sums.
       - name: Write release.json
         env:
@@ -542,8 +610,8 @@ jobs:
             --sandbox-aarch64 "$(cut -d' ' -f1 sandbox/pyo-sandbox-linux-aarch64.tar.gz.sha256)" \
             --sandbox-gvisor-x86_64 "$(cut -d' ' -f1 sandbox/pyo-sandbox-gvisor-linux-x86_64.tar.gz.sha256)" \
             --sandbox-gvisor-aarch64 "$(cut -d' ' -f1 sandbox/pyo-sandbox-gvisor-linux-aarch64.tar.gz.sha256)" \
-            --verifier verifier --scripts release-scripts > release.json
-          jq '{version, images, mirrors, k3s, minFrom, manualOnly, beforeYouUpdate, agentAccess, sandbox, sandboxGvisor, verifier, scripts, migrations: (.migrations | length)}' release.json
+            --verifier verifier --server server --scripts release-scripts > release.json
+          jq '{version, images, mirrors, k3s, minFrom, manualOnly, beforeYouUpdate, agentAccess, sandbox, sandboxGvisor, verifier, server, scripts, migrations: (.migrations | length)}' release.json
       # The verifier's sums are the files', and connect.sh carries them.
       - name: Check release.json's verifier
         env:
@@ -555,6 +623,19 @@ jobs:
           for a in x86_64 aarch64; do
             sum=$(jq -r --arg k "linux-$a" '.verifier[$k]' release.json)
             grep -qx "PYO_VERIFY_SHA256_${a^^}=\"$sum\" # pyo:verify-pin $a" release-scripts/connect.sh
+          done
+      # pyo-server's sums are the files', and server.sh carries them and
+      # this release.
+      - name: Check release.json's pyo-server
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          jq -r '.server | to_entries[] | "\(.value)  server/pyo-server-\(.key)"' release.json | sha256sum -c
+          [ "$(jq '.server | length' release.json)" = 2 ]
+          grep -qx "  local release=\"$VERSION\" # pyo:release-version" release-scripts/server.sh
+          for a in x86_64 aarch64; do
+            sum=$(jq -r --arg k "linux-$a" '.server[$k]' release.json)
+            grep -qx "PYO_SERVER_SHA256_${a^^}=\"$sum\" # pyo:server-pin $a" release-scripts/server.sh
           done
       # The release's own upgrader reads it before it's signed: an image
       # it doesn't accept, or an agentAccess that isn't its agent's roles,
@@ -625,8 +706,9 @@ jobs:
       #
       # The install scripts are release-scripts/'s: install.sh (pyo.dev/install.sh
       # is the latest release's), connect.sh (also for install.sh --uninstall),
-      # join.sh, sandbox.sh (beside the sandbox files it installs) and cli.sh,
-      # the CLI's installer.
+      # join.sh, sandbox.sh (beside the sandbox files it installs), server.sh
+      # (the bootstrap, beside the pyo-server it installs) and cli.sh, the
+      # CLI's installer.
       - name: Upload the release as a draft
         id: draft
         env:
@@ -650,8 +732,11 @@ jobs:
             release-scripts/connect.sh
             release-scripts/join.sh
             release-scripts/sandbox.sh
+            release-scripts/server.sh
             verifier/pyo-verify-linux-x86_64
             verifier/pyo-verify-linux-aarch64
+            server/pyo-server-linux-x86_64
+            server/pyo-server-linux-aarch64
             sandbox/pyo-sandbox-linux-x86_64.tar.gz
             sandbox/pyo-sandbox-linux-x86_64.tar.gz.sha256
             sandbox/pyo-sandbox-linux-aarch64.tar.gz
@@ -679,9 +764,9 @@ jobs:
                 --notes-file release-notes.md "${files[@]}"
               ;;
           esac
-      # What the draft holds now: each install script and verifier as
-      # release.json lists it.
-      - name: Check the draft's install scripts and verifier
+      # What the draft holds now: each install script, verifier and
+      # pyo-server as release.json lists it.
+      - name: Check the draft's install scripts, verifier and pyo-server
         if: steps.draft.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -692,6 +777,9 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --pattern 'pyo-verify-*' --dir uploaded-verifier
           jq -r '.verifier | to_entries[] | "\(.value)  uploaded-verifier/pyo-verify-\(.key)"' release.json | sha256sum -c
           [ "$(ls uploaded-verifier | wc -l)" = "$(jq '.verifier | length' release.json)" ]
+          gh release download "$GITHUB_REF_NAME" --pattern 'pyo-server-*' --dir uploaded-server
+          jq -r '.server | to_entries[] | "\(.value)  uploaded-server/pyo-server-\(.key)"' release.json | sha256sum -c
+          [ "$(ls uploaded-server | wc -l)" = "$(jq '.server | length' release.json)" ]
       # A release candidate is a pre-release: never GitHub's latest.
       - name: Publish the release
         if: steps.draft.outputs.published != 'true'
