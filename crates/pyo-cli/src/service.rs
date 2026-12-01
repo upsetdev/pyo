@@ -96,7 +96,7 @@ pub async fn link(api: &Api, service: Option<String>) -> Result<()> {
     let state = api.state().await?;
     if state.services().is_empty() {
         bail!(
-            "You have no services yet. Create one on the dashboard: {}",
+            "You have no services yet. Run pyo deploy in your app's folder to make one from it, or create one on the dashboard: {}",
             api.base
         );
     }
