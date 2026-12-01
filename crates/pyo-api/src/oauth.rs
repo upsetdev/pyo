@@ -15,7 +15,7 @@ use crate::error::Json;
 use crate::error::Query;
 use axum::{
     Form, Router,
-    extract::{FromRequestParts, State},
+    extract::{FromRequestParts, RawQuery, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -141,9 +141,15 @@ pub fn routes() -> Router<AppState> {
         .route("/approve", post(approve))
 }
 
-async fn resource_metadata(headers: HeaderMap) -> Json<Value> {
+/// Asked for at the whole tool list's address (`/api/mcp?tools=all`), it
+/// names that address, as RFC 9728 has a resource's metadata do.
+async fn resource_metadata(headers: HeaderMap, RawQuery(query): RawQuery) -> Json<Value> {
+    let mut resource = mcp_resource(&headers);
+    if query.as_deref() == Some(crate::mcp::ALL_TOOLS) {
+        resource = format!("{resource}?{}", crate::mcp::ALL_TOOLS);
+    }
     Json(json!({
-        "resource": mcp_resource(&headers),
+        "resource": resource,
         "authorization_servers": [base_url(&headers)],
         "scopes_supported": SCOPES,
         "bearer_methods_supported": ["header"],
@@ -213,15 +219,25 @@ fn redirect_origin(uri: &str) -> String {
 
 /// The resource a client asked for must be this server's MCP endpoint
 /// (RFC 8707), at one of the addresses it has: a token is only ever good
-/// there. None asked: fine.
+/// there. None asked: fine. Its whole tool list's address
+/// (`/api/mcp?tools=all`, mcp.rs) is the same endpoint.
 fn resource_ok(asked: Option<&str>, ours: &[String]) -> bool {
     asked.is_none_or(|r| {
         r.is_empty()
-            || ours.iter().any(|o| {
-                o.trim_end_matches('/')
-                    .eq_ignore_ascii_case(r.trim_end_matches('/'))
-            })
+            || ours
+                .iter()
+                .any(|o| endpoint(o).eq_ignore_ascii_case(endpoint(r)))
     })
+}
+
+/// An MCP address without `?tools=all` or a trailing slash. Any other query
+/// stays, so it matches nothing of ours.
+fn endpoint(r: &str) -> &str {
+    r.strip_suffix(crate::mcp::ALL_TOOLS)
+        .and_then(|b| b.strip_suffix('?'))
+        .filter(|b| !b.is_empty())
+        .unwrap_or(r)
+        .trim_end_matches('/')
 }
 
 /// This installation's MCP endpoint at each of its addresses: the one the
@@ -587,10 +603,14 @@ impl FromRequestParts<AppState> for OAuthUser {
             crate::ratelimit::ClientIp::from_request_parts(parts, s).await;
         // 401 points the client at how to get a token (RFC 9728).
         let challenge = |error: Option<&str>| {
-            let meta = format!(
+            let mut meta = format!(
                 "{}/.well-known/oauth-protected-resource/api/mcp",
                 base_url(&parts.headers)
             );
+            // The whole tool list's address has its own (RFC 9728).
+            if parts.uri.query() == Some(crate::mcp::ALL_TOOLS) {
+                meta = format!("{meta}?{}", crate::mcp::ALL_TOOLS);
+            }
             let value = match error {
                 Some(e) => {
                     format!("Bearer error=\"{e}\", resource_metadata=\"{meta}\", scope=\"{SCOPE}\"")
@@ -767,6 +787,43 @@ mod tests {
             &ours
         ));
         assert!(!resource_ok(Some("https://pyo.tail1.ts.net/api"), &ours));
+        // The whole tool list's address is the same endpoint.
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp?tools=all"),
+            &ours
+        ));
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp/?tools=all"),
+            &ours
+        ));
+        assert!(resource_ok(
+            Some("http://100.64.0.1:8000/api/mcp?tools=all"),
+            &ours
+        ));
+        // A code or refresh token issued for it, sent back as either.
+        let granted = ["https://pyo.tail1.ts.net/api/mcp?tools=all".to_owned()];
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp?tools=all"),
+            &granted
+        ));
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp"),
+            &granted
+        ));
+        // Other queries and hosts aren't.
+        for bad in [
+            "https://pyo.tail1.ts.net/api/mcp?tools=some",
+            "https://pyo.tail1.ts.net/api/mcp?x=1&tools=all",
+            "https://pyo.tail1.ts.net/api/mcp?tools=all&x=1",
+            "https://pyo.tail1.ts.net/api/mcp?tools=all/",
+            "https://pyo.tail1.ts.net/api/mcptools=all",
+            "https://pyo.tail1.ts.net/api?tools=all",
+            "https://other.example.com/api/mcp?tools=all",
+            "?tools=all",
+            "tools=all",
+        ] {
+            assert!(!resource_ok(Some(bad), &ours), "{bad}");
+        }
     }
 
     #[test]
