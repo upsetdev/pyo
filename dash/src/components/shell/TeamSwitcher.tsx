@@ -107,13 +107,12 @@ export function TeamSwitcher() {
                     {roleIn(s, w.id)}
                     {w.id === ws?.id ? (
                       <CheckIcon
-                        size={14}
-                        weight="bold"
+                        size={13}
                         className="text-foreground"
                         aria-label="Current team"
                       />
                     ) : (
-                      <span className="w-3.5" />
+                      <span className="w-[13px]" />
                     )}
                   </span>
                 </button>
