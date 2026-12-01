@@ -955,6 +955,7 @@ fn a_key_opens_only_its_own_servers_channel() {
         assert_eq!(state, "ready");
         // A sandbox it still runs that Pyo doesn't have running (a create
         // Pyo gave up on): Pyo asks it to delete that one.
+        crate::sandbox::daemon::init(s.clone());
         let deletes = || async {
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pyo.sandbox_commands WHERE server_id = $1 AND kind = 'delete'")
                 .bind(&a.server_id)
