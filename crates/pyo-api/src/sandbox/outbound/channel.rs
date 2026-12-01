@@ -526,8 +526,10 @@ async fn report(
         id: server.id.clone(),
         state,
     };
-    super::super::runner::apply_in(&mut tx, &srv, &r).await?;
+    let strays = super::super::runner::apply_in(&mut tx, &srv, &r).await?;
     tx.commit().await?;
+    // What it still runs that Pyo ended: its memory comes back.
+    super::super::runner::delete_strays(server.id.clone(), strays);
     // Templates it lacks, and ones Pyo dropped. Through the channel, so
     // not while this answers.
     tokio::spawn(sync_templates(s.clone(), server, r));

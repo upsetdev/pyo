@@ -31,8 +31,9 @@ export const Route = createFileRoute("/_app/$team/sandboxes/templates")({
 });
 
 // What sandboxes start from: the team's own templates and the
-// installation's. Always "Sandbox templates", since /templates is
-// one-click service templates.
+// installation's. The page says "Sandbox templates", since /templates is
+// one-click service templates. Under Sandboxes, the sidebar and the trail
+// say "Templates".
 
 const STATE: Record<SandboxTemplate["state"], { label: string; tone: "success" | "info" | "danger" | "neutral" }> = {
   pending: { label: "Pending", tone: "neutral" },
@@ -207,7 +208,7 @@ function TemplatesPage() {
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Delete ${removing?.name ?? "template"}?`}
-        description="The sandbox servers delete their copies too."
+        description={`Deletes the template ${removing?.name ?? ""}. The sandbox servers delete their copies too.`}
         confirmLabel="Delete template"
         onConfirm={() => {
           const t = removing;

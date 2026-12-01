@@ -3,10 +3,11 @@
 //! lifetime (the daemons end them too, so they end on time while Pyo is
 //! down) and retries deletes. Each server posts its report over its
 //! channel ([`apply_in`] keeps servers and sandboxes in step with it and
-//! meters usage per minute). It does nothing, not even take its lock,
+//! meters usage per minute, and [`delete_strays`] ends what the server
+//! still runs that Pyo has ended). It does nothing, not even take its lock,
 //! until the first sandbox server exists.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use pyo_proto::sandbox::{DaemonCommand, ErrorCode, Runtime, SandboxState, ServerReport};
@@ -91,12 +92,13 @@ pub async fn round(s: &AppState) -> anyhow::Result<()> {
 
 /// Saves a report, in a transaction, for a report that is the server's
 /// own: the server's capability and capacity, its sandboxes' states, and
-/// the seconds they ran since the last report.
+/// the seconds they ran since the last report. Answers with the sandboxes
+/// the server still has that Pyo has ended or never knew ([`strays`]).
 pub(crate) async fn apply_in(
     tx: &mut sqlx::PgConnection,
     srv: &Server,
     r: &ServerReport,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<Vec<String>> {
     let since: Option<f64> = sqlx::query_scalar(
         "SELECT extract(epoch FROM now() - last_report_at)::double precision FROM pyo.sandbox_servers WHERE id = $1",
     )
@@ -136,6 +138,7 @@ pub(crate) async fn apply_in(
     .fetch_all(&mut *tx)
     .await?;
     let theirs: HashMap<&str, _> = r.sandboxes.iter().map(|x| (x.id.as_str(), x)).collect();
+    let strays = strays(r.sandboxes.iter().map(|x| x.id.as_str()), ours.iter().map(|o| o.0.as_str()));
     let seconds = since
         .map(|s| s.clamp(0.0, 60.0).round() as i32)
         .unwrap_or(0);
@@ -162,7 +165,42 @@ pub(crate) async fn apply_in(
             None => end(&mut *tx, &id, "stopped", None).await?,
         }
     }
-    Ok(())
+    Ok(strays)
+}
+
+/// The sandboxes a server reports (`theirs`) that aren't among `ours`, the
+/// ones Pyo has running on it. Pyo ended them (a create it gave up on, or
+/// a delete while the server was away) or never knew them, but the server
+/// still holds their memory.
+pub(crate) fn strays<'a>(
+    theirs: impl Iterator<Item = &'a str>,
+    ours: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let ours: HashSet<&str> = ours.collect();
+    theirs.filter(|id| !ours.contains(id)).map(str::to_owned).collect()
+}
+
+/// Servers whose strays are being deleted now.
+static DELETING: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Asks `server` to delete `ids`, after its report is saved. One batch at
+/// a time per server: a report that comes in meanwhile is skipped.
+pub(crate) fn delete_strays(server: String, ids: Vec<String>) {
+    if ids.is_empty() || !DELETING.lock().unwrap_or_else(|p| p.into_inner()).insert(server.clone()) {
+        return;
+    }
+    tokio::spawn(async move {
+        for id in ids {
+            tracing::info!(%server, %id, "sandboxes: deleting a sandbox Pyo had ended that its server still ran");
+            match Daemon::new(&server).command(&DaemonCommand::Delete { id: id.clone() }).await {
+                Ok(_) => {}
+                Err(e) if e.code == ErrorCode::NotFound => {}
+                Err(e) => tracing::warn!(%server, %id, error = %e, "sandboxes: couldn't delete a sandbox Pyo had ended, trying at the next report"),
+            }
+        }
+        DELETING.lock().unwrap_or_else(|p| p.into_inner()).remove(&server);
+    });
 }
 
 async fn meter(
@@ -251,4 +289,19 @@ async fn sweep(s: &AppState) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strays;
+
+    #[test]
+    fn what_the_server_runs_that_pyo_ended() {
+        // sbx_b: Pyo gave up on its create. sbx_c: Pyo doesn't know it.
+        // sbx_d: Pyo has it creating, not reported yet.
+        let theirs = ["sbx_a", "sbx_b", "sbx_c"];
+        let ours = ["sbx_a", "sbx_d"];
+        assert_eq!(strays(theirs.into_iter(), ours.into_iter()), ["sbx_b", "sbx_c"]);
+        assert!(strays(["sbx_a"].into_iter(), ["sbx_a"].into_iter()).is_empty());
+    }
 }

@@ -442,7 +442,7 @@ function CronJobsPage() {
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Delete ${removing?.name}?`}
-        description="Past runs are removed."
+        description={`Deletes the cron job ${removing?.name ?? ""}. Past runs are removed.`}
         confirmLabel="Delete"
         onConfirm={() => {
           if (removing?.task)

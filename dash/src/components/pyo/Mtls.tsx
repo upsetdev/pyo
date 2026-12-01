@@ -710,7 +710,7 @@ export function OriginPullCertificates() {
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Remove ${removing?.name}?`}
-        description="It can't be chosen again."
+        description={`Removes the origin pull certificate ${removing?.name ?? ""}. It can't be chosen again.`}
         confirmLabel="Remove"
         onConfirm={() => {
           if (removing) void api.removeOriginPullCertificate(removing.id);

@@ -346,7 +346,7 @@ export function CertificatesList() {
           open={!!removing}
           onClose={() => setRemoving(null)}
           title={`Remove ${removing?.name}?`}
-          description="Its private key is deleted from Pyo."
+          description={`Removes the certificate ${removing?.name ?? ""}. Its private key is deleted from Pyo.`}
           confirmLabel="Remove certificate"
           onConfirm={async () => {
             if (removing && (await api.removeCertificate(removing.id)))

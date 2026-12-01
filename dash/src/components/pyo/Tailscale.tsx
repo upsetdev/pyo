@@ -473,6 +473,7 @@ function ConsoleTodo({ ts }: { ts: TeamTailscale }) {
 /** What stops when the team's Tailscale is disconnected. */
 function disconnectLines(ts: TeamTailscale, host: boolean): string[] {
   return [
+    "Removes this team's Tailscale connection from Pyo.",
     "Every cluster of this team leaves your tailnet in Pyo.",
     "New servers can't join.",
     "Tailnet domains stop working.",

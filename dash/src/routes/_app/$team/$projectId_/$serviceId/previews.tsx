@@ -278,7 +278,7 @@ function PreviewList({
         open={!!deleting}
         onClose={() => setDeleting(null)}
         title={`Delete ${deleting?.name}?`}
-        description="The next push brings it back."
+        description={`Deletes the preview ${deleting?.name ?? ""}. The next push brings it back.`}
         confirmLabel="Delete preview"
         onConfirm={async () => {
           if (!deleting) return;

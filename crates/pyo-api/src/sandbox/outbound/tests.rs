@@ -953,6 +953,33 @@ fn a_key_opens_only_its_own_servers_channel() {
             .await
             .unwrap();
         assert_eq!(state, "ready");
+        // A sandbox it still runs that Pyo doesn't have running (a create
+        // Pyo gave up on): Pyo asks it to delete that one.
+        crate::sandbox::daemon::init(s.clone());
+        let deletes = || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pyo.sandbox_commands WHERE server_id = $1 AND kind = 'delete'")
+                .bind(&a.server_id)
+                .fetch_one(&s.db)
+                .await
+                .unwrap()
+        };
+        let before = deletes().await;
+        let mut r: Value = serde_json::from_slice(&report_of(&a.server_id)).unwrap();
+        r["sandboxes"] = json!([{
+            "id": "sbx_stray", "team": ta.id, "template": "base", "state": "running", "runtime": "firecracker",
+            "cpus": 1, "memoryMib": 512, "diskMib": 2048, "network": "internet", "createdAt": 1
+        }]);
+        let (st, v) = call(&app, Method::POST, wire::REPORT_PATH, Some(&ka), &serde_json::to_vec(&r).unwrap()).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let mut after = before;
+        for _ in 0..50 {
+            after = deletes().await;
+            if after > before {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(after, before + 1, "the stray's delete is queued");
 
         // An expired key.
         sqlx::query("UPDATE pyo.sandbox_server_keys SET expires_at = now() - interval '1 second' WHERE id = $1")

@@ -221,7 +221,7 @@ function SandboxPage() {
         open={deleting}
         onClose={() => setDeleting(false)}
         title={`Delete ${x.name}?`}
-        description="Its files are gone for good."
+        description={`Deletes the sandbox ${x.name}. Its files are gone for good.`}
         confirmLabel="Delete sandbox"
         onConfirm={() => {
           void act("remove", x).then((ok) => {

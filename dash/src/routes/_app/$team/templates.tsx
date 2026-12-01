@@ -6,7 +6,7 @@ import { seo } from "~/lib/seo";
 import { currentSlug } from "~/lib/pyo/paths";
 
 export const Route = createFileRoute("/_app/$team/templates")({
-  head: () => ({ meta: seo({ title: "Templates" }) }),
+  head: () => ({ meta: seo({ title: "Service templates" }) }),
   component: TemplatesPage,
 });
 
@@ -15,7 +15,7 @@ function TemplatesPage() {
   const navigate = useNavigate();
   return (
     <Page width="max-w-7xl">
-      <PageHeader title="Templates" description="Ready-to-run services." />
+      <PageHeader title="Service templates" description="Ready-to-run services." />
       <TemplateGallery
         recentIds={s.recentTemplateIds}
         onSelect={(t) =>

@@ -202,7 +202,7 @@ export function PasskeysPanel() {
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Delete "${removing?.name}"?`}
-        description="You can still sign in with your password."
+        description={`Deletes the passkey ${removing?.name ?? ""}. You can still sign in with your password.`}
         confirmLabel="Delete passkey"
         onConfirm={async () => {
           if (!removing) return;

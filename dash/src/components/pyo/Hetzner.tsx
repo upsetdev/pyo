@@ -209,8 +209,8 @@ const serverMeta = (s: PyoState, c: CloudServer) =>
 /** What deleting a server Pyo made does, with the cost that stops. */
 const deleteText = (server: CloudServer) =>
   server.sandboxServerId
-    ? `Its sandboxes end. Then it leaves your tailnet, and Hetzner deletes it. ${money(server.currency, server.monthly)} a month stops.`
-    : `Its services move off it first. Then it leaves the cluster and your tailnet, and Hetzner deletes it. ${money(server.currency, server.monthly)} a month stops.`;
+    ? `Deletes the server ${server.name} at Hetzner. Its sandboxes end, then it leaves your tailnet. ${money(server.currency, server.monthly)} a month stops.`
+    : `Deletes the server ${server.name} at Hetzner. Its services move off it first, then it leaves the cluster and your tailnet. ${money(server.currency, server.monthly)} a month stops.`;
 
 const ICON = <BrandMark icon={siHetzner} size={15} tone="brand" />;
 
@@ -369,7 +369,7 @@ export function HetznerDialog({ onClose }: { onClose: () => void }) {
               void api.removeHetzner();
             }}
           >
-            Servers Pyo made there keep running.
+            Removes this team's Hetzner token from Pyo. Servers Pyo made there keep running.
           </ConfirmNote>
         ) : null}
       </div>

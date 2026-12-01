@@ -32,6 +32,7 @@ use clap::{Args, Parser, Subcommand};
     name = "pyo",
     version,
     about = "Deploy and manage your Pyo services.",
+    after_help = "First deploy: pyo login --url https://your-pyo, then pyo deploy in your app's folder.\nIn CI, set PYO_URL and PYO_API_KEY in place of pyo login.\nDocs: https://pyo.dev/docs/cli. For AI agents: https://pyo.dev/docs/ai-agents",
     propagate_version = true
 )]
 struct Cli {

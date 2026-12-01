@@ -220,7 +220,7 @@ function SandboxesPage() {
         open={!!deleting}
         onClose={() => setDeleting(null)}
         title={`Delete ${deleting?.name ?? "sandbox"}?`}
-        description="Its files are gone for good."
+        description={`Deletes the sandbox ${deleting?.name ?? ""}. Its files are gone for good.`}
         confirmLabel="Delete sandbox"
         onConfirm={() => {
           if (deleting) void act("remove", deleting).then(() => q.retry());
