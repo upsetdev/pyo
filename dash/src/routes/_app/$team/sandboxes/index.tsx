@@ -51,7 +51,6 @@ import {
   sizeLabel,
   timeLeft,
   type Sandbox,
-  type SandboxInUse,
   type SandboxTemplate,
   isDesktop,
   openDesktop,
@@ -146,7 +145,6 @@ function SandboxesPage() {
       {q.status === "success" ? (
         <Usage
           servers={servers}
-          inUse={q.data.inUse}
           running={live.filter((x) => x.state === "running").length}
           paused={live.filter((x) => x.state === "paused").length}
         />
@@ -268,15 +266,17 @@ function PendingServers({ servers }: { servers: SandboxServer[] }) {
   );
 }
 
-/** What the team's sandboxes use, of what its connected servers have. */
+/**
+ * What the team's connected servers hold for sandboxes now, as they report
+ * it, of what they have. A paused sandbox holds none: its memory is saved
+ * to disk. (The team's limits count paused ones: limits.rs.)
+ */
 function Usage({
   servers,
-  inUse,
   running,
   paused,
 }: {
   servers: SandboxServer[];
-  inUse: SandboxInUse;
   running: number;
   paused: number;
 }) {
@@ -284,6 +284,8 @@ function Usage({
   const connected = servers.filter((x) => x.enabled && x.state === "ready");
   const cpus = connected.reduce((n, x) => n + (x.capability?.cpus ?? 0), 0);
   const memoryMib = connected.reduce((n, x) => n + (x.capacity?.memoryTotal ?? 0), 0) / 2 ** 20;
+  const cpusUsed = connected.reduce((n, x) => n + (x.capacity?.cpusCommitted ?? 0), 0);
+  const memoryUsed = connected.reduce((n, x) => n + (x.capacity?.memoryCommitted ?? 0), 0) / 2 ** 20;
   const offline = servers.filter((x) => x.state === "unreachable").length;
   return (
     <MetricStrip cols="grid-cols-2 sm:grid-cols-5">
@@ -296,13 +298,13 @@ function Usage({
       />
       <Metric
         label="CPUs"
-        value={`${inUse.cpus} of ${cpus}`}
-        sub={<Bar value={inUse.cpus} max={cpus} />}
+        value={`${cpusUsed} of ${cpus}`}
+        sub={<Bar value={cpusUsed} max={cpus} />}
       />
       <Metric
         label="Memory"
-        value={`${gb(inUse.memoryMib)} of ${gb(memoryMib)} GB`}
-        sub={<Bar value={inUse.memoryMib} max={memoryMib} />}
+        value={`${gb(memoryUsed)} of ${gb(memoryMib)} GB`}
+        sub={<Bar value={memoryUsed} max={memoryMib} />}
       />
     </MetricStrip>
   );
