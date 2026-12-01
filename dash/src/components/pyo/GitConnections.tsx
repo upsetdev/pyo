@@ -114,7 +114,7 @@ function ConnectionRow({
             if (await api.removeGitConnection(c.id)) toast({ title: `Removed ${c.account}` });
           }}
         >
-          Pyo removes its webhooks. Revoke the token in GitLab too.
+          Removes the GitLab connection {c.account} and its webhooks. Revoke the token in GitLab too.
         </ConfirmNote>
       ) : null}
     </DialogRow>
@@ -309,7 +309,7 @@ function GithubRow({ g }: { g: GithubInstallation }) {
               });
           }}
         >
-          Uninstall the app on GitHub too.
+          Removes the GitHub connection {g.account}. Uninstall the app on GitHub too.
         </ConfirmNote>
       ) : null}
     </DialogRow>

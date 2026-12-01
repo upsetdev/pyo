@@ -441,8 +441,8 @@ function Domains({ app }: { app: Application }) {
         title={`Remove ${removing ? shownPath(removing) : ""}?`}
         description={
           last
-            ? "Traffic to this hostname stops."
-            : `It stops going to ${app.name}.${keepsRecord ? " Other paths still use this hostname, so its DNS record stays." : ""}`
+            ? `Removes the domain ${removing ? shownPath(removing) : ""}. Traffic to this hostname stops.`
+            : `Removes the route ${removing ? shownPath(removing) : ""}. It stops going to ${app.name}.${keepsRecord ? " Other paths still use this hostname, so its DNS record stays." : ""}`
         }
         confirmLabel="Remove domain"
         onConfirm={async () => {

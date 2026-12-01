@@ -233,7 +233,7 @@ export function ApiTokensPanel() {
         open={!!revoking}
         onClose={() => setRevoking(null)}
         title={`Revoke "${revoking?.name}"?`}
-        description="Anything using it loses access right away."
+        description={`Revokes the API key ${revoking?.name ?? ""}. Anything using it loses access right away.`}
         confirmLabel="Revoke key"
         onConfirm={async () => {
           if (!revoking) return;
@@ -330,7 +330,7 @@ export function AssistantsPanel() {
           open={!!revoking}
           onClose={() => setRevoking(null)}
           title={`Disconnect ${revoking?.client}?`}
-          description="It loses access right away."
+          description={`Removes the access of ${revoking?.client ?? ""} to Pyo. It loses access right away.`}
           confirmLabel="Disconnect"
           onConfirm={async () => {
             if (!revoking) return;

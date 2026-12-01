@@ -86,7 +86,7 @@ function LoginRow({ l }: { l: RegistryLogin }) {
             if (await api.removeRegistryLogin(l.id)) toast({ title: `Removed the login for ${l.host}` });
           }}
         >
-          Its private images can't redeploy until you add a login.
+          Removes the login for {l.host}. Its private images can't redeploy until you add a login.
         </ConfirmNote>
       ) : null}
     </DialogRow>

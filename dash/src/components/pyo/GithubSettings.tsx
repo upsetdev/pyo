@@ -206,7 +206,7 @@ export function GithubAppRow() {
         open={removing}
         onClose={() => setRemoving(false)}
         title="Remove the GitHub App?"
-        description="Every team loses private repos and deploy on push."
+        description="Removes the GitHub App from Pyo. Every team loses private repos and deploy on push."
         confirmLabel="Remove"
         onConfirm={async () => {
           if (await api.removeGithubApp()) toast({ title: "GitHub App removed" });

@@ -393,7 +393,7 @@ function StoreRow({
             void api.removeSecretStore(store.id);
           }}
         >
-          Your store isn't changed.
+          Removes the secret store {store.name} from Pyo. Your store isn't changed.
         </ConfirmNote>
       ) : null}
     </DialogRow>

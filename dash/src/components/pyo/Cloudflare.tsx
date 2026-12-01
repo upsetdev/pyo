@@ -222,7 +222,7 @@ export function CloudflareDialog({ onClose }: { onClose: () => void }) {
               toast({ title: "Cloudflare token removed" });
             }}
           >
-            Records Pyo made stay in Cloudflare.
+            Removes this team's Cloudflare token from Pyo. Records Pyo made stay in Cloudflare.
           </ConfirmNote>
         ) : null}
       </div>

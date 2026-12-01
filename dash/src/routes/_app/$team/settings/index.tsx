@@ -193,8 +193,7 @@ function TeamSettings({ ws }: { ws: Team }) {
             open={deleting}
             onClose={() => setDeleting(false)}
             title={`Delete ${ws.name}?`}
-            description="Nothing on the clusters is touched."
-            confirmText={ws.slug}
+            description={`Deletes the team ${ws.name}. Nothing on its clusters is touched.`}
             confirmLabel="Delete team"
             onConfirm={async () => {
               if (!(await api.deleteTeam(ws.id))) return;

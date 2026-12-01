@@ -299,8 +299,8 @@ function HostPage() {
         title={`Remove ${removing ? shownPath(removing.d) : ""}?`}
         description={
           last
-            ? "Traffic to this hostname stops."
-            : `It stops going to ${removing?.a.name}.${removing?.d.id === d.id ? " The other paths keep working." : ""}`
+            ? `Removes the domain ${removing ? shownPath(removing.d) : ""}. Traffic to this hostname stops.`
+            : `Removes the route ${removing ? shownPath(removing.d) : ""}. It stops going to ${removing?.a.name}.${removing?.d.id === d.id ? " The other paths keep working." : ""}`
         }
         confirmLabel={last ? "Remove domain" : "Remove route"}
         onConfirm={async () => {

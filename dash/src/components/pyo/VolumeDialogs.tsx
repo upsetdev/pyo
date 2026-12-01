@@ -397,7 +397,7 @@ export function RestoreVolumeDialog({
         title="Delete backup?"
         description={
           forgetting
-            ? `Deletes the backup from ${dateTime(forgetting.time)}. This can't be undone.`
+            ? `Deletes the backup of ${volume?.name ?? "the volume"} from ${dateTime(forgetting.time)}. This can't be undone.`
             : ""
         }
         confirmLabel="Delete backup"
@@ -516,10 +516,9 @@ export function DeleteVolumeDialog({
       title={`Delete ${name}?`}
       description={
         server
-          ? `Deletes the data on ${server}. This can't be undone.`
-          : "Deletes its data. This can't be undone."
+          ? `Deletes the volume ${name} and its data on ${server}. This can't be undone.`
+          : `Deletes the volume ${name} and its data. This can't be undone.`
       }
-      confirmText={name}
       confirmLabel="Delete volume"
       onConfirm={async () => {
         const ok = volume
@@ -581,8 +580,7 @@ export function DeleteServiceDialog({
       open={open}
       onClose={onClose}
       title={`Delete ${app?.name ?? "service"}?`}
-      description="This can't be undone."
-      confirmText={app?.name}
+      description={`Deletes the service ${app?.name ?? ""}. This can't be undone.`}
       confirmLabel="Delete"
       onConfirm={() => {
         if (!app) return;
@@ -635,10 +633,9 @@ export function DeleteProjectDialog({
       title={`Delete ${project?.name ?? "project"}?`}
       description={
         services
-          ? `Removes the project and its ${services === 1 ? "1 service" : `${services} services`}.`
-          : "Removes the project."
+          ? `Deletes the project ${project?.name ?? ""} and its ${services === 1 ? "1 service" : `${services} services`}.`
+          : `Deletes the project ${project?.name ?? ""}.`
       }
-      confirmText={project?.namespace}
       confirmLabel="Delete project"
       onConfirm={() => {
         if (!project) return;

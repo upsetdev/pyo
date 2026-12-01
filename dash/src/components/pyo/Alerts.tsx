@@ -249,7 +249,7 @@ function ChannelRow({
             void api.removeAlertChannel(c.id);
           }}
         >
-          Alerts stop going there.
+          Removes the alert channel {c.name}. Alerts stop going there.
         </ConfirmNote>
       ) : null}
     </DialogRow>
