@@ -1,6 +1,12 @@
 # pyo-server
 
-Design for `pyo-server`, the command line that replaces the setup scripts on the machine being set up. Status: proposed 2026-11-29, for review before implementation. Nothing here is built.
+Design for `pyo-server`, the command line that replaces the setup scripts on the machine being set up. Status: stages 1 to 3 and stage 4's `install` and uninstall built for 0.53.0 (2026-12-01). Not built: stage 4's host part (`pyo-server host`, the take-over of the machine Pyo runs on through `host-units.sh`) and stage 5.
+
+Decided 2026-12-01 by the owner:
+
+- In 0.53.0, the machine Pyo runs on keeps its scripts: `install.sh`, `connect-this-machine.sh`, `tailnet-this-machine.sh` and their timers are unchanged, and Pyo's commands for that machine stay `connect.sh`. `pyo-server install` ships but isn't the public install line yet.
+- Stage 4's host part comes after 0.53.0.
+- The open questions take their recommended answers.
 
 Decided 2026-11-29 by the owner:
 
