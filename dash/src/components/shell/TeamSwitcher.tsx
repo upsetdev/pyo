@@ -73,6 +73,7 @@ export function TeamSwitcher() {
             label: w.name,
             icon: <TeamAvatar name={w.name} size={18} />,
             hint: w.id === ws?.id ? <CheckIcon size={13} /> : undefined,
+            current: w.id === ws?.id,
             onSelect: () => open(w.slug),
           })),
           { type: "separator" as const },
