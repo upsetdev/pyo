@@ -219,7 +219,7 @@ fn a_teams_server_joins_over_the_tailnet() {
         let j = j.unwrap();
         assert_eq!(j.pyo_url, format!("https://pyo.{}", t.suffix));
         assert_eq!(j.command_keys, signer.public_keys());
-        let cmd = j.command("https://scripts.example.com", crate::join::SandboxFiles::Release("0.51.1"));
+        let cmd = j.script_command("https://scripts.example.com", crate::join::SandboxFiles::Release("0.51.1"));
         assert!(cmd.contains(&format!(" --pyo-url 'https://pyo.{}' ", t.suffix)), "{cmd}");
         assert!(cmd.contains(&format!(" --command-key '{}' ", signer.public_keys())), "{cmd}");
         assert!(!cmd.contains(" --pyo '"), "{cmd}");
@@ -485,7 +485,7 @@ fn a_server_from_the_door_moves_to_the_channel() {
         agent.abort();
         let j = j.unwrap();
         assert_eq!(j.server_id, id);
-        assert!(j.command("https://s.example.com", crate::join::SandboxFiles::Release("0.51.1")).contains(" --pyo-url "));
+        assert!(j.script_command("https://s.example.com", crate::join::SandboxFiles::Release("0.51.1")).contains(" --pyo-url "));
         let (outbound, state): (bool, String) =
             sqlx::query_as("SELECT outbound, state FROM pyo.sandbox_servers WHERE id = $1")
                 .bind(&id)

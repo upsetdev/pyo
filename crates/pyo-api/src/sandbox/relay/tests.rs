@@ -900,7 +900,7 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         // The command: the flag, and no key.
         let j = create_join_code(&s, &signer, &t.admin, code_ask(&t, "sbx-r", None)).await.unwrap();
         assert!(j.relay && j.tailscale_key.is_empty());
-        let cmd = j.command("https://scripts.example.com", crate::join::SandboxFiles::Release("0.52.1"));
+        let cmd = j.script_command("https://scripts.example.com", crate::join::SandboxFiles::Release("0.52.1"));
         assert!(cmd.contains(" --no-tailscale ") && !cmd.contains("--tailscale-key"), "{cmd}");
         let (relay, via, draft): (bool, Option<String>, bool) =
             sqlx::query_as("SELECT relay, via_cluster, draft FROM pyo.sandbox_servers WHERE id = $1")
@@ -986,7 +986,7 @@ fn a_team_with_no_tailscale_gets_a_server_without_it() {
         agent.abort();
         let moved = moved.unwrap();
         assert!(!moved.relay && moved.tailscale_key.starts_with("tskey-auth-"));
-        let cmd = moved.command("https://scripts.example.com", crate::join::SandboxFiles::Release("0.52.1"));
+        let cmd = moved.script_command("https://scripts.example.com", crate::join::SandboxFiles::Release("0.52.1"));
         assert!(cmd.contains(" --tailscale-key 'tskey-auth-") && !cmd.contains("--no-tailscale"), "{cmd}");
         let e = outbound::join(&s.db, &s.sealer, &keys_, "https://agent.example.com", true, &bare_ask(&moved.server_id, &moved.code, &key))
             .await

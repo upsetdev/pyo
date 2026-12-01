@@ -897,7 +897,7 @@ Each command moves in two releases, so there is a way back:
 
 | Release | The script | Pyo's commands |
 |---|---|---|
-| The stage's first | Unchanged, still published, its tests still run | Name the bootstrap and a token. A server-side setting makes Pyo show the script's command again |
+| The stage's first | Unchanged, still published, its tests still run | Name the bootstrap and a token. A server-side setting, `PYO_SETUP_SCRIPTS=1` on the API, makes Pyo show the script's command again. Commands for the machine Pyo runs on, fetched from Pyo there, stay `connect.sh` until stage 4 |
 | The next | Becomes a wrapper. Its bash tests are deleted | Name the bootstrap and a token. The setting is gone |
 
 When the names go:
@@ -933,6 +933,7 @@ A server set up with Pyo 0.4.1 or earlier and never by `install.sh` since has no
 
 - Stages 1 and 2 change nothing here. `boot.sh` still gets `script=` and `arg=` lines and sources the script. The script it names is the wrapper, which takes the old flags. The arguments reach `pyo-server` through the environment, not a command line, so `boot.sh`'s promise holds.
 - Stage 3 replaces the body of `boot.sh`. The user data keeps its two files. `boot.sh` fetches the bootstrap from this release's published address and runs `pyo-server boot`, which installs Tailscale with the pinned key, joins with the key file, trades the code at Pyo's tailnet door, and gets one token back instead of the lines. `Material` becomes a token and a command name.
+- Pyo's answer keeps the `script=` and `arg=` lines, so a server whose `boot.sh` is the old one still boots. It adds `command=`, `token=` and, for `connect` with the automatic updates flag, `autoUpdate=`. With `PYO_SETUP_SCRIPTS=1` Pyo writes the old `boot.sh` and leaves the new lines out.
 - `boot.sh` is written into the user data by the Pyo that makes the server, and the code lasts 15 minutes. So the Pyo that wrote it is the Pyo that answers, and both sides change in one release.
 - The test `user_data_holds_only_the_two_one_time_values_and_the_ssh_key` stays as it is.
 

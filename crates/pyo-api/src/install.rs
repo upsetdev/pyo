@@ -37,6 +37,11 @@ pub const CONNECT_EXPIRED: &str =
 pub const CONNECT_USED: &str =
     "This connect command was used already. Get a new one in Pyo: open the cluster and show its install command.";
 
+/// When a connect token made now runs out (ms since 1970).
+pub fn connect_expires_at() -> u64 {
+    pyo_proto::now_ms() as u64 + CONNECT_TOKEN_HOURS as u64 * 3_600_000
+}
+
 /// A new connect command's token for a cluster of `team_id`: good for
 /// [`CONNECT_TOKEN_HOURS`], once. One before it stops working.
 pub async fn new_connect_token(
@@ -2055,12 +2060,14 @@ pub async fn this_machine(
         Handover::Connect { cluster_id, token } => {
             // The same command "Add cluster › This machine" gives.
             // From Pyo on this machine: connecting it needs no internet.
+            // The token may be older than this ask: its hour isn't said.
             let command = crate::join::connect_command(
                 &crate::join::local_scripts_url(),
                 &crate::join::local_api_url(),
                 &token,
                 None,
                 None,
+                0,
             );
             tracing::info!(cluster = %cluster_id, "this machine: connect command handed to its setup");
             json!({ "state": "connect", "command": command })

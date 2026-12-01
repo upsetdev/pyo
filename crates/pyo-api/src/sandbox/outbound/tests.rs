@@ -170,26 +170,176 @@ fn the_command_quotes_everything() {
     };
     use crate::join::SandboxFiles;
     assert_eq!(
-        j.command("https://scripts.example.com", SandboxFiles::Release("0.51.1")),
+        j.script_command("https://scripts.example.com", SandboxFiles::Release("0.51.1")),
         "curl -fsSL https://scripts.example.com/sandbox.sh | bash -s -- --pyo-url 'https://agent.example.com' --server 'sbs_one' --name 'it'\\''s sbx' --code 'abc' --tailscale-key 'tskey-auth-1' --command-key 'KEY1,KEY2' --version '0.51.1'"
     );
     // A development build: its commit's sandbox.sh and files.
     let commit = "0123456789abcdef0123456789abcdef01234567";
     assert_eq!(
-        j.command("https://pyo.dev/v/0.52.0", SandboxFiles::Dev(commit)),
+        j.script_command("https://pyo.dev/v/0.52.0", SandboxFiles::Dev(commit)),
         format!("curl -fsSL https://raw.githubusercontent.com/upsetdev/pyo/{commit}/deploy/sandbox.sh | bash -s -- --pyo-url 'https://agent.example.com' --server 'sbs_one' --name 'it'\\''s sbx' --code 'abc' --tailscale-key 'tskey-auth-1' --command-key 'KEY1,KEY2' --dev-commit '{commit}'")
     );
     let j = Joining { edge_domain: Some("sbx.example.com".into()), ..j };
-    assert!(j.command("https://s.example.com", SandboxFiles::Release("0.51.1")).ends_with(" --edge-domain 'sbx.example.com'"));
-    assert!(j.command("https://s.example.com", SandboxFiles::Dev(commit)).ends_with(" --edge-domain 'sbx.example.com'"));
+    assert!(j.script_command("https://s.example.com", SandboxFiles::Release("0.51.1")).ends_with(" --edge-domain 'sbx.example.com'"));
+    assert!(j.script_command("https://s.example.com", SandboxFiles::Dev(commit)).ends_with(" --edge-domain 'sbx.example.com'"));
     // Without Tailscale: the flag for it, and never a key. sandbox.sh
     // refuses the two together.
     let j = Joining { relay: true, tailscale_key: String::new(), edge_domain: None, ..j };
     assert_eq!(
-        j.command("https://scripts.example.com", SandboxFiles::Release("0.52.1")),
+        j.script_command("https://scripts.example.com", SandboxFiles::Release("0.52.1")),
         "curl -fsSL https://scripts.example.com/sandbox.sh | bash -s -- --pyo-url 'https://agent.example.com' --server 'sbs_one' --name 'it'\\''s sbx' --code 'abc' --no-tailscale --command-key 'KEY1,KEY2' --version '0.52.1'"
     );
-    assert!(!j.command("https://s.example.com", SandboxFiles::Dev(commit)).contains("--tailscale-key"));
+    assert!(!j.script_command("https://s.example.com", SandboxFiles::Dev(commit)).contains("--tailscale-key"));
+}
+
+/// A command's arguments after `bash -s --`, as bash splits them: single
+/// quotes and `\'` between them.
+pub(crate) fn shell_words(c: &str) -> Vec<String> {
+    let args = c.split_once(" | bash -s -- ").expect("a curl | bash command").1;
+    let mut words = Vec::new();
+    // The word so far, once it has begun ('' is a word).
+    let mut word: Option<String> = None;
+    let mut quoted = false;
+    let mut chars = args.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            '\\' if !quoted => word.get_or_insert_default().push(chars.next().unwrap()),
+            ' ' if !quoted => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(ch),
+        }
+    }
+    assert!(!quoted, "{c}");
+    words.extend(word);
+    words
+}
+
+/// sandbox.sh's flags in its command, each with its value.
+pub(crate) fn script_flags(c: &str) -> std::collections::HashMap<String, Option<String>> {
+    let mut words = shell_words(c).into_iter().peekable();
+    let mut flags = std::collections::HashMap::new();
+    while let Some(flag) = words.next() {
+        assert!(flag.starts_with("--"), "{c}");
+        let value = words.next_if(|v| !v.starts_with("--"));
+        flags.insert(flag, value);
+    }
+    flags
+}
+
+#[test]
+fn the_command_runs_pyo_server_with_one_token() {
+    use crate::join::SandboxFiles;
+    use pyo_proto::setup::{Kind, Sandbox, decode};
+    let j = Joining {
+        server_id: "sbs_one".into(),
+        team_id: Some("team_one".into()),
+        name: "sbx-1".into(),
+        code: "abc".into(),
+        tailscale_key: "tskey-auth-1".into(),
+        relay: false,
+        command_keys: "KEY1,KEY2".into(),
+        pyo_url: "https://agent.example.com".into(),
+        edge_domain: None,
+        expires_at: 1_795_000_000_000,
+    };
+    let token = pyo_proto::setup::encode(Kind::Sandbox, &j.setup());
+    // Pyo's own server.sh carries its release: nothing after the token.
+    assert_eq!(
+        j.server_command("https://pyo.example.com/install", SandboxFiles::Release("0.53.0")),
+        format!("curl -fsSL https://pyo.example.com/install/server.sh | bash -s -- sandbox {token}")
+    );
+    // A mirror's may be any release's.
+    assert_eq!(
+        j.server_command("https://scripts.example.com", SandboxFiles::Release("0.53.0")),
+        format!("curl -fsSL https://scripts.example.com/server.sh | bash -s -- sandbox {token} --version '0.53.0'")
+    );
+    // A development build: its commit's server.sh and files.
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(
+        j.server_command("https://pyo.dev/v/0.53.0", SandboxFiles::Dev(commit)),
+        format!("curl -fsSL https://raw.githubusercontent.com/upsetdev/pyo/{commit}/deploy/server.sh | bash -s -- sandbox {token} --dev-commit '{commit}'")
+    );
+    assert_eq!(decode::<Sandbox>(Kind::Sandbox, &token).unwrap().expires_at, j.expires_at);
+}
+
+/// pyo-server reads from the token exactly what sandbox.sh's flags gave,
+/// for each kind of server.
+#[test]
+fn the_token_carries_what_the_flags_did() {
+    use crate::join::SandboxFiles;
+    use pyo_proto::setup::{Kind, Sandbox, decode};
+    let j = Joining {
+        server_id: "sbs_one".into(),
+        team_id: Some("team_one".into()),
+        name: "it's sbx".into(),
+        code: "0".repeat(64),
+        tailscale_key: "tskey-auth-1".into(),
+        relay: false,
+        command_keys: "KEY1,KEY2".into(),
+        pyo_url: "https://agent.example.com".into(),
+        edge_domain: None,
+        expires_at: 1_795_000_000_000,
+    };
+    let with_edge = Joining { edge_domain: Some("sbx.example.com".into()), ..j.clone() };
+    let relay = Joining { relay: true, tailscale_key: String::new(), ..with_edge.clone() };
+    for j in [j, with_edge, relay] {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for files in [SandboxFiles::Release("0.53.0"), SandboxFiles::Dev(commit)] {
+            let old = script_flags(&j.script_command("https://scripts.example.com", files));
+            let new = shell_words(&j.server_command("https://scripts.example.com", files));
+            assert_eq!(new[0], "sandbox");
+            let t: Sandbox = decode(Kind::Sandbox, &new[1]).unwrap();
+            let flag = |f: &str| old[f].clone().unwrap();
+            assert_eq!(t.pyo_url, flag("--pyo-url"));
+            assert_eq!(t.server_id, flag("--server"));
+            assert_eq!(t.name, flag("--name"));
+            assert_eq!(t.code, flag("--code"));
+            assert_eq!(t.command_keys, flag("--command-key"));
+            assert_eq!(t.tailscale_key, old.get("--tailscale-key").cloned().flatten());
+            assert_eq!(t.relay, old.contains_key("--no-tailscale"));
+            assert_eq!(t.edge_domain, old.get("--edge-domain").cloned().flatten());
+            assert_eq!(t.expires_at, j.expires_at);
+            // The release's flag stays outside the token, as it was.
+            let (f, v) = files.arg();
+            assert_eq!(new[2..], [f.to_owned(), v.clone()]);
+            assert_eq!(old[f], Some(v));
+            // Nothing sandbox.sh got is left out.
+            let known = [
+                "--pyo-url", "--server", "--name", "--code", "--command-key", "--tailscale-key",
+                "--no-tailscale", "--edge-domain", "--version", "--dev-commit",
+            ];
+            assert!(old.keys().all(|k| known.contains(&k.as_str())), "{old:?}");
+        }
+    }
+}
+
+/// Without `PYO_SETUP_SCRIPTS`, as CI runs, Pyo shows pyo-server's
+/// command.
+#[test]
+fn the_command_is_pyo_servers_unless_set() {
+    if std::env::var_os("PYO_SETUP_SCRIPTS").is_some() {
+        return;
+    }
+    let j = Joining {
+        server_id: "sbs_one".into(),
+        team_id: None,
+        name: "sbx".into(),
+        code: "abc".into(),
+        tailscale_key: String::new(),
+        relay: true,
+        command_keys: "KEY1".into(),
+        pyo_url: "https://pyo.example.com".into(),
+        edge_domain: None,
+        expires_at: 0,
+    };
+    let files = crate::join::SandboxFiles::Release("0.53.0");
+    assert_eq!(
+        j.command("https://pyo.example.com/install", files),
+        j.server_command("https://pyo.example.com/install", files)
+    );
 }
 
 #[test]

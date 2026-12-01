@@ -197,6 +197,7 @@ mod tests {
         );
     }
 
+    /// sandbox.sh's command, as `PYO_SETUP_SCRIPTS=1` shows it.
     #[test]
     fn a_new_server_fetches_sandbox_sh_off_the_tailnet() {
         let render = |base: &str| {
@@ -212,7 +213,7 @@ mod tests {
                 edge_domain: None,
                 expires_at: 0,
             }
-            .command(base, crate::join::SandboxFiles::Release("0.4.0"))
+            .script_command(base, crate::join::SandboxFiles::Release("0.4.0"))
         };
         let pick = crate::join::pick_scripts_url_before_tailnet;
         // PYO_SCRIPTS_URL wins.
@@ -236,7 +237,8 @@ mod tests {
 
     /// A development build's command takes sandbox.sh and the sandbox files
     /// from its own commit, never from a release: the last release's
-    /// sandbox.sh and daemon don't know its flags (issue #46).
+    /// sandbox.sh and daemon don't know its flags (issue #46). As
+    /// `PYO_SETUP_SCRIPTS=1` shows it.
     #[test]
     fn a_development_build_installs_its_own_commit() {
         use crate::join::SandboxFiles;
@@ -254,7 +256,7 @@ mod tests {
                 edge_domain: None,
                 expires_at: 0,
             }
-            .command(base, files)
+            .script_command(base, files)
         };
         let pick = crate::join::pick_scripts_url_before_tailnet;
         // Where a release's comes from (pyo.dev), the commit's script.
@@ -290,6 +292,59 @@ mod tests {
                 && !c.contains("--dev-commit"),
             "{c}"
         );
+    }
+
+    /// pyo-server's bootstrap comes from where sandbox.sh came from: the
+    /// setting, this release's published copy, or a development build's
+    /// commit.
+    #[test]
+    fn server_sh_comes_from_where_sandbox_sh_did() {
+        use crate::join::SandboxFiles;
+        let render = |base: &str, files: SandboxFiles| {
+            crate::sandbox::outbound::Joining {
+                server_id: "sbs_one".into(),
+                team_id: None,
+                name: "sbx".into(),
+                code: "abc".into(),
+                tailscale_key: "tskey-auth-1".into(),
+                relay: false,
+                command_keys: "KEY1".into(),
+                pyo_url: "https://pyo.tail1234.ts.net".into(),
+                edge_domain: None,
+                expires_at: 0,
+            }
+            .server_command(base, files)
+        };
+        let pick = crate::join::pick_scripts_url_before_tailnet;
+        let this = SandboxFiles::Release(env!("CARGO_PKG_VERSION"));
+        let c = render(&pick(Some("https://mirror.example.com/")), this);
+        assert!(
+            c.starts_with("curl -fsSL https://mirror.example.com/server.sh | bash -s -- sandbox pyos1_")
+                && c.ends_with(&format!(" --version '{}'", env!("CARGO_PKG_VERSION"))),
+            "{c}"
+        );
+        // This release's published copy carries its release.
+        for unset in [None, Some(" ")] {
+            let c = render(&pick(unset), this);
+            assert!(
+                c.starts_with(&format!(
+                    "curl -fsSL {}/server.sh | bash -s -- sandbox pyos1_",
+                    crate::join::published_scripts_url()
+                )) && !c.contains("--version"),
+                "{c}"
+            );
+        }
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let rc = "https://github.com/upsetdev/pyo/releases/download/v0.52.1-rc.1";
+        for base in [pick(None), rc.to_owned()] {
+            let c = render(&base, SandboxFiles::Dev(commit));
+            assert!(
+                c.starts_with(&format!(
+                    "curl -fsSL https://raw.githubusercontent.com/upsetdev/pyo/{commit}/deploy/server.sh | bash -s -- sandbox pyos1_"
+                )) && c.ends_with(&format!(" --dev-commit '{commit}'")),
+                "{c}"
+            );
+        }
     }
 
     /// A release build is built without PYO_DEV_COMMIT (release.yml), so

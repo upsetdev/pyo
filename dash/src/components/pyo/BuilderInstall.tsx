@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { CopyButton } from "~/components/ui/Table";
-import { api, usePyo } from "~/lib/pyo/store";
+import { api, type BuilderCommand, usePyo } from "~/lib/pyo/store";
 import type { Builder } from "~/lib/pyo/types";
 
 /**
@@ -12,13 +12,12 @@ import type { Builder } from "~/lib/pyo/types";
  */
 export function BuilderInstall({
   builderId,
-  command,
+  made: { command, scriptUrl: script, tailscale },
 }: {
   builderId: string;
-  command: string;
+  made: BuilderCommand;
 }) {
   const b = usePyo().builders.find((x) => x.id === builderId);
-  const script = command.match(/https?:\/\/\S+\/join\.sh/)?.[0];
   const ready = b?.status === "ready";
   return (
     <div className="space-y-3 text-[13px]">
@@ -42,7 +41,7 @@ export function BuilderInstall({
         </code>
         <CopyButton value={command} label="Copy command" />
       </div>
-      {!command.includes("--tailscale-key") ? (
+      {!tailscale ? (
         <p className="text-[12.5px] text-warning">
           No Tailscale key saved: the machine must reach Pyo already, or run it
           with <span className="font-mono">TS_AUTHKEY=tskey-auth-…</span>. You
@@ -84,10 +83,10 @@ export function BuilderCommandDialog({
   open: boolean;
   onClose: () => void;
 }) {
-  const [command, setCommand] = useState("");
+  const [made, setMade] = useState<BuilderCommand | null>(null);
   const [busy, setBusy] = useState(false);
   const close = () => {
-    setCommand("");
+    setMade(null);
     onClose();
   };
   return (
@@ -97,22 +96,22 @@ export function BuilderCommandDialog({
       width="max-w-2xl"
       title={`Install command for ${builder?.name ?? "builder"}`}
       description={
-        command
+        made
           ? undefined
           : "No builds until you run the new command."
       }
       onSubmit={
-        command || !builder
+        made || !builder
           ? undefined
           : async () => {
               setBusy(true);
               const c = await api.rotateBuilderToken(builder.id);
               setBusy(false);
-              if (c) setCommand(c);
+              if (c) setMade(c);
             }
       }
       footer={
-        command ? (
+        made ? (
           <Button size="sm" variant="secondary" onClick={close}>
             Close
           </Button>
@@ -128,8 +127,8 @@ export function BuilderCommandDialog({
         )
       }
     >
-      {command && builder ? (
-        <BuilderInstall builderId={builder.id} command={command} />
+      {made && builder ? (
+        <BuilderInstall builderId={builder.id} made={made} />
       ) : null}
     </Dialog>
   );
