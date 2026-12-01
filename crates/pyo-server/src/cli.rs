@@ -85,6 +85,10 @@ pub enum Cmd {
         cluster: String,
         role: String,
         name: String,
+        #[arg(long, hide = true, env = "PYO_VERSION")]
+        version: Option<String>,
+        #[arg(long, hide = true)]
+        dev_commit: Option<String>,
     },
 }
 
@@ -676,9 +680,13 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
             };
             changing(ctx, "install", |ctx| install::run(ctx, ask, &ask_tty))
         }
-        Cmd::Boot { pyo, server, cluster, role, name } => changing(ctx, "boot", |ctx| {
-            boot::run(ctx, boot::Ask { pyo, server, cluster, role, name })
-        }),
+        Cmd::Boot { pyo, server, cluster, role, name, version, dev_commit } => {
+            if let Err(p) = same_build(version, dev_commit, &ctx.build) {
+                ctx.ui.error(&p.plain);
+                return 1;
+            }
+            changing(ctx, "boot", |ctx| boot::run(ctx, boot::Ask { pyo, server, cluster, role, name }))
+        }
         Cmd::Tailnet(a) => match tailnet_ask(*a, vars, &ctx.build, paste) {
             // Exits 3 when k3s was put back, as connect.sh did.
             Ok(t) => changing_code(ctx, "tailnet", false, |ctx| {
