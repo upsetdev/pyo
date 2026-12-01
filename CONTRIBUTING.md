@@ -7,7 +7,7 @@ What's in the repository:
 
 | Path | What it is |
 |---|---|
-| `crates/` | The Rust workspace: `pyo-api` (the API, which also serves the dashboard), `pyo-agent`, `pyo-builder`, `pyo-cli` (the `pyo` binary), `pyo-flows`, `pyo-proto`, and the database crates `pyo-db-controller`, `pyo-kv` and `pyo-resp` |
+| `crates/` | The Rust workspace: `pyo-api` (the API, which also serves the dashboard), `pyo-agent`, `pyo-builder`, `pyo-cli` (the `pyo` binary), `pyo-server` (the `pyo-server` binary that sets a machine up as one of Pyo's servers, docs/pyo-server.md), `pyo-verify` (the verifier), `pyo-flows`, `pyo-proto`, and the database crates `pyo-db-controller`, `pyo-kv` and `pyo-resp` |
 | `dash/` | The dashboard: React, Vite and TanStack Router |
 | `waf/` | The WAF's processor, in Go (see [`waf/README.md`](waf/README.md)) |
 | `deploy/images/` | Dockerfiles for every image Pyo ships |

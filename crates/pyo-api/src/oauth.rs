@@ -4,6 +4,15 @@
 //! - discovery: protected resource metadata (RFC 9728) for `/api/mcp`, and
 //!   authorization server metadata (RFC 8414);
 //! - dynamic client registration (RFC 7591): public clients, no secret;
+//! - client ID metadata documents (MCP 2025-11-25): a client_id that is an
+//!   https:// URL names a JSON document there with the client's name and
+//!   redirect URIs. Pyo fetches it from the internet only (outbound.rs's
+//!   checks with private networks off: never this machine, a LAN, the
+//!   tailnet or a reserved range, and no redirects), at most 5 KB, and
+//!   keeps it for 5 minutes. Its client_id has to be the URL, and only the
+//!   redirect URIs it lists that pass the usual rules count. The consent
+//!   page shows the URL's host with the name, so a document can't pass for
+//!   another app;
 //! - authorization code with PKCE (S256 only): the signed-in user approves
 //!   on the dashboard's `/oauth/authorize` page;
 //! - access tokens (1 hour) and refresh tokens (30 days, rotated on use),
@@ -15,7 +24,7 @@ use crate::error::Json;
 use crate::error::Query;
 use axum::{
     Form, Router,
-    extract::{FromRequestParts, State},
+    extract::{FromRequestParts, RawQuery, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -24,6 +33,11 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 use crate::{
     AppState,
@@ -141,9 +155,15 @@ pub fn routes() -> Router<AppState> {
         .route("/approve", post(approve))
 }
 
-async fn resource_metadata(headers: HeaderMap) -> Json<Value> {
+/// Asked for at the whole tool list's address (`/api/mcp?tools=all`), it
+/// names that address, as RFC 9728 has a resource's metadata do.
+async fn resource_metadata(headers: HeaderMap, RawQuery(query): RawQuery) -> Json<Value> {
+    let mut resource = mcp_resource(&headers);
+    if query.as_deref() == Some(crate::mcp::ALL_TOOLS) {
+        resource = format!("{resource}?{}", crate::mcp::ALL_TOOLS);
+    }
     Json(json!({
-        "resource": mcp_resource(&headers),
+        "resource": resource,
         "authorization_servers": [base_url(&headers)],
         "scopes_supported": SCOPES,
         "bearer_methods_supported": ["header"],
@@ -158,6 +178,7 @@ async fn server_metadata(headers: HeaderMap) -> Json<Value> {
         "authorization_endpoint": format!("{base}/oauth/authorize"),
         "token_endpoint": format!("{base}/api/oauth/token"),
         "registration_endpoint": format!("{base}/api/oauth/register"),
+        "client_id_metadata_document_supported": true,
         "scopes_supported": SCOPES,
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -213,15 +234,25 @@ fn redirect_origin(uri: &str) -> String {
 
 /// The resource a client asked for must be this server's MCP endpoint
 /// (RFC 8707), at one of the addresses it has: a token is only ever good
-/// there. None asked: fine.
+/// there. None asked: fine. Its whole tool list's address
+/// (`/api/mcp?tools=all`, mcp.rs) is the same endpoint.
 fn resource_ok(asked: Option<&str>, ours: &[String]) -> bool {
     asked.is_none_or(|r| {
         r.is_empty()
-            || ours.iter().any(|o| {
-                o.trim_end_matches('/')
-                    .eq_ignore_ascii_case(r.trim_end_matches('/'))
-            })
+            || ours
+                .iter()
+                .any(|o| endpoint(o).eq_ignore_ascii_case(endpoint(r)))
     })
+}
+
+/// An MCP address without `?tools=all` or a trailing slash. Any other query
+/// stays, so it matches nothing of ours.
+fn endpoint(r: &str) -> &str {
+    r.strip_suffix(crate::mcp::ALL_TOOLS)
+        .and_then(|b| b.strip_suffix('?'))
+        .filter(|b| !b.is_empty())
+        .unwrap_or(r)
+        .trim_end_matches('/')
 }
 
 /// This installation's MCP endpoint at each of its addresses: the one the
@@ -290,22 +321,17 @@ async fn register(
     } else {
         b.client_name.trim().chars().take(80).collect()
     };
-    let id = new_id("mcpc");
-    if let Err(e) =
-        sqlx::query("INSERT INTO pyo.oauth_clients (id, name, redirect_uris) VALUES ($1, $2, $3)")
-            .bind(&id)
-            .bind(&name)
-            .bind(json!(b.redirect_uris))
-            .execute(&s.db)
-            .await
-    {
-        tracing::warn!(error = %e, "client registration");
-        return oauth_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            "Couldn't register the client.",
-        );
-    }
+    let id = match add_client(&s.db, &name, &b.redirect_uris).await {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(error = %e, "client registration");
+            return oauth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "Couldn't register the client.",
+            );
+        }
+    };
     (
         StatusCode::CREATED,
         Json(json!({
@@ -315,6 +341,215 @@ async fn register(
         })),
     )
         .into_response()
+}
+
+/// A registered client's row; its id.
+async fn add_client(
+    db: &sqlx::PgPool,
+    name: &str,
+    redirect_uris: &[String],
+) -> sqlx::Result<String> {
+    let id = new_id("mcpc");
+    sqlx::query("INSERT INTO pyo.oauth_clients (id, name, redirect_uris) VALUES ($1, $2, $3)")
+        .bind(&id)
+        .bind(name)
+        .bind(json!(redirect_uris))
+        .execute(db)
+        .await?;
+    Ok(id)
+}
+
+// ── Client ID metadata documents ─────────────────────────────────────────────
+
+/// The largest client metadata document Pyo reads.
+const DOCUMENT_MAX: usize = 5 << 10;
+/// How long a fetched document is used before it's fetched again.
+const DOCUMENT_TTL: Duration = Duration::from_secs(300);
+
+/// A client as the consent page and the token endpoint see it.
+#[derive(Clone, Debug)]
+struct Client {
+    name: String,
+    redirect_uris: Vec<String>,
+    /// A metadata document's client: its URL's host, which it can't fake.
+    host: Option<String>,
+}
+
+impl Client {
+    /// Whether the client may be sent back to this redirect URI: one it
+    /// registered or its document lists.
+    fn returns_to(&self, uri: &str) -> bool {
+        self.redirect_uris.iter().any(|u| u == uri)
+    }
+}
+
+/// Whether a client_id is the address of a metadata document rather than
+/// an id registered here.
+fn is_document(client_id: &str) -> bool {
+    client_id.starts_with("https://") || client_id.starts_with("http://")
+}
+
+fn document_error(what: &str) -> String {
+    format!("{what} Check the app's client_id, or connect it again from the app.")
+}
+
+/// A metadata document's address: https, with a path, and written the way
+/// it parses (no dot segments, default port or uppercase host), with no
+/// login or fragment.
+fn document_url(client_id: &str) -> Result<reqwest::Url, String> {
+    let bad = || document_error("This app's client_id isn't a valid https:// address.");
+    let url = reqwest::Url::parse(client_id).map_err(|_| bad())?;
+    if url.scheme() != "https"
+        || url.host_str().is_none_or(str::is_empty)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.path() == "/"
+        || url.as_str() != client_id
+    {
+        return Err(bad());
+    }
+    Ok(url)
+}
+
+/// The client a fetched document describes. Its client_id has to be the
+/// address it came from; only the redirect URIs Pyo accepts count.
+fn parse_document(url: &reqwest::Url, body: &[u8]) -> Result<Client, String> {
+    #[derive(Deserialize)]
+    struct Document {
+        client_id: String,
+        #[serde(default)]
+        client_name: String,
+        #[serde(default)]
+        redirect_uris: Vec<String>,
+    }
+    if body.len() > DOCUMENT_MAX {
+        return Err(document_error(
+            "This app's metadata document is over 5 KB, which is more than Pyo reads.",
+        ));
+    }
+    let d: Document = serde_json::from_slice(body)
+        .map_err(|_| document_error("This app's metadata document isn't JSON with a client_id."))?;
+    if d.client_id != url.as_str() {
+        return Err(document_error(
+            "This app's metadata document is for another client_id.",
+        ));
+    }
+    let host = url.host_str().unwrap_or("").to_owned();
+    let name = d.client_name.trim();
+    Ok(Client {
+        name: if name.is_empty() {
+            host.clone()
+        } else {
+            name.chars().take(80).collect()
+        },
+        redirect_uris: d
+            .redirect_uris
+            .into_iter()
+            .filter(|u| redirect_ok(u))
+            .collect(),
+        host: Some(host),
+    })
+}
+
+/// Fetches a metadata document from the internet only: never this
+/// machine, a private or reserved network, whatever the installation
+/// allows teams, and no redirects.
+async fn fetch_document(url: &reqwest::Url) -> Result<Vec<u8>, String> {
+    let reach = crate::outbound::Reach { private: false };
+    crate::outbound::check(url, reach).await.map_err(|e| {
+        document_error(&format!(
+            "Pyo can't fetch this app's metadata document. {e}"
+        ))
+    })?;
+    let failed = || document_error("This app's metadata document didn't load.");
+    let http = crate::outbound::client(reach, Duration::from_secs(10)).map_err(|_| failed())?;
+    let mut res = http
+        .get(url.clone())
+        .header(header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|_| failed())?;
+    // A redirect too: it isn't followed.
+    if res.status() != StatusCode::OK {
+        return Err(failed());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|_| failed())? {
+        body.extend_from_slice(&chunk);
+        if body.len() > DOCUMENT_MAX {
+            break;
+        }
+    }
+    Ok(body)
+}
+
+/// The client a metadata document describes, fetched again after a few
+/// minutes.
+async fn document_client(client_id: &str) -> Result<Client, String> {
+    type Cache = Mutex<HashMap<String, (Instant, Client)>>;
+    static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
+    let url = document_url(client_id)?;
+    if let Some((at, c)) = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(client_id)
+        && at.elapsed() < DOCUMENT_TTL
+    {
+        return Ok(c.clone());
+    }
+    let client = parse_document(&url, &fetch_document(&url).await?)?;
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|_, (at, _)| at.elapsed() < DOCUMENT_TTL);
+    if cache.len() >= 1000 {
+        cache.clear();
+    }
+    cache.insert(client_id.to_owned(), (Instant::now(), client.clone()));
+    Ok(client)
+}
+
+/// A client by its client_id: registered here, or described by the
+/// metadata document at that address.
+async fn find_client(db: &sqlx::PgPool, client_id: &str) -> ApiResult<Client> {
+    if is_document(client_id) {
+        return document_client(client_id)
+            .await
+            .map_err(ApiError::bad_request);
+    }
+    let row: Option<(String, Value)> =
+        sqlx::query_as("SELECT name, redirect_uris FROM pyo.oauth_clients WHERE id = $1")
+            .bind(client_id)
+            .fetch_optional(db)
+            .await?;
+    let (name, uris) = row.ok_or_else(|| {
+        ApiError::bad_request(
+            "This app isn't registered with Pyo. Try connecting again from the app.",
+        )
+    })?;
+    Ok(Client {
+        name,
+        redirect_uris: serde_json::from_value(uris).unwrap_or_default(),
+        host: None,
+    })
+}
+
+/// A metadata document's client, kept as a client row while it has codes
+/// and grants: by its name and host, as lists of connected apps show it.
+async fn remember_client(db: &sqlx::PgPool, client_id: &str, c: &Client) -> sqlx::Result<()> {
+    let name = match &c.host {
+        Some(h) if *h != c.name => format!("{} ({h})", c.name),
+        _ => c.name.clone(),
+    };
+    sqlx::query(
+        "INSERT INTO pyo.oauth_clients (id, name, redirect_uris) VALUES ($1, $2, $3)
+         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris",
+    )
+    .bind(client_id)
+    .bind(name)
+    .bind(json!(c.redirect_uris))
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ── Consent (the dashboard's /oauth/authorize page) ─────────────────────────
@@ -339,21 +574,9 @@ struct AuthorizeParams {
 
 /// Checks the request the consent page shows; errors are for the page, not
 /// redirects (an unknown client's redirect URI isn't trusted).
-async fn checked(s: &AppState, headers: &HeaderMap, p: &AuthorizeParams) -> ApiResult<String> {
-    let row: Option<(String, Value)> =
-        sqlx::query_as("SELECT name, redirect_uris FROM pyo.oauth_clients WHERE id = $1")
-            .bind(&p.client_id)
-            .fetch_optional(&s.db)
-            .await?;
-    let (name, uris) = row.ok_or_else(|| {
-        ApiError::bad_request(
-            "This app isn't registered with Pyo. Try connecting again from the app.",
-        )
-    })?;
-    if !uris
-        .as_array()
-        .is_some_and(|u| u.iter().any(|x| x == &json!(p.redirect_uri)))
-    {
+async fn checked(s: &AppState, headers: &HeaderMap, p: &AuthorizeParams) -> ApiResult<Client> {
+    let client = find_client(&s.db, &p.client_id).await?;
+    if !client.returns_to(&p.redirect_uri) {
         return Err(ApiError::bad_request(
             "This app asked to return somewhere it didn't register.",
         ));
@@ -373,22 +596,25 @@ async fn checked(s: &AppState, headers: &HeaderMap, p: &AuthorizeParams) -> ApiR
             "This app asked for access to something other than Pyo's MCP server.",
         ));
     }
-    Ok(name)
+    Ok(client)
 }
 
 /// What the consent page shows: who is asking, and where it sends you back.
 /// The name is the app's own claim (anyone can register one), so the page
-/// also shows where it sends you back.
+/// also shows where it sends you back, and the host of a metadata
+/// document's client.
 async fn client_info(
     State(s): State<AppState>,
     headers: HeaderMap,
     SessionUser(_user): SessionUser,
     Query(p): Query<AuthorizeParams>,
 ) -> ApiResult<Json<Value>> {
-    let name = checked(&s, &headers, &p).await?;
-    Ok(Json(
-        json!({ "name": name, "redirectHost": redirect_origin(&p.redirect_uri) }),
-    ))
+    let client = checked(&s, &headers, &p).await?;
+    Ok(Json(json!({
+        "name": client.name,
+        "clientHost": client.host,
+        "redirectHost": redirect_origin(&p.redirect_uri),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -408,10 +634,13 @@ async fn approve(
     Json(b): Json<ApproveBody>,
 ) -> ApiResult<Json<Value>> {
     let p = &b.params;
-    checked(&s, &headers, p).await?;
+    let client = checked(&s, &headers, p).await?;
     let mut url = reqwest::Url::parse(&p.redirect_uri)
         .map_err(|_| ApiError::bad_request("Invalid redirect URI."))?;
     let code = if b.allow {
+        if is_document(&p.client_id) {
+            remember_client(&s.db, &p.client_id, &client).await?;
+        }
         let code = secret_token();
         let resource = p
             .resource
@@ -517,6 +746,11 @@ async fn token(State(s): State<AppState>, Form(f): Form<TokenForm>) -> Response 
                 if client_id != f.client_id || redirect_uri != f.redirect_uri || !pkce_ok(&f.code_verifier, &challenge) {
                     return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "The code doesn't match this client, redirect URI or PKCE verifier."));
                 }
+                // A metadata document's client: its document still lists
+                // where the code went.
+                if is_document(&client_id) && !document_client(&client_id).await.is_ok_and(|c| c.returns_to(&redirect_uri)) {
+                    return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_client", "This app's metadata document didn't load, or no longer lists this redirect URI."));
+                }
                 if !resource_ok(f.resource.as_deref(), std::slice::from_ref(&resource)) {
                     return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_target", "The code was issued for another resource."));
                 }
@@ -587,10 +821,14 @@ impl FromRequestParts<AppState> for OAuthUser {
             crate::ratelimit::ClientIp::from_request_parts(parts, s).await;
         // 401 points the client at how to get a token (RFC 9728).
         let challenge = |error: Option<&str>| {
-            let meta = format!(
+            let mut meta = format!(
                 "{}/.well-known/oauth-protected-resource/api/mcp",
                 base_url(&parts.headers)
             );
+            // The whole tool list's address has its own (RFC 9728).
+            if parts.uri.query() == Some(crate::mcp::ALL_TOOLS) {
+                meta = format!("{meta}?{}", crate::mcp::ALL_TOOLS);
+            }
             let value = match error {
                 Some(e) => {
                     format!("Bearer error=\"{e}\", resource_metadata=\"{meta}\", scope=\"{SCOPE}\"")
@@ -767,6 +1005,194 @@ mod tests {
             &ours
         ));
         assert!(!resource_ok(Some("https://pyo.tail1.ts.net/api"), &ours));
+        // The whole tool list's address is the same endpoint.
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp?tools=all"),
+            &ours
+        ));
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp/?tools=all"),
+            &ours
+        ));
+        assert!(resource_ok(
+            Some("http://100.64.0.1:8000/api/mcp?tools=all"),
+            &ours
+        ));
+        // A code or refresh token issued for it, sent back as either.
+        let granted = ["https://pyo.tail1.ts.net/api/mcp?tools=all".to_owned()];
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp?tools=all"),
+            &granted
+        ));
+        assert!(resource_ok(
+            Some("https://pyo.tail1.ts.net/api/mcp"),
+            &granted
+        ));
+        // Other queries and hosts aren't.
+        for bad in [
+            "https://pyo.tail1.ts.net/api/mcp?tools=some",
+            "https://pyo.tail1.ts.net/api/mcp?x=1&tools=all",
+            "https://pyo.tail1.ts.net/api/mcp?tools=all&x=1",
+            "https://pyo.tail1.ts.net/api/mcp?tools=all/",
+            "https://pyo.tail1.ts.net/api/mcptools=all",
+            "https://pyo.tail1.ts.net/api?tools=all",
+            "https://other.example.com/api/mcp?tools=all",
+            "?tools=all",
+            "tools=all",
+        ] {
+            assert!(!resource_ok(Some(bad), &ours), "{bad}");
+        }
+    }
+
+    #[test]
+    fn client_metadata_documents() {
+        let id = "https://app.example.com/oauth/client.json";
+        let url = document_url(id).unwrap();
+        let doc = |v: Value| serde_json::to_vec(&v).unwrap();
+        // Accepted: its name and host, and the redirect URIs Pyo accepts.
+        let c = parse_document(
+            &url,
+            &doc(json!({
+                "client_id": id, "client_name": "Example App", "token_endpoint_auth_method": "none",
+                "redirect_uris": ["https://app.example.com/cb", "http://localhost:3000/cb", "http://evil.example.com/cb", "javascript:alert(1)"],
+            })),
+        )
+        .unwrap();
+        assert_eq!(c.name, "Example App");
+        assert_eq!(c.host.as_deref(), Some("app.example.com"));
+        assert!(c.returns_to("https://app.example.com/cb"));
+        assert!(c.returns_to("http://localhost:3000/cb"));
+        // A redirect it doesn't list, or one Pyo doesn't accept.
+        for uri in [
+            "https://app.example.com/other",
+            "https://evil.example.com/cb",
+            "http://evil.example.com/cb",
+            "javascript:alert(1)",
+        ] {
+            assert!(!c.returns_to(uri), "{uri}");
+        }
+        // Without a name: its host.
+        let c = parse_document(&url, &doc(json!({ "client_id": id }))).unwrap();
+        assert_eq!(c.name, "app.example.com");
+        assert!(!c.returns_to("https://app.example.com/cb"));
+        // Its client_id has to be the URL, exactly.
+        for other in [
+            "https://other.example.com/oauth/client.json",
+            "https://app.example.com/oauth/client.json/",
+            "https://app.example.com/oauth/other.json",
+            "",
+        ] {
+            let e = parse_document(
+                &url,
+                &doc(
+                    json!({ "client_id": other, "redirect_uris": ["https://app.example.com/cb"] }),
+                ),
+            )
+            .unwrap_err();
+            assert!(e.contains("another client_id"), "{other}: {e}");
+        }
+        assert!(parse_document(&url, b"not json").is_err());
+        assert!(parse_document(&url, &doc(json!({ "client_name": "X" }))).is_err());
+        // Over 5 KB: refused, whatever it says.
+        let big = doc(json!({ "client_id": id, "client_name": "x".repeat(6000) }));
+        let e = parse_document(&url, &big).unwrap_err();
+        assert!(e.contains("5 KB"), "{e}");
+        // The address: https with a path, written the way it parses.
+        for bad in [
+            "http://app.example.com/oauth/client.json",
+            "https://app.example.com",
+            "https://app.example.com/",
+            "https://user@app.example.com/client.json",
+            "https://app.example.com/client.json#x",
+            "https://app.example.com/a/../client.json",
+            "https://app.example.com/./client.json",
+            "https://app.example.com:443/client.json",
+            "https://APP.example.com/client.json",
+            "ftp://app.example.com/client.json",
+            "not a url",
+        ] {
+            assert!(document_url(bad).is_err(), "{bad}");
+        }
+        assert!(is_document(id) && is_document("http://app.example.com/client.json"));
+        assert!(!is_document("mcpc_0dakmctwrd"));
+    }
+
+    /// Never fetched from this machine, a private network (a LAN, the
+    /// tailnet) or a reserved one, and never over plain http.
+    #[tokio::test]
+    async fn documents_come_from_the_internet_only() {
+        for id in [
+            "https://127.0.0.1/client.json",
+            "https://localhost/client.json",
+            "https://[::1]/client.json",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.5/client.json",
+            "https://10.43.0.1/client.json",
+            "https://192.168.1.10/client.json",
+            "https://100.64.0.1/client.json",
+            "https://[fd12:3456::1]/client.json",
+        ] {
+            let e = document_client(id).await.unwrap_err();
+            assert!(e.contains("can't fetch"), "{id}: {e}");
+        }
+        let e = document_client("http://app.example.com/client.json")
+            .await
+            .unwrap_err();
+        assert!(e.contains("https://"), "{e}");
+    }
+
+    /// Dynamic registration stays, next to metadata documents.
+    #[tokio::test]
+    async fn metadata_offers_both_ways_to_be_a_client() {
+        let Json(m) = server_metadata(HeaderMap::new()).await;
+        assert_eq!(m["client_id_metadata_document_supported"], true);
+        assert!(
+            m["registration_endpoint"]
+                .as_str()
+                .unwrap()
+                .ends_with("/api/oauth/register")
+        );
+    }
+
+    /// Against a real Postgres (DATABASE_URL, a throwaway one): a
+    /// registered client is found as before, and a metadata document's
+    /// client is kept as one row, by its name and host.
+    #[tokio::test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    async fn registered_clients() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        let uris = ["http://localhost:3000/cb".to_owned()];
+        let id = add_client(&db, "Test client", &uris).await.unwrap();
+        assert!(id.starts_with("mcpc_"), "{id}");
+        let c = find_client(&db, &id).await.unwrap();
+        assert_eq!((c.name.as_str(), c.host.as_deref()), ("Test client", None));
+        assert!(c.returns_to("http://localhost:3000/cb"));
+        assert!(!c.returns_to("https://evil.example.com/cb"));
+        let e = find_client(&db, "mcpc_notregistered").await.unwrap_err();
+        assert!(e.message.contains("isn't registered"), "{}", e.message);
+
+        let doc_id = format!("https://{}.example.com/client.json", id.replace('_', "-"));
+        let doc = Client {
+            name: "Example".into(),
+            redirect_uris: vec!["https://app.example.com/cb".into()],
+            host: Some("app.example.com".into()),
+        };
+        remember_client(&db, &doc_id, &doc).await.unwrap();
+        let renamed = Client {
+            name: "Example 2".into(),
+            ..doc.clone()
+        };
+        remember_client(&db, &doc_id, &renamed).await.unwrap();
+        let rows: Vec<(String,)> =
+            sqlx::query_as("SELECT name FROM pyo.oauth_clients WHERE id = $1")
+                .bind(&doc_id)
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(rows, [("Example 2 (app.example.com)".to_owned(),)]);
     }
 
     #[test]

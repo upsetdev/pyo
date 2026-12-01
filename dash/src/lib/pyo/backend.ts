@@ -301,9 +301,11 @@ export function addDatabaseBackup(body: Record<string, unknown>) {
 /** The OAuth consent page: who's asking, then the user's answer. */
 export const oauth = {
   client: (params: string) =>
-    request<{ name: string; redirectHost: string }>(
-      `/api/oauth/client?${params}`,
-    ),
+    request<{
+      name: string;
+      clientHost: string | null;
+      redirectHost: string;
+    }>(`/api/oauth/client?${params}`),
   approve: (params: Record<string, string>, allow: boolean) =>
     request<{ redirect: string }>("/api/oauth/approve", {
       method: "POST",

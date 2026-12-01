@@ -25,6 +25,10 @@
 # GitHub release's pyo-verify-linux-x86_64. connect.sh sets it up on a
 # cluster's first server. Linux on Arm's is built with the CLI's
 # (.github/workflows/cli.yml).
+#
+# The `server` target is pyo-server alone (static), for the GitHub
+# release's pyo-server-linux-x86_64, which deploy/server.sh installs.
+# Linux on Arm's is built on an Arm runner (.github/workflows/release.yml).
 
 FROM rust:1.99.1-trixie AS rust
 RUN apt-get update && apt-get install -y --no-install-recommends musl-tools && rm -rf /var/lib/apt/lists/* \
@@ -32,18 +36,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends musl-tools && r
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-# pyo-api serves the sandbox server's installer and the host units
-# from install.sh (include_str! in join.rs).
+# pyo-api serves the sandbox server's installer, pyo-server's bootstrap
+# and the host units from install.sh (include_str! in join.rs).
+# pyo-server carries k3s's pins (include_str! in host/k3s.rs).
 COPY deploy/sandbox.sh ./deploy/sandbox.sh
 COPY deploy/install.sh ./deploy/install.sh
+COPY deploy/server.sh ./deploy/server.sh
+COPY deploy/k3s.env ./deploy/k3s.env
 ARG CARGO_PROFILE=release
 # A development build's commit (40 hex): pyo-api then gives sandbox servers
 # the files CI published for it (.github/workflows/dev-images.yml), not a
 # release's. Releases leave it empty.
 ARG PYO_DEV_COMMIT=
 # Static (musl): pyo-builder (it also runs on any Linux VM), pyo-flows and
-# pyo-static (scratch images), the CLI and the verifier (it runs on a
-# customer's server, outside any image). The two builds run side by side, each in its
+# pyo-static (scratch images), the CLI, the verifier and pyo-server (they
+# run on a customer's server, outside any image). The two builds run side by side, each in its
 # own target directory. PYO_CLI_RELEASE marks the CLI as a release build:
 # `pyo upgrade` replaces only those (a CLI built with plain cargo is left to
 # its builder).
@@ -53,11 +60,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --profile "$CARGO_PROFILE" --locked --target-dir target/gnu \
       -p pyo-api -p pyo-agent -p pyo-db-controller -p pyo-kv & gnu=$!; \
     PYO_CLI_RELEASE=1 cargo build --profile "$CARGO_PROFILE" --locked --target-dir target/musl --target x86_64-unknown-linux-musl \
-      -p pyo-builder -p pyo-flows -p pyo-static -p pyo-cli -p pyo-verify & musl=$!; \
+      -p pyo-builder -p pyo-flows -p pyo-static -p pyo-cli -p pyo-verify -p pyo-server & musl=$!; \
     wait "$gnu"; wait "$musl"; \
     mkdir /out; \
     for b in pyo-api pyo-agent pyo-db-controller pyo-kv; do cp "target/gnu/$CARGO_PROFILE/$b" /out/; done; \
-    for b in pyo-builder pyo-flows pyo-static pyo pyo-verify; do cp "target/musl/x86_64-unknown-linux-musl/$CARGO_PROFILE/$b" /out/; done
+    for b in pyo-builder pyo-flows pyo-static pyo pyo-verify pyo-server; do cp "target/musl/x86_64-unknown-linux-musl/$CARGO_PROFILE/$b" /out/; done
 
 # Just the binaries (scripts/build-images.sh hashes them to tell which
 # images changed).
@@ -71,6 +78,10 @@ COPY --from=rust /out/pyo /pyo
 # The verifier, for the release's pyo-verify-linux-x86_64.
 FROM scratch AS verify
 COPY --from=rust /out/pyo-verify /pyo-verify
+
+# pyo-server, for the release's pyo-server-linux-x86_64.
+FROM scratch AS server
+COPY --from=rust /out/pyo-server /pyo-server
 
 # apt-get upgrade takes Debian's security fixes newer than the base image.
 FROM debian:trixie-20261104-slim AS runtime

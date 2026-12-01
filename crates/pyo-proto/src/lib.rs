@@ -20,6 +20,8 @@ pub mod rbac;
 pub mod rules;
 pub mod registry_door;
 pub mod sandbox;
+#[cfg(feature = "setup")]
+pub mod setup;
 #[cfg(feature = "command-signing")]
 pub mod agentauth;
 #[cfg(feature = "command-signing")]
@@ -1549,6 +1551,12 @@ pub struct Release {
     /// The release's own agent checks it (`pyo-agent check-release`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_pins: Option<std::collections::BTreeMap<String, String>>,
+    /// The SHA-256 of the release's pyo-server for each platform
+    /// (`linux-x86_64`, `linux-aarch64`): deploy/server.sh and
+    /// `pyo-server update` check the binary against it. None in releases
+    /// from before pyo-server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -3694,6 +3702,22 @@ mod release_tests {
     fn the_published_release_has_no_problems() {
         let (r, _) = v0_1_0();
         assert!(r.problems().is_empty(), "{:?}", r.problems());
+    }
+
+    /// `server` is read, and a key this type doesn't know is ignored, as
+    /// `verifier`, `scripts` and `sandboxGvisor` are: older Pyos read
+    /// newer releases' release.json.
+    #[test]
+    fn release_json_reads_server_and_ignores_unknown_keys() {
+        let (_, mut raw) = v0_1_0();
+        assert_eq!(serde_json::from_value::<Release>(raw.clone()).unwrap().server, None);
+        let sum = "a".repeat(64);
+        raw["server"] = json!({ "linux-x86_64": sum, "linux-aarch64": sum });
+        raw["somethingNewer"] = json!({ "x": 1 });
+        let r: Release = serde_json::from_value(raw).unwrap();
+        let server = r.server.unwrap();
+        assert_eq!(server["linux-x86_64"], sum);
+        assert_eq!(server.len(), 2);
     }
 
     #[test]

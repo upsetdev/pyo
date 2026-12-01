@@ -140,6 +140,10 @@ logs, environment variables, rollbacks and more.
 In CI, set `PYO_URL` and `PYO_API_KEY` (a key from API keys in Pyo) in
 place of `pyo login`.
 
+`pyo` is the tool for your laptop and CI. On a server, Pyo's commands for
+adding a cluster, a server or a sandbox server run `pyo-server`, which sets
+the machine up.
+
 ## Uninstalling
 
 To remove Pyo from the machine you installed it on:

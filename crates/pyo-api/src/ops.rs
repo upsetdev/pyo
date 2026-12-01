@@ -986,6 +986,7 @@ async fn connect_command(
                 token,
                 None,
                 None,
+                crate::install::connect_expires_at(),
             ),
             false,
         ));
@@ -1000,6 +1001,7 @@ async fn connect_command(
             token,
             Some(&key),
             registry.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
+            crate::install::connect_expires_at(),
         ),
         true,
     ))
@@ -1016,7 +1018,8 @@ struct JoinParts {
     k3s_version: String,
     tailscale_key: String,
     registry: Option<(String, String)>,
-    ttl: u64,
+    /// When `token` runs out (ms since 1970).
+    expires_at: u64,
     /// The control-plane server isn't on the tailnet yet: its name, and a
     /// key to put it there first.
     tailnet_first: Option<(String, String)>,
@@ -1037,6 +1040,7 @@ impl JoinParts {
                 .registry
                 .as_ref()
                 .map(|(r, t)| (r.as_str(), t.as_str())),
+            expires_at: self.expires_at,
         }
     }
 }
@@ -1053,15 +1057,15 @@ async fn join_command(
     wake: &mut Vec<String>,
 ) -> ApiResult<Value> {
     let p = join_parts(tx, s, team_id, cluster_id, server_name, wake).await?;
-    // The server joins the tailnet in join.sh (--tailscale-key), so it
-    // fetches the script off the tailnet.
+    // The server joins the tailnet in pyo-server or join.sh (its Tailscale
+    // key), so it fetches the script off the tailnet.
     let base = crate::join::scripts_url_before_tailnet();
     let command = crate::join::command(&base, &p.join(server_name, builder, true));
     let first = p.tailnet_first.as_ref().map(|(server, key)| {
         json!({ "server": server, "command": crate::join::tailnet_only_command(&base, key) })
     });
     Ok(
-        json!({ "ok": true, "command": command, "scriptUrl": format!("{base}/join.sh"), "expiresAt": now_ms() + p.ttl as i64 * 1000, "tailscale": true, "tailnetFirst": first }),
+        json!({ "ok": true, "command": command, "scriptUrl": crate::join::script_url(&base, "join.sh"), "expiresAt": p.expires_at, "tailscale": true, "tailnetFirst": first }),
     )
 }
 
@@ -1159,7 +1163,7 @@ async fn join_parts(
         k3s_version: version,
         tailscale_key: ts_key,
         registry,
-        ttl,
+        expires_at: now_ms() as u64 + ttl * 1000,
         tailnet_first,
     })
 }
@@ -2363,7 +2367,7 @@ pub(crate) enum Op {
         #[serde(default)]
         usage: Option<bool>,
     },
-    /// Set a team's sandbox limits: how many sandboxes it may have at once, their CPUs, memory and disk together, and the longest lifetime (up to 365 days, or null for no limit). Only the installation's admin can do this.
+    /// Set a team's sandbox limits: how many sandboxes it may have at once, their CPUs, memory and disk together, and the longest lifetime (up to 365 days, or null for no limit). The team's owners and admins can do this when every sandbox server the team can use is its own. When the installation has sandbox servers that every team shares, only the installation's admin can.
     SetSandboxLimits {
         team_id: String,
         limits: crate::sandbox::limits::Limits,
@@ -2784,7 +2788,7 @@ pub(crate) enum Op {
     },
     /// Show a secret environment variable's value. Admins only, and logged.
     RevealSecret { service_id: String, env_id: String },
-    /// Add a cluster. The response has the command that connects its first server.
+    /// Add a cluster. The response has the command that connects its first server: `curl -fsSL <url>/server.sh | bash -s -- connect <token>`, which runs pyo-server with one token. On the machine Pyo itself runs on, it runs connect.sh from Pyo there.
     CreateCluster {
         /// A new id you choose: `cl_` then 4 to 40 lowercase letters, digits, dashes or underscores.
         id: String,
@@ -2855,7 +2859,7 @@ pub(crate) enum Op {
     },
     /// Stop a server removal that's waiting or failed. The server takes work again.
     CancelServerRemoval { server_id: String },
-    /// A script that joins a new server to a cluster (its token is valid for an hour).
+    /// The command that joins a new server to a cluster: `curl -fsSL <url>/server.sh | bash -s -- join <token>`, which runs pyo-server with one token (valid for an hour).
     JoinServer {
         cluster_id: String,
         server_name: String,
@@ -2889,7 +2893,7 @@ pub(crate) enum Op {
         #[serde(default)]
         confirm: bool,
     },
-    /// Add a cluster whose first server Pyo makes at a cloud provider (team admins). It runs connect.sh there the way Add cluster's command does, over your tailnet. Without `confirm` it answers 409 with the monthly price. Confirm that with the user, then send it again with `confirm: true`.
+    /// Add a cluster whose first server Pyo makes at a cloud provider (team admins). pyo-server connects it there the way Add cluster's command does, over your tailnet. Without `confirm` it answers 409 with the monthly price. Confirm that with the user, then send it again with `confirm: true`.
     CreateCloudCluster {
         /// A new id you choose: `cl_` then 4 to 40 lowercase letters, digits, dashes or underscores.
         id: String,
@@ -3402,7 +3406,9 @@ async fn run_op_counted(s: &AppState, user: &User, op: Op) -> ApiResult<Value> {
 
 /// Operations on the installation itself rather than on a team: they go
 /// across every team (an update reaches every cluster), so they run outside
-/// row security, for its admin only.
+/// row security, for its admin only. Sandbox limits are here for the
+/// installation's admin, who sets any team's. A team's own owners and admins
+/// set them inside row security.
 fn installation_wide(op: &Op) -> bool {
     matches!(
         op,
@@ -4455,7 +4461,16 @@ async fn apply(
             Ok(ok)
         }
         Op::SetSandboxLimits { team_id, limits } => {
-            require_admin(user)?;
+            // The team's owners and admins, when every sandbox server it can
+            // use is its own. Otherwise the installation's admin.
+            if !user.is_admin {
+                require_role(tx, user, &team_id, Role::Admin).await?;
+                if crate::sandbox::limits::installation_sets(tx).await? {
+                    return Err(ApiError::forbidden(
+                        "This team's sandboxes can run on the installation's sandbox servers, so the installation's admin sets its limits.",
+                    ));
+                }
+            }
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pyo.teams WHERE id = $1)")
                     .bind(&team_id)
@@ -7787,6 +7802,7 @@ async fn apply(
                         &token,
                         None,
                         None,
+                        crate::install::connect_expires_at(),
                     ),
                     true,
                 )
@@ -7827,6 +7843,7 @@ async fn apply(
                         &token,
                         None,
                         None,
+                        crate::install::connect_expires_at(),
                     ),
                     true,
                 )

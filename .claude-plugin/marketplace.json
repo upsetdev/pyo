@@ -1,0 +1,15 @@
+{
+  "name": "pyo",
+  "description": "Pyo's plugin for Claude Code.",
+  "owner": {
+    "name": "upsetdev",
+    "url": "https://github.com/upsetdev"
+  },
+  "plugins": [
+    {
+      "name": "pyo",
+      "source": "./integrations/claude-code",
+      "description": "Deploy and manage Pyo services from Claude Code. Adds Pyo's MCP server and a skill for deploying and fixing failed builds."
+    }
+  ]
+}

@@ -342,9 +342,71 @@ pub fn valid_ssh_key(k: &str) -> bool {
 }
 
 /// The script a new server runs on its first boot (as root, from its user
-/// data): it joins the tailnet, trades its code for its join details over
-/// the tailnet ([`bootstrap`]), and runs join.sh or connect.sh with them.
-pub const BOOT_SCRIPT: &str = include_str!("boot.sh");
+/// data): it runs `pyo-server boot`, which joins the tailnet, trades its
+/// code for its token over the tailnet ([`bootstrap`]), and joins,
+/// connects or makes a sandbox server with it. With `PYO_SETUP_SCRIPTS=1`,
+/// [`SETUP_BOOT_SCRIPT`]. It reads as a `&str`.
+pub static BOOT_SCRIPT: BootScript = BootScript;
+/// boot.sh before pyo-server: it joins the tailnet itself and runs
+/// join.sh, connect.sh or sandbox.sh with the answer's `script=` and
+/// `arg=` lines.
+pub const SETUP_BOOT_SCRIPT: &str = include_str!("boot-scripts.sh");
+const SERVER_BOOT: &str = include_str!("boot.sh");
+
+/// [`BOOT_SCRIPT`]: boot.sh with where server.sh is and its release flag,
+/// by the same rules as the commands ([`crate::join::server_sh`]). The
+/// server fetches it before it's on the tailnet.
+pub struct BootScript;
+
+static BOOT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    if crate::join::setup_scripts() {
+        return SETUP_BOOT_SCRIPT.to_owned();
+    }
+    let base = crate::join::scripts_url_before_tailnet();
+    server_boot(&base, crate::join::SandboxFiles::current())
+});
+
+/// boot.sh with server.sh's address for `base` and `files`' release flag.
+pub fn server_boot(base: &str, files: crate::join::SandboxFiles) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let (url, release) = crate::join::server_sh(base, files);
+    let release = release
+        .map(|(flag, value)| format!("{flag} {}", q(&value)))
+        .unwrap_or_default();
+    let fill = |script: &str, line: &str, with: &str| {
+        assert_eq!(script.matches(line).count(), 1, "boot.sh's {line:?} line");
+        script.replace(line, with)
+    };
+    let script = fill(
+        SERVER_BOOT,
+        "\nSERVER_SH=\"\" # pyo:server-sh\n",
+        &format!("\nSERVER_SH={} # pyo:server-sh\n", q(&url)),
+    );
+    fill(
+        &script,
+        "\nRELEASE=() # pyo:release\n",
+        &format!("\nRELEASE=({release}) # pyo:release\n"),
+    )
+}
+
+impl std::ops::Deref for BootScript {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &BOOT
+    }
+}
+
+impl std::fmt::Debug for BootScript {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+impl PartialEq<BootScript> for serde_json::Value {
+    fn eq(&self, other: &BootScript) -> bool {
+        self.as_str() == Some(&**other)
+    }
+}
 /// Where the user data puts the boot script, the key and the code: in
 /// memory, root only.
 pub const BOOT_DIR: &str = "/run/pyo-boot";
@@ -421,7 +483,7 @@ pub fn user_data(b: &Boot, ssh_key: Option<&str>) -> ApiResult<String> {
     };
     file(&mut out, "tailscale-key", "0600", "|-", b.tailscale_key);
     file(&mut out, "code", "0600", "|-", b.code);
-    file(&mut out, "boot.sh", "0700", "|", BOOT_SCRIPT);
+    file(&mut out, "boot.sh", "0700", "|", &BOOT_SCRIPT);
     out.push_str(&format!(
         "runcmd:\n  - [bash, {BOOT_DIR}/boot.sh, \"{}\", \"{}\", \"{}\", \"{}\", \"{}\"]\n",
         b.pyo,
@@ -1358,15 +1420,90 @@ mod tests {
         assert!(user_data(&bad, None).is_err());
     }
 
+    /// boot.sh fetches server.sh from where the commands do, and runs
+    /// `pyo-server boot` with its five values and the release's flag.
+    /// server.sh takes none of the five for a token.
+    #[test]
+    fn the_boot_script_runs_pyo_server_boot() {
+        use crate::join::SandboxFiles;
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let published = crate::join::published_scripts_url();
+        let this = SandboxFiles::Release(env!("CARGO_PKG_VERSION"));
+        for (base, files, url, release) in [
+            (published.clone(), this, format!("{published}/server.sh"), vec![]),
+            (
+                "https://mirror.example.com".to_owned(),
+                this,
+                "https://mirror.example.com/server.sh".to_owned(),
+                vec!["--version".to_owned(), env!("CARGO_PKG_VERSION").to_owned()],
+            ),
+            (
+                published.clone(),
+                SandboxFiles::Dev(commit),
+                format!("{}/{commit}/deploy/server.sh", crate::join::DEV_SCRIPTS_URL),
+                vec!["--dev-commit".to_owned(), commit.to_owned()],
+            ),
+        ] {
+            let script = server_boot(&base, files);
+            assert!(script.contains(&format!("\nSERVER_SH='{url}' # pyo:server-sh\n")), "{script}");
+            for secret in ["tskey", "--token", "--registry-token", "K3S_TOKEN", "tailscale.com/install.sh"] {
+                assert!(!script.contains(secret), "{secret}");
+            }
+            let ok = std::process::Command::new("bash").args(["-n", "-c", &script]).status().unwrap();
+            assert!(ok.success(), "bash -n");
+            // Run, with curl giving a server.sh that writes its arguments.
+            let dir = std::env::temp_dir().join(format!("pyo-boot-test-{}-{}", std::process::id(), release.len()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let d = dir.display();
+            let run = script
+                .replace("/var/log/pyo-join.log", &format!("{d}/log"))
+                .replace("\nDIR=/run/pyo-boot\n", &format!("\nDIR={d}\n"));
+            let stub = format!(
+                "curl() {{\n  [ \"${{@: -1}}\" = '{url}' ] || return 22\n  printf '%s\\n' 'printf \"%s\\n\" \"$@\" > {d}/args' > {d}/server.sh\n}}\n"
+            );
+            let out = std::process::Command::new("bash")
+                .args(["-c", &format!("{stub}{run}"), "boot.sh", "http://100.64.0.1:5006", "cs_web1", "cl_one", "join", "web-1"])
+                .output()
+                .unwrap();
+            let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+            assert!(out.status.success(), "{log}");
+            let args = std::fs::read_to_string(dir.join("args")).unwrap();
+            let mut want = vec!["boot", "http://100.64.0.1:5006", "cs_web1", "cl_one", "join", "web-1"];
+            want.extend(release.iter().map(String::as_str));
+            assert_eq!(args.lines().collect::<Vec<_>>(), want, "{log}");
+            assert!(!dir.join("server.sh").exists(), "server.sh goes after the run");
+            std::fs::remove_dir_all(&dir).unwrap();
+            // server.sh passes all of them on and finds no token. As
+            // published: it knows its release without a flag.
+            let stamped = crate::join::SERVER_SCRIPT.replace(
+                "local release=\"\" # pyo:release-version",
+                "local release=\"0.53.0\" # pyo:release-version",
+            );
+            let body = stamped.trim_end().rsplit_once('\n').unwrap().0;
+            let out = std::process::Command::new("bash")
+                .args([
+                    "-c",
+                    &format!("{body}\ndefaults; parse_args \"$@\"; echo \"pass=${{PASS[*]}} token=${{PYO_SERVER_TOKEN:-}}\""),
+                    "server.sh",
+                ])
+                .args(&want)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(said.trim(), format!("pass={} token=", want.join(" ")), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
+    /// boot.sh as it was (PYO_SETUP_SCRIPTS=1), for servers made with it.
     #[test]
     fn the_boot_script_parses_and_keeps_each_detail_whole() {
         let ok = std::process::Command::new("bash")
-            .args(["-n", "-c", BOOT_SCRIPT])
+            .args(["-n", "-c", SETUP_BOOT_SCRIPT])
             .status()
             .unwrap();
         assert!(ok.success(), "bash -n");
         // Its reading of Pyo's answer: each value one argument, as it was.
-        let parse = BOOT_SCRIPT
+        let parse = SETUP_BOOT_SCRIPT
             .split("# >>> parse\n")
             .nth(1)
             .and_then(|r| r.split("# <<< parse\n").next())
@@ -1381,6 +1518,7 @@ mod tests {
                 tailscale_key: None,
                 builder: true,
                 registry: Some(("100.64.0.1:5006", "9b1c")),
+                expires_at: 0,
             }),
         );
         let out = std::process::Command::new("bash")

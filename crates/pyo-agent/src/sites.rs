@@ -24,11 +24,14 @@ use kube::{
 use pyo_proto::{
     DeploySpec, LogLine, ServiceRef,
     bundles::SystemBundle,
-    system::{STATIC_LOGIN, STATIC_NAME, STATIC_NS, STATIC_PORT},
+    system::{STATIC_LOGIN, STATIC_LOGIN_MANAGER, STATIC_NAME, STATIC_NS, STATIC_PORT},
 };
 use serde_json::json;
 
-use crate::{Agent, MANAGER, observe::SERVICE_LABEL};
+use crate::{Agent, MANAGER, observe::SERVICE_LABEL, sitestore};
+
+/// Where the agent keeps a copy of pyo-static's login.
+const SYSTEM_NS: &str = "pyo-system";
 
 /// On the marker: the deployment whose folder is served.
 pub const MARKER_LABEL: &str = "pyo.dev/static-site";
@@ -69,28 +72,56 @@ pub async fn fill_login(agent: &Agent, bundle: &mut SystemBundle) {
             o["stringData"] = login.clone();
         }
     }
+    keep_login(&agent.kube, &login).await;
+}
+
+/// A copy of pyo-static's login in pyo-system, the one namespace whose
+/// Secrets the agent may read: [`renew_login`] checks its key from there.
+/// Applied whole, so a login with a key drops an old token's field.
+async fn keep_login(kube: &Client, login: &serde_json::Value) {
+    let copy = json!({
+        "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+        "metadata": { "name": STATIC_LOGIN, "namespace": SYSTEM_NS, "labels": { "app.kubernetes.io/managed-by": MANAGER } },
+        "stringData": login,
+    });
+    let params = PatchParams::apply(STATIC_LOGIN_MANAGER).force();
+    if let Err(e) = Api::<Secret>::namespaced(kube.clone(), SYSTEM_NS)
+        .patch(STATIC_LOGIN, &params, &Patch::Apply(&copy))
+        .await
+    {
+        tracing::warn!(error = %format!("{e:#}"), "couldn't keep a copy of pyo-static's login");
+    }
 }
 
 /// At the agent's start: a new login for pyo-static, when it's installed
 /// and its key is no longer one Pyo knows (revoked with the cluster's
 /// earlier keys), or it still reads with a token.
 pub async fn renew_login(agent: Agent) {
-    let api = Api::<Secret>::namespaced(agent.kube.clone(), STATIC_NS);
-    let Ok(Some(secret)) = api.get_opt(STATIC_LOGIN).await else {
-        return;
-    };
-    let get = |k: &str| {
-        secret
-            .data
-            .as_ref()
-            .and_then(|d| d.get(k))
-            .and_then(|v| String::from_utf8(v.0.clone()).ok())
-            .unwrap_or_default()
-    };
-    let key_id = get("key-id");
-    if !key_id.is_empty() && agent.api.component_key_live(&key_id).await.unwrap_or(true) {
-        return;
+    // The agent can't read Secrets in pyo-static: it checks the copy
+    // ([`keep_login`]). A cluster from before the copy has none, and gets
+    // a new login when pyo-static is installed.
+    match sitestore::read(&agent.kube, SYSTEM_NS, STATIC_LOGIN).await {
+        Ok(Some(copy)) => {
+            if let Some(key_id) = sitestore::field(&copy, "key-id")
+                && agent.api.component_key_live(&key_id).await.unwrap_or(true)
+            {
+                return;
+            }
+        }
+        Ok(None) => {
+            let installed = Api::<Deployment>::namespaced(agent.kube.clone(), STATIC_NS)
+                .get_opt(STATIC_NAME)
+                .await;
+            if !matches!(installed, Ok(Some(_))) {
+                return;
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "couldn't read the copy of pyo-static's login");
+            return;
+        }
     }
+    let api = Api::<Secret>::namespaced(agent.kube.clone(), STATIC_NS);
     let login = match login(&agent).await {
         Ok(l) => l,
         Err(e) => {
@@ -105,7 +136,10 @@ pub async fn renew_login(agent: Agent) {
         json!({ "stringData": login })
     };
     match api.patch(STATIC_LOGIN, &PatchParams::default(), &Patch::Merge(&patch)).await {
-        Ok(_) => tracing::info!("renewed pyo-static's login"),
+        Ok(_) => {
+            tracing::info!("renewed pyo-static's login");
+            keep_login(&agent.kube, &login).await;
+        }
         Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't save pyo-static's login"),
     }
 }

@@ -7,13 +7,14 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { fetchMcpCalls, type McpCall } from "~/lib/pyo/backend";
-import { Button } from "~/components/ui/Button";
+import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Select } from "~/components/ui/Select";
 import { Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import { timeAgo } from "~/lib/pyo/format";
+import { cursorInstallLink, vscodeInstallLink } from "~/lib/pyo/mcpInstall";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { ApiKeyAccess, ApiToken, OAuthGrant } from "~/lib/pyo/types";
@@ -276,7 +277,15 @@ export function AssistantsPanel() {
           </>
         }
       >
-        <div className="p-4">
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap gap-2">
+            <a href={cursorInstallLink(url)} className={buttonClass("secondary", "sm")}>
+              Add to Cursor
+            </a>
+            <a href={vscodeInstallLink(url)} className={buttonClass("secondary", "sm")}>
+              Add to VS Code
+            </a>
+          </div>
           <Snippet value={snippet} />
         </div>
       </Panel>
