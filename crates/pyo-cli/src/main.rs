@@ -1695,6 +1695,7 @@ mod tests {
             })
         ));
         assert!(parse(&["pyo", "sandbox", "create", "x", "--network", "wifi"]).is_err());
+        assert!(parse(&["pyo", "sandbox", "exec", "sbx_a"]).is_err());
     }
 
     #[test]
@@ -1744,6 +1745,5 @@ mod tests {
             panic!("exec didn't parse");
         };
         assert_eq!(command, ["jq", "--json"]);
-        assert!(parse(&["pyo", "sandbox", "exec", "sbx_a"]).is_err());
     }
 }
