@@ -18,6 +18,7 @@ use crate::{
     host::{
         apparmor,
         kube::{self, Kube},
+        tailscale,
     },
     sys::{Ctx, Problem},
 };
@@ -169,6 +170,7 @@ pub fn foreign(ctx: &Ctx) -> Option<(Vec<String>, Vec<String>)> {
 pub fn run(ctx: &Ctx, ask: Ask, confirm: &dyn Fn() -> Option<String>) -> Result<(), Problem> {
     let ui = ctx.ui;
     let dry = ask.dry_run;
+    let on_tailnet = ctx.has("tailscale") && tailscale::ip(ctx).is_some();
     // A change: --dry-run only says it.
     let act = |argv: &[&str]| {
         if dry {
@@ -292,7 +294,9 @@ pub fn run(ctx: &Ctx, ask: Ask, confirm: &dyn Fn() -> Option<String>) -> Result<
             ));
         }
     }
-    ui.line("Tailscale stays as it is: this machine stays on your tailnet.");
+    if on_tailnet {
+        ui.line("Tailscale stays as it is: this machine stays on your tailnet.");
+    }
     ui.line("");
     ui.line("Back up first: https://pyo.dev/docs/uninstall");
     ui.line("");
@@ -410,7 +414,9 @@ pub fn run(ctx: &Ctx, ask: Ask, confirm: &dyn Fn() -> Option<String>) -> Result<
         ui.line(&format!("Other servers of this cluster: {}. On each, run:", others.join(" ")));
         ui.line("  sudo /usr/local/bin/k3s-agent-uninstall.sh");
     }
-    ui.line("This machine is still on your tailnet. You can remove it in the Tailscale admin console.");
+    if on_tailnet {
+        ui.line("This machine is still on your tailnet. You can remove it in the Tailscale admin console.");
+    }
     Ok(())
 }
 
