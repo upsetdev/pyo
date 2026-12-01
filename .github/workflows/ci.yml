@@ -206,12 +206,13 @@ jobs:
         run: cargo test --locked -p pyo-api --lib -- --ignored platform_import::tests previews::tests
       # Signing in and setting up: rate limits and lockouts, two-factor
       # codes, the CLI's sign-in, GitHub installations, the first install
-      # and connect tokens, and Pyo Cloud's bootstrap codes.
+      # and connect tokens, Pyo Cloud's bootstrap codes, and assistants'
+      # OAuth clients.
       - name: Sign-in and setup (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
-          cargo test --locked -p pyo-api --lib -- --ignored ratelimit::tests twofactor::tests cli::tests github::tests install:: cloud::bootstrap::tests
+          cargo test --locked -p pyo-api --lib -- --ignored ratelimit::tests twofactor::tests cli::tests github::tests install:: cloud::bootstrap::tests oauth::tests
       # Sandboxes: names, shared servers and templates, the signing key, the
       # base template and who sets a team's limits (each in a database of its
       # own).
