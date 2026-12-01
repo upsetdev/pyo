@@ -4,7 +4,9 @@
 //! no secrets:
 //! - connect.sh makes a machine a new cluster (k3s and the agent);
 //! - join.sh adds a server to an existing cluster (or a build-only server);
-//! - sandbox.sh makes a machine a sandbox server (sandbox/join.rs).
+//! - sandbox.sh makes a machine a sandbox server (sandbox/join.rs);
+//! - server.sh runs pyo-server, which does what the scripts do, from one
+//!   token (docs/pyo-server.md). The sandbox server's command runs it.
 
 /// The scripts, served at /install/join.sh and /install/connect.sh.
 pub const SCRIPT: &str = include_str!("../assets/join.sh");
@@ -12,6 +14,10 @@ pub const CONNECT_SCRIPT: &str = include_str!("../assets/connect.sh");
 /// sandbox.sh makes a machine a sandbox server (sandbox/join.rs). It lives
 /// with install.sh, since it sets up a machine outside any cluster.
 pub const SANDBOX_SCRIPT: &str = include_str!("../../../deploy/sandbox.sh");
+/// server.sh, pyo-server's bootstrap: it downloads pyo-server for a
+/// release, checks it and runs it (docs/pyo-server.md, "The bootstrap
+/// script").
+pub const SERVER_SCRIPT: &str = include_str!("../../../deploy/server.sh");
 
 /// Where the scripts are published, for when this Pyo has no address
 /// another machine can reach. pyo.dev serves each release's scripts at
@@ -636,6 +642,30 @@ pub async fn serve_sandbox() -> impl axum::response::IntoResponse {
     script(SANDBOX_SCRIPT)
 }
 
+/// The line a script's release is written on: by release.yml in the copy
+/// a release publishes, and by Pyo in server.sh as it serves it.
+const RELEASE_LINE: &str = "\n  local release=\"\" # pyo:release-version\n";
+
+/// `script` with `release` on its [`RELEASE_LINE`].
+fn with_release(script: &str, release: &str) -> String {
+    assert_eq!(script.matches(RELEASE_LINE).count(), 1, "one pyo:release-version line");
+    script.replace(
+        RELEASE_LINE,
+        &format!("\n  local release=\"{release}\" # pyo:release-version\n"),
+    )
+}
+
+/// server.sh as Pyo serves it: with this release on its
+/// pyo:release-version line, so it runs this release's pyo-server without
+/// --version. It has no pins, so it checks release.json's signature.
+static SERVER: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| with_release(SERVER_SCRIPT, env!("CARGO_PKG_VERSION")));
+
+/// GET /install/server.sh
+pub async fn serve_server() -> impl axum::response::IntoResponse {
+    script(SERVER.as_str())
+}
+
 /// install.sh's `host_units`: the scripts and timers on the machine Pyo
 /// runs on. The host's tailnet timer runs it whenever it changes, so an
 /// update from the dashboard brings them too.
@@ -680,6 +710,7 @@ mod tests {
             serve().await.into_response(),
             serve_connect().await.into_response(),
             serve_sandbox().await.into_response(),
+            serve_server().await.into_response(),
             serve_host_units().await.into_response(),
         ] {
             assert_eq!(
@@ -687,6 +718,24 @@ mod tests {
                 "text/plain; charset=utf-8"
             );
         }
+    }
+
+    /// Pyo's server.sh runs this release's pyo-server without --version:
+    /// the release is on its pyo:release-version line, and nothing else
+    /// differs from deploy/server.sh.
+    #[tokio::test]
+    async fn server_sh_is_served_with_this_release() {
+        use axum::response::IntoResponse;
+        let res = serve_server().await.into_response();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let v = env!("CARGO_PKG_VERSION");
+        assert!(!body.contains(RELEASE_LINE));
+        assert_eq!(body.replace(&format!("local release=\"{v}\""), "local release=\"\""), SERVER_SCRIPT);
+        let start = body.find("\nstamped_release() {\n").expect("server.sh's stamped_release");
+        let end = start + body[start..].find("\n}\n").expect("its end") + 3;
+        let (code, out, err) = bash(&format!("{}stamped_release", &body[start..end]));
+        assert_eq!((code, out.as_str()), (0, format!("{v}\n").as_str()), "{err}");
     }
 
     /// This release's published scripts: on pyo.dev, or a release
@@ -1074,6 +1123,7 @@ mod tests {
             ("connect.sh", CONNECT_SCRIPT),
             ("join.sh", SCRIPT),
             ("deploy/sandbox.sh", SANDBOX_SCRIPT),
+            ("deploy/server.sh", SERVER_SCRIPT),
         ] {
             assert_eq!(
                 script.matches(RELEASE_LINE).count(),
@@ -1656,9 +1706,6 @@ mod tests {
             .unwrap_or_else(|| panic!("pyo:{name} has no end"));
         script[start..start + end].to_owned()
     }
-
-    /// The line release.yml writes a script's release on.
-    const RELEASE_LINE: &str = "\n  local release=\"\" # pyo:release-version\n";
 
     /// join.sh's run_release, as release.yml publishes it for `release`
     /// (empty: as Pyo serves it), with `args`. pyo.dev has only 0.4.2's

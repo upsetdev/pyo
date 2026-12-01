@@ -782,6 +782,7 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
             .route("/install/join.sh", get(join::serve))
             .route("/install/connect.sh", get(join::serve_connect))
             .route("/install/sandbox.sh", get(join::serve_sandbox))
+            .route("/install/server.sh", get(join::serve_server))
             .route("/install/host-units.sh", get(join::serve_host_units))
             .fallback_service(tower_http::compression::Compression::new(spa))
             // Who a request is for, and from where, for the audit log.
