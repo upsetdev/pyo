@@ -1,5 +1,6 @@
 //! The commands.
 
+pub mod boot;
 pub mod cluster_uninstall;
 pub mod connect;
 pub mod join;

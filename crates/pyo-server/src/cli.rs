@@ -7,7 +7,7 @@ use pyo_proto::setup::{self, Kind};
 use pyo_verify::version::Version;
 
 use crate::{
-    cmd::{cluster_uninstall, connect, join, sandbox, status, tailnet, token, uninstall, update},
+    cmd::{boot, cluster_uninstall, connect, join, sandbox, status, tailnet, token, uninstall, update},
     release::{self, Build},
     state::State,
     sys::{self, Ctx, LOG, Problem},
@@ -54,6 +54,15 @@ pub enum Cmd {
     },
     /// Print this pyo-server's version
     Version,
+    /// A server Pyo made at Hetzner, on its first boot (boot.sh runs it)
+    #[command(hide = true)]
+    Boot {
+        pyo: String,
+        server: String,
+        cluster: String,
+        role: String,
+        name: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -601,6 +610,9 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
                 1
             }
         },
+        Cmd::Boot { pyo, server, cluster, role, name } => changing(ctx, "boot", |ctx| {
+            boot::run(ctx, boot::Ask { pyo, server, cluster, role, name })
+        }),
         Cmd::Tailnet(a) => match tailnet_ask(*a, vars, paste) {
             // Exits 3 when k3s was put back, as connect.sh did.
             Ok(t) => changing_code(ctx, "tailnet", false, |ctx| {
