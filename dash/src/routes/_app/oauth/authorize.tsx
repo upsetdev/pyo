@@ -67,6 +67,7 @@ function AuthorizePage() {
   });
   const [client, setClient] = useState<{
     name: string;
+    clientHost: string | null;
     redirectHost: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -136,7 +137,16 @@ function AuthorizePage() {
               <h1 className="text-[17px] font-semibold tracking-tight">
                 {client.name} wants to use Pyo as you
               </h1>
-              {/* The name is the app's own claim; where it returns isn't. */}
+              {/* The name is the app's own claim; the host its details come
+                  from and where it returns aren't. */}
+              {client.clientHost && (
+                <p className="mt-1.5 text-[12.5px] text-muted-foreground">
+                  App details from{" "}
+                  <span className="break-all font-mono text-foreground">
+                    {client.clientHost}
+                  </span>
+                </p>
+              )}
               <p className="mt-1.5 break-all font-mono text-[12.5px] text-foreground">
                 {client.redirectHost}
               </p>
