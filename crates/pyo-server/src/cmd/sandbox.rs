@@ -937,9 +937,10 @@ impl Run<'_, '_> {
         ctx.run(&["systemctl", "daemon-reload"]);
         ctx.run(&["systemctl", "enable", "pyo-sandbox"]);
         let _ = std::fs::remove_file(ctx.path(REPORTED));
-        ctx.run(&["systemctl", "restart", "pyo-sandbox"]);
+        // A restart systemd refuses is a daemon that didn't start.
+        let restarted = ctx.run(&["systemctl", "restart", "pyo-sandbox"]).ok;
         let mut up = || self.daemon_up();
-        if steps::wait_until(ctx, "Starting the sandbox daemon…", 60, true, &mut up) {
+        if restarted && steps::wait_until(ctx, "Starting the sandbox daemon…", 60, true, &mut up) {
             return Ok(());
         }
         let journal = ctx.run(&["journalctl", "-u", "pyo-sandbox", "-n", "20", "--no-pager"]);

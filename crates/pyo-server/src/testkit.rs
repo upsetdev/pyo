@@ -285,8 +285,11 @@ pub fn v(s: &str) -> Version {
 impl Kit {
     pub fn new() -> Kit {
         let out = Shared::default();
+        let dir = TestDir::new();
+        // What every Linux server has.
+        std::fs::create_dir_all(dir.path().join("usr/local/bin")).unwrap();
         Kit {
-            dir: TestDir::new(),
+            dir,
             tools: Tools::default(),
             web: Web::default(),
             clock: FakeClock(RefCell::new(1_795_000_000)),

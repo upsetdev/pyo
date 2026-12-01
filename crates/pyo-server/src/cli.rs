@@ -27,7 +27,7 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Cmd {
     /// Make this machine a sandbox server, or update its daemon
-    Sandbox(SandboxArgs),
+    Sandbox(Box<SandboxArgs>),
     /// Bring pyo-server to the release Pyo runs, then refresh this machine
     Update {
         /// This release instead of the one Pyo runs
@@ -318,7 +318,7 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
         }
         Cmd::Uninstall => changing(ctx, "uninstall", uninstall::run),
         Cmd::Sandbox(a) if a.uninstall => changing(ctx, "uninstall", uninstall::run),
-        Cmd::Sandbox(a) => match sandbox_ask(a, vars, &ctx.build, paste) {
+        Cmd::Sandbox(a) => match sandbox_ask(*a, vars, &ctx.build, paste) {
             Ok(ask) => changing(ctx, "sandbox", |ctx| sandbox::run(ctx, ask)),
             Err(p) => {
                 ctx.ui.error(&p.plain);

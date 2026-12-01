@@ -190,7 +190,7 @@ fn flags(k: &Kit, words: &str) -> Result<Ask, String> {
     let Cmd::Sandbox(a) = cli.cmd else {
         panic!("not sandbox")
     };
-    let a = sandbox_ask(a, &Vars::default(), &k.build, &|| None).map_err(|p| p.plain)?;
+    let a = sandbox_ask(*a, &Vars::default(), &k.build, &|| None).map_err(|p| p.plain)?;
     check(&k.ctx(), a).map_err(|p| p.plain)
 }
 
@@ -327,7 +327,7 @@ fn the_token_comes_from_where_it_is_given() {
         let mut argv = vec!["pyo-server", "sandbox"];
         argv.extend(words);
         let Cmd::Sandbox(a) = Cli::try_parse_from(argv).unwrap().cmd else { panic!() };
-        sandbox_ask(a, vars, &k.build, paste).map(|a| a.join.server_id).map_err(|p| p.plain)
+        sandbox_ask(*a, vars, &k.build, paste).map(|a| a.join.server_id).map_err(|p| p.plain)
     };
     let none = Vars::default();
     assert_eq!(parse(&[t.as_str()], &none, &|| None).unwrap(), "sbs_abc123");
