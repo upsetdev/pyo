@@ -230,7 +230,7 @@ function Members() {
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Remove ${removing?.name || removing?.email}?`}
-        description="They lose access to this team."
+        description={`Removes ${removing?.name || removing?.email || ""} from this team. They lose access to it.`}
         confirmLabel="Remove"
         onConfirm={() => {
           if (!removing) return;

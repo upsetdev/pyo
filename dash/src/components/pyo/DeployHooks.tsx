@@ -188,7 +188,7 @@ export function DeployHooksPanel({
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Delete "${removing?.name}"?`}
-        description="Its URL stops working right away."
+        description={`Deletes the deploy hook ${removing?.name ?? ""}. Its URL stops working right away.`}
         confirmLabel="Delete hook"
         onConfirm={async () => {
           if (!removing) return;

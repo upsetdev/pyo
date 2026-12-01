@@ -367,8 +367,8 @@ function removeText(x: SandboxServer | null) {
   const n = x.sandboxes;
   const ending = n ? `Its ${n} sandbox${n === 1 ? "" : "es"} end. ` : "";
   return x.cloud
-    ? `${ending}It leaves your tailnet, and Hetzner deletes it. ${money(x.cloud.currency, x.cloud.monthly)} a month stops.`
-    : `${ending}Run pyo-server uninstall on the server to take Pyo off it. A server set up with sandbox.sh before 0.53.0 takes sandbox.sh --uninstall.`;
+    ? `Deletes the sandbox server ${x.name} at Hetzner. ${ending}It leaves your tailnet. ${money(x.cloud.currency, x.cloud.monthly)} a month stops.`
+    : `Removes the sandbox server ${x.name} from Pyo. ${ending}Run pyo-server uninstall on the server to take Pyo off it. A server set up with sandbox.sh before 0.53.0 takes sandbox.sh --uninstall.`;
 }
 
 const day = (at: number) =>

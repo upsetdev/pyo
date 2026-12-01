@@ -283,7 +283,7 @@ function Tokens({ tokens, admin, onCreate }: { tokens: RegistryToken[]; admin: b
         open={!!revoking}
         onClose={() => setRevoking(null)}
         title={`Revoke ${revoking?.name}?`}
-        description="Logins with it stop working."
+        description={`Revokes the registry token ${revoking?.name ?? ""}. Logins with it stop working.`}
         confirmLabel="Revoke token"
         onConfirm={async () => {
           if (revoking && (await api.revokeRegistryToken(revoking.id))) toast({ title: `Revoked ${revoking.name}` });

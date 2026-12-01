@@ -281,7 +281,7 @@ function ReadReplicas({ d }: { d: Database }) {
         open={confirming}
         onClose={() => setConfirming(false)}
         title="Remove the read replicas?"
-        description={pg ? "Connected services lose DATABASE_URL_READ on their next deploy." : "Reads go back to the primary."}
+        description={`Removes the read replicas of ${d.name}. ${pg ? "Connected services lose DATABASE_URL_READ on their next deploy." : "Reads go back to the primary."}`}
         confirmLabel="Remove read replicas"
         onConfirm={() => {
           setConfirming(false);

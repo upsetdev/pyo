@@ -16,11 +16,12 @@ export const BUILDER_STATUS: Record<
 
 /** What removing a builder does, for its confirmation. */
 export function removeCopy(b: Builder | null | undefined) {
+  const what = `Removes the builder ${b?.name ?? ""}.`;
   if (b?.kind === "server")
     return b.clusterId
-      ? "Its builder stops. The server stays in its cluster."
-      : "Its containers stay on the machine: docker rm -f pyo-builder pyo-buildkitd";
-  return "Its build cache is removed. Running builds fail.";
+      ? `${what} Its builder stops. The server stays in its cluster.`
+      : `${what} Its containers stay on the machine: docker rm -f pyo-builder pyo-buildkitd`;
+  return `${what} Its build cache is removed. Running builds fail.`;
 }
 
 /** "server-1 · home" or "Build-only server · build-box". */

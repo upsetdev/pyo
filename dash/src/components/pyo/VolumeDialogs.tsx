@@ -397,7 +397,7 @@ export function RestoreVolumeDialog({
         title="Delete backup?"
         description={
           forgetting
-            ? `Deletes the backup from ${dateTime(forgetting.time)}. This can't be undone.`
+            ? `Deletes the backup of ${volume?.name ?? "the volume"} from ${dateTime(forgetting.time)}. This can't be undone.`
             : ""
         }
         confirmLabel="Delete backup"

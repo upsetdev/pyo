@@ -207,7 +207,7 @@ function TemplatesPage() {
         open={!!removing}
         onClose={() => setRemoving(null)}
         title={`Delete ${removing?.name ?? "template"}?`}
-        description="The sandbox servers delete their copies too."
+        description={`Deletes the template ${removing?.name ?? ""}. The sandbox servers delete their copies too.`}
         confirmLabel="Delete template"
         onConfirm={() => {
           const t = removing;

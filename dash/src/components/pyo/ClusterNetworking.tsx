@@ -259,7 +259,7 @@ export function ClusterPreviewDomain({ cluster: c }: { cluster: Cluster }) {
         open={removing}
         onClose={() => setRemoving(false)}
         title={`Remove ${pd?.domain}?`}
-        description="Previews move to nip.io URLs."
+        description={`Removes the preview domain ${pd?.domain ?? ""}. Previews move to nip.io URLs.`}
         confirmLabel="Remove"
         onConfirm={async () => {
           if (await api.setClusterPreviewDomain(c.id, null))
