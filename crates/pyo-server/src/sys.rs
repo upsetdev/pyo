@@ -226,6 +226,19 @@ impl Ctx<'_> {
         out
     }
 
+    /// Runs a tool whose output holds a secret (a Secret read back): the
+    /// log gets what ran, never what it said.
+    pub fn run_secret(&self, argv: &[&str]) -> Out {
+        self.log.line(&format!("$ {}", argv.join(" ")));
+        let out = self.runner.run(argv, &[]).unwrap_or_else(|e| Out {
+            ok: false,
+            stdout: Vec::new(),
+            stderr: format!("{} did not start: {e}\n", argv.first().unwrap_or(&"")).into_bytes(),
+        });
+        self.log.line(if out.ok { "(its output holds a secret: not kept)" } else { "(failed)" });
+        out
+    }
+
     /// A download. The log gets its address, without its query (which
     /// may hold a token), and why it failed.
     pub fn get(&self, get: &Get, to: Option<&Path>) -> Result<Vec<u8>, String> {
