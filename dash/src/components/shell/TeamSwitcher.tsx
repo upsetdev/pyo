@@ -1,16 +1,17 @@
 import {
   CaretUpDownIcon,
   CheckIcon,
-  GearIcon,
+  GearSixIcon,
   PlusIcon,
 } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { AppLink } from "~/components/ui/AppLink";
 import { Button } from "~/components/ui/Button";
-import { Input } from "~/components/ui/Field";
+import { inputSmClass } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
 import { toast } from "~/lib/pyo/toast";
-import { api, currentTeam, getState, usePyo } from "~/lib/pyo/store";
+import { api, currentTeam, getState, roleIn, usePyo } from "~/lib/pyo/store";
 
 export function TeamAvatar({
   name,
@@ -30,6 +31,10 @@ export function TeamAvatar({
   );
 }
 
+const itemClass =
+  "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-foreground outline-none transition-colors hover:bg-accent focus:bg-accent";
+
+/** Switch teams, make one, and open the current team's settings. */
 export function TeamSwitcher() {
   const s = usePyo();
   const ws = currentTeam(s);
@@ -44,7 +49,7 @@ export function TeamSwitcher() {
     <Menu
       align="start"
       width="w-72"
-      label="Switch team"
+      label="Team"
       className="w-full min-w-0"
       trigger={(p) => (
         <button
@@ -56,7 +61,7 @@ export function TeamSwitcher() {
             setCreating(false);
             p.onClick();
           }}
-          className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent"
+          className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent aria-expanded:bg-accent"
         >
           <TeamAvatar name={ws?.name ?? "?"} />
           <span
@@ -65,71 +70,108 @@ export function TeamSwitcher() {
           >
             {ws?.name ?? "No team"}
           </span>
-          <CaretUpDownIcon size={13} className="shrink-0 text-muted-foreground" />
+          <CaretUpDownIcon
+            size={13}
+            className="shrink-0 text-muted-foreground"
+            aria-hidden
+          />
         </button>
       )}
-      items={[
-        { type: "label", label: "Teams" },
-        ...s.teams.map((w) => ({
-          label: w.name,
-          icon: <TeamAvatar name={w.name} size={18} />,
-          hint: w.id === ws?.id ? <CheckIcon size={13} /> : undefined,
-          current: w.id === ws?.id,
-          onSelect: () => open(w.slug),
-        })),
-        { type: "separator" as const },
-        // The form takes their place while a team is being made.
-        ...(creating
-          ? []
-          : [
-              {
-                label: "Create team",
-                icon: <PlusIcon size={14} />,
-                keepOpen: true,
-                onSelect: () => setCreating(true),
-              },
-              {
-                label: "Team settings",
-                icon: <GearIcon size={14} />,
-                href: "/settings",
-              },
-            ]),
-      ]}
-      footer={(close) =>
-        creating ? (
-          <CreateTeamForm
-            onDone={() => setCreating(false)}
-            onCreated={(slug) => {
-              setCreating(false);
-              close();
-              open(slug);
-            }}
-          />
-        ) : null
-      }
-    />
+    >
+      {(close) => (
+        <>
+          <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">
+            Teams
+          </p>
+          <ul role="group" aria-label="Teams">
+            {s.teams.map((w) => (
+              <li key={w.id} role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  data-current={w.id === ws?.id || undefined}
+                  onClick={() => {
+                    close();
+                    if (w.id !== ws?.id) open(w.slug);
+                  }}
+                  className={`${itemClass} justify-between`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <TeamAvatar name={w.name} size={20} />
+                    <span className="truncate" title={w.name}>
+                      {w.name}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2 text-[11px] capitalize text-muted-foreground">
+                    {roleIn(s, w.id)}
+                    {w.id === ws?.id ? (
+                      <CheckIcon
+                        size={14}
+                        weight="bold"
+                        className="text-foreground"
+                        aria-label="Current team"
+                      />
+                    ) : (
+                      <span className="w-3.5" />
+                    )}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="my-1 h-px bg-border" role="separator" />
+          {creating ? (
+            <CreateTeamForm
+              onCancel={() => setCreating(false)}
+              onCreated={(slug) => {
+                setCreating(false);
+                close();
+                open(slug);
+              }}
+            />
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={() => setCreating(true)}
+                className={`${itemClass} text-muted-foreground`}
+              >
+                <PlusIcon size={13} aria-hidden />
+                Create team
+              </button>
+              <AppLink
+                href="/settings"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={close}
+                className={`${itemClass} text-muted-foreground`}
+              >
+                <GearSixIcon size={13} aria-hidden />
+                Team settings
+              </AppLink>
+            </>
+          )}
+        </>
+      )}
+    </Menu>
   );
 }
 
 /** The switcher's own form for a new team: a name, then Create. */
 function CreateTeamForm({
-  onDone,
+  onCancel,
   onCreated,
 }: {
-  onDone: () => void;
+  onCancel: () => void;
   onCreated: (slug: string) => void;
 }) {
   const s = usePyo();
   const [name, setName] = useState("");
-  const [touched, setTouched] = useState(false);
+  const [error, setError] = useState("");
   const trimmed = name.trim();
-  const error = !trimmed
-    ? "Name is required."
-    : trimmed.length > 48
-      ? "Use 48 characters or fewer."
-      : s.teams.some((w) => w.name.toLowerCase() === trimmed.toLowerCase())
-        ? "A team with this name exists."
-        : "";
 
   return (
     <form
@@ -141,36 +183,39 @@ function CreateTeamForm({
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        setTouched(true);
-        if (error) return;
+        if (!trimmed) return;
+        if (s.teams.some((w) => w.name.toLowerCase() === trimmed.toLowerCase()))
+          return setError("A team with this name exists.");
         const id = api.createTeam({ name: trimmed, description: "" });
+        const slug = getState().teams.find((t) => t.id === id)?.slug;
+        if (!slug) return setError("Could not create the team.");
         toast({
           title: `Team ${trimmed} created`,
           description: "Add a cluster to start deploying.",
         });
-        const slug = getState().teams.find((t) => t.id === id)?.slug;
-        if (slug) onCreated(slug);
-        else onDone();
+        onCreated(slug);
       }}
     >
       <label className="block">
         <span className="text-[11px] font-medium text-muted-foreground">
           New team
         </span>
-        <Input
+        <input
           autoFocus
           value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={60}
-          placeholder="Platform team"
-          className="mt-1"
+          onChange={(e) => {
+            setName(e.target.value);
+            setError("");
+          }}
+          maxLength={48}
+          placeholder="Acme Inc."
+          autoComplete="off"
+          className={`${inputSmClass} mt-1 text-[13px]`}
         />
       </label>
-      {touched && error ? (
-        <p className="text-[12px] text-destructive">{error}</p>
-      ) : null}
+      {error ? <p className="text-[12px] text-destructive">{error}</p> : null}
       <div className="flex justify-end gap-1.5">
-        <Button variant="ghost" size="sm" onClick={onDone}>
+        <Button variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={!trimmed}>

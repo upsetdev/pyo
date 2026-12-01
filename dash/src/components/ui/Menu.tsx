@@ -25,8 +25,6 @@ export type MenuItem =
       hint?: ReactNode;
       /** The one in use (the current team): focused when the menu opens. */
       current?: boolean;
-      /** Selecting it leaves the menu open (it changes what the menu shows). */
-      keepOpen?: boolean;
       /** Text the search box matches (defaults to a string label). */
       keywords?: string;
     }
@@ -41,7 +39,6 @@ export function Menu({
   label,
   hover = false,
   children,
-  footer,
   search,
   className = "",
 }: {
@@ -57,11 +54,10 @@ export function Menu({
   label?: string;
   /** Also open while the pointer is over the trigger (and the menu). */
   hover?: boolean;
-  /** Custom content above the items (e.g. a user card). */
-  children?: ReactNode;
-  /** Custom content below the items (e.g. a short form). `close` closes
-   *  the menu. */
-  footer?: (close: () => void) => ReactNode;
+  /** Custom content above the items (e.g. a user card), or the whole menu
+   *  as a function of `close`. Its own `role="menuitem"` elements take the
+   *  arrow keys, and one with `data-current` the focus on opening. */
+  children?: ReactNode | ((close: () => void) => ReactNode);
   /** Show a search box (its placeholder) that filters the items. */
   search?: string;
   /** Extra classes on the wrapper, e.g. "min-w-0 max-w-full" so a trigger
@@ -260,7 +256,7 @@ export function Menu({
               style={pos}
               className={`fixed z-[80] ${width} ${search ? "max-h-[min(24rem,70vh)] overflow-y-auto" : ""} animate-dropdown-in rounded-xl border border-card-border bg-canvas p-1 shadow-pop`}
             >
-              {children}
+              {typeof children === "function" ? children(() => close()) : children}
               {search ? (
                 <div className="sticky -top-1 z-10 -mx-1 -mt-1 mb-1 border-b border-border bg-canvas px-2 pb-1 pt-1">
                   <input
@@ -342,7 +338,7 @@ export function Menu({
                     onClick={() => {
                       // Back on the trigger first: a dialog the item opens
                       // returns focus there when it closes.
-                      if (!it.keepOpen) close();
+                      close();
                       it.onSelect?.();
                     }}
                   >
@@ -350,7 +346,6 @@ export function Menu({
                   </button>
                 );
               })}
-              {footer?.(() => close(false))}
             </div>,
             host,
           )
