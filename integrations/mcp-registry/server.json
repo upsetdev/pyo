@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.upsetdev/pyo",
+  "title": "Pyo",
+  "description": "Deploy and manage apps, databases and sandboxes on Pyo Cloud. Sign in with OAuth.",
+  "version": "0.53.0",
+  "websiteUrl": "https://pyo.dev",
+  "repository": {
+    "url": "https://github.com/upsetdev/pyo",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://cloud.pyo.dev/api/mcp"
+    }
+  ]
+}
