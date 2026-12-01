@@ -2,6 +2,7 @@
 //! deploy, follow logs, manage its environment and roll back from a
 //! terminal or CI. Settings live in pyo.jsonc (see config.rs).
 
+mod agents;
 mod api;
 mod backup;
 mod cloudflare;
@@ -108,6 +109,23 @@ enum Command {
     Link {
         /// "api", "shop/api" or "team/shop/api". Without it, pick from a list.
         service: Option<String>,
+    },
+    /// Set up AI coding agents in this folder to use Pyo.
+    ///
+    /// Writes a Pyo section in AGENTS.md (or CLAUDE.md when that's the
+    /// only one) and the Pyo MCP server in the clients' project config.
+    /// Shows the changes and asks first. Running it again replaces only
+    /// the Pyo section.
+    Agents {
+        /// The MCP clients to set up, split by commas. Without it, pick from a list.
+        #[arg(long = "client", value_delimiter = ',', value_name = "CLIENT")]
+        clients: Vec<agents::Client>,
+        /// Write without asking.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Show what would change, and write nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Apply pyo.jsonc and deploy, then follow it to the end.
     ///
@@ -951,6 +969,11 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Link { service } => service::link(&config::client(url, token)?, service).await,
+        Command::Agents {
+            clients,
+            yes,
+            dry_run,
+        } => agents::run(url, clients, yes, dry_run),
         Command::Deploy {
             file: Some(f),
             team,
@@ -1642,6 +1665,29 @@ mod tests {
             })
         ));
         assert!(parse(&["pyo", "sandbox", "create", "x", "--network", "wifi"]).is_err());
+    }
+
+    #[test]
+    fn agents_parses() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|c| c.command);
+        let Ok(Command::Agents {
+            clients,
+            yes,
+            dry_run,
+        }) = parse(&["pyo", "agents", "--client", "claude,vscode", "--client", "codex", "-y"])
+        else {
+            panic!("agents didn't parse");
+        };
+        assert_eq!(
+            clients,
+            [agents::Client::Claude, agents::Client::Vscode, agents::Client::Codex]
+        );
+        assert!(yes && !dry_run);
+        assert!(parse(&["pyo", "agents", "--client", "emacs"]).is_err());
+        assert!(matches!(
+            parse(&["pyo", "agents", "--dry-run"]),
+            Ok(Command::Agents { dry_run: true, .. })
+        ));
         assert!(parse(&["pyo", "sandbox", "exec", "sbx_a"]).is_err());
     }
 }
