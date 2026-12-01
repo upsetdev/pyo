@@ -81,6 +81,11 @@ pub fn fetch(ctx: &Ctx, dir: &Path, version: &str) -> Result<(), Problem> {
     fetch_with(ctx, dir, version, &pin())
 }
 
+/// The same against `pin`: a release's own (release.json's `k3s`).
+pub fn fetch_pinned(ctx: &Ctx, dir: &Path, version: &str, pin: &Pin) -> Result<(), Problem> {
+    fetch_with(ctx, dir, version, pin)
+}
+
 fn fetch_with(ctx: &Ctx, dir: &Path, version: &str, pin: &Pin) -> Result<(), Problem> {
     let (arch, bin, pinned) = match ctx.arch {
         "x86_64" => ("amd64", "k3s", pin.amd64),

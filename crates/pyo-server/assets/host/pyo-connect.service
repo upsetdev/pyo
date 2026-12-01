@@ -1,0 +1,6 @@
+[Unit]
+Description=Pyo: connect this machine as a cluster
+After=network-online.target k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/pyo/connect-this-machine.sh

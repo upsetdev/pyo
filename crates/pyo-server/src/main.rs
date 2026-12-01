@@ -18,6 +18,8 @@ fn main() -> ExitCode {
             | cli::Cmd::Join(_)
             | cli::Cmd::Connect(_)
             | cli::Cmd::Tailnet(_)
+            | cli::Cmd::Boot { .. }
+            | cli::Cmd::Install { .. }
             | cli::Cmd::Update { .. }
             | cli::Cmd::Uninstall(_)
     );

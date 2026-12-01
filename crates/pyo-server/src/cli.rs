@@ -7,7 +7,10 @@ use pyo_proto::setup::{self, Kind};
 use pyo_verify::version::Version;
 
 use crate::{
-    cmd::{cluster_uninstall, connect, join, sandbox, status, tailnet, token, uninstall, update},
+    cmd::{
+        boot, cluster_uninstall, connect, install, join, pyo_uninstall, sandbox, status, tailnet, token,
+        uninstall, update,
+    },
     release::{self, Build},
     state::State,
     sys::{self, Ctx, LOG, Problem},
@@ -34,6 +37,26 @@ pub enum Cmd {
     Connect(Box<ConnectArgs>),
     /// Put this cluster's server on a tailnet, and k3s with it
     Tailnet(Box<TailnetArgs>),
+    /// Install Pyo on this machine, or update it
+    Install {
+        /// This release instead of the latest
+        #[arg(long, value_name = "X", env = "PYO_VERSION")]
+        version: Option<String>,
+        /// Don't ask before an update with notices
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// install.sh --uninstall and its flags: pyo-server uninstall.
+        #[arg(long, hide = true)]
+        uninstall: bool,
+        #[arg(long, hide = true)]
+        purge: bool,
+        #[arg(long, hide = true)]
+        keep_k3s: bool,
+        #[arg(long, hide = true)]
+        remove_k3s: bool,
+        #[arg(long, hide = true)]
+        dry_run: bool,
+    },
     /// Bring pyo-server to the release Pyo runs, then refresh this machine
     Update {
         /// This release instead of the one Pyo runs
@@ -54,6 +77,15 @@ pub enum Cmd {
     },
     /// Print this pyo-server's version
     Version,
+    /// A server Pyo made at Hetzner, on its first boot (boot.sh runs it)
+    #[command(hide = true)]
+    Boot {
+        pyo: String,
+        server: String,
+        cluster: String,
+        role: String,
+        name: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -203,6 +235,15 @@ pub struct UninstallArgs {
     /// Pyo itself goes too (install.sh --uninstall)
     #[arg(long, hide = true)]
     pub with_pyo: bool,
+    /// On the machine Pyo runs on: delete the volumes' data too
+    #[arg(long)]
+    pub purge: bool,
+    /// On the machine Pyo runs on: keep k3s
+    #[arg(long, conflicts_with = "remove_k3s")]
+    pub keep_k3s: bool,
+    /// On the machine Pyo runs on: remove a k3s Pyo installed even when other things run in it
+    #[arg(long)]
+    pub remove_k3s: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -577,7 +618,13 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
         Cmd::Connect(a) if a.uninstall => remove(
             ctx,
             vars,
-            UninstallArgs { keep_data: a.keep_data, yes: a.yes, dry_run: a.dry_run, with_pyo: a.with_pyo },
+            UninstallArgs {
+                keep_data: a.keep_data,
+                yes: a.yes,
+                dry_run: a.dry_run,
+                with_pyo: a.with_pyo,
+                ..UninstallArgs::default()
+            },
         ),
         Cmd::Sandbox(a) if a.uninstall => changing(ctx, "uninstall", uninstall::run),
         Cmd::Sandbox(a) => match sandbox_ask(*a, vars, &ctx.build, paste) {
@@ -601,6 +648,24 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
                 1
             }
         },
+        Cmd::Install { uninstall: true, yes, purge, keep_k3s, remove_k3s, dry_run, .. } => remove(
+            ctx,
+            vars,
+            UninstallArgs { yes, purge, keep_k3s, remove_k3s, dry_run, ..UninstallArgs::default() },
+        ),
+        Cmd::Install { version, yes, .. } => {
+            let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+            let ask = install::Ask {
+                version: version.map(|v| v.trim_start_matches('v').to_owned()).filter(|v| !v.is_empty()),
+                yes: yes || var("PYO_YES").is_some_and(|v| v != "0"),
+                source: var("PYO_UPDATE_SOURCE").filter(|s| s.trim_end_matches('/') != "https://api.github.com/repos/upsetdev/pyo"),
+                telemetry_off: var("PYO_TELEMETRY").is_some_and(|t| matches!(t.to_ascii_lowercase().as_str(), "off" | "false" | "0" | "no")),
+            };
+            changing(ctx, "install", |ctx| install::run(ctx, ask, &ask_tty))
+        }
+        Cmd::Boot { pyo, server, cluster, role, name } => changing(ctx, "boot", |ctx| {
+            boot::run(ctx, boot::Ask { pyo, server, cluster, role, name })
+        }),
         Cmd::Tailnet(a) => match tailnet_ask(*a, vars, paste) {
             // Exits 3 when k3s was put back, as connect.sh did.
             Ok(t) => changing_code(ctx, "tailnet", false, |ctx| {
@@ -632,6 +697,23 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
 fn remove(ctx: &Ctx, vars: &Vars, a: UninstallArgs) -> u8 {
     if sandbox::here(ctx) {
         return changing(ctx, "uninstall", uninstall::run);
+    }
+    // The machine Pyo runs on.
+    let pyo_here = ctx.path("/usr/local/lib/pyo").is_dir()
+        || ctx.path(install::BOOTSTRAP_KEY).exists()
+        || ctx.path(install::K3S_MARKER).exists()
+        || install::installed(ctx);
+    if pyo_here && !vars.kubeconfig {
+        let ask = pyo_uninstall::Ask {
+            purge: a.purge,
+            keep_k3s: a.keep_k3s,
+            remove_k3s: a.remove_k3s,
+            dry_run: a.dry_run,
+            yes: a.yes,
+        };
+        return changing(ctx, "uninstall", |ctx| {
+            pyo_uninstall::run(ctx, ask, &|| ask_tty("Type yes to uninstall Pyo: "))
+        });
     }
     if join::joined(ctx) && !vars.kubeconfig {
         ctx.ui.line("This server joined a cluster. Remove it in Pyo first, then run /usr/local/bin/k3s-agent-uninstall.sh here.");
@@ -668,6 +750,18 @@ fn remove(ctx: &Ctx, vars: &Vars, a: UninstallArgs) -> u8 {
             }
         },
     }
+}
+
+/// `prompt` on the terminal, and the line typed. None without one.
+pub fn ask_tty(prompt: &str) -> Option<String> {
+    use std::io::{BufRead, Write};
+    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+    let mut w = &tty;
+    let _ = write!(w, "{prompt}");
+    let _ = w.flush();
+    let mut line = String::new();
+    std::io::BufReader::new(&tty).read_line(&mut line).ok()?;
+    Some(line.trim().to_owned())
 }
 
 /// "Type yes to remove it: " on the terminal. None without one.

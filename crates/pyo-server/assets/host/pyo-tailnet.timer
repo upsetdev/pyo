@@ -1,0 +1,7 @@
+[Unit]
+Description=Pyo: put this machine on the tailnet once Tailscale is set up
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target
