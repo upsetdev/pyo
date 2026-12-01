@@ -247,6 +247,37 @@ pub fn lock_wait(ctx: &Ctx) -> Result<(), Problem> {
     ))
 }
 
+/// A tailnet machine's address, from the MagicDNS name Pyo's commands give
+/// (`<host>.<tailnet>.ts.net`): its IPv4 from Tailscale's own list, so it
+/// needn't resolve through DNS here, else from DNS. What k3s and the
+/// registry login keep is then the IP, which needs no DNS later either. An
+/// IP, or a name neither knows, as it is.
+pub fn host(ctx: &Ctx, h: &str) -> String {
+    let name = h.trim_end_matches('.');
+    if !name.ends_with(".ts.net") {
+        return h.to_owned();
+    }
+    let first = |out: crate::sys::Out| {
+        out.ok
+            .then(|| out.text().split_whitespace().next().map(str::to_owned))
+            .flatten()
+    };
+    if ctx.has("tailscale")
+        && let Some(ip) = first(ctx.run(&["tailscale", "ip", "-4", &format!("{name}.")]))
+    {
+        return ip;
+    }
+    first(ctx.run(&["getent", "ahostsv4", name])).unwrap_or_else(|| h.to_owned())
+}
+
+/// `host:port` with the host as [`host`] has it.
+pub fn hostport(ctx: &Ctx, hp: &str) -> String {
+    match hp.rsplit_once(':') {
+        Some((h, port)) => format!("{}:{port}", host(ctx, h)),
+        None => host(ctx, hp),
+    }
+}
+
 /// This machine on its tailnet: its host name and its full name there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Me {

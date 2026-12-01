@@ -94,6 +94,80 @@ pub struct Sandbox {
     pub expires_at: u64,
 }
 
+/// What a token for joining a cluster carries: `join.sh`'s flags in
+/// pyo-api's `join_command`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Join {
+    /// The control plane: its tailnet name or address.
+    pub server: String,
+    /// The k3s bootstrap token, `<id>.<secret>`.
+    pub k3s_token: String,
+    /// This server's name in the cluster.
+    pub name: String,
+    /// The cluster's k3s version, like `v1.37.2+k3s1`.
+    pub k3s_version: String,
+    /// A build-only server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub builder: bool,
+    /// Joins the tailnet. None when the machine is on it already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_key: Option<String>,
+    /// Pyo's registry door and the cluster's login there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<Registry>,
+    /// When the k3s token runs out (ms since 1970). 0: not said.
+    #[serde(default)]
+    pub expires_at: u64,
+}
+
+/// What a token for connecting a cluster's first server carries:
+/// `connect.sh`'s flags in pyo-api's `connect_command`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connect {
+    /// Where the agent reaches Pyo.
+    pub api: String,
+    /// The connect token: one agent, one hour.
+    pub connect_token: String,
+    /// Where the server gets the agent's manifest when that isn't `api`
+    /// (Pyo Cloud's public address).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
+    /// Joins the tailnet first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_key: Option<String>,
+    /// Pyo's registry door and the cluster's login there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<Registry>,
+    /// A registry in this cluster instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_registry: bool,
+    /// When the connect token runs out (ms since 1970). 0: not said.
+    #[serde(default)]
+    pub expires_at: u64,
+}
+
+/// What a token for putting a cluster's server on a tailnet carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tailnet {
+    pub tailscale_key: String,
+    /// The tailnet to be on (`tail1234.ts.net`): another one is left first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailnet: Option<String>,
+    #[serde(default)]
+    pub expires_at: u64,
+}
+
+/// Pyo's registry door, `host:port`, and the cluster's pull login there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registry {
+    pub host: String,
+    pub token: String,
+}
+
 /// Why a token can't be used. Each one is told apart for the person who
 /// pasted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,6 +369,34 @@ mod tests {
             decode::<Sandbox>(Kind::Sandbox, &t),
             Err(Refused::Unreadable)
         );
+    }
+
+    #[test]
+    fn a_join_token_reads_back_as_it_was_written() {
+        let j = Join {
+            server: "pyo-cp.tail1234.ts.net".into(),
+            k3s_token: "abcdef.0123456789abcdef".into(),
+            name: "server-2".into(),
+            k3s_version: "v1.37.2+k3s1".into(),
+            builder: true,
+            tailscale_key: Some("tskey-auth-x".into()),
+            registry: Some(Registry {
+                host: "pyo-cp.tail1234.ts.net:5443".into(),
+                token: "r".repeat(40),
+            }),
+            expires_at: 1_795_000_000_000,
+        };
+        let t = encode(Kind::Join, &j);
+        assert!(t.starts_with("pyoj1_"), "{t}");
+        assert_eq!(decode::<Join>(Kind::Join, &t), Ok(j));
+        // Without the parts a join can go without.
+        let bare = Join {
+            builder: false,
+            tailscale_key: None,
+            registry: None,
+            ..Join::default()
+        };
+        assert_eq!(decode::<Join>(Kind::Join, &encode(Kind::Join, &bare)), Ok(bare));
     }
 
     #[test]

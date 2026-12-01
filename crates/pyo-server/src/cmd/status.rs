@@ -4,7 +4,10 @@
 use serde_json::Value;
 
 use crate::{
-    cmd::sandbox::{CONFIG, here},
+    cmd::{
+        join,
+        sandbox::{CONFIG, here},
+    },
     state::State,
     sys::Ctx,
     ui::Dot,
@@ -18,9 +21,9 @@ fn when(secs: i64) -> String {
 
 pub fn run(ctx: &Ctx, json: bool) {
     let state = State::load(ctx);
-    let running = ctx
-        .run(&["systemctl", "is-active", "--quiet", "pyo-sandbox"])
-        .ok;
+    let server = state.str("kind") == Some("server") || join::joined(ctx);
+    let unit = if server { join::UNIT } else { "pyo-sandbox" };
+    let running = ctx.run(&["systemctl", "is-active", "--quiet", unit]).ok;
     let config: Value = ctx
         .read(CONFIG)
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -32,8 +35,26 @@ pub fn run(ctx: &Ctx, json: bool) {
             v = serde_json::json!({});
         }
         v["running"] = running.into();
-        v["throughPyo"] = without.into();
+        if !server {
+            v["proxied"] = without.into();
+        }
         ctx.ui.line(&v.to_string());
+        return;
+    }
+    if server {
+        let name = state.str("name").unwrap_or("");
+        let release = state.str("release").unwrap_or("unknown");
+        let what = if name.is_empty() { "A cluster's server".to_owned() } else { format!("Server {name} in a cluster") };
+        ctx.ui.dot(Dot::Green, &format!("{what}, Pyo {release}"));
+        if running {
+            ctx.ui.dot(Dot::Green, "k3s is running");
+        } else {
+            ctx.ui.dot(
+                Dot::Yellow,
+                "k3s isn't running. Run sudo systemctl status k3s-agent to see why.",
+            );
+        }
+        last_run(ctx, &state);
         return;
     }
     if state.str("kind") != Some("sandbox") && !here(ctx) {
@@ -72,6 +93,11 @@ pub fn run(ctx: &Ctx, json: bool) {
     } else if let Some(t) = state.str("tailnetName") {
         ctx.ui.dot(Dot::Green, &format!("On your tailnet as {t}"));
     }
+    last_run(ctx, &state);
+}
+
+/// How the last run went.
+fn last_run(ctx: &Ctx, state: &State) {
     let last = &state.0["lastRun"];
     if let (Some(command), Some(at)) = (last["command"].as_str(), last["at"].as_i64()) {
         let how = if last["ok"] == true {

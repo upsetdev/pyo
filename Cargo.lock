@@ -3760,6 +3760,7 @@ dependencies = [
 name = "pyo-server"
 version = "0.52.0"
 dependencies = [
+ "base64 0.23.1",
  "clap",
  "flate2",
  "hex",

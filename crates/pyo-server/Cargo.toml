@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+base64 = { workspace = true }
 hex = "0.4.3"
 libc = "0.2.191"
 pyo-proto = { version = "0.52.0", path = "../pyo-proto", features = ["setup"] }

@@ -1,6 +1,10 @@
 //! The commands.
 
+pub mod cluster_uninstall;
+pub mod connect;
+pub mod join;
 pub mod sandbox;
+pub mod tailnet;
 pub mod status;
 pub mod token;
 pub mod uninstall;

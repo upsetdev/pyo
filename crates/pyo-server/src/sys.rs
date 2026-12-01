@@ -226,9 +226,11 @@ impl Ctx<'_> {
         out
     }
 
-    /// A download. The log gets its address and why it failed.
+    /// A download. The log gets its address, without its query (which
+    /// may hold a token), and why it failed.
     pub fn get(&self, get: &Get, to: Option<&Path>) -> Result<Vec<u8>, String> {
-        self.log.line(&format!("GET {}", get.url));
+        let shown = get.url.split('?').next().unwrap_or("");
+        self.log.line(&format!("GET {shown}"));
         self.http.get(get, to).inspect_err(|why| {
             self.log.line(&format!("(failed) {}", why.trim()));
         })
