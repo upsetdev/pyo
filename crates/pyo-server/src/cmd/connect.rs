@@ -100,7 +100,7 @@ fn hostname(ctx: &Ctx) -> String {
 /// A value of the agent's Secret, decoded.
 fn agent_secret(ctx: &Ctx, key: &str) -> String {
     let jsonpath = format!("jsonpath={{.data.{key}}}");
-    let out = Kube::K3s.run(ctx, &["-n", "pyo-system", "get", "secret", "pyo-agent", "-o", &jsonpath]);
+    let out = ctx.run_secret(&["k3s", "kubectl", "-n", "pyo-system", "get", "secret", "pyo-agent", "-o", &jsonpath]);
     base64::engine::general_purpose::STANDARD
         .decode(out.text().as_bytes())
         .ok()

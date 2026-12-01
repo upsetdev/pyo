@@ -643,9 +643,15 @@ fn random_hex(bytes: usize) -> Result<String, Problem> {
     Ok(hex::encode(b))
 }
 
-/// A Secret from a file in the work directory, never from an argument.
+/// A Secret applied from a root-only file in the work directory: the
+/// value is never in an argument, nor in anything a tool prints.
 fn secret(ctx: &Ctx, name: &str, key: &str, value: &str) -> Result<(), Problem> {
-    let file = work(ctx).join(format!("{name}.{key}"));
+    let manifest = serde_json::json!({
+        "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+        "metadata": {"name": name, "namespace": NS},
+        "data": {key: base64::engine::general_purpose::STANDARD.encode(value)},
+    });
+    let file = work(ctx).join(format!("{name}.json"));
     {
         use std::os::unix::fs::OpenOptionsExt;
         let _ = std::fs::remove_file(&file);
@@ -655,16 +661,11 @@ fn secret(ctx: &Ctx, name: &str, key: &str, value: &str) -> Result<(), Problem> 
             .mode(0o600)
             .open(&file)
             .map_err(|e| cannot_write(name, &e))?;
-        std::io::Write::write_all(&mut f, value.as_bytes()).map_err(|e| cannot_write(name, &e))?;
+        std::io::Write::write_all(&mut f, manifest.to_string().as_bytes()).map_err(|e| cannot_write(name, &e))?;
     }
-    let from = format!("--from-file={key}={}", file.to_string_lossy());
-    let yaml = Kube::K3s.run(ctx, &["-n", NS, "create", "secret", "generic", name, &from, "--dry-run=client", "-o", "yaml"]);
+    let out = Kube::K3s.run(ctx, &["apply", "-f", &file.to_string_lossy()]);
     let _ = std::fs::remove_file(&file);
-    let applied = work(ctx).join(format!("{name}.yaml"));
-    std::fs::write(&applied, &yaml.stdout).map_err(|e| cannot_write(name, &e))?;
-    let out = Kube::K3s.run(ctx, &["apply", "-f", &applied.to_string_lossy()]);
-    let _ = std::fs::remove_file(&applied);
-    if !yaml.ok || !out.ok {
+    if !out.ok {
         return Err(Problem::new(format!("Couldn't save the Secret {name}. Run the same command again.")));
     }
     Ok(())
@@ -672,7 +673,11 @@ fn secret(ctx: &Ctx, name: &str, key: &str, value: &str) -> Result<(), Problem> 
 
 /// A value of a Secret in pyo-system.
 pub fn secret_value(ctx: &Ctx, name: &str, key: &str) -> Option<String> {
-    let v = Kube::K3s.json(ctx, &["-n", NS, "secret", name])?;
+    let out = ctx.run_secret(&["k3s", "kubectl", "-n", NS, "get", "secret", name, "-o", "json"]);
+    if !out.ok {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
     let b = base64::engine::general_purpose::STANDARD.decode(v["data"][key].as_str()?).ok()?;
     String::from_utf8(b).ok().filter(|s| !s.is_empty())
 }

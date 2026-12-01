@@ -171,16 +171,27 @@ fn pulling_an_image_and_where_it_came_from() {
 fn secrets_go_in_files_never_in_arguments() {
     let k = Kit::new();
     std::fs::create_dir_all(k.at(WORK)).unwrap();
-    k.tools.on("k3s kubectl -n pyo-system create secret generic", |argv| {
-        let file = argv.iter().find_map(|a| a.strip_prefix("--from-file=password=")).unwrap();
-        out(true, &format!("password-file-was:{}", std::fs::read_to_string(file).unwrap()))
+    // kubectl prints what it applied: that must not reach the log either.
+    k.tools.on("k3s kubectl apply -f", |argv| {
+        let text = std::fs::read_to_string(argv.last().unwrap()).unwrap();
+        out(true, &format!("secret/pyo-admin configured\n{}", if text.contains("\"password\"") { "" } else { "no password" }))
     });
     k.tools.says("k3s kubectl get", false, "");
     let p = first_sign_in(&k.ctx()).unwrap();
     assert_eq!(p.len(), 32);
     assert!(!k.tools.log().contains(&p), "{}", k.tools.log());
-    assert!(!k.log.text().contains(&p));
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&p);
+    assert!(!k.log.text().contains(&p) && !k.log.text().contains(&b64), "{}", k.log.text());
+    assert!(!k.log.text().contains("no password"), "the password went in the file");
     assert_eq!(std::fs::read_dir(k.at(WORK)).unwrap().count(), 0, "the files go");
+    // Read back: neither the value nor its encoding is logged.
+    k.tools.says(
+        "k3s kubectl -n pyo-system get secret pyo-admin -o json",
+        true,
+        &json!({"data": {"password": b64}}).to_string(),
+    );
+    assert_eq!(first_sign_in(&k.ctx()).unwrap(), p);
+    assert!(!k.log.text().contains(&b64));
 }
 
 #[test]

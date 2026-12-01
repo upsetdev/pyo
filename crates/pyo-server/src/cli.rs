@@ -175,6 +175,8 @@ pub struct JoinArgs {
     pub registry_token: Option<String>,
     #[arg(long, hide = true, env = "PYO_VERSION")]
     pub version: Option<String>,
+    #[arg(long, hide = true)]
+    pub dev_commit: Option<String>,
 }
 
 #[derive(Args, Debug, Default)]
@@ -208,6 +210,8 @@ pub struct ConnectArgs {
     pub local_registry: bool,
     #[arg(long, hide = true, env = "PYO_VERSION")]
     pub version: Option<String>,
+    #[arg(long, hide = true)]
+    pub dev_commit: Option<String>,
     /// connect.sh --uninstall and its flags: pyo-server uninstall.
     #[arg(long, hide = true)]
     pub uninstall: bool,
@@ -259,6 +263,10 @@ pub struct TailnetArgs {
     pub tailscale_key: Option<String>,
     #[arg(long, hide = true)]
     pub tailnet: Option<String>,
+    #[arg(long, hide = true, env = "PYO_VERSION")]
+    pub version: Option<String>,
+    #[arg(long, hide = true)]
+    pub dev_commit: Option<String>,
 }
 
 /// What the environment says.
@@ -332,6 +340,34 @@ fn same_release(v: &str, build: &Build) -> Result<(), Problem> {
     Ok(())
 }
 
+/// `--version X` or `--dev-commit C`, which the bootstrap passes on,
+/// name this binary's own build.
+fn same_build(version: Option<String>, commit: Option<String>, build: &Build) -> Result<(), Problem> {
+    let (version, commit) = (some(version), some(commit));
+    if version.is_some() && commit.is_some() {
+        return Err(Problem::new(
+            "Give --version or --dev-commit, not both. Copy the full command from Pyo.",
+        ));
+    }
+    if let Some(v) = version {
+        same_release(&v, build)?;
+    }
+    if let Some(c) = commit {
+        if release::dev_commit(Some(&c)).is_none() {
+            return Err(Problem::new(
+                "--dev-commit takes a full commit hash: 40 hex digits. Copy the full command from Pyo.",
+            ));
+        }
+        if !matches!(build, Build::Dev { commit, .. } if *commit == c) {
+            return Err(Problem::new(format!(
+                "This pyo-server isn't the development build {}. Copy the command from Pyo again.",
+                &c[..12]
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// What `pyo-server join` is asked, from a token or join.sh's flags.
 pub fn join_ask(
     a: JoinArgs,
@@ -339,9 +375,7 @@ pub fn join_ask(
     build: &Build,
     paste: &dyn Fn() -> Option<String>,
 ) -> Result<join::Ask, Problem> {
-    if let Some(v) = some(a.version.clone()) {
-        same_release(&v, build)?;
-    }
+    same_build(a.version.clone(), a.dev_commit.clone(), build)?;
     let flags = a.server.is_some()
         || a.k3s_token.is_some()
         || a.name.is_some()
@@ -384,9 +418,7 @@ pub fn connect_ask(
     build: &Build,
     paste: &dyn Fn() -> Option<String>,
 ) -> Result<connect::Ask, Problem> {
-    if let Some(v) = some(a.version.clone()) {
-        same_release(&v, build)?;
-    }
+    same_build(a.version.clone(), a.dev_commit.clone(), build)?;
     let auto_update = match (a.auto_update, a.no_auto_update) {
         (true, _) => Some(true),
         (_, true) => Some(false),
@@ -446,28 +478,7 @@ pub fn sandbox_ask(
     if a.pyo.is_some() {
         return Err(sandbox::needs_update());
     }
-    let (version, commit) = (some(a.version.clone()), some(a.dev_commit.clone()));
-    if version.is_some() && commit.is_some() {
-        return Err(Problem::new(
-            "Give --version or --dev-commit, not both. Copy the full command from Pyo.",
-        ));
-    }
-    if let Some(v) = version {
-        same_release(&v, build)?;
-    }
-    if let Some(c) = commit {
-        if release::dev_commit(Some(&c)).is_none() {
-            return Err(Problem::new(
-                "--dev-commit takes a full commit hash: 40 hex digits. Copy the full command from Pyo.",
-            ));
-        }
-        if !matches!(build, Build::Dev { commit, .. } if *commit == c) {
-            return Err(Problem::new(format!(
-                "This pyo-server isn't the development build {}. Copy the command from Pyo again.",
-                &c[..12]
-            )));
-        }
-    }
+    same_build(a.version.clone(), a.dev_commit.clone(), build)?;
     let flags = a.pyo_url.is_some()
         || a.command_key.is_some()
         || a.server.is_some()
@@ -519,8 +530,10 @@ pub fn sandbox_ask(
 pub fn tailnet_ask(
     a: TailnetArgs,
     vars: &Vars,
+    build: &Build,
     paste: &dyn Fn() -> Option<String>,
 ) -> Result<setup::Tailnet, Problem> {
+    same_build(a.version.clone(), a.dev_commit.clone(), build)?;
     let flags = a.tailscale_key.is_some() || a.tailnet.is_some();
     match token_text(a.token.as_deref(), a.token_file.as_deref(), vars, paste)? {
         Some(_) if flags => Err(Problem::new(
@@ -666,7 +679,7 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
         Cmd::Boot { pyo, server, cluster, role, name } => changing(ctx, "boot", |ctx| {
             boot::run(ctx, boot::Ask { pyo, server, cluster, role, name })
         }),
-        Cmd::Tailnet(a) => match tailnet_ask(*a, vars, paste) {
+        Cmd::Tailnet(a) => match tailnet_ask(*a, vars, &ctx.build, paste) {
             // Exits 3 when k3s was put back, as connect.sh did.
             Ok(t) => changing_code(ctx, "tailnet", false, |ctx| {
                 Ok(match tailnet::run(ctx, t)? {

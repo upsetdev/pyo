@@ -239,6 +239,17 @@ fn join_sh_s_flags_and_the_token_ask_the_same() {
     );
     assert!(ask(&["pyo-server", "join", &t, "--version", "0.52.2"], &Vars::default()).unwrap_err().contains("the command is for Pyo 0.52.2"));
     assert!(ask(&["pyo-server", "join", &t, "--version", "0.53.0"], &Vars::default()).is_ok());
+    // What the bootstrap passes on for a development build, to every command.
+    let dev = "a".repeat(40);
+    assert!(ask(&["pyo-server", "join", &t, "--dev-commit", &dev], &Vars::default()).unwrap_err().contains("isn't the development build"));
+    let tailnet = |argv: &[&str]| {
+        let Cmd::Tailnet(a) = Cli::try_parse_from(argv).unwrap().cmd else { panic!() };
+        crate::cli::tailnet_ask(*a, &Vars::default(), &k.build, &|| None).map_err(|p| p.plain)
+    };
+    let tt = setup::encode(Kind::Tailnet, &setup::Tailnet { tailscale_key: "k".into(), tailnet: None, expires_at: 0 });
+    assert!(tailnet(&["pyo-server", "tailnet", &tt, "--version", "0.53.0"]).is_ok());
+    assert!(tailnet(&["pyo-server", "tailnet", &tt, "--dev-commit", &dev]).is_err());
+    let Cmd::Connect(_) = Cli::try_parse_from(["pyo-server", "connect", "--dev-commit", dev.as_str()]).unwrap().cmd else { panic!() };
 }
 
 #[test]
