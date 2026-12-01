@@ -67,26 +67,17 @@ pub enum Command {
         /// A project of the team (id), as a label.
         #[arg(long)]
         project: Option<String>,
-        /// Print the sandbox and its connection as JSON.
-        #[arg(long)]
-        json: bool,
     },
     /// The team's sandboxes.
     Ls {
         /// Ended ones too (the latest 500).
         #[arg(long, short)]
         all: bool,
-        /// Print it as JSON.
-        #[arg(long)]
-        json: bool,
     },
     /// One sandbox.
     Get {
         /// The sandbox's id, sbx_….
         id: String,
-        /// Print it as JSON.
-        #[arg(long)]
-        json: bool,
     },
     /// Give a sandbox another name. Its id stays the same.
     Rename {
@@ -121,9 +112,6 @@ pub enum Command {
     Token {
         /// The sandbox's id, sbx_….
         id: String,
-        /// Print it as JSON.
-        #[arg(long)]
-        json: bool,
     },
     /// Run a command in a sandbox and print its output. Exits with its code.
     Exec {
@@ -191,9 +179,6 @@ pub enum PortsCommand {
     Ls {
         /// The sandbox's id, sbx_….
         id: String,
-        /// Print them as JSON.
-        #[arg(long)]
-        json: bool,
     },
 }
 
@@ -208,11 +193,7 @@ pub enum ServersCommand {
         edge_domain: Option<String>,
     },
     /// The sandbox servers the team can use.
-    Ls {
-        /// Print it as JSON.
-        #[arg(long)]
-        json: bool,
-    },
+    Ls,
     /// Remove a sandbox server (name or id). Its sandboxes end.
     Rm {
         /// Its name or id.
@@ -226,11 +207,7 @@ pub enum ServersCommand {
 #[derive(Subcommand)]
 pub enum TemplatesCommand {
     /// The sandbox templates the team can use.
-    Ls {
-        /// Print it as JSON.
-        #[arg(long)]
-        json: bool,
-    },
+    Ls,
     /// Make a sandbox template from an image.
     Create {
         /// Lowercase letters, digits, dashes, dots and underscores, like node-22.
@@ -240,7 +217,7 @@ pub enum TemplatesCommand {
     },
 }
 
-pub async fn run(api: &Api, team: Option<&str>, cmd: Command) -> Result<()> {
+pub async fn run(api: &Api, team: Option<&str>, cmd: Command, json: bool) -> Result<()> {
     match cmd {
         Command::Create {
             template,
@@ -256,7 +233,6 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command) -> Result<()> {
             network,
             isolation,
             project,
-            json,
         } => {
             let team = team_id(api, team).await?;
             let body = create_body(CreateArgs {
@@ -283,7 +259,7 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command) -> Result<()> {
             }
             Ok(())
         }
-        Command::Ls { all, json } => {
+        Command::Ls { all } => {
             let team = team_id(api, team).await?;
             let state = if all { "all" } else { "live" };
             let r = api
@@ -296,7 +272,7 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command) -> Result<()> {
             }
             Ok(())
         }
-        Command::Get { id, json } => {
+        Command::Get { id } => {
             let r = api.get(&format!("/api/v1/sandboxes/{}", seg(&id))).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
@@ -343,7 +319,7 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command) -> Result<()> {
             });
             Ok(())
         }
-        Command::Token { id, json } => {
+        Command::Token { id } => {
             let c = connection(api, &id).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&c.raw)?);
@@ -386,9 +362,9 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command) -> Result<()> {
         }
         Command::Shell { id } => shell(api, &id).await,
         Command::Cp { from, to } => cp(api, &from, &to).await,
-        Command::Ports { command } => ports(api, command).await,
-        Command::Servers { command } => servers(api, team, command).await,
-        Command::Templates { command } => templates(api, team, command).await,
+        Command::Ports { command } => ports(api, command, json).await,
+        Command::Servers { command } => servers(api, team, command, json).await,
+        Command::Templates { command } => templates(api, team, command, json).await,
     }
 }
 
@@ -608,7 +584,7 @@ fn print_sandbox(x: &Value) {
 
 // ── Ports ──────────────────────────────────────────────────────────────────
 
-async fn ports(api: &Api, cmd: PortsCommand) -> Result<()> {
+async fn ports(api: &Api, cmd: PortsCommand, json: bool) -> Result<()> {
     match cmd {
         PortsCommand::Open { id, port, private } => {
             let r = api
@@ -626,7 +602,7 @@ async fn ports(api: &Api, cmd: PortsCommand) -> Result<()> {
             ui::ok(&format!("Closed port {port} of {id}."));
             Ok(())
         }
-        PortsCommand::Ls { id, json } => {
+        PortsCommand::Ls { id } => {
             let r = api.get(&format!("/api/v1/sandboxes/{}", seg(&id))).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&r["ports"])?);
@@ -669,7 +645,7 @@ fn self_hosted_add(e: &anyhow::Error) -> bool {
     })
 }
 
-async fn servers(api: &Api, team: Option<&str>, cmd: ServersCommand) -> Result<()> {
+async fn servers(api: &Api, team: Option<&str>, cmd: ServersCommand, json: bool) -> Result<()> {
     let team = team_id(api, team).await?;
     match cmd {
         ServersCommand::Add { name, edge_domain } => {
@@ -693,7 +669,7 @@ async fn servers(api: &Api, team: Option<&str>, cmd: ServersCommand) -> Result<(
             println!("{}", r["command"].as_str().unwrap_or(""));
             Ok(())
         }
-        ServersCommand::Ls { json } => {
+        ServersCommand::Ls => {
             let r = api
                 .get(&format!("/api/v1/sandbox-servers?team={team}"))
                 .await?;
@@ -797,10 +773,10 @@ fn template_image(t: &Value) -> String {
     }
 }
 
-async fn templates(api: &Api, team: Option<&str>, cmd: TemplatesCommand) -> Result<()> {
+async fn templates(api: &Api, team: Option<&str>, cmd: TemplatesCommand, json: bool) -> Result<()> {
     let team = team_id(api, team).await?;
     match cmd {
-        TemplatesCommand::Ls { json } => {
+        TemplatesCommand::Ls => {
             let r = api
                 .get(&format!("/api/v1/sandbox-templates?team={team}"))
                 .await?;

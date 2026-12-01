@@ -850,8 +850,7 @@ pub async fn status(api: &Api, service: Option<&str>, as_json: bool) -> Result<(
     let t = target(api, service).await?;
     let a = t.service();
     if as_json {
-        println!("{}", serde_json::to_string_pretty(a)?);
-        return Ok(());
+        return ui::print_json(a);
     }
     let row = |k: &str, v: String| println!("{}  {v}", ui::dim(&format!("{k:<9}")));
     println!(
@@ -933,6 +932,8 @@ pub struct LogsOpts {
     pub replica: Option<String>,
     /// The latest deployment's build and deploy log instead.
     pub build: bool,
+    /// Lines as JSON: one array, or one object per line when following.
+    pub json: bool,
 }
 
 /// "30s", "10m", "2h", "1d" in milliseconds.
@@ -970,7 +971,7 @@ fn is_replica(service: &str, pod: &str, want: &str) -> bool {
 pub async fn logs(api: &Api, service: Option<&str>, o: LogsOpts) -> Result<()> {
     let t = target(api, service).await?;
     if o.build {
-        return build_logs(api, &t, o.follow).await;
+        return build_logs(api, &t, o.follow, o.json).await;
     }
     let name = t.service()["name"].as_str().unwrap_or("").to_owned();
     let since = match &o.since {
@@ -988,6 +989,7 @@ pub async fn logs(api: &Api, service: Option<&str>, o: LogsOpts) -> Result<()> {
         last: since.unwrap_or(0),
         floor: since.unwrap_or(0),
         seen: HashSet::new(),
+        json: o.json,
     };
     if !o.follow {
         let mut q: Vec<(&str, String)> = vec![];
@@ -1000,7 +1002,12 @@ pub async fn logs(api: &Api, service: Option<&str>, o: LogsOpts) -> Result<()> {
         let r = api
             .get(&format!("/api/v1/services/{}/logs?{}", t.id, query(&q)))
             .await?;
-        p.print(&serde_json::from_value::<Vec<LogLine>>(r["logs"].clone()).unwrap_or_default());
+        let lines = serde_json::from_value::<Vec<LogLine>>(r["logs"].clone()).unwrap_or_default();
+        if o.json {
+            let kept: Vec<&LogLine> = lines.iter().filter(|l| p.take(l)).collect();
+            return ui::print_json(&kept);
+        }
+        p.print(&lines);
         return Ok(());
     }
     follow_logs(api, &t.id, exact.as_deref(), since, &mut p).await
@@ -1025,6 +1032,8 @@ struct LogPrinter {
     floor: i64,
     /// The lines printed at `last`: a follow from there sends them again.
     seen: HashSet<String>,
+    /// Print each line as one JSON object.
+    json: bool,
 }
 
 impl LogPrinter {
@@ -1056,6 +1065,10 @@ impl LogPrinter {
             if !self.take(l) {
                 continue;
             }
+            if self.json {
+                println!("{}", json_line(l));
+                continue;
+            }
             let msg = ui::log_text(&l.message, &l.level);
             println!(
                 "{} {} {msg}",
@@ -1064,6 +1077,11 @@ impl LogPrinter {
             );
         }
     }
+}
+
+/// A log line as one line of JSON, for --json when following.
+fn json_line(l: &impl serde::Serialize) -> String {
+    serde_json::to_string(l).unwrap_or_default()
 }
 
 /// A follow that ends sooner than this went wrong: wait before the next.
@@ -1160,8 +1178,9 @@ async fn follow_once(
 }
 
 /// The latest deployment's log: the build, then the rollout. Followed to
-/// its end with `follow`; fails when the deployment did.
-async fn build_logs(api: &Api, t: &Target, follow: bool) -> Result<()> {
+/// its end with `follow`; fails when the deployment did. With `json`, the
+/// lines as one array, or one object per line when following.
+async fn build_logs(api: &Api, t: &Target, follow: bool, json: bool) -> Result<()> {
     let Some(dep) = t
         .state
         .deployments_of(&t.id)
@@ -1187,12 +1206,21 @@ async fn build_logs(api: &Api, t: &Target, follow: bool) -> Result<()> {
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{}{}", l["at"], l["message"]));
             if seen.insert(key) {
-                print_line(l);
+                if !json {
+                    print_line(l);
+                } else if follow {
+                    println!("{}", json_line(l));
+                }
             }
         }
         let status = d["status"].as_str().unwrap_or("");
         let done = matches!(status, "succeeded" | "failed" | "cancelled");
         if done || !follow {
+            if json && !follow {
+                ui::print_json(&Value::Array(
+                    d["logs"].as_array().cloned().unwrap_or_default(),
+                ))?;
+            }
             if status == "failed" {
                 bail!(
                     "Deploy failed: {}",
@@ -1208,8 +1236,16 @@ async fn build_logs(api: &Api, t: &Target, follow: bool) -> Result<()> {
 
 // ── env ────────────────────────────────────────────────────────────────
 
-pub async fn env_list(api: &Api, service: Option<&str>) -> Result<()> {
+/// The service's variables as the API has them: secrets come without values.
+fn env_json(service: &Value) -> Value {
+    Value::Array(service["env"].as_array().cloned().unwrap_or_default())
+}
+
+pub async fn env_list(api: &Api, service: Option<&str>, json: bool) -> Result<()> {
     let t = target(api, service).await?;
+    if json {
+        return ui::print_json(&env_json(t.service()));
+    }
     for e in t.service()["env"].as_array().into_iter().flatten() {
         let k = e["key"].as_str().unwrap_or("");
         if e["secret"] == json!(true) {
@@ -1852,6 +1888,7 @@ mod tests {
             last: 0,
             floor: 0,
             seen: HashSet::new(),
+            json: false,
         };
         // Two replicas stream at once: an older line after a newer one still prints.
         assert!(p.take(&line(20, "web-a", "x")));
@@ -1868,6 +1905,29 @@ mod tests {
         p.replica = Some("a".into());
         assert!(!p.take(&line(30, "web-b", "v")));
         assert!(p.take(&line(30, "web-a", "v")));
+    }
+
+    #[test]
+    fn json_output_has_the_apis_fields() {
+        let l = LogLine {
+            at: 1_700_000_000_000,
+            level: "warn".into(),
+            source: "web-a".into(),
+            message: "slow \"query\"".into(),
+        };
+        // One object per line, when following.
+        let line = json_line(&l);
+        assert!(!line.contains('\n'), "{line}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({ "at": 1_700_000_000_000_i64, "level": "warn", "source": "web-a", "message": "slow \"query\"" })
+        );
+        // pyo env list --json: the variables as the API has them, secrets without values.
+        assert_eq!(
+            env_json(&service()),
+            json!([{ "id": "env_a", "key": "TOKEN", "value": "", "secret": true, "hasValue": true }])
+        );
+        assert_eq!(env_json(&json!({})), json!([]));
     }
 
     fn service() -> Value {
