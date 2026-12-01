@@ -93,7 +93,7 @@ export const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
           { label: "Sandbox templates", href: "/sandboxes/templates" },
         ],
       },
-      { label: "Templates", href: "/templates", icon: SquaresFourIcon },
+      { label: "Service templates", href: "/templates", icon: SquaresFourIcon },
     ],
   },
   {
