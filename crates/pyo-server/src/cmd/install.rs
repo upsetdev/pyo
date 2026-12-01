@@ -67,6 +67,7 @@ pub struct Ask {
 }
 
 /// The release to install, its release.json checked.
+#[derive(Debug)]
 pub struct Rel {
     pub version: Version,
     pub json: Value,
