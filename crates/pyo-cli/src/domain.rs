@@ -180,10 +180,13 @@ fn port_of(s: &Value, name: &str) -> String {
     }
 }
 
-pub async fn list(api: &Api, service: Option<&str>) -> Result<()> {
+pub async fn list(api: &Api, service: Option<&str>, json: bool) -> Result<()> {
     let t = service::target(api, service).await?;
     let s = t.service();
     let domains = s["domains"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    if json {
+        return ui::print_json(&domains);
+    }
     if domains.is_empty() {
         println!("No domains. Add one: pyo domain add <hostname>");
         return Ok(());

@@ -48,6 +48,9 @@ struct Cli {
         hide_env_values = true
     )]
     token: Option<String>,
+    /// Print the data as JSON and nothing else, for scripts and agents. Read commands only.
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -183,9 +186,6 @@ enum Command {
     Status {
         #[command(flatten)]
         which: Which,
-        /// The whole service, as JSON.
-        #[arg(long)]
-        json: bool,
     },
     /// The service's logs, from every replica.
     Logs {
@@ -915,9 +915,56 @@ fn api_key(token: Option<String>, old: Option<String>) -> Option<String> {
     token.filter(set).or(old.filter(set))
 }
 
+/// The commands that print JSON with --json, as the error lists them.
+const JSON_COMMANDS: &str = "whoami, status, logs, env list, domain list, firewall list, \
+    volume list, volume snapshots, cloudflare zones, cloudflare tunnel status, and sandbox \
+    create, ls, get, token, ports ls, servers ls and templates ls";
+
+/// Whether `--json` works with this command: it reads data and prints it.
+fn takes_json(c: &Command) -> bool {
+    use sandbox::{Command as S, PortsCommand, ServersCommand, TemplatesCommand};
+    match c {
+        Command::Whoami | Command::Status { .. } | Command::Logs { .. } => true,
+        Command::Env { command, .. } => matches!(command, None | Some(EnvCommand::List)),
+        Command::Domain { command, .. } => matches!(command, DomainCommand::List),
+        Command::Firewall { command, .. } => matches!(command, FirewallCommand::List),
+        Command::Volume { command, .. } => {
+            matches!(command, VolumeCommand::List | VolumeCommand::Snapshots { .. })
+        }
+        Command::Cloudflare { command, .. } => matches!(
+            command,
+            CloudflareCommand::Zones
+                | CloudflareCommand::Tunnel {
+                    command: TunnelCommand::Status { .. }
+                }
+        ),
+        Command::Sandbox { command, .. } => matches!(
+            command,
+            S::Create { .. }
+                | S::Ls { .. }
+                | S::Get { .. }
+                | S::Token { .. }
+                | S::Ports {
+                    command: PortsCommand::Ls { .. }
+                }
+                | S::Servers {
+                    command: ServersCommand::Ls
+                }
+                | S::Templates {
+                    command: TemplatesCommand::Ls
+                }
+        ),
+        _ => false,
+    }
+}
+
 async fn run(mut cli: Cli) -> anyhow::Result<()> {
     cli.token = api_key(cli.token.take(), std::env::var("PYO_TOKEN").ok());
     let (url, token) = (cli.url.as_deref(), cli.token.as_deref());
+    let json = cli.json;
+    if json && !takes_json(&cli.command) {
+        anyhow::bail!("This command doesn't print JSON. --json works with {JSON_COMMANDS}.");
+    }
     match cli.command {
         Command::Login { expires } => {
             login::run(cli.url.clone(), cli.token.clone(), &expires).await
@@ -930,6 +977,9 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
         Command::Whoami => {
             let api = config::client(url, token)?;
             let me = api.me().await?;
+            if json {
+                return ui::print_json(&me);
+            }
             println!(
                 "{} {}",
                 me["email"].as_str().unwrap_or(""),
@@ -1053,7 +1103,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             )
             .await
         }
-        Command::Status { which, json } => {
+        Command::Status { which } => {
             service::status(&config::client(url, token)?, which.service.as_deref(), json).await
         }
         Command::Logs {
@@ -1071,6 +1121,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                     since,
                     replica,
                     build,
+                    json,
                 },
             )
             .await
@@ -1079,7 +1130,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             let api = config::client(url, token)?;
             let s = which.service.as_deref();
             match command.unwrap_or(EnvCommand::List) {
-                EnvCommand::List => service::env_list(&api, s).await,
+                EnvCommand::List => service::env_list(&api, s, json).await,
                 EnvCommand::Set {
                     pairs,
                     secret,
@@ -1227,8 +1278,10 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                 anyhow::bail!("-s/--service is for pyo volume attach.");
             }
             match command {
-                VolumeCommand::List => volume::list(&api).await,
-                VolumeCommand::Snapshots { volume } => volume::snapshots(&api, &volume).await,
+                VolumeCommand::List => volume::list(&api, json).await,
+                VolumeCommand::Snapshots { volume } => {
+                    volume::snapshots(&api, &volume, json).await
+                }
                 VolumeCommand::Restore {
                     volume,
                     snapshot,
@@ -1259,7 +1312,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             let api = config::client(url, token)?;
             let s = which.service.as_deref();
             match command {
-                FirewallCommand::List => firewall::list(&api, s).await,
+                FirewallCommand::List => firewall::list(&api, s, json).await,
                 FirewallCommand::Add {
                     action,
                     values,
@@ -1292,7 +1345,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             let api = config::client(url, token)?;
             let s = which.service.as_deref();
             match command {
-                DomainCommand::List => domain::list(&api, s).await,
+                DomainCommand::List => domain::list(&api, s, json).await,
                 DomainCommand::Add {
                     hostname,
                     path,
@@ -1403,11 +1456,11 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                     env_token,
                 } => cloudflare::connect(&api, team, token_file.as_deref(), env_token).await,
                 CloudflareCommand::Test => cloudflare::test(&api, team).await,
-                CloudflareCommand::Zones => cloudflare::zones(&api, team).await,
+                CloudflareCommand::Zones => cloudflare::zones(&api, team, json).await,
                 CloudflareCommand::Remove { yes } => cloudflare::remove(&api, team, yes).await,
                 CloudflareCommand::Tunnel { command } => match command {
                     TunnelCommand::Status { cluster } => {
-                        cloudflare::tunnel_status(&api, team, cluster.as_deref()).await
+                        cloudflare::tunnel_status(&api, team, cluster.as_deref(), json).await
                     }
                     TunnelCommand::On {
                         cluster,
@@ -1443,7 +1496,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             }
         }
         Command::Sandbox { command, team } => {
-            sandbox::run(&config::client(url, token)?, team.as_deref(), command).await
+            sandbox::run(&config::client(url, token)?, team.as_deref(), command, json).await
         }
         Command::Version => {
             println!("pyo {}", env!("CARGO_PKG_VERSION"));
@@ -1689,5 +1742,54 @@ mod tests {
             parse(&["pyo", "agents", "--dry-run"]),
             Ok(Command::Agents { dry_run: true, .. })
         ));
+    }
+
+    #[test]
+    fn json_is_one_flag_for_the_read_commands() {
+        let cli = |args: &[&str]| Cli::try_parse_from(args).unwrap();
+        // Before or after the command, as before for status and sandbox.
+        for args in [
+            &["pyo", "--json", "status"][..],
+            &["pyo", "status", "--json", "-s", "shop/api"],
+            &["pyo", "logs", "-f", "--json"],
+            &["pyo", "env", "--json"],
+            &["pyo", "env", "list", "--json"],
+            &["pyo", "domain", "list", "--json"],
+            &["pyo", "firewall", "list", "--json"],
+            &["pyo", "volume", "list", "--json"],
+            &["pyo", "volume", "snapshots", "data", "--json"],
+            &["pyo", "cloudflare", "zones", "--json"],
+            &["pyo", "cloudflare", "tunnel", "status", "--json"],
+            &["pyo", "whoami", "--json"],
+            &["pyo", "sandbox", "ls", "--json"],
+            &["pyo", "sandbox", "get", "sbx_a", "--json"],
+            &["pyo", "sandbox", "servers", "ls", "--json"],
+            &["pyo", "sandbox", "templates", "ls", "--json"],
+            &["pyo", "sandbox", "ports", "ls", "sbx_a", "--json"],
+        ] {
+            let c = cli(args);
+            assert!(c.json && takes_json(&c.command), "{args:?}");
+        }
+        // Commands that change things say --json isn't theirs.
+        for args in [
+            &["pyo", "deploy", "--json"][..],
+            &["pyo", "env", "set", "A=1", "--json"],
+            &["pyo", "domain", "add", "a.example.com", "--json"],
+            &["pyo", "sandbox", "rm", "sbx_a", "--json"],
+            &["pyo", "sandbox", "servers", "rm", "sandbox-1", "--json"],
+        ] {
+            let c = cli(args);
+            assert!(c.json && !takes_json(&c.command), "{args:?}");
+        }
+        assert!(!cli(&["pyo", "status"]).json);
+        // A command run in a sandbox keeps its own --json.
+        let Command::Sandbox {
+            command: sandbox::Command::Exec { command, .. },
+            ..
+        } = cli(&["pyo", "sandbox", "exec", "sbx_a", "jq", "--json"]).command
+        else {
+            panic!("exec didn't parse");
+        };
+        assert_eq!(command, ["jq", "--json"]);
     }
 }
