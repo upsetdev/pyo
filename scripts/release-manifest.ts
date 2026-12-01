@@ -12,7 +12,7 @@
 //     --database-pins "$(pyo-agent database-pins)" \
 //     --sandbox-x86_64 <sha256> --sandbox-aarch64 <sha256> \
 //     --sandbox-gvisor-x86_64 <sha256> --sandbox-gvisor-aarch64 <sha256> \
-//     --verifier verifier --scripts release-scripts > release.json
+//     --verifier verifier --server server --scripts release-scripts > release.json
 //
 // Images are pinned by digest, each at the release's version as its tag,
 // under their flat names (deploy/pyo-images.json): --images
@@ -35,10 +35,10 @@
 // release.json's signature checks out.
 //
 // `scripts` lists the SHA-256 of the release's install scripts, which
-// --scripts <dir> gets: install.sh, cli.sh, connect.sh, join.sh and
-// sandbox.sh, as the release publishes them. connect.sh, join.sh and
-// sandbox.sh get this version on their pyo:release-version line, so they
-// know their release (run_release). pyo.dev serves these files only when
+// --scripts <dir> gets: install.sh, cli.sh, connect.sh, join.sh,
+// sandbox.sh and server.sh, as the release publishes them. connect.sh,
+// join.sh, sandbox.sh and server.sh get this version on their
+// pyo:release-version line, so they know their release. pyo.dev serves these files only when
 // they match this list, at /<script> for the latest release and at
 // /v/<version>/<script> for each one.
 //
@@ -53,6 +53,11 @@
 // then the next verifier against these (crates/pyo-verify). connect.sh
 // gets this version and the same sums on its pyo:verify-pin lines, so it
 // installs only this release's verifier, whoever served the script.
+//
+// `server` lists the SHA-256 of the release's pyo-server the same way
+// (pyo-server-linux-<arch>, from --server <dir>). server.sh, the
+// bootstrap, gets the same sums on its pyo:server-pin lines and checks
+// the download against them.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -229,25 +234,34 @@ const sums = (flag: string) =>
 const sandbox = sums("sandbox");
 const sandboxGvisor = sums("sandbox-gvisor");
 
-// The release's verifier for each architecture, from --verifier <dir>: the
-// very files the release uploads. Each has to be a Linux program for its
-// architecture, no larger than a verifier downloads (pyo-verify's
-// MAX_BINARY).
-const VERIFIER_MAX = 64 * 1024 * 1024;
+// A program for each architecture, from --<flag> <dir>: the very files
+// the release uploads, <name>-linux-<arch>. Each has to be a Linux program
+// for its architecture, no larger than what downloads it takes. Their
+// SHA-256 by architecture.
 const ELF_MACHINE: Record<string, number> = { x86_64: 62, aarch64: 183 };
-const verifierDir = need("verifier");
-const verifier: Record<string, string> = {};
-const verifierSum: Record<string, string> = {};
-for (const [arch, machine] of Object.entries(ELF_MACHINE)) {
-  const file = join(verifierDir, `pyo-verify-linux-${arch}`);
-  if (!existsSync(file)) fail(`--verifier has no pyo-verify-linux-${arch}`);
-  const bytes = readFileSync(file);
-  const elf = bytes.length > 64 && bytes.readUInt32BE(0) === 0x7f454c46 && bytes[4] === 2 && bytes[5] === 1;
-  if (!elf || bytes.readUInt16LE(18) !== machine) fail(`${file} isn't a Linux program for ${arch}`);
-  if (bytes.length > VERIFIER_MAX) fail(`${file} is larger than a verifier downloads (${bytes.length} bytes)`);
-  verifierSum[arch] = createHash("sha256").update(bytes).digest("hex");
-  verifier[`linux-${arch}`] = verifierSum[arch];
-}
+const programs = (flag: string, name: string, max: number, takes: string) => {
+  const dir = need(flag);
+  const sums: Record<string, string> = {};
+  for (const [arch, machine] of Object.entries(ELF_MACHINE)) {
+    const file = join(dir, `${name}-linux-${arch}`);
+    if (!existsSync(file)) fail(`--${flag} has no ${name}-linux-${arch}`);
+    const bytes = readFileSync(file);
+    const elf = bytes.length > 64 && bytes.readUInt32BE(0) === 0x7f454c46 && bytes[4] === 2 && bytes[5] === 1;
+    if (!elf || bytes.readUInt16LE(18) !== machine) fail(`${file} isn't a Linux program for ${arch}`);
+    if (bytes.length > max) fail(`${file} is larger than ${takes} (${bytes.length} bytes)`);
+    sums[arch] = createHash("sha256").update(bytes).digest("hex");
+  }
+  return sums;
+};
+const byPlatform = (sums: Record<string, string>) =>
+  Object.fromEntries(Object.entries(sums).map(([arch, sum]) => [`linux-${arch}`, sum]));
+// The verifier: no larger than a verifier downloads (pyo-verify's
+// MAX_BINARY).
+const verifierSum = programs("verifier", "pyo-verify", 64 * 1024 * 1024, "a verifier downloads");
+const verifier = byPlatform(verifierSum);
+// pyo-server: no larger than server.sh downloads (its SERVER_MAX).
+const serverSum = programs("server", "pyo-server", 64 * 1024 * 1024, "server.sh downloads");
+const server = byPlatform(serverSum);
 // connect.sh's pyo:verify-pin lines, empty in the repo, and what the
 // release writes on each.
 const VERIFY_PINS: [string, string, string][] = [
@@ -257,6 +271,13 @@ const VERIFY_PINS: [string, string, string][] = [
 ];
 const verifyPin = (name: string, variable: string, value: string) =>
   `\n${variable}="${value}" # pyo:verify-pin ${name}\n`;
+// server.sh's pyo:server-pin lines, the same way.
+const SERVER_PINS: [string, string, string][] = [
+  ["x86_64", "PYO_SERVER_SHA256_X86_64", serverSum.x86_64],
+  ["aarch64", "PYO_SERVER_SHA256_AARCH64", serverSum.aarch64],
+];
+const serverPin = (name: string, variable: string, value: string) =>
+  `\n${variable}="${value}" # pyo:server-pin ${name}\n`;
 
 // The install scripts as the release publishes them, written to --scripts.
 const RELEASE_LINE = '\n  local release="" # pyo:release-version\n';
@@ -266,6 +287,7 @@ const SCRIPTS: [string, string, boolean][] = [
   ["connect.sh", "crates/pyo-api/assets/connect.sh", true],
   ["join.sh", "crates/pyo-api/assets/join.sh", true],
   ["sandbox.sh", "deploy/sandbox.sh", true],
+  ["server.sh", "deploy/server.sh", true],
 ];
 const scriptsDir = need("scripts");
 mkdirSync(scriptsDir, { recursive: true });
@@ -284,6 +306,15 @@ for (const [name, source, stamped] of SCRIPTS) {
     }
   } else if (text.includes("pyo:verify-pin")) {
     fail(`${source} has a pyo:verify-pin line, which only connect.sh gets`);
+  }
+  if (name === "server.sh") {
+    for (const [pin, variable, value] of SERVER_PINS) {
+      const empty = serverPin(pin, variable, "");
+      if (text.split(empty).length !== 2) fail(`${source} needs exactly one pyo:server-pin ${pin} line`);
+      text = text.replace(empty, serverPin(pin, variable, value));
+    }
+  } else if (text.includes("pyo:server-pin")) {
+    fail(`${source} has a pyo:server-pin line, which only server.sh gets`);
   }
   writeFileSync(join(scriptsDir, name), text);
   scripts[name] = createHash("sha256").update(text).digest("hex");
@@ -309,6 +340,7 @@ const release = {
   sandbox,
   sandboxGvisor,
   verifier,
+  server,
   scripts,
 };
 // Pretty-printed, two spaces: deploy/install.sh reads it with sed.
