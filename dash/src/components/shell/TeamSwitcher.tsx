@@ -5,7 +5,7 @@ import {
   PlusIcon,
 } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "~/components/ui/Button";
 import { Input } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
@@ -35,7 +35,6 @@ export function TeamSwitcher() {
   const ws = currentTeam(s);
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
-  const done = useCallback(() => setCreating(false), []);
 
   // Entity pages belong to the old team; go to the new team's overview.
   const open = (slug: string) =>
@@ -51,6 +50,12 @@ export function TeamSwitcher() {
         <button
           type="button"
           {...p}
+          // A form left open when the menu closed: the menu lists its
+          // items again the next time.
+          onClick={() => {
+            setCreating(false);
+            p.onClick();
+          }}
           className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent"
         >
           <TeamAvatar name={ws?.name ?? "?"} />
@@ -93,8 +98,9 @@ export function TeamSwitcher() {
       footer={(close) =>
         creating ? (
           <CreateTeamForm
-            onDone={done}
+            onDone={() => setCreating(false)}
             onCreated={(slug) => {
+              setCreating(false);
               close();
               open(slug);
             }}
@@ -124,9 +130,6 @@ function CreateTeamForm({
       : s.teams.some((w) => w.name.toLowerCase() === trimmed.toLowerCase())
         ? "A team with this name exists."
         : "";
-  // The menu closed with the form open: the next time it opens, it lists
-  // its items again.
-  useEffect(() => onDone, [onDone]);
 
   return (
     <form
