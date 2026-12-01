@@ -23,6 +23,8 @@ export type MenuItem =
       danger?: boolean;
       disabled?: boolean;
       hint?: ReactNode;
+      /** The one in use (the current team): focused when the menu opens. */
+      current?: boolean;
       /** Text the search box matches (defaults to a string label). */
       keywords?: string;
     }
@@ -151,11 +153,14 @@ export function Menu({
     if (open && host && !hovered.current && searchRef.current)
       searchRef.current.focus();
     else if (open && host && !hovered.current)
-      menuRef.current
-        ?.querySelector<HTMLElement>(
+      (
+        menuRef.current?.querySelector<HTMLElement>(
+          "[role=menuitem][data-current]:not([aria-disabled=true])",
+        ) ??
+        menuRef.current?.querySelector<HTMLElement>(
           "[role=menuitem]:not([aria-disabled=true])",
         )
-        ?.focus();
+      )?.focus();
   }, [open, host]);
 
   const close = (refocus = true) => {
@@ -313,6 +318,7 @@ export function Menu({
                     href={it.href}
                     role="menuitem"
                     tabIndex={-1}
+                    data-current={it.current || undefined}
                     className={itemClass(it.danger)}
                     onClick={() => close(false)}
                   >
@@ -324,6 +330,7 @@ export function Menu({
                     type="button"
                     role="menuitem"
                     tabIndex={-1}
+                    data-current={it.current || undefined}
                     aria-disabled={it.disabled || undefined}
                     className={itemClass(it.danger)}
                     onClick={() => {
