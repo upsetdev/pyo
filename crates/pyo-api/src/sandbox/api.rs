@@ -583,7 +583,8 @@ pub(crate) async fn keep_server(
 /// Remove a sandbox server
 ///
 /// Deletes its sandboxes where it still answers, and forgets it. To take the
-/// daemon off the server, run `sandbox.sh --uninstall` there. A server Pyo
+/// daemon off the server, run `pyo-server uninstall` there, or
+/// `sandbox.sh --uninstall` on a server sandbox.sh set up. A server Pyo
 /// made at a cloud provider leaves your tailnet and is deleted there, which
 /// takes `confirm`. With `draft`, only a server that never joined is
 /// removed, and one that joined is left alone.
