@@ -1127,9 +1127,18 @@ mod tests {
         assert!(body.starts_with(&base), "{body}");
         let join_code = body[base.len()..]
             .strip_prefix("arg=--code\narg=")
-            .and_then(|r| r.strip_suffix('\n'))
+            .and_then(|r| r.lines().next())
             .unwrap_or_else(|| panic!("no join code in {body}"));
         assert_eq!(join_code.len(), 64);
+        // pyo-server boot's token carries the same code.
+        if !crate::join::setup_scripts() {
+            let (command, token, _) = boot_lines(&body);
+            assert_eq!(command, "sandbox", "{body}");
+            let t: pyo_proto::setup::Sandbox =
+                pyo_proto::setup::decode(pyo_proto::setup::Kind::Sandbox, &token).unwrap();
+            assert_eq!(t.code, join_code);
+            assert!(t.expires_at > 0);
+        }
         let live: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pyo.sandbox_join_codes WHERE server_id = $1 AND used_at IS NULL AND code_hash = $2",
         )
