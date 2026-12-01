@@ -751,7 +751,7 @@ async fn servers(api: &Api, team: Option<&str>, cmd: ServersCommand, json: bool)
                 r => {
                     r?;
                     ui::ok(&format!(
-                        "Removed {name}. Run pyo-server uninstall on it to take Pyo off. A server set up with sandbox.sh takes sandbox.sh --uninstall."
+                        "Removed {name}. Run pyo-server uninstall on it to take Pyo off. A server set up with sandbox.sh before 0.53.0 takes sandbox.sh --uninstall."
                     ));
                 }
             }
