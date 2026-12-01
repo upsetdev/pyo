@@ -20,6 +20,11 @@
 //!   role ([`verify`]).
 //!
 //! Wrong codes are rate-limited. The server then shows as Joining.
+//!
+//! The answer is lines: `script=` and `arg=` for boot.sh as it was (a
+//! server made before pyo-server, or with `PYO_SETUP_SCRIPTS=1`), then
+//! `command=`, `token=` and `autoUpdate=` for `pyo-server boot`
+//! ([`answer_body`]). The token is the one Pyo's commands carry.
 
 use crate::error::Query;
 use std::net::{IpAddr, SocketAddr};
@@ -120,6 +125,129 @@ impl Material {
         );
         Ok(out)
     }
+}
+
+impl Material {
+    /// Reads the lines [`Material::render`] writes.
+    pub fn parse(lines: &str) -> Self {
+        let mut m = Self { script: String::new(), args: Vec::new() };
+        for line in lines.lines() {
+            if let Some(s) = line.strip_prefix("script=") {
+                m.script = s.to_owned();
+            } else if let Some(a) = line.strip_prefix("arg=") {
+                m.args.push(a.to_owned());
+            }
+        }
+        m
+    }
+
+    /// `pyo-server boot`'s lines for `role`: `command=`, `token=` and, for
+    /// a connect command with the automatic updates flag, `autoUpdate=`.
+    /// The token is what Pyo's commands carry for these arguments
+    /// (join.rs `join_setup` and `connect_setup`, `Joining::setup`).
+    /// `expires_at`: when its secret runs out (ms since 1970), 0 for not
+    /// said.
+    pub fn server_lines(&self, role: Role, expires_at: u64) -> String {
+        use pyo_proto::setup::{self, Kind};
+        let flags = script_flags(&self.args);
+        let get = |k: &str| flags.get(k).copied().flatten();
+        let has = |k: &str| flags.contains_key(k);
+        let registry = get("--registry").zip(get("--registry-token"));
+        let (token, auto_update) = match role {
+            Role::Join => {
+                let j = crate::join::Join {
+                    server_ip: get("--server").unwrap_or_default(),
+                    token: get("--token").unwrap_or_default(),
+                    server_name: get("--name").unwrap_or_default(),
+                    k3s_version: get("--k3s").unwrap_or_default(),
+                    tailscale_key: get("--tailscale-key"),
+                    builder: has("--builder"),
+                    registry,
+                    expires_at,
+                };
+                (setup::encode(Kind::Join, &crate::join::join_setup(&j)), None)
+            }
+            Role::Connect => {
+                let c = setup::Connect {
+                    local_registry: has("--local-registry"),
+                    ..crate::join::connect_setup(
+                        get("--api").unwrap_or_default(),
+                        get("--token").unwrap_or_default(),
+                        get("--tailscale-key"),
+                        registry,
+                        get("--install-url").map(str::to_owned),
+                        expires_at,
+                    )
+                };
+                let auto_update = if has(crate::join::AUTO_UPDATE) {
+                    Some("on")
+                } else if has(crate::join::NO_AUTO_UPDATE) {
+                    Some("off")
+                } else {
+                    None
+                };
+                (setup::encode(Kind::Connect, &c), auto_update)
+            }
+            Role::Sandbox => {
+                let owned = |k: &str| get(k).unwrap_or_default().to_owned();
+                let j = crate::sandbox::outbound::Joining {
+                    server_id: owned("--server"),
+                    team_id: None,
+                    name: owned("--name"),
+                    code: owned("--code"),
+                    tailscale_key: owned("--tailscale-key"),
+                    relay: has("--no-tailscale"),
+                    command_keys: owned("--command-key"),
+                    pyo_url: owned("--pyo-url"),
+                    edge_domain: get("--edge-domain").map(str::to_owned),
+                    expires_at,
+                };
+                (setup::encode(Kind::Sandbox, &j.setup()), None)
+            }
+        };
+        let mut out = format!("command={}\ntoken={token}\n", role.as_str());
+        if let Some(a) = auto_update {
+            out.push_str(&format!("autoUpdate={a}\n"));
+        }
+        out
+    }
+}
+
+/// The scripts' flags that take no value.
+const BARE_FLAGS: [&str; 6] = [
+    "--builder",
+    "--no-tailscale",
+    "--local-registry",
+    crate::join::AUTO_UPDATE,
+    crate::join::NO_AUTO_UPDATE,
+    "--tailnet-only",
+];
+
+/// A script's arguments as flags, each with its value (None for a bare
+/// flag). A value is never read as a flag, whatever it starts with.
+fn script_flags(args: &[String]) -> std::collections::HashMap<&str, Option<&str>> {
+    let mut flags = std::collections::HashMap::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let value = if BARE_FLAGS.contains(&a.as_str()) {
+            None
+        } else {
+            it.next().map(String::as_str)
+        };
+        flags.insert(a.as_str(), value);
+    }
+    flags
+}
+
+/// What Pyo answers a server: its details' lines (`material`), then
+/// `pyo-server boot`'s ([`Material::server_lines`]). With `scripts`
+/// (`PYO_SETUP_SCRIPTS=1`), only the details' lines.
+pub fn answer_body(material: String, role: Role, expires_at: u64, scripts: bool) -> String {
+    if scripts {
+        return material;
+    }
+    let lines = Material::parse(&material).server_lines(role, expires_at);
+    material + &lines
 }
 
 /// A new code: 32 random bytes as hex.
@@ -409,6 +537,15 @@ pub async fn answer(
             }
         }
     }
+    // The sandbox server's code was made just now. The others' secrets
+    // don't say when they run out here.
+    let expires_at = match ask.role {
+        Role::Sandbox => {
+            pyo_proto::now_ms() as u64 + crate::sandbox::join::CODE_TTL.as_millis() as u64
+        }
+        Role::Join | Role::Connect => 0,
+    };
+    let material = answer_body(material, ask.role, expires_at, crate::join::setup_scripts());
     if let Err(e) = sqlx::query(
         "UPDATE pyo.cloud_servers SET state = 'joining', error = NULL, updated_at = now() WHERE id = $1 AND state IN ('creating', 'booting')",
     )
@@ -561,6 +698,149 @@ mod tests {
         assert!(bad.render().is_err());
         let bad = Material::new("x\r".into(), &[]);
         assert!(bad.render().is_err());
+    }
+
+    /// `pyo-server boot`'s lines, read as it reads them (cmd/boot.rs
+    /// `answer`).
+    fn boot_lines(body: &str) -> (String, String, Option<String>) {
+        let (mut command, mut token, mut auto) = (String::new(), String::new(), None);
+        for line in body.lines() {
+            if let Some(v) = line.strip_prefix("command=") {
+                command = v.to_owned();
+            } else if let Some(v) = line.strip_prefix("token=") {
+                token = v.to_owned();
+            } else if let Some(v) = line.strip_prefix("autoUpdate=") {
+                auto = Some(v.to_owned());
+            }
+        }
+        (command, token, auto)
+    }
+
+    /// The answer for each role: the script's lines as they were, then a
+    /// token that carries what the arguments did. Only the script's lines
+    /// with PYO_SETUP_SCRIPTS=1.
+    #[test]
+    fn the_answer_carries_each_roles_token_after_the_scripts_lines() {
+        use pyo_proto::setup::{self, Kind};
+        let base = "https://pyo.tail1234.ts.net/install";
+        let check = |role: Role, m: Material, extra: &str| -> String {
+            let material = m.render().unwrap() + extra;
+            assert_eq!(answer_body(material.clone(), role, 7, true), material);
+            let body = answer_body(material.clone(), role, 7, false);
+            assert!(body.starts_with(&material), "{body}");
+            // boot.sh as it was reads the same script and arguments.
+            assert_eq!(Material::parse(&body), Material::parse(&material));
+            let (command, token, _) = boot_lines(&body);
+            assert_eq!(command, role.as_str());
+            assert_eq!(body.lines().count(), material.lines().count() + 2, "{body}");
+            assert!(!token.is_empty() && !token.contains(['\n', ' ']), "{token}");
+            token
+        };
+
+        // A server joining a cluster: on the tailnet before it asks.
+        let join = crate::join::Join {
+            server_ip: "100.64.0.1",
+            token: "abc123.0123456789abcdef",
+            server_name: "web-1",
+            k3s_version: "v1.37.2+k3s1",
+            tailscale_key: None,
+            builder: true,
+            registry: Some(("100.64.0.1:5006", "9b1c")),
+            expires_at: 0,
+        };
+        let m = Material::new(
+            format!("{base}/join.sh"),
+            &crate::join::pinned(base, crate::join::args(&join)),
+        );
+        let t: setup::Join = setup::decode(Kind::Join, &check(Role::Join, m, "")).unwrap();
+        assert_eq!(
+            t,
+            setup::Join {
+                server: "100.64.0.1".into(),
+                k3s_token: "abc123.0123456789abcdef".into(),
+                name: "web-1".into(),
+                k3s_version: "v1.37.2+k3s1".into(),
+                builder: true,
+                tailscale_key: None,
+                registry: Some(setup::Registry { host: "100.64.0.1:5006".into(), token: "9b1c".into() }),
+                expires_at: 7,
+            }
+        );
+
+        // A new cluster's first server, from a mirror (--version), and with
+        // the automatic updates flag.
+        let mirror = "https://mirror.example.com";
+        let mut args = crate::join::pinned(
+            mirror,
+            crate::join::connect_args("http://100.64.0.1:8000", "agent-token", None, Some(("100.64.0.1:5006", "9b1c"))),
+        );
+        let m = Material::new(format!("{mirror}/connect.sh"), &args);
+        let token = check(Role::Connect, m.clone(), "");
+        assert_eq!(boot_lines(&answer_body(m.render().unwrap(), Role::Connect, 7, false)).2, None);
+        let t: setup::Connect = setup::decode(Kind::Connect, &token).unwrap();
+        assert_eq!(
+            t,
+            setup::Connect {
+                api: "http://100.64.0.1:8000".into(),
+                connect_token: "agent-token".into(),
+                install_url: None,
+                tailscale_key: None,
+                registry: Some(setup::Registry { host: "100.64.0.1:5006".into(), token: "9b1c".into() }),
+                local_registry: false,
+                expires_at: 7,
+            }
+        );
+        for (flag, said) in [(crate::join::AUTO_UPDATE, "on"), (crate::join::NO_AUTO_UPDATE, "off")] {
+            args.push((flag, None));
+            let m = Material::new(format!("{mirror}/connect.sh"), &args);
+            let body = answer_body(m.render().unwrap(), Role::Connect, 0, false);
+            assert_eq!(boot_lines(&body).2.as_deref(), Some(said), "{body}");
+            assert_eq!(body.lines().count(), m.args.len() + 4, "{body}");
+            args.pop();
+        }
+        let m = Material::new(
+            format!("{base}/connect.sh"),
+            &[
+                ("--api", Some("https://pyo.example.com".into())),
+                ("--token", Some("agent-token".into())),
+                ("--local-registry", None),
+                ("--install-url", Some("https://pyo.example.com".into())),
+            ],
+        );
+        let t: setup::Connect = setup::decode(Kind::Connect, &check(Role::Connect, m, "")).unwrap();
+        assert!(t.local_registry && t.registry.is_none());
+        assert_eq!(t.install_url.as_deref(), Some("https://pyo.example.com"));
+
+        // A sandbox server: its code comes as the answer is made.
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let m = Material::new(
+            format!("{base}/sandbox.sh"),
+            &[
+                ("--pyo-url", Some("https://pyo.tail1234.ts.net".into())),
+                // A key may start with a dash: it's still a value.
+                ("--command-key", Some("--KEY1,KEY2".into())),
+                ("--server", Some("sbs_one".into())),
+                ("--name", Some("sbx-1".into())),
+                ("--dev-commit", Some(commit.into())),
+                ("--edge-domain", Some("sbx.example.com".into())),
+            ],
+        );
+        let token = check(Role::Sandbox, m, "arg=--code\narg=c0de\n");
+        let t: setup::Sandbox = setup::decode(Kind::Sandbox, &token).unwrap();
+        assert_eq!(
+            t,
+            setup::Sandbox {
+                pyo_url: "https://pyo.tail1234.ts.net".into(),
+                server_id: "sbs_one".into(),
+                name: "sbx-1".into(),
+                code: "c0de".into(),
+                command_keys: "--KEY1,KEY2".into(),
+                tailscale_key: None,
+                relay: false,
+                edge_domain: Some("sbx.example.com".into()),
+                expires_at: 7,
+            }
+        );
     }
 
     #[test]

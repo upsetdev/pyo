@@ -174,7 +174,8 @@ impl Joining {
             name: self.name.clone(),
             code: self.code.clone(),
             command_keys: self.command_keys.clone(),
-            tailscale_key: (!self.relay).then(|| self.tailscale_key.clone()),
+            // None on a server that's on the tailnet already (Hetzner's).
+            tailscale_key: (!self.relay && !self.tailscale_key.is_empty()).then(|| self.tailscale_key.clone()),
             relay: self.relay,
             edge_domain: self.edge_domain.clone(),
             expires_at: self.expires_at,
