@@ -1,0 +1,7 @@
+[Unit]
+Description=Pyo: connect this machine once a team exists
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target

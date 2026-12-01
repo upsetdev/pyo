@@ -7,7 +7,7 @@ use pyo_proto::setup::{self, Kind};
 use pyo_verify::version::Version;
 
 use crate::{
-    cmd::{boot, cluster_uninstall, connect, join, sandbox, status, tailnet, token, uninstall, update},
+    cmd::{boot, cluster_uninstall, connect, install, join, sandbox, status, tailnet, token, uninstall, update},
     release::{self, Build},
     state::State,
     sys::{self, Ctx, LOG, Problem},
@@ -34,6 +34,15 @@ pub enum Cmd {
     Connect(Box<ConnectArgs>),
     /// Put this cluster's server on a tailnet, and k3s with it
     Tailnet(Box<TailnetArgs>),
+    /// Install Pyo on this machine, or update it
+    Install {
+        /// This release instead of the latest
+        #[arg(long, value_name = "X", env = "PYO_VERSION")]
+        version: Option<String>,
+        /// Don't ask before an update with notices
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// Bring pyo-server to the release Pyo runs, then refresh this machine
     Update {
         /// This release instead of the one Pyo runs
@@ -610,6 +619,16 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
                 1
             }
         },
+        Cmd::Install { version, yes } => {
+            let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+            let ask = install::Ask {
+                version: version.map(|v| v.trim_start_matches('v').to_owned()).filter(|v| !v.is_empty()),
+                yes: yes || var("PYO_YES").is_some_and(|v| v != "0"),
+                source: var("PYO_UPDATE_SOURCE").filter(|s| s.trim_end_matches('/') != "https://api.github.com/repos/upsetdev/pyo"),
+                telemetry_off: var("PYO_TELEMETRY").is_some_and(|t| matches!(t.to_ascii_lowercase().as_str(), "off" | "false" | "0" | "no")),
+            };
+            changing(ctx, "install", |ctx| install::run(ctx, ask, &ask_tty))
+        }
         Cmd::Boot { pyo, server, cluster, role, name } => changing(ctx, "boot", |ctx| {
             boot::run(ctx, boot::Ask { pyo, server, cluster, role, name })
         }),
@@ -680,6 +699,18 @@ fn remove(ctx: &Ctx, vars: &Vars, a: UninstallArgs) -> u8 {
             }
         },
     }
+}
+
+/// `prompt` on the terminal, and the line typed. None without one.
+pub fn ask_tty(prompt: &str) -> Option<String> {
+    use std::io::{BufRead, Write};
+    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+    let mut w = &tty;
+    let _ = write!(w, "{prompt}");
+    let _ = w.flush();
+    let mut line = String::new();
+    std::io::BufReader::new(&tty).read_line(&mut line).ok()?;
+    Some(line.trim().to_owned())
 }
 
 /// "Type yes to remove it: " on the terminal. None without one.
