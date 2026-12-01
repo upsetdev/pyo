@@ -37,14 +37,14 @@ const SYSTEM_NS: &str = "pyo-system";
 /// The node's zone in the layout (one node: any name).
 const ZONE: &str = "pyo";
 
-fn field(s: &Secret, k: &str) -> Option<String> {
+pub(crate) fn field(s: &Secret, k: &str) -> Option<String> {
     let v = s.data.as_ref()?.get(k)?;
     String::from_utf8(v.0.clone())
         .ok()
         .filter(|v| !v.is_empty())
 }
 
-async fn read(kube: &kube::Client, ns: &str, name: &str) -> anyhow::Result<Option<Secret>> {
+pub(crate) async fn read(kube: &kube::Client, ns: &str, name: &str) -> anyhow::Result<Option<Secret>> {
     Ok(Api::<Secret>::namespaced(kube.clone(), ns)
         .get_opt(name)
         .await?)
