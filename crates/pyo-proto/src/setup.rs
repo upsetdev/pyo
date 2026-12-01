@@ -68,7 +68,7 @@ impl Kind {
 }
 
 /// What a sandbox server's token carries: `Joining`'s parts in pyo-api.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sandbox {
     /// Where the daemon reaches Pyo.

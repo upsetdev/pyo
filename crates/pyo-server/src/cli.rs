@@ -1,0 +1,369 @@
+//! The command line: what each command takes, and what it runs.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+use pyo_proto::setup::{self, Kind};
+use pyo_verify::version::Version;
+
+use crate::{
+    cmd::{sandbox, status, token, uninstall, update},
+    release::{self, Build},
+    state::State,
+    sys::{self, Ctx, LOG, Problem},
+};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "pyo-server",
+    about = "Sets this machine up as one of Pyo's servers. Pyo shows the command to run.",
+    disable_help_subcommand = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Cmd {
+    /// Make this machine a sandbox server, or update its daemon
+    Sandbox(SandboxArgs),
+    /// Bring pyo-server to the release Pyo runs, then refresh this machine
+    Update {
+        /// This release instead of the one Pyo runs
+        #[arg(long, value_name = "X")]
+        version: Option<String>,
+    },
+    /// What this machine is, what runs, and how the last run went
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take Pyo off this machine. Sandboxes end, Tailscale stays
+    Uninstall,
+    /// Read a token
+    Token {
+        #[command(subcommand)]
+        cmd: TokenCmd,
+    },
+    /// Print this pyo-server's version
+    Version,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TokenCmd {
+    /// Print what a token carries, its secrets hidden
+    Show { token: String },
+}
+
+#[derive(Args, Debug, Default)]
+pub struct SandboxArgs {
+    /// The token in Pyo's command, or - to paste it
+    pub token: Option<String>,
+    /// Read the token from this file
+    #[arg(long, value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+    /// Serve sandbox ports at <port>-<sandbox>.DOMAIN on ports 80 and 443
+    #[arg(long, value_name = "DOMAIN", env = "PYO_SANDBOX_EDGE_DOMAIN")]
+    pub edge_domain: Option<String>,
+    /// The certificate for *.DOMAIN (PEM, full chain)
+    #[arg(long, value_name = "FILE")]
+    pub edge_cert: Option<String>,
+    /// Its private key
+    #[arg(long, value_name = "FILE")]
+    pub edge_key: Option<String>,
+    /// The sandbox files from a file or URL instead of the release
+    #[arg(long, value_name = "FILE|URL", env = "PYO_SANDBOX_BUNDLE")]
+    pub bundle: Option<String>,
+    /// The SHA-256 to check --bundle against
+    #[arg(long, value_name = "SUM", env = "PYO_SANDBOX_BUNDLE_SHA256")]
+    pub bundle_sha256: Option<String>,
+    /// gVisor's files from a file or URL instead of the release
+    #[arg(long, value_name = "FILE|URL", env = "PYO_SANDBOX_GVISOR_BUNDLE")]
+    pub gvisor_bundle: Option<String>,
+    /// Use the files unchecked, for files you built yourself
+    #[arg(long)]
+    pub dev: bool,
+    // sandbox.sh's flags, for the script that will run pyo-server in its
+    // place. They fill what a token fills.
+    #[arg(long, hide = true)]
+    pub pyo_url: Option<String>,
+    #[arg(long, hide = true)]
+    pub command_key: Option<String>,
+    #[arg(long, hide = true)]
+    pub server: Option<String>,
+    #[arg(long, hide = true)]
+    pub name: Option<String>,
+    #[arg(long, hide = true)]
+    pub code: Option<String>,
+    #[arg(long, hide = true)]
+    pub tailscale_key: Option<String>,
+    #[arg(long, hide = true)]
+    pub no_tailscale: bool,
+    #[arg(long, hide = true, env = "PYO_VERSION")]
+    pub version: Option<String>,
+    #[arg(long, hide = true)]
+    pub dev_commit: Option<String>,
+    #[arg(long, hide = true)]
+    pub pyo: Option<Option<String>>,
+    #[arg(long, hide = true)]
+    pub uninstall: bool,
+}
+
+/// What the environment says.
+#[derive(Debug, Default, Clone)]
+pub struct Vars {
+    /// `PYO_SERVER_TOKEN`: where the bootstrap puts the token.
+    pub token: Option<String>,
+    /// `TS_AUTHKEY`, as sandbox.sh took it.
+    pub ts_authkey: Option<String>,
+    /// `PYO_SANDBOX_DEV`.
+    pub sandbox_dev: bool,
+}
+
+impl Vars {
+    pub fn from_env() -> Vars {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        Vars {
+            token: var("PYO_SERVER_TOKEN"),
+            ts_authkey: var("TS_AUTHKEY"),
+            sandbox_dev: var("PYO_SANDBOX_DEV").is_some(),
+        }
+    }
+}
+
+fn some(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// The token: the argument, `-` to paste it, `--token-file`, or
+/// `PYO_SERVER_TOKEN`.
+fn token_text(
+    a: &SandboxArgs,
+    vars: &Vars,
+    paste: &dyn Fn() -> Option<String>,
+) -> Result<Option<String>, Problem> {
+    match a.token.as_deref() {
+        Some("-") => paste()
+            .map(Some)
+            .ok_or_else(|| Problem::new("No token was pasted. Run the command again and paste it.")),
+        Some(t) => Ok(Some(t.to_owned())),
+        None => match &a.token_file {
+            Some(f) => std::fs::read_to_string(f)
+                .map(|t| Some(t.trim().to_owned()))
+                .map_err(|e| {
+                    Problem::with(
+                        format!("Couldn't read {}. Check the file and run the command again.", f.display()),
+                        e.to_string(),
+                    )
+                }),
+            None => Ok(vars.token.clone()),
+        },
+    }
+}
+
+/// What `pyo-server sandbox` is asked, from a token or sandbox.sh's flags.
+pub fn sandbox_ask(
+    a: SandboxArgs,
+    vars: &Vars,
+    build: &Build,
+    paste: &dyn Fn() -> Option<String>,
+) -> Result<sandbox::Ask, Problem> {
+    if a.pyo.is_some() {
+        return Err(sandbox::needs_update());
+    }
+    let (version, commit) = (some(a.version.clone()), some(a.dev_commit.clone()));
+    if version.is_some() && commit.is_some() {
+        return Err(Problem::new(
+            "Give --version or --dev-commit, not both. Copy the full command from Pyo.",
+        ));
+    }
+    let own = build.version();
+    if let Some(v) = version {
+        let v = v.trim_start_matches('v');
+        let Some(asked) = Version::parse(v) else {
+            return Err(Problem::new(format!("\"{v}\" isn't a release version, like 0.4.0.")));
+        };
+        if *build != Build::Release(asked) {
+            return Err(Problem::new(format!(
+                "This is pyo-server {own}, and the command is for Pyo {asked}. Copy the command from Pyo again."
+            )));
+        }
+    }
+    if let Some(c) = commit {
+        if release::dev_commit(Some(&c)).is_none() {
+            return Err(Problem::new(
+                "--dev-commit takes a full commit hash: 40 hex digits. Copy the full command from Pyo.",
+            ));
+        }
+        if !matches!(build, Build::Dev { commit, .. } if *commit == c) {
+            return Err(Problem::new(format!(
+                "This pyo-server isn't the development build {}. Copy the command from Pyo again.",
+                &c[..12]
+            )));
+        }
+    }
+    let flags = a.pyo_url.is_some()
+        || a.command_key.is_some()
+        || a.server.is_some()
+        || a.name.is_some()
+        || a.code.is_some()
+        || a.tailscale_key.is_some()
+        || a.no_tailscale;
+    let text = token_text(&a, vars, paste)?;
+    let join = match text {
+        Some(_) if flags => {
+            return Err(Problem::new(
+                "Give the token or sandbox.sh's flags, not both. Copy the command from Pyo again.",
+            ));
+        }
+        Some(t) => setup::decode::<setup::Sandbox>(Kind::Sandbox, &t)
+            .map_err(|r| token::refused(r, Kind::Sandbox))?,
+        None if flags => setup::Sandbox {
+            pyo_url: some(a.pyo_url).unwrap_or_default(),
+            server_id: some(a.server).unwrap_or_default(),
+            name: some(a.name).unwrap_or_default(),
+            code: some(a.code).unwrap_or_default(),
+            command_keys: some(a.command_key).unwrap_or_default(),
+            tailscale_key: match some(a.tailscale_key) {
+                Some(k) => Some(k),
+                None if !a.no_tailscale => vars.ts_authkey.clone(),
+                None => None,
+            },
+            relay: a.no_tailscale,
+            edge_domain: None,
+            expires_at: 0,
+        },
+        None => setup::Sandbox::default(),
+    };
+    Ok(sandbox::Ask {
+        join,
+        edge_domain: some(a.edge_domain),
+        edge_cert: some(a.edge_cert),
+        edge_key: some(a.edge_key),
+        bundle: some(a.bundle),
+        bundle_sha256: some(a.bundle_sha256),
+        gvisor_bundle: some(a.gvisor_bundle),
+        dev: a.dev || vars.sandbox_dev,
+        flags,
+    })
+}
+
+/// A command that changes the machine: as root, under the lock, written
+/// in the log and the state file.
+fn changing(ctx: &Ctx, command: &str, f: impl FnOnce(&Ctx) -> Result<(), Problem>) -> u8 {
+    if !ctx.root_user {
+        ctx.ui.error("Run this as root (sudo).");
+        return 1;
+    }
+    let _lock = sys::lock(ctx);
+    let at = ctx.clock.now();
+    let release = ctx.build.describe().replace('\n', " ");
+    ctx.log.line(&format!(
+        "== {} pyo-server {release} {command}",
+        pyo_verify::status::rfc3339(at)
+    ));
+    let before = State::load(ctx);
+    if let (Some(step), Some(last)) = (before.failed_at(), before.0["lastRun"]["command"].as_str())
+        && last == command
+    {
+        ctx.ui.line(&format!("Going on after \"{step}\"."));
+    }
+    let result = f(ctx);
+    let step = ctx.ui.last_step();
+    match result {
+        Ok(()) => {
+            ctx.log.line("Done.");
+            if command != "uninstall" {
+                let mut st = State::load(ctx);
+                st.last_run(command, at, &step, true);
+                st.save(ctx);
+            }
+            0
+        }
+        Err(p) => {
+            ctx.ui.error(&p.plain);
+            ctx.log.line(&format!("Error: {}", p.plain));
+            if let Some(detail) = &p.detail {
+                ctx.log.line(detail);
+            }
+            ctx.ui.err_line(&format!("The full log is {LOG}."));
+            let mut st = State::load(ctx);
+            st.last_run(command, at, &step, false);
+            st.save(ctx);
+            1
+        }
+    }
+}
+
+/// Runs a command. Its exit code: 0 done, 1 failed.
+pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>) -> u8 {
+    match cli.cmd {
+        Cmd::Version => {
+            ctx.ui.line(&ctx.build.describe());
+            0
+        }
+        Cmd::Token {
+            cmd: TokenCmd::Show { token: t },
+        } => match token::show(ctx, &t) {
+            Ok(()) => 0,
+            Err(p) => {
+                ctx.ui.error(&p.plain);
+                1
+            }
+        },
+        Cmd::Status { json } => {
+            status::run(ctx, json);
+            0
+        }
+        Cmd::Uninstall => changing(ctx, "uninstall", uninstall::run),
+        Cmd::Sandbox(a) if a.uninstall => changing(ctx, "uninstall", uninstall::run),
+        Cmd::Sandbox(a) => match sandbox_ask(a, vars, &ctx.build, paste) {
+            Ok(ask) => changing(ctx, "sandbox", |ctx| sandbox::run(ctx, ask)),
+            Err(p) => {
+                ctx.ui.error(&p.plain);
+                1
+            }
+        },
+        Cmd::Update { version } => changing(ctx, "update", |ctx| {
+            match update::run(ctx, version.as_deref())? {
+                update::Next::Refresh => sandbox::run(ctx, sandbox::Ask::default()),
+                update::Next::HandedOver => Ok(()),
+            }
+        }),
+    }
+}
+
+/// One line from the terminal, not shown as it's typed.
+pub fn paste_token() -> Option<String> {
+    use std::{
+        io::{BufRead, Write},
+        os::fd::AsRawFd,
+    };
+    let tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    let fd = tty.as_raw_fd();
+    // SAFETY: a termios filled by tcgetattr on an open terminal, and set
+    // back the same way.
+    let mut old: libc::termios = unsafe { std::mem::zeroed() };
+    let quiet = unsafe { libc::tcgetattr(fd, &mut old) } == 0;
+    if quiet {
+        let mut hidden = old;
+        hidden.c_lflag &= !libc::ECHO;
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &hidden) };
+    }
+    let mut w = &tty;
+    let _ = write!(w, "Paste the command's token: ");
+    let _ = w.flush();
+    let mut line = String::new();
+    let read = std::io::BufReader::new(&tty).read_line(&mut line);
+    if quiet {
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &old) };
+    }
+    let _ = writeln!(w);
+    read.ok()?;
+    Some(line.trim().to_owned()).filter(|l| !l.is_empty())
+}

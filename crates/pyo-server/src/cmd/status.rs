@@ -1,0 +1,88 @@
+//! `pyo-server status`: what this machine is, its release, what runs and
+//! how the last run went. It reads; it changes nothing.
+
+use serde_json::Value;
+
+use crate::{
+    cmd::sandbox::{CONFIG, here},
+    state::State,
+    sys::Ctx,
+    ui::Dot,
+};
+
+/// `2026-11-29 10:14` of seconds since 1970.
+fn when(secs: i64) -> String {
+    let t = pyo_verify::status::rfc3339(secs);
+    format!("{} {}", &t[..10], &t[11..16])
+}
+
+pub fn run(ctx: &Ctx, json: bool) {
+    let state = State::load(ctx);
+    let running = ctx
+        .run(&["systemctl", "is-active", "--quiet", "pyo-sandbox"])
+        .ok;
+    let config: Value = ctx
+        .read(CONFIG)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    let without = config["outbound"]["relay"] == true;
+    if json {
+        let mut v = state.0.clone();
+        if !v.is_object() {
+            v = serde_json::json!({});
+        }
+        v["running"] = running.into();
+        v["throughPyo"] = without.into();
+        ctx.ui.line(&v.to_string());
+        return;
+    }
+    if state.str("kind") != Some("sandbox") && !here(ctx) {
+        ctx.ui.line(
+            "This machine isn't one of Pyo's servers. Run the command from Pyo to set it up.",
+        );
+        return;
+    }
+    let name = state
+        .str("name")
+        .or(state.str("server"))
+        .or(config["serverId"].as_str())
+        .unwrap_or("");
+    let release = state.str("release").unwrap_or("unknown");
+    let what = if name.is_empty() {
+        "Sandbox server".to_owned()
+    } else {
+        format!("Sandbox server {name}")
+    };
+    ctx.ui.dot(Dot::Green, &format!("{what}, Pyo {release}"));
+    match (running, state.str("runtime")) {
+        (true, Some(runtime)) => ctx
+            .ui
+            .dot(Dot::Green, &format!("The sandbox daemon is running ({runtime})")),
+        (true, None) => ctx.ui.dot(Dot::Green, "The sandbox daemon is running"),
+        (false, _) => ctx.ui.dot(
+            Dot::Yellow,
+            "The sandbox daemon isn't running. Run the command from Pyo again to start it.",
+        ),
+    }
+    if without {
+        ctx.ui.dot(
+            Dot::Green,
+            "Without Tailscale: the terminal and files open in Pyo",
+        );
+    } else if let Some(t) = state.str("tailnetName") {
+        ctx.ui.dot(Dot::Green, &format!("On your tailnet as {t}"));
+    }
+    let last = &state.0["lastRun"];
+    if let (Some(command), Some(at)) = (last["command"].as_str(), last["at"].as_i64()) {
+        let how = if last["ok"] == true {
+            "done".to_owned()
+        } else {
+            match last["step"].as_str().filter(|s| !s.is_empty()) {
+                Some(step) => format!("failed at \"{step}\""),
+                None => "failed".to_owned(),
+            }
+        };
+        ctx.ui
+            .line(&format!("  Last run: {command}, {} UTC, {how}", when(at)));
+    }
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Pyo Sandbox tailnet certificate
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/env tailscale cert --cert-file /etc/pyo-sandbox/tailnet/cert.pem --key-file /etc/pyo-sandbox/tailnet/key.pem @NAME@

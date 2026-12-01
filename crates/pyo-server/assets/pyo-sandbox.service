@@ -1,0 +1,17 @@
+[Unit]
+Description=Pyo Sandbox daemon
+Documentation=https://pyo.dev/docs
+After=@AFTER@
+Wants=@AFTER@
+
+[Service]
+ExecStart=/usr/local/bin/pyo-sandbox serve --config /etc/pyo-sandbox/config.json
+Restart=always
+RestartSec=2
+KillMode=process
+LimitNOFILE=1048576
+TasksMax=infinity
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

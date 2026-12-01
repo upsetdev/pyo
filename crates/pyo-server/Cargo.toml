@@ -1,0 +1,29 @@
+[package]
+name = "pyo-server"
+description = "Sets a machine up as one of Pyo's servers, in place of the setup scripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pyo-server"
+path = "src/main.rs"
+
+# A static binary that runs as root on machines Pyo doesn't own, like
+# pyo-verify: no async runtime, no HTTP or Kubernetes client (it runs curl
+# and the machine's own tools). Every crate here is one the workspace
+# builds already. Think twice before adding to this list.
+[dependencies]
+clap = { version = "4.5", features = ["derive", "env"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+hex = "0.4.3"
+libc = "0.2.191"
+pyo-proto = { version = "0.52.0", path = "../pyo-proto", features = ["setup"] }
+pyo-sigstore = { path = "../pyo-sigstore" }
+# Shared with the verifier: Problem, write_atomic, read_limited, Version
+# and the hand-over to a new binary. No line of the verifier moved.
+pyo-verify = { path = "../pyo-verify" }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+tar = { version = "0.4.46", default-features = false }

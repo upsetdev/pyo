@@ -3756,6 +3756,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pyo-server"
+version = "0.52.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "hex",
+ "libc",
+ "pyo-proto",
+ "pyo-sigstore",
+ "pyo-verify",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+]
+
+[[package]]
 name = "pyo-sigstore"
 version = "0.52.0"
 dependencies = [
