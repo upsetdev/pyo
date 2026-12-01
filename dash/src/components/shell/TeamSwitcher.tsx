@@ -5,10 +5,9 @@ import {
   PlusIcon,
 } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "~/components/ui/Button";
-import { Dialog } from "~/components/ui/Dialog";
-import { Field, Input } from "~/components/ui/Field";
+import { Input } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
 import { toast } from "~/lib/pyo/toast";
 import { api, currentTeam, getState, usePyo } from "~/lib/pyo/store";
@@ -36,80 +35,86 @@ export function TeamSwitcher() {
   const ws = currentTeam(s);
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
+  const done = useCallback(() => setCreating(false), []);
 
   // Entity pages belong to the old team; go to the new team's overview.
   const open = (slug: string) =>
     void navigate({ to: "/$team", params: { team: slug } });
 
   return (
-    <>
-      <Menu
-        align="start"
-        width="w-64"
-        label="Switch team"
-        className="min-w-0 max-w-full"
-        trigger={(p) => (
-          <button
-            type="button"
-            {...p}
-            className="flex min-w-0 max-w-full items-center gap-2 rounded-md py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent"
+    <Menu
+      align="start"
+      width="w-72"
+      label="Switch team"
+      className="w-full min-w-0"
+      trigger={(p) => (
+        <button
+          type="button"
+          {...p}
+          className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent"
+        >
+          <TeamAvatar name={ws?.name ?? "?"} />
+          <span
+            title={ws?.name}
+            className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground"
           >
-            <TeamAvatar name={ws?.name ?? "?"} />
-            <span
-              title={ws?.name}
-              className="min-w-0 truncate text-[13px] font-medium text-foreground"
-            >
-              {ws?.name ?? "No team"}
-            </span>
-            <CaretUpDownIcon
-              size={13}
-              className="shrink-0 text-muted-foreground"
-            />
-          </button>
-        )}
-        items={[
-          { type: "label", label: "Teams" },
-          ...s.teams.map((w) => ({
-            label: w.name,
-            icon: <TeamAvatar name={w.name} size={18} />,
-            hint: w.id === ws?.id ? <CheckIcon size={13} /> : undefined,
-            current: w.id === ws?.id,
-            onSelect: () => open(w.slug),
-          })),
-          { type: "separator" as const },
-          {
-            label: "Create team",
-            icon: <PlusIcon size={14} />,
-            onSelect: () => setCreating(true),
-          },
-          {
-            label: "Team settings",
-            icon: <GearIcon size={14} />,
-            href: "/settings",
-          },
-        ]}
-      />
-      <CreateTeamDialog
-        open={creating}
-        onClose={() => setCreating(false)}
-        onCreated={(slug) => open(slug)}
-      />
-    </>
+            {ws?.name ?? "No team"}
+          </span>
+          <CaretUpDownIcon size={13} className="shrink-0 text-muted-foreground" />
+        </button>
+      )}
+      items={[
+        { type: "label", label: "Teams" },
+        ...s.teams.map((w) => ({
+          label: w.name,
+          icon: <TeamAvatar name={w.name} size={18} />,
+          hint: w.id === ws?.id ? <CheckIcon size={13} /> : undefined,
+          current: w.id === ws?.id,
+          onSelect: () => open(w.slug),
+        })),
+        { type: "separator" as const },
+        // The form takes their place while a team is being made.
+        ...(creating
+          ? []
+          : [
+              {
+                label: "Create team",
+                icon: <PlusIcon size={14} />,
+                keepOpen: true,
+                onSelect: () => setCreating(true),
+              },
+              {
+                label: "Team settings",
+                icon: <GearIcon size={14} />,
+                href: "/settings",
+              },
+            ]),
+      ]}
+      footer={(close) =>
+        creating ? (
+          <CreateTeamForm
+            onDone={done}
+            onCreated={(slug) => {
+              close();
+              open(slug);
+            }}
+          />
+        ) : null
+      }
+    />
   );
 }
 
-export function CreateTeamDialog({
-  open,
-  onClose,
+/** The switcher's own form for a new team: a name, then Create. */
+function CreateTeamForm({
+  onDone,
   onCreated,
 }: {
-  open: boolean;
-  onClose: () => void;
-  onCreated?: (slug: string) => void;
+  onDone: () => void;
+  onCreated: (slug: string) => void;
 }) {
   const s = usePyo();
   const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
   const [touched, setTouched] = useState(false);
   const trimmed = name.trim();
   const error = !trimmed
@@ -119,54 +124,56 @@ export function CreateTeamDialog({
       : s.teams.some((w) => w.name.toLowerCase() === trimmed.toLowerCase())
         ? "A team with this name exists."
         : "";
-
-  const close = () => {
-    setName("");
-    setDescription("");
-    setTouched(false);
-    onClose();
-  };
+  // The menu closed with the form open: the next time it opens, it lists
+  // its items again.
+  useEffect(() => onDone, [onDone]);
 
   return (
-    <Dialog
-      open={open}
-      onClose={close}
-      title="Create team"
-      onSubmit={() => {
+    <form
+      className="space-y-2 px-1.5 pb-1.5 pt-1"
+      // Tab moves between the field and the buttons here, and the arrows
+      // move in the field, where in the menu they'd close it or change item.
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") e.stopPropagation();
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
         setTouched(true);
         if (error) return;
-        const id = api.createTeam({ name: trimmed, description });
+        const id = api.createTeam({ name: trimmed, description: "" });
         toast({
           title: `Team ${trimmed} created`,
           description: "Add a cluster to start deploying.",
         });
-        close();
         const slug = getState().teams.find((t) => t.id === id)?.slug;
-        if (slug) onCreated?.(slug);
+        if (slug) onCreated(slug);
+        else onDone();
       }}
-      footer={
-        <>
-          <Button variant="ghost" size="sm" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm">
-            Create team
-          </Button>
-        </>
-      }
     >
-      <div className="space-y-4">
-        <Field label="Name" required error={touched ? error : undefined}>
-          {(p) => (
-            <Input
-              {...p}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Platform team"
-            />
-          )}
-        </Field>
+      <label className="block">
+        <span className="text-[11px] font-medium text-muted-foreground">
+          New team
+        </span>
+        <Input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={60}
+          placeholder="Platform team"
+          className="mt-1"
+        />
+      </label>
+      {touched && error ? (
+        <p className="text-[12px] text-destructive">{error}</p>
+      ) : null}
+      <div className="flex justify-end gap-1.5">
+        <Button variant="ghost" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={!trimmed}>
+          Create
+        </Button>
       </div>
-    </Dialog>
+    </form>
   );
 }
