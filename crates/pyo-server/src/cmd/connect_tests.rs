@@ -1,4 +1,3 @@
-use base64::Engine as _;
 use pyo_proto::setup::{self, Registry};
 
 use super::*;
