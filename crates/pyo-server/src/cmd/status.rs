@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     cmd::{
-        join,
+        connect, join,
         sandbox::{CONFIG, here},
     },
     state::State,
@@ -21,8 +21,15 @@ fn when(secs: i64) -> String {
 
 pub fn run(ctx: &Ctx, json: bool) {
     let state = State::load(ctx);
-    let server = state.str("kind") == Some("server") || join::joined(ctx);
-    let unit = if server { join::UNIT } else { "pyo-sandbox" };
+    let cluster = state.str("kind") == Some("cluster") || connect::connected(ctx);
+    let server = !cluster && (state.str("kind") == Some("server") || join::joined(ctx));
+    let unit = if cluster {
+        "k3s"
+    } else if server {
+        join::UNIT
+    } else {
+        "pyo-sandbox"
+    };
     let running = ctx.run(&["systemctl", "is-active", "--quiet", unit]).ok;
     let config: Value = ctx
         .read(CONFIG)
@@ -35,10 +42,24 @@ pub fn run(ctx: &Ctx, json: bool) {
             v = serde_json::json!({});
         }
         v["running"] = running.into();
-        if !server {
+        if !server && !cluster {
             v["proxied"] = without.into();
         }
         ctx.ui.line(&v.to_string());
+        return;
+    }
+    if cluster {
+        let release = state.str("release").unwrap_or("unknown");
+        ctx.ui.dot(Dot::Green, &format!("A cluster's first server, Pyo {release}"));
+        if let Some(url) = state.str("pyoUrl") {
+            ctx.ui.dot(Dot::Green, &format!("Connected to Pyo at {url}"));
+        }
+        if running {
+            ctx.ui.dot(Dot::Green, "k3s is running");
+        } else {
+            ctx.ui.dot(Dot::Yellow, "k3s isn't running. Run sudo systemctl status k3s to see why.");
+        }
+        last_run(ctx, &state);
         return;
     }
     if server {
