@@ -212,12 +212,13 @@ jobs:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
           cargo test --locked -p pyo-api --lib -- --ignored ratelimit::tests twofactor::tests cli::tests github::tests install:: cloud::bootstrap::tests
-      # Sandboxes: names, shared servers and templates, the signing key and
-      # the base template (in a database of its own).
+      # Sandboxes: names, shared servers and templates, the signing key, the
+      # base template and who sets a team's limits (each in a database of its
+      # own).
       - name: Sandboxes (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored sandbox::tests sandbox::keys::tests sandbox::base::tests
+        run: cargo test --locked -p pyo-api --lib -- --ignored sandbox::tests sandbox::keys::tests sandbox::base::tests sandbox::limits::tests
       # Every migration on a new database of its own.
       - name: Migrations (Postgres)
         env:

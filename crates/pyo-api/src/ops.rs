@@ -2363,7 +2363,7 @@ pub(crate) enum Op {
         #[serde(default)]
         usage: Option<bool>,
     },
-    /// Set a team's sandbox limits: how many sandboxes it may have at once, their CPUs, memory and disk together, and the longest lifetime (up to 365 days, or null for no limit). Only the installation's admin can do this.
+    /// Set a team's sandbox limits: how many sandboxes it may have at once, their CPUs, memory and disk together, and the longest lifetime (up to 365 days, or null for no limit). The team's owners and admins can do this when every sandbox server the team can use is its own. When the installation has sandbox servers that every team shares, only the installation's admin can.
     SetSandboxLimits {
         team_id: String,
         limits: crate::sandbox::limits::Limits,
@@ -3402,7 +3402,9 @@ async fn run_op_counted(s: &AppState, user: &User, op: Op) -> ApiResult<Value> {
 
 /// Operations on the installation itself rather than on a team: they go
 /// across every team (an update reaches every cluster), so they run outside
-/// row security, for its admin only.
+/// row security, for its admin only. Sandbox limits are here for the
+/// installation's admin, who sets any team's. A team's own owners and admins
+/// set them inside row security.
 fn installation_wide(op: &Op) -> bool {
     matches!(
         op,
@@ -4455,7 +4457,16 @@ async fn apply(
             Ok(ok)
         }
         Op::SetSandboxLimits { team_id, limits } => {
-            require_admin(user)?;
+            // The team's owners and admins, when every sandbox server it can
+            // use is its own. Otherwise the installation's admin.
+            if !user.is_admin {
+                require_role(tx, user, &team_id, Role::Admin).await?;
+                if crate::sandbox::limits::installation_sets(tx).await? {
+                    return Err(ApiError::forbidden(
+                        "This team's sandboxes can run on the installation's sandbox servers, so the installation's admin sets its limits.",
+                    ));
+                }
+            }
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pyo.teams WHERE id = $1)")
                     .bind(&team_id)
