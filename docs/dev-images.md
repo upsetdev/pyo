@@ -42,12 +42,12 @@ A release is signed as `release.yml` at a `v*` tag. These things keep a developm
 
 A build marks itself as a development build when `PYO_DEV_COMMIT` is set at compile time, to a full commit hash. The dev images workflow sets it to its commit. `scripts/pyo-up.sh` sets it for local builds. A release is built without it.
 
-A development build's sandbox server command differs in two ways:
+A development build's setup commands (a sandbox server's, and a cluster's connect, join and tailnet commands) differ in two ways:
 
 - It runs `server.sh` from its commit: `https://raw.githubusercontent.com/upsetdev/pyo/<commit>/deploy/server.sh`. When `PYO_SCRIPTS_URL` names a mirror, or the script comes from Pyo itself (`/install/server.sh`), that one is used as it is.
-- It passes `--dev-commit <commit>` after the token: `bash -s -- sandbox <token> --dev-commit <commit>`.
+- It passes `--dev-commit <commit>` after the token: `bash -s -- sandbox <token> --dev-commit <commit>`, and the same for `join`, `connect` and `tailnet`.
 
-With `PYO_SETUP_SCRIPTS=1` the command runs `sandbox.sh` the same way, from `deploy/sandbox.sh` at the commit.
+With `PYO_SETUP_SCRIPTS=1` the sandbox server's command runs `sandbox.sh` the same way, from `deploy/sandbox.sh` at the commit. The cluster's commands then run `connect.sh` and `join.sh` as before.
 
 The script then takes the commit's artifact, checks its `release.json` against the dev workflow's signature and the commit, and checks each tarball against the SHA-256 it lists. A released build's command runs `pyo.dev/v/<version>/server.sh`, which carries its release. From a mirror it adds `--version`.
 

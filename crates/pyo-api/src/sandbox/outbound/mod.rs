@@ -188,14 +188,7 @@ impl Joining {
     /// ([`crate::join::SandboxFiles::server_arg`]).
     pub fn server_command(&self, base: &str, files: crate::join::SandboxFiles) -> String {
         let token = pyo_proto::setup::encode(pyo_proto::setup::Kind::Sandbox, &self.setup());
-        let mut c = format!(
-            "curl -fsSL {}/server.sh | bash -s -- sandbox {token}",
-            files.script_base(base.to_owned()),
-        );
-        if let Some((flag, value)) = files.server_arg(base) {
-            c.push_str(&format!(" {flag} {}", q(&value)));
-        }
-        c
+        crate::join::server_command(base, files, "sandbox", Some(&token), vec![])
     }
 
     /// sandbox.sh's command (its outbound mode: `--pyo-url` instead of

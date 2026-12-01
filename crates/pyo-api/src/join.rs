@@ -8,6 +8,8 @@
 //! - server.sh runs pyo-server, which does what the scripts do, from one
 //!   token (docs/pyo-server.md). The sandbox server's command runs it.
 
+use pyo_proto::setup;
+
 /// The scripts, served at /install/join.sh and /install/connect.sh.
 pub const SCRIPT: &str = include_str!("../assets/join.sh");
 pub const CONNECT_SCRIPT: &str = include_str!("../assets/connect.sh");
@@ -335,6 +337,8 @@ pub struct Join<'a> {
     /// Pyo's registry door and the cluster's pull token there, when Pyo is
     /// on a tailnet (its builds are pulled through it).
     pub registry: Option<(&'a str, &'a str)>,
+    /// When `token` runs out (ms since 1970). 0: not said.
+    pub expires_at: u64,
 }
 
 /// A k3s version as k3s reports it (`v1.37.2+k3s1`), which join.sh
@@ -386,44 +390,143 @@ fn quoted(args: &[(&str, Option<String>)]) -> String {
         .join(" ")
 }
 
+/// How a command runs on the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form<'a> {
+    /// pyo-server's bootstrap (server.sh) with one token, and this
+    /// build's release flag ([`SandboxFiles::server_arg`]).
+    Server(SandboxFiles<'a>),
+    /// The setup script (connect.sh, join.sh) with a flag each.
+    Script,
+}
+
+impl Form<'static> {
+    /// The form of a command that fetches its script from `base`: the
+    /// script with `PYO_SETUP_SCRIPTS=1` ([`setup_scripts`]), and from Pyo
+    /// on the machine it runs on ([`local_scripts_url`]). Its host timer
+    /// runs connect.sh there, and connecting it needs no internet. Else
+    /// pyo-server's.
+    pub fn of(base: &str) -> Self {
+        if setup_scripts() || base.trim_end_matches('/') == local_scripts_url() {
+            Form::Script
+        } else {
+            Form::Server(SandboxFiles::current())
+        }
+    }
+}
+
+/// server.sh running pyo-server's `command` with `token` and `args`, and
+/// `files`' release flag for `base`.
+pub fn server_command(
+    base: &str,
+    files: SandboxFiles,
+    command: &str,
+    token: Option<&str>,
+    mut args: Vec<(&'static str, Option<String>)>,
+) -> String {
+    args.extend(files.server_arg(base).map(|(flag, value)| (flag, Some(value))));
+    let mut line = format!(
+        "curl -fsSL {}/server.sh | bash -s -- {command}",
+        files.script_base(base.to_owned())
+    );
+    if let Some(t) = token {
+        line = format!("{line} {t}");
+    }
+    if !args.is_empty() {
+        line = format!("{line} {}", quoted(&args));
+    }
+    line
+}
+
+/// Where the script a command from `base` runs is, to read it first:
+/// server.sh, or `script` with `PYO_SETUP_SCRIPTS=1`.
+pub fn script_url(base: &str, script: &str) -> String {
+    match Form::of(base) {
+        Form::Server(files) => format!("{}/server.sh", files.script_base(base.to_owned())),
+        Form::Script => format!("{base}/{script}"),
+    }
+}
+
+/// What a join command's token carries: join.sh's flags, one field each.
+pub fn join_setup(j: &Join) -> setup::Join {
+    setup::Join {
+        server: j.server_ip.to_owned(),
+        k3s_token: j.token.to_owned(),
+        name: j.server_name.to_owned(),
+        k3s_version: j.k3s_version.to_owned(),
+        builder: j.builder,
+        tailscale_key: j.tailscale_key.map(str::to_owned),
+        registry: j.registry.map(|(host, token)| setup::Registry {
+            host: host.to_owned(),
+            token: token.to_owned(),
+        }),
+        expires_at: j.expires_at,
+    }
+}
+
+/// The command that joins a server to a cluster, in [`Form::of`] `base`.
 pub fn command(base: &str, j: &Join) -> String {
-    format!(
-        "curl -fsSL {base}/join.sh | bash -s -- {}",
-        quoted(&pinned(base, args(j)))
-    )
+    command_as(base, j, Form::of(base))
+}
+
+/// [`command`] in this form.
+pub fn command_as(base: &str, j: &Join, form: Form) -> String {
+    match form {
+        Form::Script => format!(
+            "curl -fsSL {base}/join.sh | bash -s -- {}",
+            quoted(&pinned(base, args(j)))
+        ),
+        Form::Server(files) => {
+            let token = setup::encode(setup::Kind::Join, &join_setup(j));
+            server_command(base, files, "join", Some(&token), vec![])
+        }
+    }
 }
 
 /// Puts a cluster's server on the cluster's tailnet and moves its k3s there
-/// (connect.sh --tailnet-only): a cluster connected without Tailscale does
-/// this on its control-plane server before more servers join it.
+/// (pyo-server tailnet, connect.sh --tailnet-only): a cluster connected
+/// without Tailscale does this on its control-plane server before more
+/// servers join it.
 pub fn tailnet_only_command(base: &str, key: &str) -> String {
-    format!(
-        "curl -fsSL {base}/connect.sh | bash -s -- {}",
-        quoted(&pinned(
-            base,
-            vec![
-                ("--tailnet-only", None),
-                ("--tailscale-key", Some(key.to_owned())),
-            ]
-        ))
-    )
+    tailnet_command_as(base, key, None, Form::of(base))
 }
 
 /// Moves a single-server cluster's server to its team's tailnet
-/// (connect.sh --tailnet-only --tailnet): it leaves the tailnet it's on,
-/// joins `suffix`'s with `key`, and its k3s follows.
+/// (pyo-server tailnet, connect.sh --tailnet-only --tailnet): it leaves the
+/// tailnet it's on, joins `suffix`'s with `key`, and its k3s follows.
 pub fn tailnet_move_command(base: &str, key: &str, suffix: &str) -> String {
-    format!(
-        "curl -fsSL {base}/connect.sh | bash -s -- {}",
-        quoted(&pinned(
-            base,
-            vec![
-                ("--tailnet-only", None),
-                ("--tailnet", Some(suffix.to_owned())),
-                ("--tailscale-key", Some(key.to_owned())),
-            ]
-        ))
-    )
+    tailnet_command_as(base, key, Some(suffix), Form::of(base))
+}
+
+/// What a tailnet command's token carries.
+pub fn tailnet_setup(key: &str, suffix: Option<&str>) -> setup::Tailnet {
+    setup::Tailnet {
+        tailscale_key: key.to_owned(),
+        tailnet: suffix.map(str::to_owned),
+        expires_at: 0,
+    }
+}
+
+/// [`tailnet_only_command`], or with `suffix` [`tailnet_move_command`], in
+/// this form.
+pub fn tailnet_command_as(base: &str, key: &str, suffix: Option<&str>, form: Form) -> String {
+    match form {
+        Form::Script => {
+            let mut a = vec![("--tailnet-only", None)];
+            if let Some(s) = suffix {
+                a.push(("--tailnet", Some(s.to_owned())));
+            }
+            a.push(("--tailscale-key", Some(key.to_owned())));
+            format!(
+                "curl -fsSL {base}/connect.sh | bash -s -- {}",
+                quoted(&pinned(base, a))
+            )
+        }
+        Form::Server(files) => {
+            let token = setup::encode(setup::Kind::Tailnet, &tailnet_setup(key, suffix));
+            server_command(base, files, "tailnet", Some(&token), vec![])
+        }
+    }
 }
 
 /// A script's arguments for where it's fetched from (`base`). A Pyo's own
@@ -525,49 +628,78 @@ fn pick_install_url(endpoint: &str, configured: Option<&str>, dashboard: Option<
     (url != endpoint.trim_end_matches('/') && outside(url) && secure_transport(url)).then(|| url.to_owned())
 }
 
-/// The command that makes a machine a new cluster connected to Pyo.
-/// `registry`: Pyo's registry door on the tailnet and the cluster's pull
-/// token there.
+/// The command that makes a machine a new cluster connected to Pyo, in
+/// [`Form::of`] `base`. `registry`: Pyo's registry door on the tailnet and
+/// the cluster's pull token there. `expires_at`: when `token` runs out (ms
+/// since 1970, 0 for not said).
 pub fn connect_command(
     base: &str,
     api: &str,
     token: &str,
     tailscale_key: Option<&str>,
     registry: Option<(&str, &str)>,
+    expires_at: u64,
 ) -> String {
+    // Not "This machine"'s, from Pyo on it.
+    let install = (install_url().is_some() && outside(api)).then(|| api.to_owned());
     connect_command_with(
         base,
-        api,
-        token,
-        tailscale_key,
-        registry,
+        &connect_setup(api, token, tailscale_key, registry, install, expires_at),
         auto_update_flag(crate::install::self_update(), true),
-        // Not "This machine"'s, from Pyo on it.
-        install_url().is_some() && outside(api),
+        Form::of(base),
     )
 }
 
-/// [`connect_command`] with this [`auto_update_flag`]. With `install`,
-/// also [`INSTALL_URL`]: `api`, the public address it connects at, so
-/// connect.sh keeps it for refreshes run without it.
-fn connect_command_with(
-    base: &str,
+/// What a connect command's token carries: connect.sh's flags, one field
+/// each. `install`: [`INSTALL_URL`], the public address it connects at, so
+/// the server keeps it for refreshes run without it.
+pub fn connect_setup(
     api: &str,
     token: &str,
     tailscale_key: Option<&str>,
     registry: Option<(&str, &str)>,
-    auto_update: Option<&'static str>,
-    install: bool,
-) -> String {
-    let mut args = connect_args(api, token, tailscale_key, registry);
-    if install {
-        args.push((INSTALL_URL, Some(api.to_owned())));
+    install: Option<String>,
+    expires_at: u64,
+) -> setup::Connect {
+    setup::Connect {
+        api: api.to_owned(),
+        connect_token: token.to_owned(),
+        install_url: install,
+        tailscale_key: tailscale_key.map(str::to_owned),
+        registry: registry.map(|(host, token)| setup::Registry {
+            host: host.to_owned(),
+            token: token.to_owned(),
+        }),
+        local_registry: registry.is_none() && crate::deploy::in_cluster_registries(),
+        expires_at,
     }
-    args.extend(auto_update.map(|flag| (flag, None)));
-    format!(
-        "curl -fsSL {base}/connect.sh | bash -s -- {}",
-        quoted(&pinned(base, args))
-    )
+}
+
+/// [`connect_command`] with this [`auto_update_flag`], in this form. The
+/// flag stays outside the token: what decides is the command the customer
+/// runs, never Pyo.
+pub fn connect_command_with(
+    base: &str,
+    c: &setup::Connect,
+    auto_update: Option<&'static str>,
+    form: Form,
+) -> String {
+    let flag: Vec<(&'static str, Option<String>)> =
+        auto_update.map(|flag| (flag, None)).into_iter().collect();
+    match form {
+        Form::Script => {
+            let mut args = connect_script_args(c);
+            args.extend(flag);
+            format!(
+                "curl -fsSL {base}/connect.sh | bash -s -- {}",
+                quoted(&pinned(base, args))
+            )
+        }
+        Form::Server(files) => {
+            let token = setup::encode(setup::Kind::Connect, c);
+            server_command(base, files, "connect", Some(&token), flag)
+        }
+    }
 }
 
 /// connect.sh's arguments, as [`args`].
@@ -577,44 +709,63 @@ pub fn connect_args(
     tailscale_key: Option<&str>,
     registry: Option<(&str, &str)>,
 ) -> Vec<(&'static str, Option<String>)> {
+    connect_script_args(&connect_setup(api, token, tailscale_key, registry, None, 0))
+}
+
+/// connect.sh's arguments for what a connect token carries.
+fn connect_script_args(c: &setup::Connect) -> Vec<(&'static str, Option<String>)> {
     let mut a = vec![
-        ("--api", Some(api.to_owned())),
-        ("--token", Some(token.to_owned())),
+        ("--api", Some(c.api.clone())),
+        ("--token", Some(c.connect_token.clone())),
     ];
-    if let Some(k) = tailscale_key {
-        a.push(("--tailscale-key", Some(k.to_owned())));
+    if let Some(k) = &c.tailscale_key {
+        a.push(("--tailscale-key", Some(k.clone())));
     }
-    if let Some((r, t)) = registry {
-        a.push(("--registry", Some(r.to_owned())));
-        a.push(("--registry-token", Some(t.to_owned())));
-    } else if crate::deploy::in_cluster_registries() {
+    if let Some(r) = &c.registry {
+        a.push(("--registry", Some(r.host.clone())));
+        a.push(("--registry-token", Some(r.token.clone())));
+    } else if c.local_registry {
         a.push(("--local-registry", None));
+    }
+    if let Some(u) = &c.install_url {
+        a.push((INSTALL_URL, Some(u.clone())));
     }
     a
 }
 
 /// The command that brings a connected cluster's agent install up to date
-/// with Pyo's: connect.sh run on the cluster's first server, which reads
-/// Pyo's address and the token from the agent already there. Where the
-/// agent's address isn't for installs, with [`INSTALL_URL`].
+/// with Pyo's: `pyo-server connect` (or connect.sh) without a token, run on
+/// the cluster's first server, which reads Pyo's address and the token from
+/// the agent already there. Where the agent's address isn't for installs,
+/// with [`INSTALL_URL`].
 pub fn refresh_command(base: &str) -> String {
     refresh_command_with(
         base,
         auto_update_flag(crate::install::self_update(), true),
         install_url().as_deref(),
+        Form::of(base),
     )
 }
 
-/// [`refresh_command`] with this [`auto_update_flag`] and [`install_url`].
-fn refresh_command_with(base: &str, auto_update: Option<&'static str>, install: Option<&str>) -> String {
+/// [`refresh_command`] with this [`auto_update_flag`] and [`install_url`],
+/// in this form.
+pub fn refresh_command_with(
+    base: &str,
+    auto_update: Option<&'static str>,
+    install: Option<&str>,
+    form: Form,
+) -> String {
     let mut args: Vec<(&'static str, Option<String>)> = install
         .map(|u| (INSTALL_URL, Some(u.to_owned())))
         .into_iter()
         .collect();
     args.extend(auto_update.map(|flag| (flag, None)));
-    match quoted(&pinned(base, args)) {
-        a if a.is_empty() => format!("curl -fsSL {base}/connect.sh | bash"),
-        a => format!("curl -fsSL {base}/connect.sh | bash -s -- {a}"),
+    match form {
+        Form::Script => match quoted(&pinned(base, args)) {
+            a if a.is_empty() => format!("curl -fsSL {base}/connect.sh | bash"),
+            a => format!("curl -fsSL {base}/connect.sh | bash -s -- {a}"),
+        },
+        Form::Server(files) => server_command(base, files, "connect", None, args),
     }
 }
 
@@ -702,6 +853,60 @@ pub async fn serve_host_units() -> impl axum::response::IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Today's script forms, as PYO_SETUP_SCRIPTS=1 shows them: the tests
+    // below were written for them, and keep them as they were.
+    // pyo-server's form has its own tests (`*_token_carries_*`).
+    fn command(base: &str, j: &Join) -> String {
+        command_as(base, j, Form::Script)
+    }
+
+    fn connect_command(
+        base: &str,
+        api: &str,
+        token: &str,
+        tailscale_key: Option<&str>,
+        registry: Option<(&str, &str)>,
+    ) -> String {
+        connect_command_with(
+            base,
+            api,
+            token,
+            tailscale_key,
+            registry,
+            auto_update_flag(crate::install::self_update(), true),
+            install_url().is_some() && outside(api),
+        )
+    }
+
+    fn connect_command_with(
+        base: &str,
+        api: &str,
+        token: &str,
+        tailscale_key: Option<&str>,
+        registry: Option<(&str, &str)>,
+        auto_update: Option<&'static str>,
+        install: bool,
+    ) -> String {
+        let c = connect_setup(api, token, tailscale_key, registry, install.then(|| api.to_owned()), 0);
+        super::connect_command_with(base, &c, auto_update, Form::Script)
+    }
+
+    fn refresh_command(base: &str) -> String {
+        refresh_command_with(
+            base,
+            auto_update_flag(crate::install::self_update(), true),
+            install_url().as_deref(),
+        )
+    }
+
+    fn refresh_command_with(base: &str, auto_update: Option<&'static str>, install: Option<&str>) -> String {
+        super::refresh_command_with(base, auto_update, install, Form::Script)
+    }
+
+    fn tailnet_move_command(base: &str, key: &str, suffix: &str) -> String {
+        tailnet_command_as(base, key, Some(suffix), Form::Script)
+    }
 
     #[tokio::test]
     async fn scripts_are_plain_text() {
@@ -1259,6 +1464,7 @@ mod tests {
                 tailscale_key: None,
                 builder: false,
                 registry: None,
+                expires_at: 0,
             },
         );
         assert_eq!(
@@ -1277,6 +1483,7 @@ mod tests {
                 tailscale_key: Some("tskey-auth-it's"),
                 builder: true,
                 registry: Some(("100.64.0.1:5005", "tok")),
+                expires_at: 0,
             },
         );
         assert!(c.ends_with("--tailscale-key 'tskey-auth-it'\\''s' --builder --registry '100.64.0.1:5005' --registry-token 'tok'"));
@@ -1355,6 +1562,7 @@ mod tests {
                 tailscale_key: None,
                 builder: false,
                 registry: Some((&named("100.64.0.1:5005"), "tok")),
+                expires_at: 0,
             },
         );
         assert_eq!(
@@ -1470,6 +1678,259 @@ mod tests {
                 "{base}"
             );
         }
+    }
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    /// A release's files and a development build's.
+    const FILES: [SandboxFiles; 2] = [SandboxFiles::Release("0.53.0"), SandboxFiles::Dev(COMMIT)];
+
+    /// The words after server.sh's command and its token: the flags kept
+    /// outside the token, then the release's flag.
+    fn after_token(c: &str, command: &str) -> (String, Vec<String>) {
+        let words = crate::sandbox::outbound::tests::shell_words(c);
+        assert_eq!(words[0], command, "{c}");
+        (words[1].clone(), words[2..].to_vec())
+    }
+
+    /// The release's flag a mirror's server.sh gets.
+    fn release_flag(files: SandboxFiles) -> Vec<String> {
+        let (flag, value) = files.arg();
+        vec![flag.to_owned(), value]
+    }
+
+    #[test]
+    fn server_commands_are_one_token_after_the_command() {
+        let files = SandboxFiles::Release("0.53.0");
+        let own = "https://pyo.example/install";
+        let j = Join {
+            server_ip: "100.64.0.1",
+            token: "abc123.0123456789abcdef",
+            server_name: "sg-1",
+            k3s_version: "v1.36.5+k3s1",
+            tailscale_key: Some("tskey-auth-1"),
+            builder: false,
+            registry: None,
+            expires_at: 1_795_000_000_000,
+        };
+        let t = setup::encode(setup::Kind::Join, &join_setup(&j));
+        assert!(t.starts_with("pyoj1_"));
+        assert_eq!(
+            command_as(own, &j, Form::Server(files)),
+            format!("curl -fsSL {own}/server.sh | bash -s -- join {t}")
+        );
+        assert_eq!(
+            command_as("https://mirror.example.com", &j, Form::Server(files)),
+            format!("curl -fsSL https://mirror.example.com/server.sh | bash -s -- join {t} --version '0.53.0'")
+        );
+        assert_eq!(
+            command_as(V, &j, Form::Server(SandboxFiles::Dev(COMMIT))),
+            format!("curl -fsSL {DEV_SCRIPTS_URL}/{COMMIT}/deploy/server.sh | bash -s -- join {t} --dev-commit '{COMMIT}'")
+        );
+        let c = connect_setup("https://cloud.example", "abc", None, None, None, 0);
+        let t = setup::encode(setup::Kind::Connect, &c);
+        assert!(t.starts_with("pyoc1_"));
+        assert_eq!(
+            super::connect_command_with(own, &c, Some(AUTO_UPDATE), Form::Server(files)),
+            format!("curl -fsSL {own}/server.sh | bash -s -- connect {t} --auto-update")
+        );
+        assert_eq!(
+            super::connect_command_with(own, &c, None, Form::Server(files)),
+            format!("curl -fsSL {own}/server.sh | bash -s -- connect {t}")
+        );
+        // The refresh: no token, pyo-server reads the agent's.
+        assert_eq!(
+            super::refresh_command_with(own, None, None, Form::Server(files)),
+            format!("curl -fsSL {own}/server.sh | bash -s -- connect")
+        );
+        assert_eq!(
+            super::refresh_command_with(own, Some(NO_AUTO_UPDATE), Some("https://cloud.example"), Form::Server(files)),
+            format!("curl -fsSL {own}/server.sh | bash -s -- connect --install-url 'https://cloud.example' --no-auto-update")
+        );
+        let t = setup::encode(setup::Kind::Tailnet, &tailnet_setup("tskey-auth-1", None));
+        assert!(t.starts_with("pyot1_"));
+        assert_eq!(
+            tailnet_command_as(own, "tskey-auth-1", None, Form::Server(files)),
+            format!("curl -fsSL {own}/server.sh | bash -s -- tailnet {t}")
+        );
+    }
+
+    /// pyo-server reads from a join token exactly what join.sh's flags
+    /// gave, for each kind of server.
+    #[test]
+    fn the_join_token_carries_what_the_flags_did() {
+        let base = "https://mirror.example.com";
+        let plain = Join {
+            server_ip: "server-1.tail1234.ts.net",
+            token: "abc123.0123456789abcdef",
+            server_name: "it's sg-1",
+            k3s_version: "v1.36.5+k3s1",
+            tailscale_key: None,
+            builder: false,
+            registry: None,
+            expires_at: 1_795_000_000_000,
+        };
+        let full = Join {
+            tailscale_key: Some("tskey-auth-1"),
+            builder: true,
+            registry: Some(("100.64.0.1:5005", "9b1c")),
+            ..plain
+        };
+        let no_version = Join { k3s_version: "", ..plain };
+        for j in [plain, full, no_version] {
+            let old = crate::sandbox::outbound::tests::script_flags(&command_as(base, &j, Form::Script));
+            for files in FILES {
+                let (token, rest) = after_token(&command_as(base, &j, Form::Server(files)), "join");
+                let t: setup::Join = setup::decode(setup::Kind::Join, &token).unwrap();
+                let flag = |f: &str| old.get(f).cloned().flatten();
+                assert_eq!(Some(t.server), flag("--server"));
+                assert_eq!(Some(t.k3s_token), flag("--token"));
+                assert_eq!(Some(t.name), flag("--name"));
+                assert_eq!(t.k3s_version, flag("--k3s").unwrap_or_default());
+                assert_eq!(t.builder, old.contains_key("--builder"));
+                assert_eq!(t.tailscale_key, flag("--tailscale-key"));
+                assert_eq!(
+                    t.registry.map(|r| (r.host, r.token)),
+                    flag("--registry").zip(flag("--registry-token"))
+                );
+                assert_eq!(t.expires_at, j.expires_at);
+                assert_eq!(rest, release_flag(files));
+                let known = [
+                    "--server", "--token", "--name", "--k3s", "--builder", "--tailscale-key",
+                    "--registry", "--registry-token", "--version",
+                ];
+                assert!(old.keys().all(|k| known.contains(&k.as_str())), "{old:?}");
+            }
+        }
+    }
+
+    /// The same for a connect token. The automatic updates flag stays
+    /// outside it, as it was.
+    #[test]
+    fn the_connect_token_carries_what_the_flags_did() {
+        let base = "https://mirror.example.com";
+        let plain = connect_setup("https://cloud.example", "abc", None, None, None, 1_795_000_000_000);
+        let full = connect_setup(
+            "http://pyo.tail1234.ts.net:8000",
+            "def",
+            Some("tskey-auth-1"),
+            Some(("100.64.0.1:5005", "9b1c")),
+            None,
+            1_795_000_000_000,
+        );
+        let installs = setup::Connect {
+            install_url: Some("https://cloud.example".into()),
+            ..plain.clone()
+        };
+        let local = setup::Connect { local_registry: true, registry: None, ..full.clone() };
+        for c in [plain, full, installs, local] {
+            for auto in [None, Some(AUTO_UPDATE), Some(NO_AUTO_UPDATE)] {
+                let old = crate::sandbox::outbound::tests::script_flags(
+                    &super::connect_command_with(base, &c, auto, Form::Script),
+                );
+                for files in FILES {
+                    let new = super::connect_command_with(base, &c, auto, Form::Server(files));
+                    let (token, rest) = after_token(&new, "connect");
+                    let t: setup::Connect = setup::decode(setup::Kind::Connect, &token).unwrap();
+                    let flag = |f: &str| old.get(f).cloned().flatten();
+                    assert_eq!(Some(t.api), flag("--api"));
+                    assert_eq!(Some(t.connect_token), flag("--token"));
+                    assert_eq!(t.install_url, flag("--install-url"));
+                    assert_eq!(t.tailscale_key, flag("--tailscale-key"));
+                    assert_eq!(
+                        t.registry.map(|r| (r.host, r.token)),
+                        flag("--registry").zip(flag("--registry-token"))
+                    );
+                    assert_eq!(t.local_registry, old.contains_key("--local-registry"));
+                    assert_eq!(t.expires_at, c.expires_at);
+                    let mut want: Vec<String> = auto.map(str::to_owned).into_iter().collect();
+                    want.extend(release_flag(files));
+                    assert_eq!(rest, want, "{new}");
+                    assert_eq!(auto.is_some_and(|f| old.contains_key(f)), auto.is_some());
+                    let known = [
+                        "--api", "--token", "--install-url", "--tailscale-key", "--registry",
+                        "--registry-token", "--local-registry", "--version", AUTO_UPDATE, NO_AUTO_UPDATE,
+                    ];
+                    assert!(old.keys().all(|k| known.contains(&k.as_str())), "{old:?}");
+                }
+            }
+        }
+    }
+
+    /// The refresh has no token: the same flags after `connect` as after
+    /// connect.sh.
+    #[test]
+    fn the_refresh_keeps_its_flags() {
+        let this = SandboxFiles::Release(env!("CARGO_PKG_VERSION"));
+        for base in ["https://mirror.example.com", "https://pyo.example/install"] {
+            for auto in [None, Some(AUTO_UPDATE), Some(NO_AUTO_UPDATE)] {
+                for install in [None, Some("https://cloud.example")] {
+                    let old = super::refresh_command_with(base, auto, install, Form::Script);
+                    let new = super::refresh_command_with(base, auto, install, Form::Server(this));
+                    let words = crate::sandbox::outbound::tests::shell_words(&new);
+                    assert_eq!(words[0], "connect", "{new}");
+                    let old_words = if old.ends_with("| bash") {
+                        vec![]
+                    } else {
+                        crate::sandbox::outbound::tests::shell_words(&old)
+                    };
+                    assert_eq!(words[1..], old_words, "{old}");
+                }
+            }
+        }
+    }
+
+    /// The same for a tailnet token, on its own and for a move.
+    #[test]
+    fn the_tailnet_token_carries_what_the_flags_did() {
+        let base = "https://mirror.example.com";
+        for suffix in [None, Some("tail1234.ts.net")] {
+            let old = crate::sandbox::outbound::tests::script_flags(&tailnet_command_as(
+                base,
+                "tskey-auth-it's",
+                suffix,
+                Form::Script,
+            ));
+            assert!(old.contains_key("--tailnet-only"));
+            for files in FILES {
+                let new = tailnet_command_as(base, "tskey-auth-it's", suffix, Form::Server(files));
+                let (token, rest) = after_token(&new, "tailnet");
+                let t: setup::Tailnet = setup::decode(setup::Kind::Tailnet, &token).unwrap();
+                assert_eq!(Some(t.tailscale_key), old["--tailscale-key"].clone());
+                assert_eq!(t.tailnet, old.get("--tailnet").cloned().flatten());
+                assert_eq!(rest, release_flag(files));
+                let known = ["--tailnet-only", "--tailnet", "--tailscale-key", "--version"];
+                assert!(old.keys().all(|k| known.contains(&k.as_str())), "{old:?}");
+            }
+        }
+    }
+
+    /// Without `PYO_SETUP_SCRIPTS`, as CI runs: pyo-server's commands,
+    /// but for the machine Pyo runs on, whose host timer runs connect.sh.
+    #[test]
+    fn commands_are_pyo_servers_but_on_pyos_own_machine() {
+        if std::env::var_os("PYO_SETUP_SCRIPTS").is_some() {
+            return;
+        }
+        assert_eq!(Form::of(&local_scripts_url()), Form::Script);
+        assert_eq!(Form::of(&format!("{}/", local_scripts_url())), Form::Script);
+        let current = SandboxFiles::current();
+        for base in [V, "https://pyo.example/install", "https://mirror.example.com"] {
+            assert_eq!(Form::of(base), Form::Server(current), "{base}");
+            assert_eq!(
+                script_url(base, "join.sh"),
+                format!("{}/server.sh", current.script_base(base.to_owned()))
+            );
+        }
+        assert_eq!(
+            script_url(&local_scripts_url(), "connect.sh"),
+            format!("{}/connect.sh", local_scripts_url())
+        );
+        assert!(
+            super::refresh_command(&local_scripts_url()).contains("/connect.sh | bash"),
+            "{}",
+            super::refresh_command(&local_scripts_url())
+        );
+        assert!(super::tailnet_only_command(V, "tskey-auth-1").contains("/server.sh | bash -s -- tailnet pyot1_"));
     }
 
     /// The verifier's flag: on a Pyo that hands out no self-update role
@@ -1613,6 +2074,7 @@ mod tests {
                     tailscale_key: Some("tskey-auth-1"),
                     builder: false,
                     registry: None,
+                    expires_at: 0,
                 },
             ),
             format!(

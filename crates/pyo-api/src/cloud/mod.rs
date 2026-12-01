@@ -1381,6 +1381,7 @@ mod tests {
                 tailscale_key: None,
                 builder: true,
                 registry: Some(("100.64.0.1:5006", "9b1c")),
+                expires_at: 0,
             }),
         );
         let out = std::process::Command::new("bash")

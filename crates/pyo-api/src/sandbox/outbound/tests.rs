@@ -194,7 +194,7 @@ fn the_command_quotes_everything() {
 
 /// A command's arguments after `bash -s --`, as bash splits them: single
 /// quotes and `\'` between them.
-fn shell_words(c: &str) -> Vec<String> {
+pub(crate) fn shell_words(c: &str) -> Vec<String> {
     let args = c.split_once(" | bash -s -- ").expect("a curl | bash command").1;
     let mut words = Vec::new();
     // The word so far, once it has begun ('' is a word).
@@ -218,7 +218,7 @@ fn shell_words(c: &str) -> Vec<String> {
 }
 
 /// sandbox.sh's flags in its command, each with its value.
-fn script_flags(c: &str) -> std::collections::HashMap<String, Option<String>> {
+pub(crate) fn script_flags(c: &str) -> std::collections::HashMap<String, Option<String>> {
     let mut words = shell_words(c).into_iter().peekable();
     let mut flags = std::collections::HashMap::new();
     while let Some(flag) = words.next() {

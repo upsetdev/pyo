@@ -891,7 +891,7 @@ Each command moves in two releases, so there is a way back:
 
 | Release | The script | Pyo's commands |
 |---|---|---|
-| The stage's first | Unchanged, still published, its tests still run | Name the bootstrap and a token. A server-side setting, `PYO_SETUP_SCRIPTS=1` on the API, makes Pyo show the script's command again |
+| The stage's first | Unchanged, still published, its tests still run | Name the bootstrap and a token. A server-side setting, `PYO_SETUP_SCRIPTS=1` on the API, makes Pyo show the script's command again. Commands for the machine Pyo runs on, fetched from Pyo there, stay `connect.sh` until stage 4 |
 | The next | Becomes a wrapper. Its bash tests are deleted | Name the bootstrap and a token. The setting is gone |
 
 When the names go:
