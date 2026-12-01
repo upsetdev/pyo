@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::{
     cmd::connect::{AUTO_UPDATE_FILE, INSTALL_URL_FILE, VERIFY_BIN, verify_remove},
     host::kube::{self, Kube},
+    state,
     sys::{Ctx, Problem},
 };
 
@@ -462,6 +463,11 @@ pub fn run(
     if ask.dry_run {
         ui.line("Dry run done: nothing was changed.");
     } else {
+        // On the server: it isn't one of Pyo's servers any more.
+        if k == Kube::K3s {
+            let _ = std::fs::remove_dir_all(ctx.path(state::DIR));
+            let _ = std::fs::remove_dir(ctx.path("/etc/pyo"));
+        }
         ui.ok_line("Removed Pyo from this cluster. The cluster and everything else in it stay.");
     }
     if !kept_pv.is_empty() {
@@ -547,6 +553,7 @@ mod tests {
         cluster(&k);
         k.write(VERIFY_BIN, "v");
         k.write(AUTO_UPDATE_FILE, "on\n");
+        k.write(&format!("{}/state.json", crate::state::DIR), r#"{"kind":"cluster"}"#);
         go(&k, Ask { yes: true, ..Ask::default() }, None).unwrap();
         let log = k.tools.log();
         let at = |s: &str| log.find(s).unwrap_or_else(|| panic!("{s} not run:\n{log}"));
@@ -556,6 +563,7 @@ mod tests {
         assert!(at("delete namespace pyo-databases") < at("delete namespace pyo-gateway"));
         assert!(at("delete namespace pyo-gateway") < at("delete namespace pyo-system"));
         assert!(!k.at(AUTO_UPDATE_FILE).exists());
+        assert!(!k.at(crate::state::DIR).exists(), "status no longer calls it a cluster");
         assert!(k.said().contains("Removed Pyo from this cluster."));
     }
 

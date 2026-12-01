@@ -643,7 +643,7 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
                 ..UninstallArgs::default()
             },
         ),
-        Cmd::Sandbox(a) if a.uninstall => changing(ctx, "uninstall", uninstall::run),
+        Cmd::Sandbox(a) if a.uninstall => changing(ctx, "uninstall", |ctx| uninstall::run(ctx, false)),
         Cmd::Sandbox(a) => match sandbox_ask(*a, vars, &ctx.build, paste) {
             Ok(ask) => changing(ctx, "sandbox", |ctx| sandbox::run(ctx, ask)),
             Err(p) => {
@@ -717,7 +717,16 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
 /// `pyo-server uninstall`: what this machine is decides what goes.
 fn remove(ctx: &Ctx, vars: &Vars, a: UninstallArgs) -> u8 {
     if sandbox::here(ctx) {
-        return changing(ctx, "uninstall", uninstall::run);
+        if a.dry_run {
+            return match uninstall::run(ctx, true) {
+                Ok(()) => 0,
+                Err(p) => {
+                    ctx.ui.error(&p.plain);
+                    1
+                }
+            };
+        }
+        return changing(ctx, "uninstall", |ctx| uninstall::run(ctx, false));
     }
     // The machine Pyo runs on.
     let pyo_here = ctx.path("/usr/local/lib/pyo").is_dir()

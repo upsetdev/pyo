@@ -61,10 +61,23 @@ pub fn own_rules(listed: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-pub fn run(ctx: &Ctx) -> Result<(), Problem> {
+pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), Problem> {
     if !here(ctx) {
         ctx.ui
             .line("This machine has no Pyo sandbox daemon. Nothing was changed.");
+        return Ok(());
+    }
+    if dry_run {
+        let sandboxes = processes_in(ctx, "firecracker", DATA).len();
+        ctx.ui.line("Dry run: nothing is changed. This removes the Pyo sandbox daemon:");
+        ctx.ui.line(&format!("  - stops pyo-sandbox and ends its sandboxes ({sandboxes} running on Firecracker, and any on gVisor)"));
+        ctx.ui.line("  - removes its network namespaces, its nftables table and the iptables and ufw rules it added");
+        for f in [UNIT, BIN, CERT_SERVICE, CERT_TIMER, LIB, ETC, DATA, state::DIR] {
+            if ctx.path(f).exists() {
+                ctx.ui.line(&format!("  - removes {f}"));
+            }
+        }
+        ctx.ui.line("Tailscale and the pyo-sandbox user stay.");
         return Ok(());
     }
     ctx.ui.say("Removing the Pyo sandbox daemon");
