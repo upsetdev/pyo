@@ -937,7 +937,14 @@ mod tests {
         // Burnt on first use: the details once, then never again.
         let (st, body) = answer(&db, &sealer, tailnet, &a, &format!("{code}\n")).await;
         assert_eq!(st, StatusCode::OK, "{body}");
-        assert_eq!(body, material.render().unwrap());
+        // The details' lines, then pyo-server boot's (but with
+        // PYO_SETUP_SCRIPTS=1).
+        let lines = material.render().unwrap();
+        assert_eq!(
+            body,
+            answer_body(lines.clone(), Role::Join, 0, crate::join::setup_scripts())
+        );
+        assert!(body.starts_with(&lines));
         assert_eq!(state(&one).await, "joining");
         let left: Option<String> = sqlx::query_scalar(
             "SELECT material_sealed FROM pyo.cloud_bootstrap WHERE cloud_server_id = $1",
