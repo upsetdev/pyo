@@ -26,6 +26,7 @@ pub mod setup;
 pub mod agentauth;
 #[cfg(feature = "command-signing")]
 pub mod signing;
+pub mod s3;
 pub mod site;
 pub mod system;
 pub mod tailscale;
@@ -2031,6 +2032,12 @@ pub struct BuildJob {
     /// uploads it (site.rs). Off for a service set to run as a service.
     #[serde(default)]
     pub upload_site: bool,
+    /// The site's files go to the cluster's own store, not through Pyo: a
+    /// Pyo with no store of its own, and a builder in the deploy's cluster
+    /// (system.rs `STATIC_STORE_*`). It reports a static build as soon as
+    /// it knows (`BuildProgress::static_site`), so the store is started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_on_cluster: bool,
     /// A folder sent with `pyo deploy` to build instead of a Git checkout:
     /// the builder fetches it from Pyo, which deletes it once it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2056,6 +2063,10 @@ pub struct BuildProgress {
     pub logs: Vec<LogLine>,
     /// Commit the branch resolved to, once known.
     pub commit: Option<String>,
+    /// It's a static build whose files go to the cluster's store: known
+    /// before the image is built, so the store can start meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub static_site: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

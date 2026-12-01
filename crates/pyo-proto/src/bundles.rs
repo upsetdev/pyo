@@ -461,7 +461,8 @@ pub fn policy_bundles_with(
 ) -> Vec<SystemBundle> {
     vec![
         waf_bundle(waf_image, geoip_image),
-        static_bundle(static_image),
+        // With its store: the policy allows its objects either way.
+        static_bundle(static_image, true),
         databases_bundle(db),
     ]
 }
@@ -469,31 +470,50 @@ pub fn policy_bundles_with(
 /// Pyo Static: `pyo-static`, which serves every static site of the cluster
 /// (site.rs). Installed with the cluster's first static site, removed after
 /// the last one goes (pyo-api's bundles.rs, `sync_static`); its version
-/// follows its image.
-pub fn static_bundle(image: &str) -> SystemBundle {
+/// follows its image. With `store`, the cluster's own store for the sites'
+/// files comes with it (system.rs `static_store_objects`): for a Pyo with
+/// no store of its own.
+pub fn static_bundle(image: &str, store: bool) -> SystemBundle {
     use crate::system;
-    let hash = image.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+    let named = if store {
+        format!("{image}\n{}", system::STATIC_STORE_IMAGE)
+    } else {
+        image.to_owned()
+    };
+    let hash = named.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
+    let mut objects = vec![
+        system::static_login(),
+        system::static_deployment(image),
+        system::static_service(),
+    ];
+    let mut images = vec![image.to_owned()];
+    let mut ready = vec![ReadyCheck {
+        kind: "Deployment".into(),
+        name: system::STATIC_NAME.into(),
+        namespace: None,
+    }];
+    if store {
+        objects.extend(system::static_store_objects());
+        images.push(system::STATIC_STORE_IMAGE.to_owned());
+        ready.push(ReadyCheck {
+            kind: "StatefulSet".into(),
+            name: system::STATIC_STORE_NAME.into(),
+            namespace: None,
+        });
+    }
     SystemBundle {
         id: STATIC_ID.into(),
         version: format!("{:08x}", hash >> 32),
         name: "Pyo Static".into(),
         description: "Serves static sites.".into(),
         namespace: system::STATIC_NS.into(),
-        images: vec![image.to_owned()],
-        ready: vec![ReadyCheck {
-            kind: "Deployment".into(),
-            name: system::STATIC_NAME.into(),
-            namespace: None,
-        }],
+        images,
+        ready,
         in_use: vec![],
         managed_namespace_bindings: vec![],
-        objects: vec![
-            system::static_login(),
-            system::static_deployment(image),
-            system::static_service(),
-        ],
+        objects,
     }
 }
 
@@ -1765,8 +1785,23 @@ mod tests {
 
     #[test]
     fn pyo_static_is_a_bundle_of_its_own() {
-        let b = static_bundle("registry.example.com/pyo/static:1");
+        let b = static_bundle("registry.example.com/pyo/static:1", false);
         assert!(b.check().is_ok(), "{:?}", b.check());
+        // With the cluster's own store: Garage beside it, ready too, and
+        // its Secrets are the agent's to fill in.
+        let s = static_bundle("registry.example.com/pyo/static:1", true);
+        assert!(s.check().is_ok(), "{:?}", s.check());
+        assert_ne!(s.version, b.version);
+        assert_eq!(s.images[1], crate::system::STATIC_STORE_IMAGE);
+        assert_eq!(s.ready[1].name, crate::system::STATIC_STORE_NAME);
+        for name in [crate::system::STATIC_STORE_ADMIN, crate::system::STATIC_STORE_READ] {
+            let secret = s.objects.iter().find(|o| o["metadata"]["name"] == name).unwrap();
+            assert!(secret.get("data").is_none() && secret.get("stringData").is_none());
+        }
+        // pyo-static's pod is the same either way (the policy pins it once).
+        assert_eq!(b.objects[1], s.objects[1]);
+        let both = allowed_cel(std::slice::from_ref(&s));
+        assert!(both.contains(crate::system::STATIC_STORE_IMAGE));
         assert_eq!(
             b.containers()[0]["image"],
             "registry.example.com/pyo/static:1"
@@ -1780,7 +1815,7 @@ mod tests {
         assert!(b.objects[0].get("data").is_none());
         assert_ne!(
             b.version,
-            static_bundle("registry.example.com/pyo/static:2").version
+            static_bundle("registry.example.com/pyo/static:2", false).version
         );
         // The admission policy holds its pod to the bundle's.
         let allowed = allowed_cel(&[b]);

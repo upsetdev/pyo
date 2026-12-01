@@ -286,14 +286,16 @@ pub fn static_deployment(image: &str) -> Value {
                     "tolerations": [{ "key": crate::GPU_RESOURCE, "operator": "Exists", "effect": "NoSchedule" }],
                     "containers": [{
                         "name": "static", "image": image,
-                        "args": ["--listen", format!("0.0.0.0:{STATIC_PORT}"), "--cache", "/cache", "--login", "/etc/pyo-static"],
+                        "args": ["--listen", format!("0.0.0.0:{STATIC_PORT}"), "--cache", "/cache", "--login", "/etc/pyo-static", "--store", STATIC_STORE_MOUNT],
                         "ports": [{ "name": "http", "containerPort": STATIC_PORT }],
                         "resources": { "requests": { "cpu": "10m", "memory": "16Mi" }, "limits": { "memory": "128Mi" } },
                         "securityContext": { "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": { "drop": ["ALL"] } },
                         "readinessProbe": { "httpGet": { "path": "/_pyo/ready", "port": STATIC_PORT }, "periodSeconds": 5 },
-                        "volumeMounts": [{ "name": "cache", "mountPath": "/cache" }, { "name": "login", "mountPath": "/etc/pyo-static", "readOnly": true }],
+                        "volumeMounts": [{ "name": "cache", "mountPath": "/cache" }, { "name": "login", "mountPath": "/etc/pyo-static", "readOnly": true }, { "name": "store", "mountPath": STATIC_STORE_MOUNT, "readOnly": true }],
                     }],
-                    "volumes": [{ "name": "cache", "emptyDir": { "sizeLimit": "2Gi" } }, { "name": "login", "secret": { "secretName": STATIC_LOGIN, "optional": true } }],
+                    // Its key to the cluster's store, when the cluster has one
+                    // (empty otherwise: files are read through Pyo).
+                    "volumes": [{ "name": "cache", "emptyDir": { "sizeLimit": "2Gi" } }, { "name": "login", "secret": { "secretName": STATIC_LOGIN, "optional": true } }, { "name": "store", "secret": { "secretName": STATIC_STORE_READ, "optional": true } }],
                 },
             },
         },
@@ -310,6 +312,125 @@ pub fn static_service() -> Value {
             "ports": [{ "name": "http", "port": STATIC_PORT, "targetPort": STATIC_PORT }],
         },
     })
+}
+
+/// The cluster's own store for its static sites' files, where Pyo has no
+/// store of its own (Pyo Cloud, which can't reach the cluster): Garage, one
+/// node, in [`STATIC_NS`] beside `pyo-static` (bundles.rs's
+/// `static_bundle` with the store). The agent makes its secrets and keys,
+/// so none of them leave the cluster, and sets it up over its admin API
+/// (pyo-agent's sitestore.rs). The builder puts a deploy's files in it,
+/// `pyo-static` reads them, and the agent deletes the ones Pyo no longer
+/// keeps. Its S3 API wants region [`STATIC_STORE_REGION`], path-style.
+pub const STATIC_STORE_NAME: &str = "pyo-static-store";
+pub const STATIC_STORE_S3_PORT: i32 = 3900;
+pub const STATIC_STORE_ADMIN_PORT: i32 = 3903;
+pub const STATIC_STORE_BUCKET: &str = "pyo-sites";
+pub const STATIC_STORE_REGION: &str = "garage";
+/// Its RPC secret and admin token (`rpc-secret`, `admin-token`).
+pub const STATIC_STORE_ADMIN: &str = "pyo-static-store-admin";
+/// `pyo-static`'s key, read only (`key-id`, `secret`).
+pub const STATIC_STORE_READ: &str = "pyo-static-store-read";
+/// Where `pyo-static` has it.
+pub const STATIC_STORE_MOUNT: &str = "/etc/pyo-static-store";
+/// The builders' key, read and write (`key-id`, `secret`), in pyo-system:
+/// copied into each builder's settings when the agent starts it.
+pub const SITE_STORE_WRITE: &str = "pyo-builder-site-store";
+/// The agent's own copy of the store's secrets, in pyo-system: it may
+/// write the bundle's Secrets but not read them back, so it keeps them
+/// here (`rpc-secret`, `admin-token`, `read-key-id`, `read-secret`).
+pub const STATIC_STORE_KEYS: &str = "pyo-static-store-keys";
+/// Garage, from Docker Hub by digest (deploy/mirrors.txt), as Pyo's own store.
+pub const STATIC_STORE_IMAGE: &str = "docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5";
+
+/// Its S3 API, in the cluster.
+pub fn static_store_url() -> String {
+    format!("http://{STATIC_STORE_NAME}.{STATIC_NS}.svc.cluster.local:{STATIC_STORE_S3_PORT}")
+}
+
+/// Its admin API, in the cluster.
+pub fn static_store_admin_url() -> String {
+    format!("http://{STATIC_STORE_NAME}.{STATIC_NS}.svc.cluster.local:{STATIC_STORE_ADMIN_PORT}")
+}
+
+/// Where a deploy's file is in its bucket.
+pub fn static_store_object(deploy: &str, path: &str) -> String {
+    format!("sites/{deploy}/{path}")
+}
+
+fn store_labels() -> Value {
+    json!({ "app.kubernetes.io/name": STATIC_STORE_NAME, "app.kubernetes.io/managed-by": "pyo" })
+}
+
+/// Its objects: its two Secrets, empty (the agent fills them in), its
+/// settings, Service and StatefulSet. Idle it holds a few MiB.
+pub fn static_store_objects() -> Vec<Value> {
+    let secret = |name: &str| {
+        json!({
+            "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+            "metadata": { "name": name, "namespace": STATIC_NS, "labels": store_labels() },
+        })
+    };
+    let config = format!(
+        "metadata_dir = \"/var/lib/garage/meta\"\ndata_dir = \"/var/lib/garage/data\"\ndb_engine = \"lmdb\"\nreplication_factor = 1\nblock_ram_buffer_max = \"32MiB\"\nrpc_bind_addr = \"127.0.0.1:3901\"\nrpc_public_addr = \"127.0.0.1:3901\"\n\n[s3_api]\ns3_region = \"{STATIC_STORE_REGION}\"\napi_bind_addr = \"0.0.0.0:{STATIC_STORE_S3_PORT}\"\n\n[admin]\napi_bind_addr = \"0.0.0.0:{STATIC_STORE_ADMIN_PORT}\"\nmetrics_require_token = true\n"
+    );
+    vec![
+        secret(STATIC_STORE_ADMIN),
+        secret(STATIC_STORE_READ),
+        json!({
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": { "name": STATIC_STORE_NAME, "namespace": STATIC_NS, "labels": store_labels() },
+            "data": { "garage.toml": config },
+        }),
+        json!({
+            "apiVersion": "v1", "kind": "Service",
+            "metadata": { "name": STATIC_STORE_NAME, "namespace": STATIC_NS, "labels": store_labels() },
+            "spec": {
+                "selector": { "app.kubernetes.io/name": STATIC_STORE_NAME },
+                "ports": [
+                    { "name": "s3", "port": STATIC_STORE_S3_PORT, "targetPort": STATIC_STORE_S3_PORT },
+                    { "name": "admin", "port": STATIC_STORE_ADMIN_PORT, "targetPort": STATIC_STORE_ADMIN_PORT },
+                ],
+            },
+        }),
+        json!({
+            "apiVersion": "apps/v1", "kind": "StatefulSet",
+            "metadata": { "name": STATIC_STORE_NAME, "namespace": STATIC_NS, "labels": store_labels() },
+            "spec": {
+                "serviceName": STATIC_STORE_NAME,
+                "replicas": 1,
+                "selector": { "matchLabels": { "app.kubernetes.io/name": STATIC_STORE_NAME } },
+                "template": {
+                    "metadata": { "labels": store_labels() },
+                    "spec": {
+                        "automountServiceAccountToken": false,
+                        "securityContext": { "runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "fsGroup": 1000, "seccompProfile": { "type": "RuntimeDefault" } },
+                        "tolerations": [{ "key": crate::GPU_RESOURCE, "operator": "Exists", "effect": "NoSchedule" }],
+                        "containers": [{
+                            "name": "garage", "image": STATIC_STORE_IMAGE,
+                            "command": ["/garage", "-c", "/etc/garage/garage.toml", "server"],
+                            "env": [
+                                { "name": "GARAGE_RPC_SECRET", "valueFrom": { "secretKeyRef": { "name": STATIC_STORE_ADMIN, "key": "rpc-secret" } } },
+                                { "name": "GARAGE_ADMIN_TOKEN", "valueFrom": { "secretKeyRef": { "name": STATIC_STORE_ADMIN, "key": "admin-token" } } },
+                            ],
+                            "ports": [{ "name": "s3", "containerPort": STATIC_STORE_S3_PORT }, { "name": "admin", "containerPort": STATIC_STORE_ADMIN_PORT }],
+                            // Ready once it listens: the agent sets up its
+                            // layout over the admin API after that.
+                            "readinessProbe": { "tcpSocket": { "port": STATIC_STORE_S3_PORT }, "periodSeconds": 5 },
+                            "securityContext": { "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": { "drop": ["ALL"] } },
+                            "volumeMounts": [{ "name": "config", "mountPath": "/etc/garage", "readOnly": true }, { "name": "data", "mountPath": "/var/lib/garage" }],
+                            "resources": { "requests": { "cpu": "10m", "memory": "16Mi" }, "limits": { "memory": "256Mi" } },
+                        }],
+                        "volumes": [{ "name": "config", "configMap": { "name": STATIC_STORE_NAME } }],
+                    },
+                },
+                "volumeClaimTemplates": [{
+                    "metadata": { "name": "data" },
+                    "spec": { "accessModes": ["ReadWriteOnce"], "resources": { "requests": { "storage": "10Gi" } } },
+                }],
+            },
+        }),
+    ]
 }
 
 /// Its DaemonSet, Service and settings ConfigMap, in [`WAF_NS`] (a

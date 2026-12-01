@@ -77,9 +77,12 @@ fn status(state: &State, v: &Value) -> String {
     }
 }
 
-pub async fn list(api: &Api) -> Result<()> {
+pub async fn list(api: &Api, json: bool) -> Result<()> {
     let state = api.state().await?;
     let mut all: Vec<&Value> = volumes(&state).iter().collect();
+    if json {
+        return ui::print_json(&all);
+    }
     if all.is_empty() {
         println!("No volumes.");
         return Ok(());
@@ -127,10 +130,13 @@ fn describe(s: &Value) -> String {
     )
 }
 
-pub async fn snapshots(api: &Api, volume: &str) -> Result<()> {
+pub async fn snapshots(api: &Api, volume: &str, json: bool) -> Result<()> {
     let state = api.state().await?;
     let v = resolve(&state, volume)?;
     let list = snapshot_list(api, v["id"].as_str().unwrap_or("")).await?;
+    if json {
+        return ui::print_json(&list);
+    }
     if list.is_empty() {
         println!("No backups of {} yet.", path_of(&state, &v));
     }

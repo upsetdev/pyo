@@ -424,6 +424,8 @@ pub async fn create_join_code(
     if command_keys.trim().is_empty() {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, NO_SIGNER));
     }
+    // A new server is a server about to join: the team's plan says.
+    crate::check_add_server(&mut tx, &req.team_id).await?;
     let via = hosted_via(&s.db, &req.team_id).await?;
     ratelimit::take(&s.db, &[(CODES_PER_TEAM, req.team_id.as_str())]).await?;
     let id = place(
@@ -483,16 +485,16 @@ pub async fn reset_access(
     // The installation's servers show to everyone (row security), and
     // others' don't: not found.
     let mut tx = crate::rls::begin(&s.db, user).await?;
-    // Its team, name, whether it's outbound, its edge domain, and whether
-    // it's still the form's draft.
-    type Row = (Option<String>, String, bool, Option<String>, bool);
+    // Its team, name, whether it's outbound, its edge domain, whether
+    // it's still the form's draft, and whether it ever joined.
+    type Row = (Option<String>, String, bool, Option<String>, bool, bool);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT team_id, name, outbound, edge_domain, draft FROM pyo.sandbox_servers WHERE id = $1",
+        "SELECT team_id, name, outbound, edge_domain, draft, joined_at IS NOT NULL FROM pyo.sandbox_servers WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let (team, name, outbound, edge, draft) =
+    let (team, name, outbound, edge, draft, joined) =
         row.ok_or_else(|| ApiError::not_found("Sandbox server"))?;
     if hosted && (!outbound || team.is_none()) {
         return Err(ApiError::conflict(
@@ -500,7 +502,13 @@ pub async fn reset_access(
         ));
     }
     match &team {
-        Some(t) => super::require(&mut tx, user, t, Need::Manage).await?,
+        Some(t) => {
+            super::require(&mut tx, user, t, Need::Manage).await?;
+            // One that never joined is still a server about to join.
+            if !joined {
+                crate::check_add_server(&mut tx, t).await?;
+            }
+        }
         None => {
             super::require_install_admin(user)?;
             // Its row is no team's to change: outside the scope.
@@ -1158,9 +1166,10 @@ pub async fn join(
     if !burn(&mut tx, &hash).await? {
         return Err(Refusal::Door(join::Refusal::Used).error());
     }
-    // Still waiting for it, in the same team, now that the code is ours.
-    let still: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM pyo.sandbox_servers WHERE id = $1 AND team_id IS NOT DISTINCT FROM $2
+    // Still waiting for it, in the same team, now that the code is ours,
+    // and whether it ever joined.
+    let still: Option<bool> = sqlx::query_scalar(
+        "SELECT joined_at IS NOT NULL FROM pyo.sandbox_servers WHERE id = $1 AND team_id IS NOT DISTINCT FROM $2
             AND ((outbound AND state = 'joining') OR (NOT outbound AND NOT $3 AND pyo_url IS NOT NULL AND state <> 'refused'))
             FOR UPDATE",
     )
@@ -1169,9 +1178,14 @@ pub async fn join(
     .bind(hosted)
     .fetch_optional(&mut *tx)
     .await?;
-    if still.is_none() {
+    let Some(joined_before) = still else {
         tx.commit().await?;
         return Err(Refusal::Door(join::Refusal::Gone).error());
+    };
+    // A new server joins the team now: its plan may have changed since the
+    // code was made. Refused, the code isn't burnt and works once it allows.
+    if !joined_before && let Some(t) = &team {
+        crate::check_add_server(&mut tx, t).await?;
     }
     // One server, one daemon: a new join ends the keys before it.
     revoke(&mut tx, &found.server_id, "The server joined again.").await?;

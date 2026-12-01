@@ -36,8 +36,13 @@ fn waf_bundle() -> SystemBundle {
 }
 
 /// Pyo Static's bundle, with this installation's image.
+/// With the cluster's own store for the sites' files when this Pyo has no
+/// store of its own (Pyo Cloud): sites.rs.
 fn static_bundle() -> SystemBundle {
-    pyo_proto::bundles::static_bundle(&pyo_proto::system::static_image_from_env())
+    pyo_proto::bundles::static_bundle(
+        &pyo_proto::system::static_image_from_env(),
+        crate::sites::store_on_cluster(),
+    )
 }
 
 /// The databases system's bundle, with this installation's images.
@@ -365,7 +370,7 @@ async fn installed(
 /// this Pyo's, and so are the bundles' own roles. An older policy refuses
 /// this Pyo's bundles, so updates wait for it. Other roles a refresh left
 /// behind don't hold them back.
-async fn install_current(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<bool> {
+pub(crate) async fn install_current(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<bool> {
     let row: Option<(Option<String>, Option<bool>)> = sqlx::query_as("SELECT capabilities->'agentInstall'->>'state', (capabilities->'agentInstall'->>'bundles')::boolean FROM pyo.clusters WHERE id = $1")
         .bind(cluster_id)
         .fetch_optional(&mut **tx)

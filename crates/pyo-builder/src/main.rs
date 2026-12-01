@@ -98,6 +98,9 @@ struct Builder {
     wake: Option<std::path::PathBuf>,
     last_used: Mutex<tokio::time::Instant>,
     idle: Duration,
+    /// Its key to the cluster's store for static sites' files
+    /// (`PYO_SITE_STORE_KEY_ID`, `PYO_SITE_STORE_SECRET`), from its agent.
+    site_store: Option<pyo_proto::s3::Key>,
 }
 
 #[tokio::main]
@@ -119,6 +122,15 @@ async fn main() -> anyhow::Result<()> {
             .build()?,
         auth,
         token,
+        site_store: match (
+            std::env::var("PYO_SITE_STORE_KEY_ID"),
+            std::env::var("PYO_SITE_STORE_SECRET"),
+        ) {
+            (Ok(id), Ok(secret)) if !id.is_empty() && !secret.is_empty() => {
+                Some(pyo_proto::s3::Key { id, secret })
+            }
+            _ => None,
+        },
         base: format!("{}/api/builder/v1", url.trim_end_matches('/')),
         buildkit: std::env::var("BUILDKIT_HOST")
             .unwrap_or_else(|_| "unix:///run/buildkit/buildkitd.sock".into()),
@@ -461,6 +473,7 @@ impl Builder {
                     "builder",
                     &format!("Building {}@{} ({})", job.repo_url, short, job.branch),
                 )],
+                ..Default::default()
             },
         )
         .await;
@@ -719,6 +732,17 @@ impl Builder {
             }
             detected = source::label(&info_json, &app_dir).unwrap_or_else(|| "Railpack".into());
             static_site = source::is_static(&info_json);
+            // Its files go to the cluster's store: Pyo starts it meanwhile.
+            if static_site && job.upload_site && job.site_on_cluster {
+                self.progress(
+                    &job.id,
+                    BuildProgress {
+                        static_site: true,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            }
             self.progress(
                 &job.id,
                 BuildProgress {
@@ -835,7 +859,7 @@ impl Builder {
                         let level = if plain.contains("ERROR") || plain.starts_with("error:") { "error" } else { "info" };
                         if !pushing && (l.contains("pushing layers") || l.contains("exporting to image") || l.contains("pushing manifest")) {
                             pushing = true;
-                            self.progress(&job.id, BuildProgress { stage: "pushing".into(), logs: std::mem::take(&mut batch), commit: None }).await;
+                            self.progress(&job.id, BuildProgress { stage: "pushing".into(), logs: std::mem::take(&mut batch), ..Default::default() }).await;
                         }
                         // For the failure's reason: words only.
                         tail.push(plain.into_owned());
@@ -898,7 +922,7 @@ impl Builder {
             None => vec![],
         };
         let site = match (&export, &digest) {
-            (Some(dir), Some(_)) => self.upload_site(&job.id, dir).await,
+            (Some(dir), Some(_)) => self.upload_site(job, dir).await,
             _ => None,
         };
         Ok(BuildResult {
@@ -921,9 +945,10 @@ impl Builder {
     /// from its image.
     async fn upload_site(
         &self,
-        job: &str,
+        build: &BuildJob,
         export: &std::path::Path,
     ) -> Option<pyo_proto::site::SiteUpload> {
+        let job = build.id.as_str();
         let found = {
             let export = export.to_path_buf();
             tokio::task::spawn_blocking(move || {
@@ -932,7 +957,7 @@ impl Builder {
             })
             .await
         };
-        let (m, on_disk, warnings) = match found {
+        let (mut m, on_disk, warnings) = match found {
             Ok(Ok(found)) => found,
             Ok(Err(e)) => {
                 self.log(
@@ -964,7 +989,26 @@ impl Builder {
             ),
         )
         .await;
-        match site::upload(&self.http, &self.auth, &self.base, job, &m, &on_disk).await {
+        // Into the cluster's own store, where Pyo has none of its own.
+        let uploaded = if build.site_on_cluster {
+            match &self.site_store {
+                Some(key) => {
+                    m.on_cluster = true;
+                    let store = site::Store {
+                        http: &self.http,
+                        base: pyo_proto::system::static_store_url(),
+                        key,
+                    };
+                    site::upload_to_store(&self.http, &self.auth, &self.base, job, &build.deployment_id, &store, &m, &on_disk).await
+                }
+                None => Err(anyhow::anyhow!(
+                    "this builder has no key to its cluster's store. Its agent may be older than Pyo"
+                )),
+            }
+        } else {
+            site::upload(&self.http, &self.auth, &self.base, job, &m, &on_disk).await
+        };
+        match uploaded {
             Ok(()) => Some(pyo_proto::site::SiteUpload {
                 files: m.files.len() as u64,
                 bytes,

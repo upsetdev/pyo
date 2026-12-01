@@ -52,7 +52,6 @@ import {
   timeLeft,
   type Sandbox,
   type SandboxInUse,
-  type SandboxLimits,
   type SandboxTemplate,
   isDesktop,
   openDesktop,
@@ -146,7 +145,7 @@ function SandboxesPage() {
       {pending.length ? <PendingServers servers={pending} /> : null}
       {q.status === "success" ? (
         <Usage
-          limits={q.data.limits}
+          servers={servers}
           inUse={q.data.inUse}
           running={live.filter((x) => x.state === "running").length}
           paused={live.filter((x) => x.state === "paused").length}
@@ -258,7 +257,7 @@ function PendingServers({ servers }: { servers: SandboxServer[] }) {
               ) : (
                 <>
                   <p className="text-[12px] text-muted-foreground">Waiting for its command to run on the server.</p>
-                  {x.relay ? null : <TailnetLockWait name={x.name} />}
+                  {x.proxied ? null : <TailnetLockWait name={x.name} />}
                 </>
               )}
             </li>
@@ -269,31 +268,41 @@ function PendingServers({ servers }: { servers: SandboxServer[] }) {
   );
 }
 
+/** What the team's sandboxes use, of what its connected servers have. */
 function Usage({
-  limits,
+  servers,
   inUse,
   running,
   paused,
 }: {
-  limits: SandboxLimits;
+  servers: SandboxServer[];
   inUse: SandboxInUse;
   running: number;
   paused: number;
 }) {
   const gb = (mib: number) => `${+(mib / 1024).toFixed(1)}`;
+  const connected = servers.filter((x) => x.enabled && x.state === "ready");
+  const cpus = connected.reduce((n, x) => n + (x.capability?.cpus ?? 0), 0);
+  const memoryMib = connected.reduce((n, x) => n + (x.capacity?.memoryTotal ?? 0), 0) / 2 ** 20;
+  const offline = servers.filter((x) => x.state === "unreachable").length;
   return (
-    <MetricStrip cols="grid-cols-2 sm:grid-cols-4">
+    <MetricStrip cols="grid-cols-2 sm:grid-cols-5">
       <Metric label="Running" value={running} />
       <Metric label="Paused" value={paused} />
       <Metric
+        label="Servers"
+        value={`${connected.length} connected`}
+        sub={offline ? `${offline} unreachable` : undefined}
+      />
+      <Metric
         label="CPUs"
-        value={`${inUse.cpus} of ${limits.maxCpus}`}
-        sub={<Bar value={inUse.cpus} max={limits.maxCpus} />}
+        value={`${inUse.cpus} of ${cpus}`}
+        sub={<Bar value={inUse.cpus} max={cpus} />}
       />
       <Metric
         label="Memory"
-        value={`${gb(inUse.memoryMib)} of ${gb(limits.maxMemoryMib)} GB`}
-        sub={<Bar value={inUse.memoryMib} max={limits.maxMemoryMib} />}
+        value={`${gb(inUse.memoryMib)} of ${gb(memoryMib)} GB`}
+        sub={<Bar value={inUse.memoryMib} max={memoryMib} />}
       />
     </MetricStrip>
   );

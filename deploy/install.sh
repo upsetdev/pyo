@@ -255,7 +255,23 @@ check_system() {
   for tool in curl sed grep awk sort ss; do
     command -v "$tool" >/dev/null || fail "$tool is missing. Install it and run this again."
   done
+  refuse_sandbox_server
 }
+
+# >>> pyo:sandbox-server (the same in deploy/install.sh, connect.sh and join.sh)
+# A sandbox server (deploy/sandbox.sh: its config, or its unit) runs nothing
+# else, so k3s isn't put beside it: one machine is one kind of server. Run
+# before anything changes. sandbox.sh --uninstall takes both away.
+refuse_sandbox_server() {
+  local f
+  for f in "${SANDBOX_CONFIG:-/etc/pyo-sandbox/config.json}" "${SANDBOX_UNIT:-/etc/systemd/system/pyo-sandbox.service}"; do
+    if [ -e "$f" ]; then
+      echo "This machine is a sandbox server. Sandbox servers run nothing else: use another machine, or take it off first with sandbox.sh --uninstall." >&2
+      exit 1
+    fi
+  done
+}
+# <<< pyo:sandbox-server
 
 installed() { command -v k3s >/dev/null && kc -n "$NS" get deployment pyo >/dev/null 2>&1; }
 
@@ -1919,6 +1935,11 @@ YAML
           fi
           ;;
       esac
+      # No room for it on this server: waiting won't help.
+      if [ "$i" -gt 24 ] && [ "$(kc -n "$NS" get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}' 2>/dev/null || true)" = Unschedulable ]; then
+        kc -n "$NS" delete job "$name" --wait=false >/dev/null 2>&1 || true
+        fail "This server has too little free CPU or memory to start Pyo $R_VERSION. Free some up or use a bigger server, then run the same command again."
+      fi
     fi
     for _ in 1 2 3 4 5; do
       sleep 1

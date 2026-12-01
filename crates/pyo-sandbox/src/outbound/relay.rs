@@ -11,7 +11,8 @@
 //! Each binary message is the next bytes of that connection, in either
 //! direction. Text messages are ignored, and a close ends it. The daemon
 //! pings every [`KEEPALIVE`] and answers Pyo's pings itself. A call ends
-//! with its answer, when either side closes, or after its time limit
+//! when Pyo closes it, once it has the whole answer (or after
+//! [`CLOSE_TIMEOUT`]), when the socket fails, or after its time limit
 //! ([`pyo_proto::sandbox::outbound::RELAY_SOCKET_SECS`]).
 
 use std::time::Duration;
@@ -27,7 +28,8 @@ use tokio_tungstenite::tungstenite::Message;
 pub const KEEPALIVE: Duration = Duration::from_secs(30);
 /// How long Pyo has to send the call's request once the socket is open.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long the closing handshake may take.
+/// How long Pyo has to close a call after its answer, and how long the
+/// closing handshake may take.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most held of each direction between the socket and the connection.
 const BUFFER: usize = 64 * 1024;
@@ -97,6 +99,8 @@ where
             }
         }
     };
+    tokio::pin!(inbound);
+    // Whether the connection ended, its answer all sent.
     let outbound = async {
         let mut buf = vec![0u8; 32 * 1024];
         let mut keepalive = tokio::time::interval(ping);
@@ -106,20 +110,29 @@ where
             let sent = tokio::select! {
                 _ = keepalive.tick() => to_pyo.send(Message::Ping(Default::default())).await,
                 n = from_http.read(&mut buf) => match n {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) | Err(_) => return true,
                     Ok(n) => to_pyo.send(Message::binary(buf[..n].to_vec())).await,
                 },
             };
             if sent.is_err() {
-                break;
+                return false;
             }
         }
     };
-    tokio::select! {
-        _ = inbound => {}
-        _ = outbound => {}
-        _ = tokio::time::sleep(life) => {}
-    }
+    let call = async {
+        tokio::select! {
+            _ = &mut inbound => {}
+            answered = outbound => {
+                // Pyo closes once it has the whole answer. Closing first
+                // can lose the answer's last bytes: a proxy on the way
+                // (Cloudflare) may drop what comes right before a close.
+                if answered {
+                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, &mut inbound).await;
+                }
+            }
+        }
+    };
+    let _ = tokio::time::timeout(life, call).await;
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, to_pyo.close()).await;
 }
 
@@ -134,5 +147,43 @@ mod tests {
         assert!(!valid_session("sbr_1/../join"));
         assert!(!valid_session("sbr_1?x=1"));
         assert!(!valid_session(&"a".repeat(129)));
+    }
+
+    /// The daemon keeps the socket open after its answer until Pyo
+    /// closes it: a close right behind the answer can lose the answer.
+    #[tokio::test]
+    async fn pyo_closes_a_call_after_the_answer() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let daemon = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let mut pyo = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+        let app = axum::Router::new().route(
+            "/v1/health",
+            axum::routing::get(|| async { ([(hyper::header::CONNECTION, "close")], "ok") }),
+        );
+        let call = tokio::spawn(serve(daemon, app, KEEPALIVE, Duration::from_secs(60)));
+
+        pyo.send(Message::binary(b"GET /v1/health HTTP/1.1\r\nhost: sandbox\r\n\r\n".to_vec()))
+            .await
+            .unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\nok") {
+            match pyo.next().await {
+                Some(Ok(Message::Binary(b))) => answer.extend_from_slice(&b),
+                other => panic!("expected the answer, got {other:?}"),
+            }
+        }
+        assert!(answer.starts_with(b"HTTP/1.1 200"));
+
+        // Nothing more comes, not even a close, until Pyo closes.
+        let more = tokio::time::timeout(Duration::from_millis(300), pyo.next()).await;
+        assert!(more.is_err(), "the daemon sent {more:?} before Pyo closed");
+        assert!(!call.is_finished());
+
+        pyo.close(None).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), call)
+            .await
+            .expect("the call ends once Pyo closes")
+            .unwrap();
     }
 }

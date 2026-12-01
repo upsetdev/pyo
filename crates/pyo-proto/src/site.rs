@@ -33,6 +33,11 @@ pub struct SiteManifest {
     pub files: Vec<SiteFile>,
     #[serde(default)]
     pub index_fallback: bool,
+    /// Its files are in the cluster's own store (system.rs
+    /// `STATIC_STORE_*`, `static_store_object`), not Pyo's: `pyo-static`
+    /// reads them there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_cluster: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

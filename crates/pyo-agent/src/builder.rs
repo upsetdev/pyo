@@ -138,11 +138,22 @@ pub async fn ensure(agent: &Agent, spec: &BuilderSpec) -> anyhow::Result<String>
         }
         Err(e) => tracing::warn!(builder = %spec.builder_id, error = %format!("{e:#}"), "couldn't register the builder's key"),
     }
+    // Its key to the cluster's store for static sites' files, where the
+    // cluster gets one (sitestore.rs): made before the store is, so it's
+    // there when the builder starts.
+    match crate::sitestore::write_key(&c).await {
+        Ok(k) => {
+            env.insert("PYO_SITE_STORE_KEY_ID".into(), json!(k.id));
+            env.insert("PYO_SITE_STORE_SECRET".into(), json!(k.secret));
+        }
+        Err(e) => tracing::warn!(builder = %spec.builder_id, error = %format!("{e:#}"), "couldn't make the builders' store key"),
+    }
     // Restarted on a new login: it reads them at start.
     let login_stamp = pyo_proto::token_hash(&format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         env.get("PYO_BUILDER_KEY_ID").and_then(|v| v.as_str()).unwrap_or(""),
-        pyo_proto::token_hash(&spec.token)
+        pyo_proto::token_hash(&spec.token),
+        env.get("PYO_SITE_STORE_KEY_ID").and_then(|v| v.as_str()).unwrap_or("")
     ))[..16]
         .to_owned();
     Api::<Secret>::namespaced(c.clone(), NS)

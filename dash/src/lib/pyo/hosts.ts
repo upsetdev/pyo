@@ -58,3 +58,18 @@ export function hostOf(s: PyoState, hostname: string): Host | undefined {
   const want = hostname.toLowerCase();
   return hostsOf(s).find((h) => h.hostname === want);
 }
+
+/**
+ * One option per hostname for a website filter: the API filters by
+ * hostname, so a hostname's paths would only repeat it. The entry that
+ * holds the hostname wins, else the first one.
+ */
+export function oneByHostname<T extends { host: string; primary?: boolean }>(sites: T[]): T[] {
+  const by = new Map<string, T>();
+  for (const x of sites) {
+    const key = x.host.toLowerCase();
+    const had = by.get(key);
+    if (!had || (had.primary === false && x.primary !== false)) by.set(key, x);
+  }
+  return [...by.values()];
+}

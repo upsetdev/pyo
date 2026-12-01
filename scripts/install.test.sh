@@ -807,5 +807,22 @@ check "a second call that changes nothing isn't a change" "${REGISTRIES_CHANGED:
 rm -rf "$reg" "$restarts"
 unset -f k3s systemctl small_machine k3s_up
 
+# A sandbox server (its config or its unit) gets no Pyo or k3s: refused
+# with one line, before anything changes.
+sbx=$(mktemp -d)
+check "the system check refuses a sandbox server" "$(declare -f check_system)" "refuse_sandbox_server" has
+out=$( (SANDBOX_CONFIG=$sbx/config.json SANDBOX_UNIT=$sbx/pyo-sandbox.service refuse_sandbox_server && echo ok) 2>&1 || true)
+check "not a sandbox server: goes on" "$out" "^ok$" has
+touch "$sbx/config.json"
+out=$( (SANDBOX_CONFIG=$sbx/config.json SANDBOX_UNIT=$sbx/pyo-sandbox.service refuse_sandbox_server && echo ok) 2>&1 || true)
+check "its config: refused" "$out" "^This machine is a sandbox server\..*sandbox\.sh --uninstall\.$" has
+check "its config: stops" "$out" "^ok$" lacks
+rm "$sbx/config.json"
+touch "$sbx/pyo-sandbox.service"
+out=$( (SANDBOX_CONFIG=$sbx/config.json SANDBOX_UNIT=$sbx/pyo-sandbox.service refuse_sandbox_server && echo ok) 2>&1 || true)
+check "its unit: refused" "$out" "^This machine is a sandbox server\." has
+check "its unit: stops" "$out" "^ok$" lacks
+rm -rf "$sbx"
+
 [ "$failed" = 0 ] && echo "install.sh: all checks passed"
 exit "$failed"

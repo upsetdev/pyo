@@ -60,7 +60,7 @@ pub const RELAY_PATH: &str = "/relay";
 /// What a client's URL ends in for a server with no tailnet, under the
 /// address the client reached Pyo at. Clients add `/v1/sandboxes/{id}/…`
 /// to it as they do to a daemon's own URL.
-pub const CLIENT_PREFIX: &str = "/api/sandbox-relay";
+pub const CLIENT_PREFIX: &str = "/api/sandbox-proxy";
 /// The largest request or response body of a call through Pyo.
 pub const RELAY_BODY_CAP: usize = 64 << 20;
 /// The longest a plain call through Pyo takes, in seconds.
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(format!("{API_PREFIX}{RELAY_PATH}/sbr_one"), "/api/sandbox-agent/v1/relay/sbr_one");
         assert_eq!(
             format!("https://pyo.example{CLIENT_PREFIX}/v1/sandboxes/sbx_1/exec"),
-            "https://pyo.example/api/sandbox-relay/v1/sandboxes/sbx_1/exec"
+            "https://pyo.example/api/sandbox-proxy/v1/sandboxes/sbx_1/exec"
         );
     }
 }

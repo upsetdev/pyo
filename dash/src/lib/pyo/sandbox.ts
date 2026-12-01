@@ -56,7 +56,7 @@ export {
   templateProgress,
   templateStatus,
   tailnetUrl,
-  THROUGH_PYO,
+  PROXIED,
   usable,
   type Progress,
 } from "./sandboxTemplates";
@@ -97,12 +97,12 @@ export type Sandbox = {
   /** Names only: Pyo never keeps the values. */
   env: string[];
   /** Its server's daemon, `https://<server>.<tailnet>.ts.net:7443`. Through
-   * Pyo (`throughPyo`): `<origin>/api/sandbox-relay`. Null while its server
+   * Pyo (`proxied`): `<origin>/api/sandbox-proxy`. Null while its server
    * needs an update. */
   url: string | null;
   /** Its server joined without Tailscale: calls go through Pyo, and the
    * desktop and web pages don't open. */
-  throughPyo?: boolean;
+  proxied?: boolean;
   /** Its server joined before 0.52.0 and takes no commands until it's updated. */
   serverNeedsUpdate?: boolean;
   /** Its server's edge proxy, where open ports are served. */
@@ -140,7 +140,7 @@ export type SandboxInUse = {
 
 export type Connection = {
   /** Where the sandbox's calls go: its server's tailnet name, or through
-   * Pyo (`throughPyo`). Calls append `/v1/sandboxes/{id}/…` either way. */
+   * Pyo (`proxied`). Calls append `/v1/sandboxes/{id}/…` either way. */
   url: string;
   sandboxId: string;
   token: string;
@@ -150,7 +150,7 @@ export type Connection = {
    * Missing through Pyo, which never serves them. */
   webUrl?: string;
   /** The server joined without Tailscale: `url` is Pyo's own. */
-  throughPyo?: boolean;
+  proxied?: boolean;
 };
 
 export type SandboxCapability = {
@@ -241,7 +241,7 @@ export type SandboxServer = {
   /** It joined before 0.52.0 and takes no commands until its Update command runs there. */
   needsUpdate?: boolean;
   /** It joined without Tailscale: its terminal and files go through Pyo. */
-  relay?: boolean;
+  proxied?: boolean;
   /** Its name on the team's tailnet ("sbx-1.tail1234.ts.net"), once it
    * joined over HTTPS. Null for one that joined without Tailscale. */
   tailnetName?: string | null;
@@ -794,7 +794,7 @@ export async function openDesktop(id: string, opts: { app?: DesktopApp; name?: s
   try {
     let c = await connectionFor(id);
     // Through Pyo there's no web URL to wait for.
-    if (c.throughPyo) throw new Error(DESKTOP_NEEDS_TAILSCALE);
+    if (c.proxied) throw new Error(DESKTOP_NEEDS_TAILSCALE);
     // A token from before the tailnet name was ready: a fresh one has it.
     if (!c.webUrl) {
       tokens.delete(id);

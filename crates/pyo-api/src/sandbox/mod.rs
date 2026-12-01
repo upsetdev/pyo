@@ -345,7 +345,7 @@ pub async fn sandbox_views_matching<'e, E: sqlx::PgExecutor<'e>>(
             'pauseWhenIdleSecs', x.spec->'pauseWhenIdleSecs',
             'env', (SELECT coalesce(jsonb_agg(k ORDER BY k), '[]') FROM jsonb_object_keys(coalesce(x.spec->'env', '{}')) k),
             'tailnetUrl', CASE WHEN sv.outbound AND NOT sv.relay THEN sv.tailnet_name END,
-            'throughPyo', coalesce(sv.outbound AND sv.relay, false),
+            'proxied', coalesce(sv.outbound AND sv.relay, false),
             'serverNeedsUpdate', coalesce(NOT sv.outbound, false),
             'edgeUrl', sv.capability->>'edgeUrl', 'ports', x.ports,
             'error', x.error, 'createdBy', x.created_by,
@@ -386,17 +386,17 @@ pub async fn sandbox_views_matching<'e, E: sqlx::PgExecutor<'e>>(
         // a server that needs an update), or Pyo's own for a server
         // without Tailscale, and each open port's URL on its edge proxy.
         for r in &mut rows {
-            let through_pyo = r["throughPyo"] == true;
+            let proxied = r["proxied"] == true;
             r["url"] = match r["tailnetUrl"].as_str() {
-                _ if through_pyo => json!(relay::client_url()),
+                _ if proxied => json!(relay::client_url()),
                 Some(name) => json!(outbound::tailnet_url(name)),
                 None => Value::Null,
             };
             if let Some(o) = r.as_object_mut() {
                 o.remove("tailnetUrl");
                 // Only said when it's so.
-                if !through_pyo {
-                    o.remove("throughPyo");
+                if !proxied {
+                    o.remove("proxied");
                 }
             }
             let edge = proto::CapabilityReport {
@@ -433,7 +433,7 @@ pub async fn server_views(
             'daemonVersion', s.daemon_version, 'lastReportAt', pyo.ms(s.last_report_at),
             'error', s.error, 'createdBy', s.created_by, 'createdAt', pyo.ms(s.created_at),
             'joinedAt', pyo.ms(s.joined_at), 'edgeDomain', s.edge_domain,
-            'outbound', s.outbound, 'relay', s.relay,
+            'outbound', s.outbound, 'proxied', s.relay,
             'tailnetName', CASE WHEN NOT s.relay THEN s.tailnet_name END,
             'needsUpdate', NOT s.outbound AND NOT $4,
             'sandboxes', (SELECT count(*) FROM pyo.sandboxes x WHERE x.server_id = s.id AND x.state NOT IN ('stopped', 'failed')),
@@ -820,7 +820,7 @@ pub fn new_sandbox_id() -> String {
 pub struct Connection {
     /// Where to call the sandbox's server. On your tailnet: HTTPS on the
     /// server's tailnet name. For a server without Tailscale: this Pyo,
-    /// at `/api/sandbox-relay`, which passes the calls on. Add
+    /// at `/api/sandbox-proxy`, which passes the calls on. Add
     /// `/v1/sandboxes/{id}/…` either way.
     pub url: String,
     pub sandbox_id: String,
@@ -838,7 +838,7 @@ pub struct Connection {
     /// The calls go through Pyo, since the server has no Tailscale. Left
     /// out otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub through_pyo: bool,
+    pub proxied: bool,
 }
 
 async fn connection(s: &AppState, sandbox: &str, team: &str, server: &str) -> ApiResult<Connection> {
@@ -851,7 +851,7 @@ async fn connection(s: &AppState, sandbox: &str, team: &str, server: &str) -> Ap
             .bind(server)
             .fetch_optional(&s.db)
             .await?;
-    let (url, through_pyo) = match row {
+    let (url, proxied) = match row {
         Some((false, ..)) => return Err(ApiError::conflict(NEEDS_UPDATE)),
         Some((true, true, _)) => (relay::client_url(), true),
         Some((true, false, Some(name))) => (outbound::tailnet_url(&name), false),
@@ -861,12 +861,12 @@ async fn connection(s: &AppState, sandbox: &str, team: &str, server: &str) -> Ap
     let key = keys::signing_key(&s.db, &s.sealer).await?;
     let t = keys::client_token(&key, sandbox, team, server);
     Ok(Connection {
-        web_url: (!through_pyo).then(|| url.clone()),
+        web_url: (!proxied).then(|| url.clone()),
         url,
         sandbox_id: sandbox.to_owned(),
         token: t.token,
         expires_at: t.expires_at,
-        through_pyo,
+        proxied,
     })
 }
 

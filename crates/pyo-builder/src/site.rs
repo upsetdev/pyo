@@ -152,8 +152,8 @@ pub fn manifest(
         );
     }
     let mut m = SiteManifest {
-        files: vec![],
         index_fallback,
+        ..Default::default()
     };
     let mut on_disk = vec![];
     let mut total = 0u64;
@@ -232,6 +232,120 @@ async fn check(res: reqwest::Response) -> anyhow::Result<()> {
     }
 }
 
+/// The cluster's own store for static sites' files (pyo-proto system.rs
+/// `STATIC_STORE_*`), with this builder's key.
+pub struct Store<'a> {
+    pub http: &'a reqwest::Client,
+    /// Its S3 API: "http://host:port".
+    pub base: String,
+    pub key: &'a pyo_proto::s3::Key,
+}
+
+impl Store<'_> {
+    fn request(&self, method: reqwest::Method, object: &str, sha256: &str) -> reqwest::RequestBuilder {
+        use pyo_proto::system::{STATIC_STORE_BUCKET, STATIC_STORE_REGION};
+        let (url, headers) = pyo_proto::s3::signed(
+            method.as_str(),
+            &self.base,
+            STATIC_STORE_BUCKET,
+            object,
+            sha256,
+            STATIC_STORE_REGION,
+            self.key,
+        );
+        headers
+            .into_iter()
+            .fold(self.http.request(method, url), |r, (k, v)| r.header(k, v))
+    }
+
+    /// Waits for the store to let this key in: it starts with the
+    /// cluster's first static build, so it may still be coming up.
+    pub async fn wait(&self, for_at_most: std::time::Duration) -> anyhow::Result<()> {
+        let until = tokio::time::Instant::now() + for_at_most;
+        loop {
+            let r = self
+                .request(reqwest::Method::HEAD, "", pyo_proto::s3::EMPTY_SHA256)
+                .timeout(std::time::Duration::from_secs(10))
+                .send()
+                .await;
+            let why = match r {
+                Ok(r) if r.status().is_success() => return Ok(()),
+                Ok(r) => format!("the store answered {}", r.status()),
+                Err(e) => format!("the store didn't answer ({e})"),
+            };
+            if tokio::time::Instant::now() >= until {
+                bail!("{why} for {} minutes", for_at_most.as_secs() / 60);
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    }
+
+    /// One file, checked by the store against its SHA-256.
+    async fn put(&self, object: &str, f: &SiteFile, p: &Path) -> anyhow::Result<()> {
+        let file = tokio::fs::File::open(p).await?;
+        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
+        let res = self
+            .request(reqwest::Method::PUT, object, &f.sha256)
+            .header("content-length", f.size)
+            .body(body)
+            .timeout(std::time::Duration::from_secs(600))
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
+            bail!(
+                "the store answered {status}: {}",
+                text.chars().take(200).collect::<String>()
+            );
+        }
+        Ok(())
+    }
+}
+
+/// How long a build waits for its cluster's store.
+const STORE_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Uploads the folder to the cluster's store: its manifest to Pyo first
+/// (so a folder left half done is still deleted), each file to the store
+/// under the deploy (`static_store_object`), then done at Pyo.
+#[allow(clippy::too_many_arguments)]
+pub async fn upload_to_store(
+    http: &reqwest::Client,
+    auth: &crate::Auth,
+    base: &str,
+    job: &str,
+    deploy: &str,
+    store: &Store<'_>,
+    m: &SiteManifest,
+    on_disk: &[PathBuf],
+) -> anyhow::Result<()> {
+    store.wait(STORE_WAIT).await?;
+    let jobs = format!("{base}/jobs/{job}/site");
+    let manifest = serde_json::to_vec(m)?;
+    let req = http.post(&jobs).header("content-type", "application/json");
+    check(auth.sign(req, "POST", &jobs, &manifest).body(manifest).send().await?).await?;
+    let mut sends = futures::stream::iter(m.files.iter().zip(on_disk))
+        .map(|(f, p)| async move {
+            let object = pyo_proto::system::static_store_object(deploy, &f.path);
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                match store.put(&object, f, p).await {
+                    Ok(()) => return anyhow::Ok(()),
+                    Err(e) if tries >= 3 => return Err(e.context(format!("couldn't upload {}", f.path))),
+                    Err(_) => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
+                }
+            }
+        })
+        .buffer_unordered(PARALLEL);
+    while let Some(r) = sends.next().await {
+        r?;
+    }
+    let done = format!("{jobs}/done");
+    check(auth.sign(http.post(&done), "POST", &done, b"").send().await?).await
+}
+
 /// Uploads the folder through Pyo: its manifest, each file, then done.
 pub async fn upload(
     http: &reqwest::Client,
@@ -297,6 +411,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[tokio::test]
+    async fn a_sites_files_go_to_the_clusters_store() {
+        use axum::{body::Body, http::Request, http::StatusCode, response::IntoResponse};
+        use std::sync::{Arc, Mutex};
+        // (method, path) of every request, and the objects stored.
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let objects = Arc::new(Mutex::new(std::collections::HashMap::<String, Vec<u8>>::new()));
+        let handler = {
+            let (seen, objects) = (seen.clone(), objects.clone());
+            move |req: Request<Body>| {
+                let (seen, objects) = (seen.clone(), objects.clone());
+                async move {
+                    let method = req.method().to_string();
+                    let path = req.uri().path().to_owned();
+                    let sha = req.headers().get("x-amz-content-sha256").map(|v| v.to_str().unwrap().to_owned());
+                    let auth = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_owned());
+                    let body = axum::body::to_bytes(req.into_body(), 1 << 24).await.unwrap().to_vec();
+                    seen.lock().unwrap().push(format!("{method} {path}"));
+                    if let Some(object) = path.strip_prefix("/pyo-sites/") {
+                        let auth = auth.unwrap();
+                        assert!(auth.contains("Credential=GKtest/"), "{auth}");
+                        assert_eq!(sha.unwrap(), hex::encode(Sha256::digest(&body)));
+                        objects.lock().unwrap().insert(object.to_owned(), body);
+                    }
+                    StatusCode::OK.into_response()
+                }
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().fallback(handler)).await.unwrap()
+        });
+
+        let dir = tmp("store");
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("index.html"), "<h1>hi</h1>").unwrap();
+        std::fs::write(dir.join("a/b c.css"), "a{}").unwrap();
+        let (mut m, on_disk, _) = manifest(&dir, false).unwrap();
+        m.on_cluster = true;
+        let http = reqwest::Client::new();
+        let key = pyo_proto::s3::Key { id: "GKtest".into(), secret: "s".into() };
+        let store = Store { http: &http, base: format!("http://{addr}"), key: &key };
+        let auth = crate::Auth::Token("t".into());
+        let base = format!("http://{addr}/api/builder/v1");
+        upload_to_store(&http, &auth, &base, "bld_1", "dpl_1", &store, &m, &on_disk)
+            .await
+            .unwrap();
+        let objects = objects.lock().unwrap();
+        assert_eq!(objects["sites/dpl_1/index.html"], b"<h1>hi</h1>");
+        // As sent: path-style, encoded.
+        assert_eq!(objects["sites/dpl_1/a/b%20c.css"], b"a{}");
+        let seen = seen.lock().unwrap();
+        // The store first, then the manifest at Pyo, the files, and done.
+        assert_eq!(seen[0], "HEAD /pyo-sites");
+        assert_eq!(seen[1], "POST /api/builder/v1/jobs/bld_1/site");
+        assert_eq!(seen.last().unwrap(), "POST /api/builder/v1/jobs/bld_1/site/done");
+        assert_eq!(seen.len(), 5);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

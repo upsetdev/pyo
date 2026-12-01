@@ -90,8 +90,17 @@ fn rules_of(t: &service::Target) -> Vec<Value> {
     access.into_iter().chain(limits).collect()
 }
 
-pub async fn list(api: &Api, service: Option<&str>) -> Result<()> {
+/// `pyo firewall list --json`: the CDN the service is behind (or null) and
+/// its rules, in the order they're checked.
+fn list_json(service: &Value, rules: Vec<Value>) -> Value {
+    json!({ "behindCdn": service["behindCdn"], "rules": rules })
+}
+
+pub async fn list(api: &Api, service: Option<&str>, json: bool) -> Result<()> {
     let t = service::target(api, service).await?;
+    if json {
+        return ui::print_json(&list_json(t.service(), rules_of(&t)));
+    }
     let behind = t.service()["behindCdn"].as_str().map(label);
     let rules = rules_of(&t);
     if behind.is_none() && rules.is_empty() {
@@ -210,6 +219,19 @@ pub async fn behind(api: &Api, service: Option<&str>, cdn: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_as_json() {
+        let rule = json!({ "id": "fw_a", "action": "block", "operator": "in", "sources": ["203.0.113.7/32"] });
+        assert_eq!(
+            list_json(&json!({ "behindCdn": "cloudflare" }), vec![rule.clone()]),
+            json!({ "behindCdn": "cloudflare", "rules": [rule] })
+        );
+        assert_eq!(
+            list_json(&json!({}), vec![]),
+            json!({ "behindCdn": null, "rules": [] })
+        );
+    }
 
     #[test]
     fn rules_in_words() {

@@ -1,0 +1,13 @@
+{
+  "name": "pyo",
+  "displayName": "Pyo",
+  "description": "Deploy and manage Pyo services from Claude Code. Adds Pyo's MCP server and a skill for deploying and fixing failed builds.",
+  "author": {
+    "name": "upsetdev",
+    "url": "https://github.com/upsetdev"
+  },
+  "homepage": "https://pyo.dev",
+  "repository": "https://github.com/upsetdev/pyo",
+  "license": "Apache-2.0",
+  "keywords": ["pyo", "deploy", "paas", "mcp"]
+}

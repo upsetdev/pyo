@@ -3,7 +3,7 @@
 //! can call, so their terminal, exec, files and ports calls go through
 //! Pyo:
 //!
-//! 1. A client calls `/api/sandbox-relay/v1/sandboxes/{id}/…` ([`routes`])
+//! 1. A client calls `/api/sandbox-proxy/v1/sandboxes/{id}/…` ([`routes`])
 //!    with its sandbox token, as it would call the server's own daemon.
 //! 2. Pyo checks the token itself, makes a session and queues a signed
 //!    `relay` command on the server's channel (outbound/channel.rs).
@@ -416,7 +416,7 @@ fn forward_path(uri: &Uri, id: &str) -> Result<String, Refusal> {
 
 // ── A call ─────────────────────────────────────────────────────────────────
 
-/// GET /api/sandbox-relay/v1/health: Pyo's own answer, as a daemon's. The
+/// GET /api/sandbox-proxy/v1/health: Pyo's own answer, as a daemon's. The
 /// dashboard and SDKs ask it to see whether the address answers.
 async fn health() -> Response {
     let mut res = axum::Json(json!({ "ok": true, "protocol": proto::SANDBOX_PROTOCOL })).into_response();
@@ -463,7 +463,7 @@ impl Drop for Open {
     }
 }
 
-/// ANY /api/sandbox-relay/v1/sandboxes/{id}[/…]: one client call, passed
+/// ANY /api/sandbox-proxy/v1/sandboxes/{id}[/…]: one client call, passed
 /// on to the sandbox's server.
 async fn call(State(s): State<AppState>, Path(p): Path<HashMap<String, String>>, req: Request) -> Response {
     let (mut parts, body) = req.into_parts();

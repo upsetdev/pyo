@@ -433,13 +433,14 @@ async fn heartbeat(
     // Databases follow Pyo: updated here once this Pyo has a newer version
     // (and the cluster's install lets the agent apply it).
     crate::bundles::sync_databases(&mut tx, &cluster.id, false).await?;
-    // The WAF's engine too (where a service has its WAF on), once the
-    // install that pins its images is current again.
+    // The WAF's engine and Pyo Static too (where the cluster uses them),
+    // once the install that pins their images is current again.
     let became_current =
         agent_install["state"] == "current" && was_install.as_deref().is_some_and(|w| w != "current");
     if became_current {
         let wanted = crate::waf::wanted(&mut tx, &cluster.id).await?;
         crate::bundles::sync_waf(&mut tx, &cluster.id, wanted).await?;
+        crate::sites::sync(&mut tx, &cluster.id).await?;
     }
     // An agent that writes routes differently (an update): every running
     // service's routes again, so they get its new defaults too.

@@ -117,7 +117,7 @@ export function desktopUrl(
 }
 
 
-type OutboundLike = { outbound?: boolean; relay?: boolean; tailnetName?: string | null } | null | undefined;
+type OutboundLike = { outbound?: boolean; proxied?: boolean; tailnetName?: string | null } | null | undefined;
 
 /** Where a sandbox server answers browsers: HTTPS on its own tailnet name. */
 export const TAILNET_PORT = 7443;
@@ -129,7 +129,7 @@ export const NEEDS_UPDATE = "This server needs an update. Press Update to reconn
 /** That server's address for browsers, or null until it has one. A server
  * that joined without Tailscale never has one: its calls go through Pyo. */
 export function tailnetUrl(x: OutboundLike) {
-  return x?.outbound && !x.relay && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
+  return x?.outbound && !x.proxied && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
 }
 
 /** On Pyo Cloud the desktop, terminal and files open only from the team's tailnet. */
@@ -142,7 +142,7 @@ export const OFF_TAILNET = "Can't reach the sandbox server. It answers only on y
 export const SERVER_OFFLINE = "Can't reach the sandbox server. Is it online?";
 
 /** Where a server without Tailscale shows instead of a tailnet name. */
-export const THROUGH_PYO = "Through Pyo";
+export const PROXIED = "Proxied";
 
 /** Why the desktop is off on a server that joined without Tailscale: its
  * pages open on a tailnet only. */
@@ -153,13 +153,13 @@ export const NEEDS_TAILSCALE = "Needs Tailscale";
 export const DESKTOP_NEEDS_TAILSCALE =
   "The desktop opens on your tailnet. Set up Tailscale, then press Reset access on the server.";
 
-type ReachLike = { url?: string | null; throughPyo?: boolean } | null | undefined;
+type ReachLike = { url?: string | null; proxied?: boolean } | null | undefined;
 
 /** Why a call to a sandbox's server didn't get there. Through Pyo, it's
  * the server that didn't answer. Else the browser isn't on the tailnet:
  * Pyo Cloud's servers (HTTPS on their tailnet name) open from the team's. */
 export function offTailnet(x: ReachLike) {
-  if (x?.throughPyo) return SERVER_OFFLINE;
+  if (x?.proxied) return SERVER_OFFLINE;
   return x?.url?.startsWith("https:") ? OFF_TEAM_TAILNET : OFF_TAILNET;
 }
 
@@ -175,7 +175,7 @@ export function callError(body: unknown, status: number) {
  * HTTPS on the sandbox's server's own tailnet name only (`server`), so
  * never on a server that joined without Tailscale. */
 export function desktopBlocked(server?: OutboundLike) {
-  if (server?.relay) return NEEDS_TAILSCALE;
+  if (server?.proxied) return NEEDS_TAILSCALE;
   if (server && !server.outbound) return NEEDS_UPDATE;
   return server?.tailnetName ? null : "Its address on your tailnet isn't ready yet.";
 }

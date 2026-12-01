@@ -66,6 +66,12 @@ pub fn log_text(msg: &str, level: &str) -> String {
     }
 }
 
+/// `--json`'s output: one JSON document on stdout.
+pub fn print_json(v: &impl serde::Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(v)?);
+    Ok(())
+}
+
 pub fn ok(msg: &str) {
     println!("{} {msg}", green("✓"));
 }
