@@ -93,9 +93,20 @@ impl SandboxFiles<'_> {
         }
     }
 
-    /// Where sandbox.sh comes from, given where the other scripts would
-    /// (`base`). A development build's never comes from a release
-    /// (pyo.dev, GitHub's releases): that sandbox.sh doesn't know
+    /// server.sh's flag and its value, for server.sh fetched from `base`:
+    /// a development build's `--dev-commit`. A release's `--version` only
+    /// from a mirror: Pyo's own server.sh and the published ones carry
+    /// their release ([`stamped`]).
+    pub fn server_arg(&self, base: &str) -> Option<(&'static str, String)> {
+        match self {
+            Self::Release(_) if stamped(base) => None,
+            _ => Some(self.arg()),
+        }
+    }
+
+    /// Where sandbox.sh (or server.sh) comes from, given where the other
+    /// scripts would (`base`). A development build's never comes from a
+    /// release (pyo.dev, GitHub's releases): that sandbox.sh doesn't know
     /// `--dev-commit`. It comes from its commit instead. Pyo's own copy
     /// (`/install`) or a mirror is used as it is.
     pub fn script_base(&self, base: String) -> String {
@@ -418,14 +429,30 @@ pub fn pinned(
     base: &str,
     mut args: Vec<(&'static str, Option<String>)>,
 ) -> Vec<(&'static str, Option<String>)> {
-    let base = base.trim_end_matches('/');
-    if !base.ends_with("/install")
-        && !base.starts_with(&format!("{PUBLISHED_SCRIPTS_URL}/v/"))
-        && base != published_scripts_url()
-    {
+    if !stamped(base) {
         args.push(("--version", Some(env!("CARGO_PKG_VERSION").to_owned())));
     }
     args
+}
+
+/// Whether the scripts at `base` are a release's own: Pyo's (`/install`)
+/// and the published ones are. A mirror's may be any release's.
+fn stamped(base: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    base.ends_with("/install")
+        || base.starts_with(&format!("{PUBLISHED_SCRIPTS_URL}/v/"))
+        || base == published_scripts_url()
+}
+
+/// `PYO_SETUP_SCRIPTS=1`: Pyo shows the setup scripts' commands
+/// (sandbox.sh) in place of pyo-server's, for the release pyo-server is
+/// new in (docs/pyo-server.md, "The wrappers").
+pub fn setup_scripts() -> bool {
+    pick_setup_scripts(std::env::var("PYO_SETUP_SCRIPTS").ok().as_deref())
+}
+
+fn pick_setup_scripts(configured: Option<&str>) -> bool {
+    configured.is_some_and(|v| v.trim() == "1")
 }
 
 /// Pyo on the machine it runs on: where "This machine"'s installer
@@ -1360,6 +1387,38 @@ mod tests {
         // a public IP that may sit behind NAT).
         for unset in [None, Some(""), Some("  ")] {
             assert_eq!(pick(unset), V);
+        }
+    }
+
+    /// Only `PYO_SETUP_SCRIPTS=1` brings back the scripts' commands.
+    #[test]
+    fn the_scripts_commands_come_back_only_when_set() {
+        assert!(pick_setup_scripts(Some("1")));
+        assert!(pick_setup_scripts(Some(" 1\n")));
+        for v in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
+            assert!(!pick_setup_scripts(v), "{v:?}");
+        }
+    }
+
+    /// server.sh from Pyo or pyo.dev carries its release. From a mirror it
+    /// gets --version, and a development build always --dev-commit.
+    #[test]
+    fn server_sh_gets_a_release_flag_only_when_it_needs_one() {
+        let release = SandboxFiles::Release("0.53.0");
+        for base in ["https://pyo.example.com/install", "https://pyo.dev/v/0.53.0", V] {
+            assert_eq!(release.server_arg(base), None, "{base}");
+        }
+        assert_eq!(
+            release.server_arg("https://mirror.example.com"),
+            Some(("--version", "0.53.0".into()))
+        );
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for base in ["https://pyo.example.com/install", V, "https://mirror.example.com"] {
+            assert_eq!(
+                SandboxFiles::Dev(commit).server_arg(base),
+                Some(("--dev-commit", commit.into())),
+                "{base}"
+            );
         }
     }
 

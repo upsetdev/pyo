@@ -153,14 +153,59 @@ fn q(s: &str) -> String {
 }
 
 impl Joining {
-    /// The command that makes a machine this sandbox server (sandbox.sh's
-    /// outbound mode: `--pyo-url` instead of `--pyo`), with `files`' flag:
-    /// a release's `--version`, or a development build's `--dev-commit`.
-    /// `base` is where the other scripts come from: a development build's
-    /// sandbox.sh may come from elsewhere ([`crate::join::SandboxFiles::script_base`]).
-    /// A server that joins without Tailscale gets `--no-tailscale` in
-    /// place of its Tailscale key.
+    /// The command that makes a machine this sandbox server: pyo-server's
+    /// ([`Self::server_command`]), or sandbox.sh's
+    /// ([`Self::script_command`]) when `PYO_SETUP_SCRIPTS` says so
+    /// ([`crate::join::setup_scripts`]).
     pub fn command(&self, base: &str, files: crate::join::SandboxFiles) -> String {
+        if crate::join::setup_scripts() {
+            self.script_command(base, files)
+        } else {
+            self.server_command(base, files)
+        }
+    }
+
+    /// What the server's token carries (docs/pyo-server.md, "What it
+    /// carries"): sandbox.sh's flags, one field each.
+    pub fn setup(&self) -> pyo_proto::setup::Sandbox {
+        pyo_proto::setup::Sandbox {
+            pyo_url: self.pyo_url.clone(),
+            server_id: self.server_id.clone(),
+            name: self.name.clone(),
+            code: self.code.clone(),
+            command_keys: self.command_keys.clone(),
+            tailscale_key: (!self.relay).then(|| self.tailscale_key.clone()),
+            relay: self.relay,
+            edge_domain: self.edge_domain.clone(),
+            expires_at: self.expires_at,
+        }
+    }
+
+    /// pyo-server's bootstrap (server.sh) with `sandbox` and the server's
+    /// token. `base` is where the scripts come from, as for
+    /// [`Self::script_command`]. A development build adds `--dev-commit`,
+    /// and a release fetched from a mirror `--version`
+    /// ([`crate::join::SandboxFiles::server_arg`]).
+    pub fn server_command(&self, base: &str, files: crate::join::SandboxFiles) -> String {
+        let token = pyo_proto::setup::encode(pyo_proto::setup::Kind::Sandbox, &self.setup());
+        let mut c = format!(
+            "curl -fsSL {}/server.sh | bash -s -- sandbox {token}",
+            files.script_base(base.to_owned()),
+        );
+        if let Some((flag, value)) = files.server_arg(base) {
+            c.push_str(&format!(" {flag} {}", q(&value)));
+        }
+        c
+    }
+
+    /// sandbox.sh's command (its outbound mode: `--pyo-url` instead of
+    /// `--pyo`), with `files`' flag: a release's `--version`, or a
+    /// development build's `--dev-commit`. `base` is where the other
+    /// scripts come from: a development build's sandbox.sh may come from
+    /// elsewhere ([`crate::join::SandboxFiles::script_base`]). A server
+    /// that joins without Tailscale gets `--no-tailscale` in place of its
+    /// Tailscale key.
+    pub fn script_command(&self, base: &str, files: crate::join::SandboxFiles) -> String {
         let (flag, value) = files.arg();
         let tailscale = if self.relay {
             "--no-tailscale".to_owned()

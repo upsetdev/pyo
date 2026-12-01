@@ -44,12 +44,14 @@ A build marks itself as a development build when `PYO_DEV_COMMIT` is set at comp
 
 A development build's sandbox server command differs in two ways:
 
-- It runs `sandbox.sh` from its commit: `https://raw.githubusercontent.com/upsetdev/pyo/<commit>/deploy/sandbox.sh`. When `PYO_SCRIPTS_URL` names a mirror, or the script comes from Pyo itself (`/install/sandbox.sh`), that one is used as it is.
-- It passes `--dev-commit <commit>` instead of `--version`.
+- It runs `server.sh` from its commit: `https://raw.githubusercontent.com/upsetdev/pyo/<commit>/deploy/server.sh`. When `PYO_SCRIPTS_URL` names a mirror, or the script comes from Pyo itself (`/install/server.sh`), that one is used as it is.
+- It passes `--dev-commit <commit>` after the token: `bash -s -- sandbox <token> --dev-commit <commit>`.
 
-`sandbox.sh` then takes the commit's artifact, checks its `release.json` against the dev workflow's signature and the commit, and checks each tarball against the SHA-256 it lists. A released build is unchanged: `pyo.dev/v/<version>/sandbox.sh` and `--version`.
+With `PYO_SETUP_SCRIPTS=1` the command runs `sandbox.sh` the same way, from `deploy/sandbox.sh` at the commit.
 
-For a local build, `pyo-up.sh` picks the commit like this. It starts at the newest commit on `origin/dev` at or before the point where your branch leaves it. Then it goes back up to 20 commits to the first one CI published. `PYO_UP_DEV_COMMIT` picks the commit yourself. Your local changes to `sandbox.sh` or the sandbox daemon aren't in that commit's files.
+The script then takes the commit's artifact, checks its `release.json` against the dev workflow's signature and the commit, and checks each tarball against the SHA-256 it lists. A released build's command runs `pyo.dev/v/<version>/server.sh`, which carries its release. From a mirror it adds `--version`.
+
+For a local build, `pyo-up.sh` picks the commit like this. It starts at the newest commit on `origin/dev` at or before the point where your branch leaves it. Then it goes back up to 20 commits to the first one CI published. `PYO_UP_DEV_COMMIT` picks the commit yourself. Your local changes to `server.sh`, `pyo-server`, `sandbox.sh` or the sandbox daemon aren't in that commit's files.
 
 ## Deploy CI's images
 
