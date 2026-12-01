@@ -7,7 +7,7 @@ use pyo_proto::setup::{self, Kind};
 use pyo_verify::version::Version;
 
 use crate::{
-    cmd::{join, sandbox, status, token, uninstall, update},
+    cmd::{connect, join, sandbox, status, token, uninstall, update},
     release::{self, Build},
     state::State,
     sys::{self, Ctx, LOG, Problem},
@@ -30,6 +30,8 @@ pub enum Cmd {
     Sandbox(Box<SandboxArgs>),
     /// Join this machine to a cluster, or bring a joined server up to date
     Join(Box<JoinArgs>),
+    /// Make this machine a cluster's first server, or refresh it
+    Connect(Box<ConnectArgs>),
     /// Bring pyo-server to the release Pyo runs, then refresh this machine
     Update {
         /// This release instead of the one Pyo runs
@@ -137,6 +139,39 @@ pub struct JoinArgs {
     pub registry: Option<String>,
     #[arg(long, hide = true)]
     pub registry_token: Option<String>,
+    #[arg(long, hide = true, env = "PYO_VERSION")]
+    pub version: Option<String>,
+}
+
+#[derive(Args, Debug, Default)]
+pub struct ConnectArgs {
+    /// The token in Pyo's command, or - to paste it
+    pub token: Option<String>,
+    /// Read the token from this file
+    #[arg(long, value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+    /// Set up automatic updates on this server
+    #[arg(long, conflicts_with = "no_auto_update")]
+    pub auto_update: bool,
+    /// Turn automatic updates off on this server
+    #[arg(long)]
+    pub no_auto_update: bool,
+    // connect.sh's flags, for the script that will run pyo-server in its
+    // place. They fill what a token fills.
+    #[arg(long, hide = true)]
+    pub api: Option<String>,
+    #[arg(long = "token", id = "connect_token", hide = true)]
+    pub connect_token: Option<String>,
+    #[arg(long, hide = true)]
+    pub install_url: Option<String>,
+    #[arg(long, hide = true)]
+    pub tailscale_key: Option<String>,
+    #[arg(long, hide = true)]
+    pub registry: Option<String>,
+    #[arg(long, hide = true)]
+    pub registry_token: Option<String>,
+    #[arg(long, hide = true)]
+    pub local_registry: bool,
     #[arg(long, hide = true, env = "PYO_VERSION")]
     pub version: Option<String>,
 }
@@ -252,6 +287,65 @@ pub fn join_ask(
         None => setup::Join::default(),
     };
     Ok(join::Ask { join })
+}
+
+/// What `pyo-server connect` is asked, from a token or connect.sh's flags.
+pub fn connect_ask(
+    a: ConnectArgs,
+    vars: &Vars,
+    build: &Build,
+    paste: &dyn Fn() -> Option<String>,
+) -> Result<connect::Ask, Problem> {
+    if let Some(v) = some(a.version.clone()) {
+        same_release(&v, build)?;
+    }
+    let auto_update = match (a.auto_update, a.no_auto_update) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    };
+    let flags = a.api.is_some()
+        || a.connect_token.is_some()
+        || a.install_url.is_some()
+        || a.tailscale_key.is_some()
+        || a.registry.is_some()
+        || a.registry_token.is_some()
+        || a.local_registry;
+    let text = token_text(a.token.as_deref(), a.token_file.as_deref(), vars, paste)?;
+    let connect = match text {
+        Some(_) if flags => {
+            return Err(Problem::new(
+                "Give the token or connect.sh's flags, not both. Copy the command from Pyo again.",
+            ));
+        }
+        Some(t) => setup::decode::<setup::Connect>(Kind::Connect, &t)
+            .map_err(|r| token::refused(r, Kind::Connect))?,
+        None if flags => {
+            let registry = match (some(a.registry), some(a.registry_token)) {
+                (Some(host), Some(token)) => Some(setup::Registry { host, token }),
+                (Some(_), None) => {
+                    return Err(Problem::new(
+                        "--registry needs --registry-token: copy the full command from Pyo.",
+                    ));
+                }
+                _ => None,
+            };
+            setup::Connect {
+                api: some(a.api).unwrap_or_default(),
+                connect_token: some(a.connect_token).unwrap_or_default(),
+                install_url: some(a.install_url),
+                tailscale_key: some(a.tailscale_key).or_else(|| vars.ts_authkey.clone()),
+                registry,
+                local_registry: a.local_registry,
+                expires_at: 0,
+            }
+        }
+        None => setup::Connect {
+            tailscale_key: vars.ts_authkey.clone(),
+            ..setup::Connect::default()
+        },
+    };
+    Ok(connect::Ask { connect, auto_update })
 }
 
 /// What `pyo-server sandbox` is asked, from a token or sandbox.sh's flags.
@@ -415,9 +509,19 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
                 1
             }
         },
+        Cmd::Connect(a) => match connect_ask(*a, vars, &ctx.build, paste) {
+            Ok(ask) => changing(ctx, "connect", |ctx| connect::run(ctx, ask)),
+            Err(p) => {
+                ctx.ui.error(&p.plain);
+                1
+            }
+        },
         Cmd::Update { version } => changing(ctx, "update", |ctx| {
             match update::run(ctx, version.as_deref())? {
                 // This machine's own refresh.
+                update::Next::Refresh if connect::connected(ctx) => {
+                    connect::run(ctx, connect::Ask::default())
+                }
                 update::Next::Refresh if join::joined(ctx) => join::run(ctx, join::Ask::default()),
                 update::Next::Refresh => sandbox::run(ctx, sandbox::Ask::default()),
                 update::Next::HandedOver => Ok(()),

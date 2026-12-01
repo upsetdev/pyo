@@ -1,5 +1,6 @@
 //! The commands.
 
+pub mod connect;
 pub mod join;
 pub mod sandbox;
 pub mod status;

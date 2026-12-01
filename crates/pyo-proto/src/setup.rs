@@ -121,6 +121,45 @@ pub struct Join {
     pub expires_at: u64,
 }
 
+/// What a token for connecting a cluster's first server carries:
+/// `connect.sh`'s flags in pyo-api's `connect_command`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connect {
+    /// Where the agent reaches Pyo.
+    pub api: String,
+    /// The connect token: one agent, one hour.
+    pub connect_token: String,
+    /// Where the server gets the agent's manifest when that isn't `api`
+    /// (Pyo Cloud's public address).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
+    /// Joins the tailnet first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_key: Option<String>,
+    /// Pyo's registry door and the cluster's login there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<Registry>,
+    /// A registry in this cluster instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_registry: bool,
+    /// When the connect token runs out (ms since 1970). 0: not said.
+    #[serde(default)]
+    pub expires_at: u64,
+}
+
+/// What a token for putting a cluster's server on a tailnet carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tailnet {
+    pub tailscale_key: String,
+    /// The tailnet to be on (`tail1234.ts.net`): another one is left first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailnet: Option<String>,
+    #[serde(default)]
+    pub expires_at: u64,
+}
+
 /// Pyo's registry door, `host:port`, and the cluster's pull login there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
