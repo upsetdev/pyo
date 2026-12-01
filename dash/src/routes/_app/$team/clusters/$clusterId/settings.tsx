@@ -296,12 +296,7 @@ function ClusterSettings({ c }: { c: Cluster }) {
         open={confirm === "remove"}
         onClose={() => setConfirm(null)}
         title={`Remove ${c.name}?`}
-        description={
-          keepsTailscale
-            ? `Nothing on the cluster is deleted. ${KEEPS_TAILSCALE}`
-            : "Nothing on the cluster is deleted."
-        }
-        confirmText={c.name}
+        description={`Removes the cluster ${c.name} from Pyo. Nothing on the cluster is deleted.${keepsTailscale ? ` ${KEEPS_TAILSCALE}` : ""}`}
         confirmLabel="Remove cluster"
         onConfirm={() => {
           api.removeCluster(c.id);
@@ -316,8 +311,7 @@ function ClusterSettings({ c }: { c: Cluster }) {
         open={confirm === "force"}
         onClose={() => setConfirm(null)}
         title={`Remove ${c.name} anyway?`}
-        description={`Pyo forgets this cluster and its services, databases and volumes. Nothing on the cluster is deleted.${keepsTailscale ? ` ${KEEPS_TAILSCALE}` : ""}`}
-        confirmText={c.name}
+        description={`Pyo forgets the cluster ${c.name} and its services, databases and volumes. Nothing on the cluster is deleted.${keepsTailscale ? ` ${KEEPS_TAILSCALE}` : ""}`}
         confirmLabel="Remove cluster"
         onConfirm={() => {
           void api.removeCluster(c.id, true).then((r) => {

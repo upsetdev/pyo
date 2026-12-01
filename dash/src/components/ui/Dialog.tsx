@@ -3,12 +3,10 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  useState,
   type FormEvent,
   type ReactNode,
 } from "react";
 import { Button } from "./Button";
-import { Field, Input } from "./Field";
 
 // Modal dialog and side sheet on the native <dialog> element: the browser
 // provides the top layer, focus containment, Escape to close and inert
@@ -216,8 +214,8 @@ export function Sheet({
 }
 
 /**
- * Confirmation for destructive or disruptive actions. With `confirmText`, the
- * user types it to enable the button.
+ * Confirmation for destructive or disruptive actions. The description names
+ * what the action deletes or changes.
  */
 export function ConfirmDialog({
   open,
@@ -226,7 +224,6 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
-  confirmText,
   tone = "danger",
   children,
 }: {
@@ -236,15 +233,9 @@ export function ConfirmDialog({
   title: string;
   description: ReactNode;
   confirmLabel: string;
-  confirmText?: string;
   tone?: "danger" | "primary";
   children?: ReactNode;
 }) {
-  const [typed, setTyped] = useState("");
-  useEffect(() => {
-    if (open) setTyped("");
-  }, [open]);
-  const ok = !confirmText || typed.trim() === confirmText;
   return (
     <Dialog
       open={open}
@@ -258,7 +249,6 @@ export function ConfirmDialog({
         </span>
       }
       onSubmit={() => {
-        if (!ok) return;
         onConfirm();
         onClose();
       }}
@@ -267,7 +257,7 @@ export function ConfirmDialog({
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant={tone} size="sm" disabled={!ok}>
+          <Button type="submit" variant={tone} size="sm">
             {confirmLabel}
           </Button>
         </>
@@ -276,27 +266,6 @@ export function ConfirmDialog({
       <div className="space-y-3 text-[13px] leading-5 text-muted-foreground">
         <div>{description}</div>
         {children}
-        {confirmText ? (
-          <Field
-            label={
-              <span>
-                Type{" "}
-                <span className="font-mono text-foreground">{confirmText}</span>{" "}
-                to confirm
-              </span>
-            }
-          >
-            {(p) => (
-              <Input
-                {...p}
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                mono
-                autoComplete="off"
-              />
-            )}
-          </Field>
-        ) : null}
       </div>
     </Dialog>
   );

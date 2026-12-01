@@ -216,8 +216,7 @@ function Settings({ d }: { d: Database }) {
         open={deleting}
         onClose={() => setDeleting(false)}
         title={`Delete ${d.name}?`}
-        description="Its data is deleted and can't be brought back."
-        confirmText={d.name}
+        description={`Deletes the database ${d.name} and its data. This can't be undone.`}
         confirmLabel="Delete database"
         onConfirm={async () => {
           const r = await api.deleteDatabase(d.id);
