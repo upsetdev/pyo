@@ -424,11 +424,9 @@ pub fn server_command(
     token: Option<&str>,
     mut args: Vec<(&'static str, Option<String>)>,
 ) -> String {
-    args.extend(files.server_arg(base).map(|(flag, value)| (flag, Some(value))));
-    let mut line = format!(
-        "curl -fsSL {}/server.sh | bash -s -- {command}",
-        files.script_base(base.to_owned())
-    );
+    let (url, release) = server_sh(base, files);
+    args.extend(release.map(|(flag, value)| (flag, Some(value))));
+    let mut line = format!("curl -fsSL {url} | bash -s -- {command}");
     if let Some(t) = token {
         line = format!("{line} {t}");
     }
@@ -438,11 +436,20 @@ pub fn server_command(
     line
 }
 
+/// server.sh's address, given where the other scripts are (`base`), and
+/// `files`' release flag for it.
+pub fn server_sh(base: &str, files: SandboxFiles) -> (String, Option<(&'static str, String)>) {
+    (
+        format!("{}/server.sh", files.script_base(base.to_owned())),
+        files.server_arg(base),
+    )
+}
+
 /// Where the script a command from `base` runs is, to read it first:
 /// server.sh, or `script` with `PYO_SETUP_SCRIPTS=1`.
 pub fn script_url(base: &str, script: &str) -> String {
     match Form::of(base) {
-        Form::Server(files) => format!("{}/server.sh", files.script_base(base.to_owned())),
+        Form::Server(files) => server_sh(base, files).0,
         Form::Script => format!("{base}/{script}"),
     }
 }

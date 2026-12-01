@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Made by Pyo: joins this server to Pyo over your tailnet.
+# (boot.sh before pyo-server. Pyo writes it with PYO_SETUP_SCRIPTS=1.)
 #
 #   boot.sh PYO SERVER CLUSTER ROLE NAME
 #
