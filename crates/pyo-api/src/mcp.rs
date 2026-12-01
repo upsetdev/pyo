@@ -6,18 +6,25 @@
 //! access, and they act as that user with those limits, the same as an API
 //! key's.
 //!
-//! The tools are everything the API does: a few written for assistants
-//! (find a service by name, create one from an image, add a domain…), then
-//! one tool per endpoint and per operation of the API reference
-//! (openapi.rs), with its description and input schema, run through the
-//! same handlers and `/ops` code with the same checks. Only the tools the
-//! connection's access allows are listed.
+//! The catalog is everything the API does: a few tools written for
+//! assistants (find a service by name, create one from an image, add a
+//! domain…), then one tool per endpoint and per operation of the API
+//! reference (openapi.rs), with its description and input schema, run
+//! through the same handlers and `/ops` code with the same checks. Only what
+//! the connection's access allows is listed or found.
+//!
+//! A long tool list makes assistants worse at picking one, so tools/list
+//! gives the written tools and three more: `search_api` finds the rest of
+//! the catalog by what it does, `call_api` runs one of them by name, and
+//! `read_docs` reads a page of Pyo's docs from pyo.dev. Connected at
+//! `/api/mcp?tools=all`, tools/list gives the whole catalog instead. Every
+//! catalog tool can be called by its name either way.
 
 use crate::error::Json;
 use crate::error::Query;
 use axum::{
     Router,
-    extract::State,
+    extract::{RawQuery, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
@@ -49,17 +56,22 @@ async fn no_stream() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
+/// The MCP URL's query that lists the whole catalog: `/api/mcp?tools=all`.
+pub(crate) const ALL_TOOLS: &str = "tools=all";
+
 async fn handle(
     State(s): State<AppState>,
     OAuthUser(user, client): OAuthUser,
+    RawQuery(query): RawQuery,
     Json(body): Json<Value>,
 ) -> Response {
     let who = (&user, client.as_str());
+    let all = query.as_deref() == Some(ALL_TOOLS);
     match body {
         Value::Array(batch) => {
             let mut out = vec![];
             for msg in batch {
-                if let Some(r) = message(&s, who, msg).await {
+                if let Some(r) = message(&s, who, all, msg).await {
                     out.push(r);
                 }
             }
@@ -69,7 +81,7 @@ async fn handle(
                 Json(Value::Array(out)).into_response()
             }
         }
-        msg => match message(&s, who, msg).await {
+        msg => match message(&s, who, all, msg).await {
             Some(r) => Json(r).into_response(),
             // Notifications and responses get no answer.
             None => StatusCode::ACCEPTED.into_response(),
@@ -77,15 +89,16 @@ async fn handle(
     }
 }
 
-/// One JSON-RPC message; `None` for notifications.
-async fn message(s: &AppState, who: (&User, &str), msg: Value) -> Option<Value> {
+/// One JSON-RPC message; `None` for notifications. `all`: the whole
+/// catalog is listed.
+async fn message(s: &AppState, who: (&User, &str), all: bool, msg: Value) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let method = msg["method"].as_str().unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(json!({}));
     let result = match method {
-        "initialize" => Ok(initialize(&params)),
+        "initialize" => Ok(initialize(&params, all)),
         "ping" => Ok(json!({})),
-        "tools/list" => list_tools(who.0, sandboxes_on(s, who.0).await, &params),
+        "tools/list" => list_tools(who.0, sandboxes_on(s, who.0).await, all, &params),
         "tools/call" => Ok(call(s, who, &params).await),
         other => Err((-32601, format!("Method not found: {other}"))),
     };
@@ -97,21 +110,27 @@ async fn message(s: &AppState, who: (&User, &str), msg: Value) -> Option<Value> 
     })
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(params: &Value, all: bool) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or("");
     let version = VERSIONS
         .iter()
         .find(|v| **v == asked)
         .copied()
         .unwrap_or(VERSIONS[0]);
+    let others = if all {
+        "Every other change has its own tool, named after the operation (save_service, add_volume, create_cluster…)."
+    } else {
+        "Every other change and read is an operation of the API (save_service, add_volume, create_cluster…): find it with search_api and run it with call_api. \
+         read_docs reads Pyo's documentation."
+    };
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": "pyo", "title": "Pyo", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Pyo deploys services (websites, APIs, databases, workers) to the user's own servers. Start with list_services to find a service's id, \
+        "instructions": format!("Pyo deploys services (websites, APIs, databases, workers) to the user's own servers. Start with list_services to find a service's id, \
                          or get_state for everything the user can see. Deploys and rollbacks are asynchronous. They return a deployment id to check with get_deployment. \
-                         Every other change has its own tool, named after the operation (save_service, add_volume, create_cluster…). New ids are chosen by you: \
-                         the kind's prefix and an underscore, then 4 to 40 lowercase letters or digits (svc_, prj_, dpl_…).",
+                         {others} New ids are chosen by you: \
+                         the kind's prefix and an underscore, then 4 to 40 lowercase letters or digits (svc_, prj_, dpl_…)."),
     })
 }
 
@@ -556,13 +575,35 @@ async fn sandboxes_on(s: &AppState, user: &User) -> bool {
     }
 }
 
+/// The tools listed instead of the rest of the catalog: they find it, run
+/// it and read the docs. Any access may use them.
+fn finders() -> Vec<Value> {
+    let read = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false });
+    vec![
+        json!({ "name": "search_api", "title": "Search the Pyo API", "description": "Find Pyo API operations by what you want to do (\"add a database backup\", \"domain certificate\", \"environment variables\"). Use it when none of the listed tools does it. Each match comes with its name, what it does, the access it needs and its input schema. Then run one with call_api.", "inputSchema": schema(json!({ "query": { "type": "string", "description": "What you want to do, in a few words" }, "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How many matches at most (default 10)" } }), &["query"]), "annotations": read }),
+        json!({ "name": "call_api", "title": "Run a Pyo API operation", "description": "Run one Pyo API operation found with search_api, by its name, with input that follows its input schema. It runs with the same checks as calling it directly.", "inputSchema": schema(json!({ "name": { "type": "string", "description": "The operation's name from search_api, e.g. save_service" }, "input": { "type": "object", "description": "The operation's input, following its input schema" } }), &["name"]), "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false } }),
+        json!({ "name": "read_docs", "title": "Read Pyo's docs", "description": "Read a page of Pyo's documentation from pyo.dev, as Markdown. Without a page it gives the index, which lists every page. Use it to learn how something in Pyo works before changing it.", "inputSchema": schema(json!({ "page": { "type": "string", "description": "A page's path, e.g. deploy/compose (in the index, its link without https://pyo.dev/md/ and .md). Empty for the index" } }), &[]), "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true } }),
+    ]
+}
+
 /// tools/list: the tools the connection's access allows, a page at a time.
-/// The sandbox tools only once there's a sandbox server.
-fn list_tools(user: &User, sandboxes: bool, params: &Value) -> Result<Value, (i64, String)> {
-    let mine: Vec<&Tool> = catalog()
+/// The sandbox tools only once there's a sandbox server. Unless `all`, only
+/// the written ones and the finders: search_api finds the rest.
+fn list_tools(
+    user: &User,
+    sandboxes: bool,
+    all: bool,
+    params: &Value,
+) -> Result<Value, (i64, String)> {
+    let mut mine: Vec<Value> = catalog()
         .iter()
         .filter(|t| allowed(user).allows(t.access) && (sandboxes || !t.sandbox))
+        .filter(|t| all || t.run == Run::Written)
+        .map(|t| t.def.clone())
         .collect();
+    if !all {
+        mine.extend(finders());
+    }
     let start = match params["cursor"].as_str() {
         None => 0,
         Some(c) => c
@@ -572,8 +613,7 @@ fn list_tools(user: &User, sandboxes: bool, params: &Value) -> Result<Value, (i6
             .ok_or((-32602, "Invalid cursor".to_owned()))?,
     };
     let end = (start + PAGE).min(mine.len());
-    let mut out =
-        json!({ "tools": mine[start..end].iter().map(|t| t.def.clone()).collect::<Vec<_>>() });
+    let mut out = json!({ "tools": &mine[start..end] });
     if end < mine.len() {
         out["nextCursor"] = json!(end.to_string());
     }
@@ -788,18 +828,46 @@ async fn dispatch(s: &AppState, user: &User, name: &str, args: &Value) -> Result
     }
 }
 
+/// The tool a tools/call runs and its arguments. call_api's are the
+/// catalog tool it names and that one's input, so it's checked, logged and
+/// answered exactly as if called by its name.
+fn to_run(params: &Value) -> (&str, String, Value) {
+    let called = params["name"].as_str().unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    if called != "call_api" {
+        return (called, called.to_owned(), args);
+    }
+    let input = match args.get("input") {
+        // Some models send the input as JSON text.
+        Some(Value::String(t)) => serde_json::from_str(t).unwrap_or(json!({})),
+        Some(v) if !v.is_null() => v.clone(),
+        _ => json!({}),
+    };
+    (
+        called,
+        args["name"].as_str().unwrap_or("").trim().to_owned(),
+        input,
+    )
+}
+
 /// A tool's answer: JSON as text (and as structured content), or an error
 /// the model can read and act on. Every call is logged for the MCP page.
 async fn call(s: &AppState, (user, client): (&User, &str), params: &Value) -> Value {
-    let name = params["name"].as_str().unwrap_or("");
-    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let (called, name, args) = to_run(params);
     let started = std::time::Instant::now();
-    let result = dispatch(s, user, name, &args).await;
+    let result = match called {
+        "search_api" => Ok(search_api(user, sandboxes_on(s, user).await, &args)),
+        "read_docs" => read_docs(&args).await,
+        "call_api" if name.is_empty() => {
+            Err("name is required: an operation's name from search_api".to_owned())
+        }
+        _ => dispatch(s, user, &name, &args).await,
+    };
     log_call(
         s,
         user,
         client,
-        name,
+        &name,
         &args,
         result.as_ref().err(),
         started.elapsed(),
@@ -807,10 +875,147 @@ async fn call(s: &AppState, (user, client): (&User, &str), params: &Value) -> Va
     .await;
     match result {
         Ok(v) => {
-            json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }], "structuredContent": structured(name, v), "isError": false })
+            // Text (a docs page) as it is.
+            let text = match &v {
+                Value::String(t) => t.clone(),
+                v => serde_json::to_string_pretty(v).unwrap_or_default(),
+            };
+            json!({ "content": [{ "type": "text", "text": text }], "structuredContent": structured(&name, v), "isError": false })
         }
         Err(msg) => json!({ "content": [{ "type": "text", "text": msg }], "isError": true }),
     }
+}
+
+/// Lowercase words of a text, without the ones that say nothing about an
+/// operation. A plural's "s" goes, so "domains" finds "domain".
+fn words(text: &str) -> Vec<String> {
+    const SKIP: &[&str] = &[
+        "a", "an", "and", "the", "to", "of", "for", "in", "on", "or", "with", "my", "is", "it",
+        "its", "how", "do", "i", "can", "what", "from", "by", "at", "as", "be",
+    ];
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let w = w.to_ascii_lowercase();
+            match w.strip_suffix('s') {
+                Some(b) if b.len() > 3 && !b.ends_with('s') => b.to_owned(),
+                _ => w,
+            }
+        })
+        .filter(|w| !SKIP.contains(&w.as_str()))
+        .collect()
+}
+
+/// search_api: the catalog tools this connection may run whose name, title
+/// or description has the query's words, best first. A word in the name
+/// counts most.
+fn search_api(user: &User, sandboxes: bool, args: &Value) -> Value {
+    let query = words(args["query"].as_str().unwrap_or(""));
+    let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
+    let mut hits: Vec<(usize, usize, &Tool)> = catalog()
+        .iter()
+        .filter(|t| allowed(user).allows(t.access) && (sandboxes || !t.sandbox))
+        .filter_map(|t| {
+            let name = words(&t.name().replace('_', " "));
+            let text = words(&format!(
+                "{} {}",
+                t.def["title"].as_str().unwrap_or(""),
+                t.def["description"].as_str().unwrap_or("")
+            ));
+            let (mut found, mut score) = (0, 0);
+            for q in &query {
+                let in_name = name.iter().any(|w| w.starts_with(q.as_str()));
+                let in_text = text.iter().any(|w| w.starts_with(q.as_str()));
+                if in_name || in_text {
+                    found += 1;
+                    score += if in_name { 3 } else { 1 };
+                }
+            }
+            (found > 0).then_some((found, score, t))
+        })
+        .collect();
+    hits.sort_by_key(|h| std::cmp::Reverse((h.0, h.1)));
+    let tools: Vec<Value> = hits
+        .iter()
+        .take(limit)
+        .map(|(_, _, t)| {
+            json!({
+                "name": t.name(), "title": t.def["title"], "description": t.def["description"],
+                "access": t.access.as_str(), "inputSchema": t.def["inputSchema"],
+            })
+        })
+        .collect();
+    let next = if tools.is_empty() {
+        "Nothing matched. Try other words, or read_docs to learn how Pyo does it."
+    } else {
+        "Run one with call_api: its name, and input that follows its inputSchema."
+    };
+    json!({ "tools": tools, "next": next })
+}
+
+/// Where read_docs reads from: pyo.dev's Markdown pages, and their index.
+const DOCS: &str = "https://pyo.dev/md/";
+const DOCS_INDEX: &str = "https://pyo.dev/llms.txt";
+/// The largest page read_docs reads (the index is under 100 KB).
+const DOCS_MAX: usize = 512 << 10;
+
+/// A docs page's address. Only a path of lowercase letters, digits and
+/// dashes under pyo.dev/md (its full https://pyo.dev/md/ link too), so
+/// nothing else is ever fetched.
+fn docs_url(page: &str) -> Result<String, String> {
+    let page = page.trim();
+    let page = page.strip_prefix(DOCS).unwrap_or(page);
+    let page = page.strip_suffix(".md").unwrap_or(page);
+    let page = page.trim_matches('/');
+    if page.is_empty() {
+        return Ok(DOCS_INDEX.to_owned());
+    }
+    let ok = page.len() <= 200
+        && page.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        });
+    if !ok {
+        return Err(format!(
+            "{page} isn't a docs page. Give a page's path like deploy/compose, or nothing for the index."
+        ));
+    }
+    Ok(format!("{DOCS}{page}.md"))
+}
+
+/// read_docs: a page of Pyo's docs, as Markdown text.
+async fn read_docs(args: &Value) -> Result<Value, String> {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    let url = docs_url(args["page"].as_str().unwrap_or(""))?;
+    let http = HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(format!("pyo/{}", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("http client")
+    });
+    let unreachable = || "Pyo's docs at pyo.dev didn't answer. Try again later.".to_owned();
+    let mut res = http.get(&url).send().await.map_err(|_| unreachable())?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(format!(
+            "There's no docs page at {url}. read_docs without a page lists them."
+        ));
+    }
+    if !res.status().is_success() {
+        return Err(unreachable());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|_| unreachable())? {
+        if body.len() + chunk.len() > DOCS_MAX {
+            return Err("That docs page is too big to read here.".to_owned());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Value::String(String::from_utf8_lossy(&body).into_owned()))
 }
 
 async fn log_call(
@@ -2115,7 +2320,7 @@ mod tests {
             let mut out = vec![];
             let mut cursor: Option<String> = None;
             loop {
-                let page = list_tools(&u, sandboxes, &json!({ "cursor": cursor })).unwrap();
+                let page = list_tools(&u, sandboxes, true, &json!({ "cursor": cursor })).unwrap();
                 assert!(page["tools"].as_array().unwrap().len() <= PAGE);
                 out.extend(
                     page["tools"]
@@ -2163,7 +2368,7 @@ mod tests {
         let e = find_tool(&user(Some(KeyAccess::Deploy)), "delete_service").unwrap_err();
         assert!(e.contains("can only deploy"), "{e}");
         assert!(find_tool(&user(Some(KeyAccess::Read)), "get_metrics").is_ok());
-        assert!(list_tools(&user(None), true, &json!({ "cursor": "x" })).is_err());
+        assert!(list_tools(&user(None), true, true, &json!({ "cursor": "x" })).is_err());
 
         // Sandbox tools: hidden until a team has a sandbox server, and for
         // a sandboxes key, those and reads only.
@@ -2205,6 +2410,193 @@ mod tests {
             !full.contains(&"create_sandbox_token".into())
                 && !full.contains(&"add_sandbox_server".into())
         );
+    }
+
+    /// Every tool tools/list gives, page by page.
+    fn listed(access: Option<KeyAccess>, sandboxes: bool, all: bool) -> Vec<String> {
+        let u = user(access);
+        let mut out = vec![];
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = list_tools(&u, sandboxes, all, &json!({ "cursor": cursor })).unwrap();
+            out.extend(
+                page["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t["name"].as_str().unwrap().to_owned()),
+            );
+            match page["nextCursor"].as_str() {
+                Some(c) => cursor = Some(c.to_owned()),
+                None => break,
+            }
+        }
+        out
+    }
+
+    /// By default: the written tools and the three finders. With
+    /// ?tools=all: the whole catalog, as before.
+    #[test]
+    fn the_default_list_is_short() {
+        let written: Vec<String> = catalog()
+            .iter()
+            .filter(|t| t.run == Run::Written)
+            .map(|t| t.name().to_owned())
+            .collect();
+        let short = listed(Some(KeyAccess::Full), true, false);
+        assert_eq!(short.len(), written.len() + 3);
+        assert_eq!(short[..written.len()], written[..]);
+        assert_eq!(
+            short[written.len()..],
+            ["search_api", "call_api", "read_docs"]
+        );
+        assert!(!short.contains(&"save_service".into()));
+        let all = listed(Some(KeyAccess::Full), true, true);
+        let every: Vec<String> = catalog().iter().map(|t| t.name().to_owned()).collect();
+        assert_eq!(all, every);
+        assert!(!all.contains(&"search_api".into()));
+        // Read access: the reads among the written tools, and the finders.
+        let read = listed(Some(KeyAccess::Read), true, false);
+        assert!(read.contains(&"list_services".into()) && read.contains(&"call_api".into()));
+        assert!(!read.contains(&"deploy_service".into()));
+        // The finders are valid tools, with their names in the instructions.
+        let instructions = initialize(&json!({}), false)["instructions"].to_string();
+        for t in finders() {
+            let name = t["name"].as_str().unwrap();
+            assert!(instructions.contains(name), "{name}");
+            assert!(!every.contains(&name.to_owned()), "{name}");
+            assert!(t["description"].as_str().unwrap().len() > 15, "{name}");
+            let props = t["inputSchema"]["properties"].as_object().unwrap();
+            for r in t["inputSchema"]["required"].as_array().unwrap() {
+                assert!(props.contains_key(r.as_str().unwrap()), "{name}: {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn search_finds_operations_by_what_they_do() {
+        let found = |access: Option<KeyAccess>, sandboxes: bool, q: &str| -> Vec<Value> {
+            search_api(
+                &user(access),
+                sandboxes,
+                &json!({ "query": q, "limit": 50 }),
+            )["tools"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        let names = |hits: &[Value]| -> Vec<String> {
+            hits.iter()
+                .map(|t| t["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let full = Some(KeyAccess::Full);
+        let deploy = names(&found(full, true, "cancel a deployment"));
+        assert!(deploy.contains(&"cancel_deployment".into()), "{deploy:?}");
+        let domain = names(&found(full, true, "remove domains"));
+        assert!(domain.contains(&"remove_domain".into()), "{domain:?}");
+        let db = names(&found(full, true, "database backup"));
+        assert!(db.contains(&"add_database_backup".into()), "{db:?}");
+        // Each match carries what it takes to run it.
+        let hit = found(full, true, "remove domain")
+            .into_iter()
+            .find(|t| t["name"] == "remove_domain")
+            .unwrap();
+        assert_eq!(hit["access"], "full");
+        assert!(hit["inputSchema"]["properties"]["domainId"].is_object());
+        // The limit, and nothing for words nothing has.
+        let few = search_api(
+            &user(full),
+            true,
+            &json!({ "query": "service", "limit": 3 }),
+        );
+        assert_eq!(few["tools"].as_array().unwrap().len(), 3);
+        let none = search_api(&user(full), true, &json!({ "query": "zzqx" }));
+        assert!(none["tools"].as_array().unwrap().is_empty());
+        assert!(none["next"].as_str().unwrap().contains("Nothing matched"));
+        // Read access finds reads only.
+        for q in [
+            "deploy",
+            "delete service",
+            "domain",
+            "database",
+            "secret",
+            "volume",
+        ] {
+            for t in found(Some(KeyAccess::Read), true, q) {
+                assert_eq!(t["access"], "read", "{q}: {}", t["name"]);
+            }
+        }
+        let read = names(&found(Some(KeyAccess::Read), true, "deploy"));
+        assert!(!read.contains(&"deploy_service".into()), "{read:?}");
+        // Sandbox tools only once there's a sandbox server.
+        let without = names(&found(full, false, "sandbox"));
+        assert!(!without.contains(&"create_sandbox".into()), "{without:?}");
+        assert!(names(&found(full, true, "sandbox")).contains(&"create_sandbox".into()));
+    }
+
+    /// call_api runs the tool it names through the same checks: what the
+    /// access doesn't allow is refused with the same message.
+    #[test]
+    fn call_api_runs_the_tool_it_names() {
+        let p = json!({ "name": "call_api", "arguments": { "name": "deploy_service", "input": { "service_id": "svc_1" } } });
+        let (called, name, args) = to_run(&p);
+        assert_eq!((called, name.as_str()), ("call_api", "deploy_service"));
+        assert_eq!(args, json!({ "service_id": "svc_1" }));
+        let e = find_tool(&user(Some(KeyAccess::Read)), &name).unwrap_err();
+        assert!(e.contains("can only read"), "{e}");
+        assert!(find_tool(&user(Some(KeyAccess::Deploy)), &name).is_ok());
+        let p = json!({ "name": "call_api", "arguments": { "name": "delete_service" } });
+        let (_, name, _) = to_run(&p);
+        let e = find_tool(&user(Some(KeyAccess::Deploy)), &name).unwrap_err();
+        assert!(e.contains("can only deploy"), "{e}");
+        // Input sent as JSON text; none at all.
+        let p = json!({ "name": "call_api", "arguments": { "name": "get_metrics", "input": "{\"range\":\"1h\"}" } });
+        let (_, _, args) = to_run(&p);
+        assert_eq!(args, json!({ "range": "1h" }));
+        let p = json!({ "name": "call_api", "arguments": { "name": "get_meta" } });
+        let (_, _, args) = to_run(&p);
+        assert_eq!(args, json!({}));
+        // Only catalog tools: not the finders themselves.
+        assert!(find_tool(&user(None), "call_api").is_err());
+        assert!(find_tool(&user(None), "search_api").is_err());
+        // A tool called by its name runs as before, listed or not.
+        let p = json!({ "name": "save_service", "arguments": { "service": {} } });
+        let (called, name, args) = to_run(&p);
+        assert_eq!((called, name.as_str()), ("save_service", "save_service"));
+        assert_eq!(args, json!({ "service": {} }));
+        assert!(find_tool(&user(None), "save_service").is_ok());
+    }
+
+    #[test]
+    fn read_docs_reads_pyo_dev_only() {
+        assert_eq!(docs_url("").unwrap(), "https://pyo.dev/llms.txt");
+        assert_eq!(docs_url(" / ").unwrap(), "https://pyo.dev/llms.txt");
+        assert_eq!(
+            docs_url("deploy/compose").unwrap(),
+            "https://pyo.dev/md/deploy/compose.md"
+        );
+        assert_eq!(
+            docs_url("https://pyo.dev/md/api/reference/account/get-me.md").unwrap(),
+            "https://pyo.dev/md/api/reference/account/get-me.md"
+        );
+        for bad in [
+            "../x",
+            "deploy/../x",
+            "..",
+            "deploy//compose",
+            "Deploy",
+            "deploy/compose.md?x=1",
+            "http://pyo.dev/md/deploy/compose.md",
+            "https://evil.example.com/md/x.md",
+            "https://pyo.dev.evil.example.com/md/x.md",
+            "//evil.example.com/x",
+            "file:///etc/passwd",
+            "deploy%2F..%2Fx",
+            "deploy\\compose",
+        ] {
+            assert!(docs_url(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
