@@ -1,9 +1,6 @@
 {
-  "version": "0.52.2",
+  "version": "0.52.3-rc.1",
   "minFrom": null,
-  "manualOnly": true,
-  "beforeYouUpdate": [
-    "Each cluster's builders restart once after its agent updates, between builds.",
-    "Pyo Static restarts once on each cluster that has a static site."
-  ]
+  "manualOnly": false,
+  "beforeYouUpdate": []
 }
