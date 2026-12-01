@@ -1181,7 +1181,13 @@ fn uninstall_leaves_nothing_of_the_daemon() {
     k.tools.says("ufw status", true, "Status: active\n80/tcp ALLOW Anywhere # Pyo sandbox edge\n");
     k.tools.clear();
     k.out.clear();
-    crate::cmd::uninstall::run(&k.ctx()).unwrap();
+    // --dry-run says it and changes nothing.
+    crate::cmd::uninstall::run(&k.ctx(), true).unwrap();
+    assert_eq!(k.tools.log(), "", "a dry run runs nothing");
+    assert!(k.at(UNIT).exists() && k.at(DATA).exists(), "a dry run removes nothing");
+    assert!(k.said().contains("Dry run: nothing is changed") && k.said().contains("1 running on Firecracker"));
+    k.out.clear();
+    crate::cmd::uninstall::run(&k.ctx(), false).unwrap();
     let log = k.tools.log();
     for want in [
         "systemctl disable --now pyo-sandbox pyo-sandbox-cert.timer",
