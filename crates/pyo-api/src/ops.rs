@@ -2788,7 +2788,7 @@ pub(crate) enum Op {
     },
     /// Show a secret environment variable's value. Admins only, and logged.
     RevealSecret { service_id: String, env_id: String },
-    /// Add a cluster. The response has the command that connects its first server.
+    /// Add a cluster. The response has the command that connects its first server: `curl -fsSL <url>/server.sh | bash -s -- connect <token>`, which runs pyo-server with one token. On the machine Pyo itself runs on, it runs connect.sh from Pyo there.
     CreateCluster {
         /// A new id you choose: `cl_` then 4 to 40 lowercase letters, digits, dashes or underscores.
         id: String,
@@ -2859,7 +2859,7 @@ pub(crate) enum Op {
     },
     /// Stop a server removal that's waiting or failed. The server takes work again.
     CancelServerRemoval { server_id: String },
-    /// A script that joins a new server to a cluster (its token is valid for an hour).
+    /// The command that joins a new server to a cluster: `curl -fsSL <url>/server.sh | bash -s -- join <token>`, which runs pyo-server with one token (valid for an hour).
     JoinServer {
         cluster_id: String,
         server_name: String,
@@ -2893,7 +2893,7 @@ pub(crate) enum Op {
         #[serde(default)]
         confirm: bool,
     },
-    /// Add a cluster whose first server Pyo makes at a cloud provider (team admins). It runs connect.sh there the way Add cluster's command does, over your tailnet. Without `confirm` it answers 409 with the monthly price. Confirm that with the user, then send it again with `confirm: true`.
+    /// Add a cluster whose first server Pyo makes at a cloud provider (team admins). pyo-server connects it there the way Add cluster's command does, over your tailnet. Without `confirm` it answers 409 with the monthly price. Confirm that with the user, then send it again with `confirm: true`.
     CreateCloudCluster {
         /// A new id you choose: `cl_` then 4 to 40 lowercase letters, digits, dashes or underscores.
         id: String,
