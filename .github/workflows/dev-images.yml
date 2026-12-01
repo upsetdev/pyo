@@ -3,7 +3,8 @@ name: Dev images
 # Development images and files for each commit on dev that passes CI, for
 # development installs (scripts/pyo-up.sh --ci) and for a development
 # build's sandbox servers (deploy/sandbox.sh --dev-commit). They're no
-# release (RELEASING.md, Development images):
+# release (RELEASING.md, Development images). A development build's
+# servers take pyo-server from them too (deploy/server.sh --dev-commit):
 #
 #   ghcr.io/upsetdev/pyo-dev/<image>:<commit>   every image release.yml
 #                                               builds, by its old nested
@@ -13,8 +14,10 @@ name: Dev images
 #   ghcr.io/upsetdev/pyo-dev/release:<commit>   an OCI artifact: the
 #                                               commit's dev release.json,
 #                                               its Sigstore bundle,
-#                                               sandbox.sh and the sandbox
+#                                               sandbox.sh, the sandbox
 #                                               server files (sandbox.yml)
+#                                               and pyo-server for each
+#                                               architecture
 #
 # Everything is signed keyless as this workflow on dev
 # (https://github.com/upsetdev/pyo/.github/workflows/dev-images.yml@refs/heads/dev),
@@ -91,6 +94,44 @@ jobs:
             cosign sign --yes "$DEV_IMAGES/$image@$digest"
             echo "::endgroup::"
           done
+      # pyo-server for Linux x86-64, from the same build of the binaries.
+      - name: Build pyo-server
+        run: |
+          docker buildx build . --file deploy/images/pyo.Dockerfile --target server --platform linux/amd64 \
+            --build-arg CARGO_PROFILE=dev-release --build-arg PYO_DEV_COMMIT="$GITHUB_SHA" --output type=local,dest=server
+          mv server/pyo-server server/pyo-server-linux-x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-linux-x86_64
+          path: server/
+          if-no-files-found: error
+
+  # pyo-server for Linux on Arm, on an Arm runner, as a release builds it,
+  # with the dev-release profile and PYO_DEV_COMMIT set.
+  server:
+    name: pyo-server (Linux on Arm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          PYO_DEV_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --profile dev-release --locked -p pyo-server --target aarch64-unknown-linux-musl
+          mkdir out
+          cp target/aarch64-unknown-linux-musl/dev-release/pyo-server out/pyo-server-linux-aarch64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-linux-aarch64
+          path: out/
+          if-no-files-found: error
 
   # The other images, as release.yml's matrix has them (the test
   # scripts/image-names.test.ts keeps the two the same).
@@ -196,11 +237,11 @@ jobs:
     uses: ./.github/workflows/sandbox.yml
 
   # The commit's dev release.json, signed, in the artifact
-  # pyo-dev/release:<commit> with sandbox.sh and the sandbox files. Then,
-  # on dev, every :dev tag moves to this commit.
+  # pyo-dev/release:<commit> with sandbox.sh, the sandbox files and
+  # pyo-server. Then, on dev, every :dev tag moves to this commit.
   files:
     name: Dev release files
-    needs: [rust, images, sandbox]
+    needs: [rust, images, server, sandbox]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -221,6 +262,23 @@ jobs:
             sha256sum -c "pyo-sandbox-linux-$a.tar.gz.sha256"
             sha256sum -c "pyo-sandbox-gvisor-linux-$a.tar.gz.sha256"
           done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-*
+          path: files
+          merge-multiple: true
+      # Each is static, and says this commit on its second line, as
+      # server.sh checks. Only x86-64's can run on this runner.
+      - name: Check pyo-server
+        run: |
+          cd files
+          chmod 755 pyo-server-linux-*
+          got=$(./pyo-server-linux-x86_64 version | sed -n 2p)
+          [ "$got" = "commit $GITHUB_SHA" ] || { echo "::error::pyo-server version says \"$got\", not commit $GITHUB_SHA."; exit 1; }
+          for a in x86_64 aarch64; do
+            file -b "pyo-server-linux-$a" | grep -qE 'static(-pie)? linked|statically linked' || { echo "::error::pyo-server-linux-$a isn't static: $(file -b "pyo-server-linux-$a")"; exit 1; }
+          done
+          sha256sum pyo-server-linux-*
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
@@ -228,8 +286,8 @@ jobs:
           password: ${{ github.token }}
       - uses: ./.github/actions/crane
       - uses: ./.github/actions/oras
-      # Laid out as release.json is: sandbox.sh reads "commit" and the
-      # sandbox sums line by line, pyo-up.sh --ci the images.
+      # Laid out as release.json is: sandbox.sh and server.sh read "commit"
+      # and the sums line by line, pyo-up.sh --ci the images.
       - name: Write release.json
         run: |
           set -euo pipefail
@@ -241,6 +299,7 @@ jobs:
             echo "$DEV_IMAGES/$1:$prefix$GITHUB_SHA@$d"
           }
           sum() { cut -d' ' -f1 "files/$1.tar.gz.sha256"; }
+          bin() { sha256sum "files/pyo-server-linux-$1" | cut -d' ' -f1; }
           cp deploy/sandbox.sh files/sandbox.sh
           jq -n --arg commit "$GITHUB_SHA" --arg version "$version" \
             --arg pyo "$(ref pyo)" --arg agent "$(ref agent)" --arg builder "$(ref builder)" --arg flows "$(ref flows)" \
@@ -250,6 +309,7 @@ jobs:
             --arg postgres16 "$(ref postgres 16-)" --arg postgres17 "$(ref postgres 17-)" --arg postgres18 "$(ref postgres 18-)" \
             --arg sx "$(sum pyo-sandbox-linux-x86_64)" --arg sa "$(sum pyo-sandbox-linux-aarch64)" \
             --arg gx "$(sum pyo-sandbox-gvisor-linux-x86_64)" --arg ga "$(sum pyo-sandbox-gvisor-linux-aarch64)" \
+            --arg vx "$(bin x86_64)" --arg va "$(bin aarch64)" \
             --arg script "$(sha256sum files/sandbox.sh | cut -d' ' -f1)" \
             '{
               commit: $commit, dev: true, version: $version,
@@ -261,6 +321,7 @@ jobs:
               },
               sandbox: { x86_64: $sx, aarch64: $sa },
               sandboxGvisor: { x86_64: $gx, aarch64: $ga },
+              server: { "linux-x86_64": $vx, "linux-aarch64": $va },
               scripts: { "sandbox.sh": $script }
             }' > files/release.json
           cat files/release.json
@@ -286,9 +347,10 @@ jobs:
             --annotation org.opencontainers.image.revision="$GITHUB_SHA" \
             release.json release.json.sigstore.json sandbox.sh \
             pyo-sandbox-linux-x86_64.tar.gz pyo-sandbox-linux-aarch64.tar.gz \
-            pyo-sandbox-gvisor-linux-x86_64.tar.gz pyo-sandbox-gvisor-linux-aarch64.tar.gz
-          # sandbox.sh and pyo-up.sh find release.json and its bundle in the
-          # manifest as below, and each sandbox file by its sum.
+            pyo-sandbox-gvisor-linux-x86_64.tar.gz pyo-sandbox-gvisor-linux-aarch64.tar.gz \
+            pyo-server-linux-x86_64 pyo-server-linux-aarch64
+          # sandbox.sh, server.sh and pyo-up.sh find release.json and its
+          # bundle in the manifest as below, and each other file by its sum.
           oras manifest fetch "$art" > manifest.json
           for f in release.json release.json.sigstore.json; do
             digest=$(tr -d ' \n\r\t' < manifest.json |
@@ -296,7 +358,7 @@ jobs:
               sed -n 's/^"digest":"\(sha256:[0-9a-f]*\)".*/\1/p' | head -n1)
             [ "$digest" = "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ] || { echo "::error::The manifest doesn't name $f as sandbox.sh reads it."; cat manifest.json; exit 1; }
           done
-          for f in pyo-sandbox-*.tar.gz; do
+          for f in pyo-sandbox-*.tar.gz pyo-server-linux-*; do
             jq -e --arg d "sha256:$(sha256sum "$f" | cut -d' ' -f1)" '[.layers[].digest] | index($d)' manifest.json >/dev/null ||
               { echo "::error::$f's blob isn't its sum."; exit 1; }
           done
