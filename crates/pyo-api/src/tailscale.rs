@@ -4681,6 +4681,21 @@ mod tests {
     #[test]
     #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
     fn a_single_server_cluster_moves_to_the_teams_tailnet() {
+        // What a move command carries: its token, or connect.sh's flags
+        // with PYO_SETUP_SCRIPTS=1.
+        fn moved(cmd: &str) -> pyo_proto::setup::Tailnet {
+            if cmd.contains("/connect.sh ") {
+                let flags = crate::sandbox::outbound::tests::script_flags(cmd);
+                return pyo_proto::setup::Tailnet {
+                    tailscale_key: flags["--tailscale-key"].clone().unwrap(),
+                    tailnet: flags["--tailnet"].clone(),
+                    expires_at: 0,
+                };
+            }
+            let words = crate::sandbox::outbound::tests::shell_words(cmd);
+            assert_eq!(words[0], "tailnet", "{cmd}");
+            pyo_proto::setup::decode(pyo_proto::setup::Kind::Tailnet, &words[1]).unwrap()
+        }
         run_big(async {
             let (s, team, cl, suffix) = holder_team(3).await;
             let (h, e, big) = (&cl[0], &cl[1], &cl[2]);
@@ -4777,11 +4792,9 @@ mod tests {
             );
             let cmd = out["commands"][0]["command"].as_str().unwrap();
             assert_eq!(out["commands"][0]["server"], "web-1");
-            assert!(
-                cmd.contains(&format!("--tailnet '{suffix}'"))
-                    && cmd.contains("tskey-auth-kMove-SECRET"),
-                "{cmd}"
-            );
+            let t = moved(cmd);
+            assert_eq!(t.tailnet.as_deref(), Some(suffix.as_str()), "{cmd}");
+            assert_eq!(t.tailscale_key, "tskey-auth-kMove-SECRET", "{cmd}");
 
             let t = of(&s.db, e).await.unwrap().unwrap();
             assert!(!t.own_client());
@@ -4822,11 +4835,9 @@ mod tests {
             ));
             let again = move_cluster(&s, e).await.unwrap();
             key.await.unwrap();
-            assert!(
-                again["commands"][0]["command"]
-                    .as_str()
-                    .unwrap()
-                    .contains("kAgain")
+            assert_eq!(
+                moved(again["commands"][0]["command"].as_str().unwrap()).tailscale_key,
+                "tskey-auth-kAgain-SECRET"
             );
             // On it: nothing to move.
             sqlx::query("UPDATE pyo.clusters SET capabilities = jsonb_build_object('tailnet', jsonb_build_array(jsonb_build_object('server', 'web-1', 'nodeId', 'nE2', 'suffix', $2::text))) WHERE id = $1")

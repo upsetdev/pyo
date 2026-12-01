@@ -1,0 +1,11 @@
+[Unit]
+Description=Renews the Pyo Sandbox tailnet certificate
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=12h
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

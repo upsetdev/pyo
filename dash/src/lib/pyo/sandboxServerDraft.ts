@@ -5,7 +5,7 @@
 /** RFC 1123 label, as format.ts has it. */
 const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
-/** What sandbox.sh takes for --edge-domain. */
+/** What a sandbox server takes as its edge domain (pyo-server, sandbox.sh). */
 export const EDGE_DOMAIN = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
 
 /** The first free "sandbox-<n>". */

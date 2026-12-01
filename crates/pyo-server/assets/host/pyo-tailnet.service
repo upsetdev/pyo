@@ -1,0 +1,6 @@
+[Unit]
+Description=Pyo: this machine on the tailnet
+After=network-online.target k3s.service tailscaled.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/pyo/tailnet-this-machine.sh

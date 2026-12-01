@@ -64,7 +64,9 @@ CLI › Run workflow) to try those builds on a branch. That run publishes
 nothing. It keeps the binaries as the run's artifacts.
 
 The release also carries Pyo's verifier, `pyo-verify-linux-x86_64` and
-`pyo-verify-linux-aarch64` (see [The verifier](#the-verifier)).
+`pyo-verify-linux-aarch64` (see [The verifier](#the-verifier)), and
+`pyo-server-linux-x86_64` and `pyo-server-linux-aarch64` beside
+`deploy/server.sh`, which installs them (see [pyo-server](#pyo-server)).
 
 The release also carries a sandbox server's files for each architecture,
 `pyo-sandbox-linux-x86_64.tar.gz` and `pyo-sandbox-linux-aarch64.tar.gz`,
@@ -348,13 +350,20 @@ release carries it as an asset. Installations find it in **Settings › Updates*
   the files in `--verifier <dir>` (`pyo-verify-linux-<arch>`, each a Linux
   program for its architecture). A server's verifier checks release.json's
   signature, then the next verifier against these.
+- `server`: the SHA-256 of the release's `pyo-server` for each
+  architecture, `{"linux-x86_64": "<sha256>", "linux-aarch64": "<sha256>"}`,
+  read from the files in `--server <dir>` (`pyo-server-linux-<arch>`, each
+  a Linux program for its architecture). `server.sh` checks the download
+  against these when it has no pins, and `pyo-server update` always.
 - `scripts`: the SHA-256 of each install script the release publishes
-  (`install.sh`, `cli.sh`, `connect.sh`, `join.sh`, `sandbox.sh`). The
-  script writes them to `--scripts <dir>`, with this version on the
-  `pyo:release-version` line of `connect.sh`, `join.sh` and `sandbox.sh`,
-  and the verifier's version and sums on the `pyo:verify-pin` lines of
-  `connect.sh`. The release uploads them from there. pyo.dev serves only
-  scripts that match these sums. The release notes list them too.
+  (`install.sh`, `cli.sh`, `connect.sh`, `join.sh`, `sandbox.sh`,
+  `server.sh`). The script writes them to `--scripts <dir>`, with this
+  version on the `pyo:release-version` line of `connect.sh`, `join.sh`,
+  `sandbox.sh` and `server.sh`, the verifier's version and sums on the
+  `pyo:verify-pin` lines of `connect.sh`, and `pyo-server`'s sums on the
+  `pyo:server-pin` lines of `server.sh`. The release uploads them from
+  there. pyo.dev serves only scripts that match these sums. The release
+  notes list them too.
 
 To try it before tagging:
 
@@ -368,12 +377,13 @@ bun run scripts/release-manifest.ts --version 0.1.0 --images ghcr.io/upsetdev \
   --database-pins "$(cargo run -q -p pyo-agent -- database-pins)" \
   --sandbox-x86_64 <64 hex> --sandbox-aarch64 <64 hex> \
   --sandbox-gvisor-x86_64 <64 hex> --sandbox-gvisor-aarch64 <64 hex> \
-  --verifier /tmp/verifier --scripts /tmp/release-scripts
+  --verifier /tmp/verifier --server /tmp/server --scripts /tmp/release-scripts
 ```
 
 `/tmp/verifier` holds `pyo-verify-linux-x86_64` and
-`pyo-verify-linux-aarch64`. Any Linux program for each architecture will
-do for a try.
+`pyo-verify-linux-aarch64`, and `/tmp/server` holds
+`pyo-server-linux-x86_64` and `pyo-server-linux-aarch64`. Any Linux
+program for each architecture will do for a try.
 
 ### Notices
 
@@ -705,12 +715,56 @@ What doesn't take a release candidate: `--version` in the scripts
 `cargo test --workspace` with the candidate's version before tagging:
 code that reads its own version as `X.Y.Z` may not expect `-rc.N`.
 
+## pyo-server
+
+`pyo-server` (`crates/pyo-server`, design in
+[docs/pyo-server.md](docs/pyo-server.md)) sets a machine up as one of
+Pyo's servers. `deploy/server.sh`, the bootstrap, downloads it for one
+release, checks it, puts it in `/usr/local/bin` and runs it:
+
+```bash
+curl -fsSL https://pyo.dev/v/<version>/server.sh | bash -s -- sandbox <token>
+```
+
+**The assets.** Each release carries `pyo-server-linux-x86_64` and
+`pyo-server-linux-aarch64`, static (musl), and `server.sh`. They're built
+as the verifier is: Linux x86-64's from `pyo.Dockerfile`'s `server`
+target, Linux on Arm's by the release workflow's `server` job on an Arm
+runner. The workflow checks that each says the release's version
+(`pyo-server version`) and is static, and logs their sizes.
+
+**The pins.** `server.sh` has two `pyo:server-pin` lines, empty in the
+repo: `PYO_SERVER_SHA256_X86_64` and `PYO_SERVER_SHA256_AARCH64`.
+`scripts/release-manifest.ts` writes the release's `pyo-server` sums on
+them in the `server.sh` the release publishes, the same sums as in
+`release.json`'s `server`, and the release on its `pyo:release-version`
+line. That copy checks the download against its pin. Any other copy
+(Pyo's own `<pyo>/install/server.sh`, a `--version` other than its own,
+a development build's `--dev-commit`) downloads cosign pinned by SHA-256,
+checks `release.json`'s signature for exactly that release's tag, and
+checks the download against its `server` sum.
+
+Before the release is signed, the workflow checks that `release.json`'s
+`server` sums are the files' and that `server.sh` carries them and the
+release. Before it's published, that the draft's `pyo-server-*` assets
+match them.
+
+**The order for Pyo Cloud.** As for the verifier: tag the release, and
+wait until the GitHub release is published and pyo.dev serves
+`https://pyo.dev/v/<version>/server.sh`. Only then deploy Pyo Cloud at
+that version. Its commands name that address, and deployed earlier they
+fetch a script that isn't there.
+
+`scripts/server.test.sh` tests `server.sh` with curl, cosign, sudo and
+`pyo-server` stubbed. CI runs it.
+
 ## Install scripts on pyo.dev
 
 pyo.dev serves the scripts each release publishes, as they are:
 
 - `https://pyo.dev/<script>`: the latest release's (`install.sh`,
-  `cli.sh`, `connect.sh`, `join.sh`, `sandbox.sh`), never cached for long.
+  `cli.sh`, `connect.sh`, `join.sh`, `sandbox.sh`, `server.sh`), never
+  cached for long.
 - `https://pyo.dev/v/<version>/<script>`: each release's, which never
   change. Pyo's commands for other machines use these when they fetch
   scripts from pyo.dev (`crates/pyo-api/src/join.rs`).
@@ -721,6 +775,11 @@ GitHub releases. For each release, it checks `release.json`'s signature
 its SHA-256 in `release.json`, and fails on any mismatch. Nothing in the
 pyo-web repo can replace them. Releases up to 0.4.2 have no sums in their
 release.json: pyo-web holds a reviewed list of theirs.
+
+pyo-web must serve `server.sh` at `/server.sh` and `/v/<version>/server.sh`
+from the first release that lists it under `scripts`. Check that it does
+before that release goes out: Pyo's commands for it name
+`https://pyo.dev/v/<version>/server.sh`.
 
 The release workflow's `site` job starts that build through a Workers Builds
 deploy hook, so pyo.dev serves a new release within minutes. The hook's
@@ -832,6 +891,10 @@ that passes. They're at `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, with
 - They're not copied to Docker Hub, and a release never reuses one.
   `waf`, `geoip` and MOCO's two are published under their own tags in
   each place.
+
+The artifact also holds `pyo-server` for each architecture, listed under
+`server` in its `release.json`. `server.sh --dev-commit <commit>` takes
+it from there.
 
 A release build sets no `PYO_DEV_COMMIT`, so its sandbox server commands
 stay a release's: `pyo.dev/v/<version>/sandbox.sh` with `--version`. See

@@ -395,8 +395,10 @@ pub(crate) async fn list_servers(
 /// Add a sandbox server
 ///
 /// Makes a server's one-time join code and the command to run on it. The
-/// code works once, for 15 minutes. The command installs Pyo's sandbox
-/// daemon, checks what the server can run (Firecracker where it has KVM,
+/// code works once, for 15 minutes. The command,
+/// `curl -fsSL <url>/server.sh | bash -s -- sandbox <token>`, runs
+/// pyo-server with one token that carries the code. It installs Pyo's
+/// sandbox daemon, checks what the server can run (Firecracker where it has KVM,
 /// gVisor elsewhere) and joins Pyo. The server then gets its work from Pyo
 /// over HTTPS: Pyo never calls it. With Tailscale set up, the command also
 /// joins your tailnet, and the terminal, files and desktop open there.
@@ -427,8 +429,8 @@ pub(crate) async fn add_server(
 ///
 /// Makes a server in the team's Hetzner project and sets it up as a sandbox
 /// server, the way Pyo makes a cluster's servers there. Read the locations,
-/// server types and prices with getCloudOptions first. On its first boot it
-/// joins your tailnet and runs sandbox.sh with a one-time code. Hetzner
+/// server types and prices with getCloudOptions first. On its first boot
+/// pyo-server joins your tailnet and sets it up with a one-time code. Hetzner
 /// Cloud servers have no KVM, so it runs sandboxes on gVisor. Follow it in
 /// the server's `cloud` (creating, booting, joining, ready) and `state`.
 /// Without `confirm` it answers 409 with the monthly price. Confirm that
@@ -484,8 +486,10 @@ async fn server_view(s: &AppState, team: Option<&str>, id: &str) -> ApiResult<Op
 ///
 /// On Pyo Cloud: adds a sandbox server to the team, or makes a new code for
 /// one that hasn't joined yet, and the command to run on it. The code works
-/// once, for 15 minutes. The command installs Pyo's sandbox daemon and
-/// joins Pyo over HTTPS. The server then gets its work from Pyo. With
+/// once, for 15 minutes. The command,
+/// `curl -fsSL <url>/server.sh | bash -s -- sandbox <token>`, runs
+/// pyo-server with one token that carries the code. It installs Pyo's
+/// sandbox daemon and joins Pyo over HTTPS. The server then gets its work from Pyo. With
 /// Tailscale on Integrations, the command also joins your tailnet with a
 /// key from your team's Tailscale, and the terminal, files and desktop
 /// open there. Without, the server joins with its code alone, the terminal
@@ -583,7 +587,8 @@ pub(crate) async fn keep_server(
 /// Remove a sandbox server
 ///
 /// Deletes its sandboxes where it still answers, and forgets it. To take the
-/// daemon off the server, run `sandbox.sh --uninstall` there. A server Pyo
+/// daemon off the server, run `pyo-server uninstall` there. A server set up
+/// with sandbox.sh before 0.53.0 takes `sandbox.sh --uninstall`. A server Pyo
 /// made at a cloud provider leaves your tailnet and is deleted there, which
 /// takes `confirm`. With `draft`, only a server that never joined is
 /// removed, and one that joined is left alone.

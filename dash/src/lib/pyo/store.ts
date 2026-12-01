@@ -416,6 +416,9 @@ export function getState() {
 }
 
 /** What an invite op answers: whether it was emailed, and the link to share. */
+/** A builder's join command: where its script is, and whether it carries a Tailscale key. */
+export type BuilderCommand = { command: string; scriptUrl: string; tailscale: boolean };
+
 export type InviteResult = {
   emailed: boolean;
   emailError?: string;
@@ -2819,9 +2822,9 @@ export const api = {
     });
     return r ? { id, command: r.command } : null;
   },
-  async rotateBuilderToken(id: string): Promise<string | null> {
-    const r = await send<{ command: string }>("rotateBuilderToken", { id });
-    return r?.command ?? null;
+  async rotateBuilderToken(id: string): Promise<BuilderCommand | null> {
+    const r = await send<BuilderCommand>("rotateBuilderToken", { id });
+    return r ? { command: r.command, scriptUrl: r.scriptUrl, tailscale: r.tailscale } : null;
   },
   removeBuilder(id: string) {
     update((s) => {

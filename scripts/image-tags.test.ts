@@ -97,7 +97,8 @@ test("MOCO's Dockerfile pins what it builds from", () => {
 test("release.json pins waf, geoip and MOCO's under their own tags", () => {
   const dir = mkdtempSync(join(tmpdir(), "pyo-image-tags-"));
   try {
-    // Any Linux program for each architecture does as a verifier here.
+    // Any Linux program for each architecture does as a verifier and a
+    // pyo-server here.
     for (const [arch, machine] of [
       ["x86_64", 62],
       ["aarch64", 183],
@@ -108,6 +109,7 @@ test("release.json pins waf, geoip and MOCO's under their own tags", () => {
       elf[5] = 1;
       elf.writeUInt16LE(machine, 18);
       writeFileSync(join(dir, `pyo-verify-linux-${arch}`), elf);
+      writeFileSync(join(dir, `pyo-server-linux-${arch}`), elf);
     }
     const version = readFileSync(join(root, "Cargo.toml"), "utf8").match(/^version = "(.+)"$/m)![1];
     const digest = `sha256:${"a".repeat(64)}`;
@@ -123,7 +125,7 @@ test("release.json pins waf, geoip and MOCO's under their own tags", () => {
       ...["--agent-access", "0123456789abcdef"],
       ...["--database-pins", JSON.stringify({ mysql: `ghcr.io/example/mysql:8@sha256:${sum}` })],
       ...["x86_64", "aarch64"].flatMap((a) => [`--sandbox-${a}`, sum, `--sandbox-gvisor-${a}`, sum]),
-      ...["--verifier", dir, "--scripts", join(dir, "scripts")],
+      ...["--verifier", dir, "--server", dir, "--scripts", join(dir, "scripts")],
     ]);
     if (out.code !== 0) throw new Error(out.stderr);
     const release = JSON.parse(out.stdout);
@@ -135,6 +137,13 @@ test("release.json pins waf, geoip and MOCO's under their own tags", () => {
     expect(release.images.pyo).toBe(`ghcr.io/upsetdev/pyo:${version}@${digest}`);
     expect(release.images.agent).toBe(`ghcr.io/upsetdev/pyo-agent:${version}@${digest}`);
     expect(release.images.postgres18).toBe(`ghcr.io/upsetdev/pyo-postgres:18-${version}@${digest}`);
+    // pyo-server's sums, listed and on server.sh's pyo:server-pin lines.
+    const serverSh = readFileSync(join(dir, "scripts", "server.sh"), "utf8");
+    for (const arch of ["x86_64", "aarch64"]) {
+      const s = release.server[`linux-${arch}`];
+      expect(s).toMatch(/^[0-9a-f]{64}$/);
+      expect(serverSh).toContain(`\nPYO_SERVER_SHA256_${arch.toUpperCase()}="${s}" # pyo:server-pin ${arch}\n`);
+    }
     expect(release.mirrors["registry:3.1.2"]).toMatch(/^docker\.io\/library\/registry:3\.1\.2@sha256:[0-9a-f]{64}$/);
     // The manifests hand Pyo and its worker the same two references.
     const manifests = JSON.stringify(release.manifests);
