@@ -51,6 +51,9 @@ jobs:
       - run: bash scripts/install.test.sh
       # sandbox.sh's functions, with the machine's commands stubbed.
       - run: bash scripts/sandbox.test.sh
+      # server.sh, the bootstrap, with curl, cosign, sudo and pyo-server
+      # stubbed.
+      - run: bash scripts/server.test.sh
       - name: Check migrations
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
