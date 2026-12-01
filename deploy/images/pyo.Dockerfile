@@ -36,10 +36,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends musl-tools && r
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-# pyo-api serves the sandbox server's installer and the host units
-# from install.sh (include_str! in join.rs).
+# pyo-api serves the sandbox server's installer, pyo-server's bootstrap
+# and the host units from install.sh (include_str! in join.rs).
+# pyo-server carries k3s's pins (include_str! in host/k3s.rs).
 COPY deploy/sandbox.sh ./deploy/sandbox.sh
 COPY deploy/install.sh ./deploy/install.sh
+COPY deploy/server.sh ./deploy/server.sh
+COPY deploy/k3s.env ./deploy/k3s.env
 ARG CARGO_PROFILE=release
 # A development build's commit (40 hex): pyo-api then gives sandbox servers
 # the files CI published for it (.github/workflows/dev-images.yml), not a
