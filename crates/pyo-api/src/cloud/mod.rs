@@ -483,7 +483,7 @@ pub fn user_data(b: &Boot, ssh_key: Option<&str>) -> ApiResult<String> {
     };
     file(&mut out, "tailscale-key", "0600", "|-", b.tailscale_key);
     file(&mut out, "code", "0600", "|-", b.code);
-    file(&mut out, "boot.sh", "0700", "|", &*BOOT_SCRIPT);
+    file(&mut out, "boot.sh", "0700", "|", &BOOT_SCRIPT);
     out.push_str(&format!(
         "runcmd:\n  - [bash, {BOOT_DIR}/boot.sh, \"{}\", \"{}\", \"{}\", \"{}\", \"{}\"]\n",
         b.pyo,
