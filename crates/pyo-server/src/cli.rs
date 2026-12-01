@@ -7,7 +7,7 @@ use pyo_proto::setup::{self, Kind};
 use pyo_verify::version::Version;
 
 use crate::{
-    cmd::{sandbox, status, token, uninstall, update},
+    cmd::{join, sandbox, status, token, uninstall, update},
     release::{self, Build},
     state::State,
     sys::{self, Ctx, LOG, Problem},
@@ -28,6 +28,8 @@ pub struct Cli {
 pub enum Cmd {
     /// Make this machine a sandbox server, or update its daemon
     Sandbox(Box<SandboxArgs>),
+    /// Join this machine to a cluster, or bring a joined server up to date
+    Join(Box<JoinArgs>),
     /// Bring pyo-server to the release Pyo runs, then refresh this machine
     Update {
         /// This release instead of the one Pyo runs
@@ -110,6 +112,35 @@ pub struct SandboxArgs {
     pub uninstall: bool,
 }
 
+#[derive(Args, Debug, Default)]
+pub struct JoinArgs {
+    /// The token in Pyo's command, or - to paste it
+    pub token: Option<String>,
+    /// Read the token from this file
+    #[arg(long, value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+    // join.sh's flags, for the script that will run pyo-server in its
+    // place. They fill what a token fills.
+    #[arg(long, hide = true)]
+    pub server: Option<String>,
+    #[arg(long = "token", id = "k3s_token", hide = true)]
+    pub k3s_token: Option<String>,
+    #[arg(long, hide = true)]
+    pub name: Option<String>,
+    #[arg(long = "k3s", hide = true)]
+    pub k3s_version: Option<String>,
+    #[arg(long, hide = true)]
+    pub tailscale_key: Option<String>,
+    #[arg(long, hide = true)]
+    pub builder: bool,
+    #[arg(long, hide = true)]
+    pub registry: Option<String>,
+    #[arg(long, hide = true)]
+    pub registry_token: Option<String>,
+    #[arg(long, hide = true, env = "PYO_VERSION")]
+    pub version: Option<String>,
+}
+
 /// What the environment says.
 #[derive(Debug, Default, Clone)]
 pub struct Vars {
@@ -139,16 +170,17 @@ fn some(v: Option<String>) -> Option<String> {
 /// The token: the argument, `-` to paste it, `--token-file`, or
 /// `PYO_SERVER_TOKEN`.
 fn token_text(
-    a: &SandboxArgs,
+    token: Option<&str>,
+    token_file: Option<&std::path::Path>,
     vars: &Vars,
     paste: &dyn Fn() -> Option<String>,
 ) -> Result<Option<String>, Problem> {
-    match a.token.as_deref() {
+    match token {
         Some("-") => paste()
             .map(Some)
             .ok_or_else(|| Problem::new("No token was pasted. Run the command again and paste it.")),
         Some(t) => Ok(Some(t.to_owned())),
-        None => match &a.token_file {
+        None => match token_file {
             Some(f) => std::fs::read_to_string(f)
                 .map(|t| Some(t.trim().to_owned()))
                 .map_err(|e| {
@@ -160,6 +192,66 @@ fn token_text(
             None => Ok(vars.token.clone()),
         },
     }
+}
+
+/// `--version X` names this binary's own release.
+fn same_release(v: &str, build: &Build) -> Result<(), Problem> {
+    let v = v.trim_start_matches('v');
+    let Some(asked) = Version::parse(v) else {
+        return Err(Problem::new(format!("\"{v}\" isn't a release version, like 0.4.0.")));
+    };
+    if *build != Build::Release(asked) {
+        return Err(Problem::new(format!(
+            "This is pyo-server {}, and the command is for Pyo {asked}. Copy the command from Pyo again.",
+            build.version()
+        )));
+    }
+    Ok(())
+}
+
+/// What `pyo-server join` is asked, from a token or join.sh's flags.
+pub fn join_ask(
+    a: JoinArgs,
+    vars: &Vars,
+    build: &Build,
+    paste: &dyn Fn() -> Option<String>,
+) -> Result<join::Ask, Problem> {
+    if let Some(v) = some(a.version.clone()) {
+        same_release(&v, build)?;
+    }
+    let flags = a.server.is_some()
+        || a.k3s_token.is_some()
+        || a.name.is_some()
+        || a.k3s_version.is_some()
+        || a.tailscale_key.is_some()
+        || a.builder
+        || a.registry.is_some()
+        || a.registry_token.is_some();
+    let text = token_text(a.token.as_deref(), a.token_file.as_deref(), vars, paste)?;
+    let join = match text {
+        Some(_) if flags => {
+            return Err(Problem::new(
+                "Give the token or join.sh's flags, not both. Copy the command from Pyo again.",
+            ));
+        }
+        Some(t) => setup::decode::<setup::Join>(Kind::Join, &t)
+            .map_err(|r| token::refused(r, Kind::Join))?,
+        None if flags => setup::Join {
+            server: some(a.server).unwrap_or_default(),
+            k3s_token: some(a.k3s_token).unwrap_or_default(),
+            name: some(a.name).unwrap_or_default(),
+            k3s_version: some(a.k3s_version).unwrap_or_default(),
+            builder: a.builder,
+            tailscale_key: some(a.tailscale_key).or_else(|| vars.ts_authkey.clone()),
+            registry: match (some(a.registry), some(a.registry_token)) {
+                (Some(host), Some(token)) => Some(setup::Registry { host, token }),
+                _ => None,
+            },
+            expires_at: 0,
+        },
+        None => setup::Join::default(),
+    };
+    Ok(join::Ask { join })
 }
 
 /// What `pyo-server sandbox` is asked, from a token or sandbox.sh's flags.
@@ -178,17 +270,8 @@ pub fn sandbox_ask(
             "Give --version or --dev-commit, not both. Copy the full command from Pyo.",
         ));
     }
-    let own = build.version();
     if let Some(v) = version {
-        let v = v.trim_start_matches('v');
-        let Some(asked) = Version::parse(v) else {
-            return Err(Problem::new(format!("\"{v}\" isn't a release version, like 0.4.0.")));
-        };
-        if *build != Build::Release(asked) {
-            return Err(Problem::new(format!(
-                "This is pyo-server {own}, and the command is for Pyo {asked}. Copy the command from Pyo again."
-            )));
-        }
+        same_release(&v, build)?;
     }
     if let Some(c) = commit {
         if release::dev_commit(Some(&c)).is_none() {
@@ -210,7 +293,7 @@ pub fn sandbox_ask(
         || a.code.is_some()
         || a.tailscale_key.is_some()
         || a.no_tailscale;
-    let text = token_text(&a, vars, paste)?;
+    let text = token_text(a.token.as_deref(), a.token_file.as_deref(), vars, paste)?;
     let join = match text {
         Some(_) if flags => {
             return Err(Problem::new(
@@ -325,8 +408,17 @@ pub fn run(cli: Cli, ctx: &Ctx, vars: &Vars, paste: &dyn Fn() -> Option<String>)
                 1
             }
         },
+        Cmd::Join(a) => match join_ask(*a, vars, &ctx.build, paste) {
+            Ok(ask) => changing(ctx, "join", |ctx| join::run(ctx, ask)),
+            Err(p) => {
+                ctx.ui.error(&p.plain);
+                1
+            }
+        },
         Cmd::Update { version } => changing(ctx, "update", |ctx| {
             match update::run(ctx, version.as_deref())? {
+                // This machine's own refresh.
+                update::Next::Refresh if join::joined(ctx) => join::run(ctx, join::Ask::default()),
                 update::Next::Refresh => sandbox::run(ctx, sandbox::Ask::default()),
                 update::Next::HandedOver => Ok(()),
             }

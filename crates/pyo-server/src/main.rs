@@ -14,7 +14,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let changes = matches!(
         cli.cmd,
-        cli::Cmd::Sandbox(_) | cli::Cmd::Update { .. } | cli::Cmd::Uninstall
+        cli::Cmd::Sandbox(_) | cli::Cmd::Join(_) | cli::Cmd::Update { .. } | cli::Cmd::Uninstall
     );
     // SAFETY: geteuid has no preconditions.
     let root_user = unsafe { libc::geteuid() } == 0;
