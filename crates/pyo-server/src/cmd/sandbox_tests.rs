@@ -1181,6 +1181,9 @@ fn uninstall_leaves_nothing_of_the_daemon() {
     k.tools.says("ufw status", true, "Status: active\n80/tcp ALLOW Anywhere # Pyo sandbox edge\n");
     k.tools.clear();
     k.out.clear();
+    // Without an edge domain there's no certificate timer, and systemctl
+    // refuses it: the daemon still stops.
+    k.tools.says("systemctl disable --now pyo-sandbox-cert.timer", false, "");
     // --dry-run says it and changes nothing.
     crate::cmd::uninstall::run(&k.ctx(), true).unwrap();
     assert_eq!(k.tools.log(), "", "a dry run runs nothing");
@@ -1190,7 +1193,8 @@ fn uninstall_leaves_nothing_of_the_daemon() {
     crate::cmd::uninstall::run(&k.ctx(), false).unwrap();
     let log = k.tools.log();
     for want in [
-        "systemctl disable --now pyo-sandbox pyo-sandbox-cert.timer",
+        "systemctl disable --now pyo-sandbox\n",
+        "systemctl disable --now pyo-sandbox-cert.timer",
         "kill -9 41",
         "/usr/local/lib/pyo-sandbox/runsc --root=/var/lib/pyo-sandbox/runsc delete --force sbx_a",
         "umount /var/lib/pyo-sandbox/a/b\numount /var/lib/pyo-sandbox/a",
