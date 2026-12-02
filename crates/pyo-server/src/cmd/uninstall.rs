@@ -81,7 +81,11 @@ pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), Problem> {
         return Ok(());
     }
     ctx.ui.say("Removing the Pyo sandbox daemon");
-    ctx.run(&["systemctl", "disable", "--now", "pyo-sandbox", "pyo-sandbox-cert.timer"]);
+    // One at a time: the certificate's timer is there only with an edge
+    // domain, and systemctl refuses a list with a unit it doesn't have,
+    // which left the daemon running.
+    ctx.run(&["systemctl", "disable", "--now", "pyo-sandbox"]);
+    ctx.run(&["systemctl", "disable", "--now", "pyo-sandbox-cert.timer"]);
     // Its sandboxes: the VMs it started outlive it by design.
     for pid in processes_in(ctx, "firecracker", DATA) {
         ctx.run(&["kill", "-9", pid.as_str()]);
