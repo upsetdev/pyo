@@ -10,7 +10,10 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::{api::Api, ui};
+use crate::{
+    api::{Api, State},
+    ui,
+};
 
 pub struct Opts<'a> {
     pub team: Option<&'a str>,
@@ -66,7 +69,13 @@ pub async fn deploy(api: &Api, file: &Path, o: Opts<'_>) -> Result<()> {
         .filter(|s| s["status"] == "notInFile" && s["fromFile"] == true && o.prune)
         .count();
     if changing == 0 && deleting == 0 {
-        println!("Nothing to change.");
+        ui::ok("Everything is up to date.");
+        // Where it runs, since nothing new is deployed to say so.
+        if let Ok(state) = api.state().await {
+            for l in where_lines(&state, &api.base, &plan) {
+                println!("{l}");
+            }
+        }
         return Ok(());
     }
     if o.dry_run {
@@ -249,7 +258,7 @@ pub fn sync_lines(plan: &Value, prune: bool) -> Vec<String> {
                 "not in the file. --prune deletes it.".to_owned(),
             ),
             "notInFile" => (ui::dim("-"), "not in the file, kept".to_owned()),
-            _ => (ui::dim("="), "unchanged".to_owned()),
+            _ => (ui::dim("·"), "up to date".to_owned()),
         };
         out.push(format!("  {mark} {} {}", ui::bold(name), ui::dim(&words)));
         for c in s["changes"].as_array().into_iter().flatten() {
@@ -286,6 +295,39 @@ pub fn sync_lines(plan: &Value, prune: bool) -> Vec<String> {
     }
     out.extend(warning_lines(&plan["warnings"]));
     out
+}
+
+/// Each of the file's services and where to open it: its domains, else
+/// its page on the dashboard.
+fn where_lines(state: &State, base: &str, plan: &Value) -> Vec<String> {
+    let project = &plan["project"]["id"];
+    plan["services"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["status"] != "notInFile")
+        .filter_map(|s| {
+            state
+                .services()
+                .iter()
+                .find(|x| &x["projectId"] == project && x["name"] == s["name"])
+        })
+        .map(|svc| {
+            let domains: Vec<String> = svc["domains"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d["hostname"].as_str())
+                .map(|h| format!("https://{h}"))
+                .collect();
+            let at = if domains.is_empty() {
+                state.service_url(base, svc)
+            } else {
+                domains.join(", ")
+            };
+            format!("  {} {at}", ui::bold(svc["name"].as_str().unwrap_or("")))
+        })
+        .collect()
 }
 
 fn print_sync(plan: &Value, prune: bool) {
@@ -461,12 +503,40 @@ mod tests {
       domain api.example.com: added
       env DATABASE_URL: It's a secret in Pyo, so its value stays.
   + worker added
-  = db unchanged
+  · db up to date
   - old not in the file. --prune deletes it.
   - hand not in the file, kept
 Pyo leaves these as they are. Change them by hand:
   ! db, volume db-data: It's mounted at /var/lib/postgresql/data in Pyo and /data in the file. Detach it and attach it at /data to move it."
         );
         assert!(plain(sync_lines(&plan, true)).contains("- old not in the file, so it's deleted"));
+    }
+
+    #[test]
+    fn nothing_to_change_says_where_each_service_runs() {
+        let plan = json!({
+            "project": { "id": "prj_a", "name": "shop" },
+            "services": [
+                { "name": "web", "status": "unchanged" },
+                { "name": "worker", "status": "unchanged" },
+                { "name": "old", "status": "notInFile" }
+            ]
+        });
+        let state = State(json!({
+            "teams": [{ "id": "team_a", "slug": "acme" }],
+            "projects": [{ "id": "prj_a", "namespace": "shop" }],
+            "services": [
+                { "id": "svc_1", "name": "web", "projectId": "prj_a", "teamId": "team_a",
+                  "domains": [{ "hostname": "web.example.com" }] },
+                { "id": "svc_2", "name": "worker", "projectId": "prj_a", "teamId": "team_a", "domains": [] },
+                { "id": "svc_3", "name": "old", "projectId": "prj_a", "teamId": "team_a", "domains": [] },
+                { "id": "svc_4", "name": "web", "projectId": "prj_b", "teamId": "team_a" }
+            ]
+        }));
+        assert_eq!(
+            plain(where_lines(&state, "https://pyo.example.com", &plan)),
+            "  web https://web.example.com
+  worker https://pyo.example.com/acme/shop/worker"
+        );
     }
 }
