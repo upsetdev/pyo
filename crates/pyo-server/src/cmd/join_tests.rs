@@ -250,6 +250,10 @@ fn join_sh_s_flags_and_the_token_ask_the_same() {
     assert!(tailnet(&["pyo-server", "tailnet", &tt, "--version", "0.53.0"]).is_ok());
     assert!(tailnet(&["pyo-server", "tailnet", &tt, "--dev-commit", &dev]).is_err());
     let Cmd::Connect(_) = Cli::try_parse_from(["pyo-server", "connect", "--dev-commit", dev.as_str()]).unwrap().cmd else { panic!() };
+    // --version and -V are the version command, as most programs take them.
+    for flag in ["--version", "-V", "version"] {
+        let Cmd::Version = Cli::try_parse_from(["pyo-server", flag]).unwrap().cmd else { panic!("{flag}") };
+    }
 }
 
 #[test]

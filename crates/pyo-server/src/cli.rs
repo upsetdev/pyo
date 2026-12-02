@@ -76,6 +76,7 @@ pub enum Cmd {
         cmd: TokenCmd,
     },
     /// Print this pyo-server's version
+    #[command(long_flag = "version", short_flag = 'V')]
     Version,
     /// A server Pyo made at Hetzner, on its first boot (boot.sh runs it)
     #[command(hide = true)]
