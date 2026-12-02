@@ -20,7 +20,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 base64 = { workspace = true }
 hex = "0.4.3"
 libc = "0.2.191"
-pyo-proto = { version = "0.53.0-rc.3", path = "../pyo-proto", features = ["setup"] }
+pyo-proto = { version = "0.53.0-rc.4", path = "../pyo-proto", features = ["setup"] }
 pyo-sigstore = { path = "../pyo-sigstore" }
 # Shared with the verifier: Problem, write_atomic, read_limited, Version
 # and the hand-over to a new binary. No line of the verifier moved.
