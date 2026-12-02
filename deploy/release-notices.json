@@ -1,6 +1,11 @@
 {
-  "version": "0.53.0-rc.4",
+  "version": "0.53.0",
   "minFrom": null,
-  "manualOnly": false,
-  "beforeYouUpdate": []
+  "manualOnly": true,
+  "beforeYouUpdate": [
+    "A sandbox server without Tailscale gets the fix for failed calls when its daemon updates: run its command again on the server, or sudo pyo-server update --version 0.53.0. Its sandboxes keep running.",
+    "The commands for adding a cluster, a server or a sandbox server now run pyo-server. Commands copied before the update keep working.",
+    "Each cluster's builders restart once after its agent updates, between builds.",
+    "Pyo Static restarts once on each cluster that has a static site."
+  ]
 }
