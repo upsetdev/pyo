@@ -114,6 +114,58 @@ pub fn slim_pod(mut p: Pod) -> Pod {
     p
 }
 
+/// The server pod `p` runs on, once it's placed.
+pub fn node_of(p: &Pod) -> Option<&str> {
+    p.spec.as_ref()?.node_name.as_deref()
+}
+
+/// Whether an error reading a pod's output or opening a shell in it says
+/// the control plane can't reach the server the pod runs on: its kubelet
+/// (port 10250) through the API server's proxy.
+pub fn unreachable(e: &str) -> bool {
+    let e = e.to_lowercase();
+    e.contains("proxy error")
+        || e.contains("while dialing")
+        || e.contains("502 bad gateway")
+        || (e.contains(":10250")
+            && [
+                "connection refused",
+                "timeout",
+                "no route to host",
+                "unreachable",
+            ]
+            .iter()
+            .any(|w| e.contains(w)))
+}
+
+/// "Pyo can't reach the server it runs on", with the server's name when
+/// it's known.
+pub fn unreachable_server(node: Option<&str>) -> String {
+    match node {
+        Some(n) if !n.is_empty() => format!("Pyo can't reach the server it runs on ({n})."),
+        _ => "Pyo can't reach the server it runs on.".into(),
+    }
+}
+
+/// What a user sees when a pod's output can't be read, in plain words,
+/// from the error reading it. `node` is the server the pod runs on.
+pub fn log_error(e: &str, node: Option<&str>) -> String {
+    if unreachable(e) {
+        return format!("Can't read this pod's output: {}", unreachable_server(node));
+    }
+    if [
+        "is waiting to start",
+        "ContainerCreating",
+        "PodInitializing",
+    ]
+    .iter()
+    .any(|w| e.contains(w))
+    {
+        return "No output yet: it's starting.".into();
+    }
+    "Can't read this pod's output right now.".into()
+}
+
 fn slim_container(c: Container) -> Container {
     Container {
         name: c.name,
@@ -197,5 +249,43 @@ mod tests {
         let st = s.status.as_ref().unwrap();
         assert_eq!(st.container_statuses.as_ref().unwrap()[0].restart_count, 2);
         assert_eq!(st.pod_ip.as_deref(), Some("10.0.0.5"));
+    }
+
+    #[test]
+    fn a_server_out_of_reach_is_named() {
+        let proxy = r#"ApiError: Get "https://100.64.0.7:10250/containerLogs/db-shop/main-1-initdb-k97zw/initdb?tailLines=200&timestamps=true": proxy error from 127.0.0.1:6443 while dialing 100.64.0.7:10250, code 502: 502 Bad Gateway: (Status { status: Some(Failure), code: 500, message: "Get \"https://100.64.0.7:10250/containerLogs/...\": proxy error from 127.0.0.1:6443 while dialing 100.64.0.7:10250, code 502: 502 Bad Gateway", metadata: Some(ListMeta { continue_: None, remaining_item_count: None, resource_version: None, self_link: None }), reason: "", details: None })"#;
+        let refused = r#"ApiError: Get "https://100.64.0.7:10250/containerLogs/shop/web-5d9c-x2x/app": dial tcp 100.64.0.7:10250: connect: connection refused: InternalError (ErrorResponse { status: "Failure", message: "Get \"https://100.64.0.7:10250/containerLogs/shop/web-5d9c-x2x/app\": dial tcp 100.64.0.7:10250: connect: connection refused", reason: "InternalError", code: 500 })"#;
+        let timeout = r#"ApiError: Get "https://100.64.0.7:10250/containerLogs/shop/web-5d9c-x2x/app": dial tcp 100.64.0.7:10250: i/o timeout: InternalError (ErrorResponse { status: "Failure", reason: "InternalError", code: 500 })"#;
+        for e in [proxy, refused, timeout] {
+            assert_eq!(
+                log_error(e, Some("server-1")),
+                "Can't read this pod's output: Pyo can't reach the server it runs on (server-1)."
+            );
+        }
+        assert_eq!(
+            log_error(proxy, None),
+            "Can't read this pod's output: Pyo can't reach the server it runs on."
+        );
+    }
+
+    #[test]
+    fn a_pod_starting_has_no_output_yet() {
+        let creating = r#"ApiError: container "app" in pod "web-5d9c-x2x" is waiting to start: ContainerCreating: BadRequest (ErrorResponse { status: "Failure", message: "container \"app\" in pod \"web-5d9c-x2x\" is waiting to start: ContainerCreating", reason: "BadRequest", code: 400 })"#;
+        let init = r#"ApiError: container "postgres" in pod "main-1" is waiting to start: PodInitializing: BadRequest (ErrorResponse { status: "Failure", reason: "BadRequest", code: 400 })"#;
+        for e in [creating, init] {
+            assert_eq!(
+                log_error(e, Some("server-1")),
+                "No output yet: it's starting."
+            );
+        }
+    }
+
+    #[test]
+    fn other_errors_say_nothing_raw() {
+        let gone = r#"ApiError: pods "web-5d9c-x2x" not found: NotFound (ErrorResponse { status: "Failure", message: "pods \"web-5d9c-x2x\" not found", reason: "NotFound", code: 404 })"#;
+        assert_eq!(
+            log_error(gone, Some("server-1")),
+            "Can't read this pod's output right now."
+        );
     }
 }
