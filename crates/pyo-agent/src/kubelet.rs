@@ -44,10 +44,57 @@ pub struct Stats {
     pub pods: HashMap<(String, String), PodStats>,
     /// (namespace, claim) -> the volume's space.
     pub volumes: HashMap<(String, String), FsUsage>,
+    /// Servers the control plane can't reach: their kubelet didn't answer
+    /// through it twice in a row ([`UNREACHABLE_AFTER`]). Logs, exec and
+    /// the cluster's own traffic to them fail too.
+    pub unreachable: std::collections::HashSet<String>,
 }
 
 /// Last counter readings, for rates: key -> (bytes, at in seconds).
 static LAST: Mutex<Option<HashMap<String, (u64, f64)>>> = Mutex::new(None);
+
+/// Each server's failed reads in a row, for [`Stats::unreachable`].
+static MISSED: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+/// How many reads in a row may fail before a server counts as unreachable:
+/// one can time out on a busy server.
+const UNREACHABLE_AFTER: u32 = 2;
+
+/// Whether a failed read says the control plane can't reach the server
+/// (its tunnel or the network), rather than, say, a refused permission.
+fn unreachable_error(e: &str) -> bool {
+    [
+        "proxy error",
+        "while dialing",
+        "502",
+        "connection refused",
+        "i/o timeout",
+        "no route to host",
+        "failed to find Session",
+    ]
+    .iter()
+    .any(|s| e.contains(s))
+}
+
+/// The servers missed `UNREACHABLE_AFTER` times in a row, given which
+/// missed this time (`missed`), counting in `counts`. A server read fine
+/// starts over.
+fn count_missed(counts: &mut HashMap<String, u32>, nodes: &[String], missed: &[String]) -> Vec<String> {
+    counts.retain(|n, _| nodes.contains(n));
+    for n in nodes {
+        if missed.contains(n) {
+            *counts.entry(n.clone()).or_default() += 1;
+        } else {
+            counts.remove(n);
+        }
+    }
+    let mut out: Vec<String> = counts
+        .iter()
+        .filter(|(_, c)| **c >= UNREACHABLE_AFTER)
+        .map(|(n, _)| n.clone())
+        .collect();
+    out.sort();
+    out
+}
 
 /// Bytes per second between two readings of a cumulative counter. None for
 /// the first reading, a counter that went back (the server or pod restarted:
@@ -72,27 +119,42 @@ pub async fn collect(
     let fetches = nodes.iter().map(|n| async move {
         let req = http::Request::get(format!("/api/v1/nodes/{n}/proxy/stats/summary")).body(vec![]);
         let Ok(req) = req else {
-            return (n.clone(), None);
+            return (n.clone(), None, false);
         };
         let body = tokio::time::timeout(TIMEOUT, client.request_text(req)).await;
-        let v = match body {
-            Ok(Ok(text)) => serde_json::from_str::<Value>(&text).ok(),
+        let (v, missed) = match body {
+            Ok(Ok(text)) => (serde_json::from_str::<Value>(&text).ok(), false),
             Ok(Err(e)) => {
                 tracing::debug!(node = %n, error = %e, "kubelet stats summary failed");
-                None
+                (None, unreachable_error(&e.to_string()))
             }
             Err(_) => {
                 tracing::debug!(node = %n, "kubelet stats summary timed out");
-                None
+                (None, true)
             }
         };
-        (n.clone(), v)
+        (n.clone(), v, missed)
     });
     let summaries = futures::future::join_all(fetches).await;
+    let missed: Vec<String> = summaries
+        .iter()
+        .filter(|(_, _, m)| *m)
+        .map(|(n, _, _)| n.clone())
+        .collect();
+    let mut out = Stats::default();
+    {
+        let mut counts = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+        let counts = counts.get_or_insert_with(HashMap::new);
+        for n in count_missed(counts, nodes, &missed) {
+            if counts.get(&n) == Some(&UNREACHABLE_AFTER) {
+                tracing::warn!(node = %n, "the control plane can't reach this server's kubelet");
+            }
+            out.unreachable.insert(n);
+        }
+    }
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let last = last.get_or_insert_with(HashMap::new);
-    let mut out = Stats::default();
-    for (node, summary) in summaries {
+    for (node, summary, _) in summaries {
         if let Some(s) = summary {
             parse(&node, &s, claims, last, &mut out);
         }
@@ -301,5 +363,32 @@ mod tests {
             &mut out,
         );
         assert_eq!(out.nodes["x"], NodeStats::default());
+    }
+
+    #[test]
+    fn a_server_missed_twice_in_a_row_is_unreachable() {
+        let nodes = ["a".to_owned(), "b".to_owned()];
+        let mut counts = HashMap::new();
+        let b = ["b".to_owned()];
+        assert!(count_missed(&mut counts, &nodes, &b).is_empty(), "once can be a slow answer");
+        assert_eq!(count_missed(&mut counts, &nodes, &b), ["b"]);
+        assert_eq!(count_missed(&mut counts, &nodes, &b), ["b"]);
+        // Read fine: it starts over.
+        assert!(count_missed(&mut counts, &nodes, &[]).is_empty());
+        assert!(count_missed(&mut counts, &nodes, &b).is_empty());
+        // A server that left is forgotten.
+        assert!(count_missed(&mut counts, &["a".to_owned()], &[]).is_empty());
+        assert!(counts.is_empty());
+    }
+
+    #[test]
+    fn only_a_server_out_of_reach_counts() {
+        assert!(unreachable_error(
+            "ApiError: Get \"https://100.64.0.9:10250/stats/summary\": proxy error from 127.0.0.1:6443 while dialing 100.64.0.9:10250, code 502: 502 Bad Gateway"
+        ));
+        assert!(unreachable_error("dial tcp 10.0.0.10:10250: i/o timeout"));
+        assert!(!unreachable_error(
+            "ApiError: nodes \"server-1\" is forbidden: User \"system:serviceaccount:pyo-system:pyo-agent\" cannot get resource \"nodes/proxy\": Forbidden (403)"
+        ));
     }
 }

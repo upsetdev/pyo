@@ -27,7 +27,7 @@ import {
 } from "~/components/pyo/infra";
 import { regionOf } from "~/lib/pyo/location";
 import { ActivityRows } from "~/components/pyo/widgets";
-import { Dot, type Tone } from "~/components/ui/Badge";
+import { Dot, downLabel, type Tone } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import {
   Callout,
@@ -68,11 +68,7 @@ function serverState(n: ClusterServer): { tone: Tone; label: string } {
           tone: "warning",
           label: n.removal.state === "drained" ? "Drained" : "Removing",
         };
-  if (n.status !== "ready")
-    return {
-      tone: "danger",
-      label: n.status === "not_ready" ? "Offline" : "Unknown",
-    };
+  if (n.status !== "ready") return { tone: "danger", label: downLabel(n.status) };
   if (n.maintenance) return { tone: "warning", label: "Maintenance" };
   if (!n.schedulable) return { tone: "warning", label: "Scheduling paused" };
   return { tone: "success", label: "Online" };
