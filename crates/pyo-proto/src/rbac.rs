@@ -2806,6 +2806,9 @@ mod tests {
     /// copy at ghcr.io/upsetdev/pyo-mirror. As with 0.51.1, a cluster gets
     /// the chart with its connect command (the one Pyo runs on runs it by
     /// itself), and runs on the chart it has until then.
+    /// The gateway hardening changes no role, but Envoy Gateway's chart
+    /// moves to v1.9.4: as above, a cluster gets it with its connect
+    /// command, and runs on the chart it has until then.
     #[test]
     fn the_roles_are_as_0_52_1s() {
         assert_eq!(
@@ -2814,7 +2817,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "54bfe18b32132112"
+            "5a6c591c4b0cc968"
         );
     }
 

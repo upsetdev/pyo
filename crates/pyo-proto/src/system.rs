@@ -2578,30 +2578,35 @@ mod tests {
             .expect("the patch sets the shutdown manager")
     }
 
+    /// A controller's own defaults: Envoy's image, and its version (the
+    /// shutdown manager's tag when nothing names one). 0.51.0's chart ran
+    /// Envoy Gateway v1.9.3, this release's runs [`super::ENVOY_GATEWAY_VERSION`].
+    const OLD_CONTROLLER: (&str, &str) = ("docker.io/envoyproxy/envoy:distroless-v1.39.5", "v1.9.3");
+    const NEW_CONTROLLER: (&str, &str) = ("docker.io/envoyproxy/envoy:distroless-v1.39.6", super::ENVOY_GATEWAY_VERSION);
+
     /// The controller's settings, as the chart renders them: what the
-    /// values set, else the chart's own (Envoy Gateway v1.9.4's
-    /// `eg.default-envoy-gateway-config`: the shutdown manager runs the
-    /// controller's image, `docker.io/envoyproxy/gateway:<version>` when the
-    /// values name none).
-    fn chart_shutdown_manager(values: &serde_json::Value) -> String {
+    /// values set, else the chart's own (`eg.default-envoy-gateway-config`:
+    /// the shutdown manager runs the controller's image,
+    /// `docker.io/envoyproxy/gateway:<version>` when the values name none).
+    fn chart_shutdown_manager(values: &serde_json::Value, version: &str) -> String {
         let set = &values["config"]["envoyGateway"]["provider"]["kubernetes"]["shutdownManager"]["image"];
         if let Some(image) = set.as_str() {
             return image.to_owned();
         }
         match values["global"]["images"]["envoyGateway"]["image"].as_str() {
             Some(image) => image.to_owned(),
-            None => format!("docker.io/envoyproxy/gateway:{}", super::ENVOY_GATEWAY_VERSION),
+            None => format!("docker.io/envoyproxy/gateway:{version}"),
         }
     }
 
-    /// The images of the proxies' pods, as Envoy Gateway renders them from
+    /// The images of the proxies' pods, as a controller renders them from
     /// an EnvoyProxy and its own settings: the EnvoyProxy's when it sets
-    /// them, else Envoy Gateway's defaults.
-    fn rendered_images(spec: &serde_json::Value, chart: &serde_json::Value) -> (String, String) {
+    /// them, else the controller's defaults.
+    fn rendered_images(spec: &serde_json::Value, chart: &serde_json::Value, controller: (&str, &str)) -> (String, String) {
         let ds = &spec["provider"]["kubernetes"]["envoyDaemonSet"];
         let envoy = ds["container"]["image"]
             .as_str()
-            .unwrap_or("docker.io/envoyproxy/envoy:distroless-v1.39.6")
+            .unwrap_or(controller.0)
             .to_owned();
         let containers = ds["patch"]["value"]["spec"]["template"]["spec"]["containers"]
             .as_array()
@@ -2612,13 +2617,16 @@ mod tests {
             .find(|c| c["name"] == "shutdown-manager")
             .and_then(|c| c["image"].as_str())
             .map(str::to_owned)
-            .unwrap_or_else(|| chart_shutdown_manager(chart));
+            .unwrap_or_else(|| chart_shutdown_manager(chart, controller.1));
         (envoy, shutdown)
     }
 
     /// An update from 0.51.0 restarts the proxies once, whichever lands
     /// first: the new chart (connect.sh) or the new agent's EnvoyProxy.
     /// 0.51.0's EnvoyProxy set no image, and its chart's values none either.
+    /// Only a new controller whose own default Envoy moved changes Envoy
+    /// before the EnvoyProxy does: then that update restarts them twice
+    /// (RELEASING.md).
     #[test]
     fn an_update_restarts_the_proxies_once_whatever_lands_first() {
         let values = |text: &str| -> serde_json::Value { serde_norway::from_str(text).unwrap() };
@@ -2639,20 +2647,24 @@ mod tests {
                 .unwrap()
                 .remove("image");
 
-            let before = rendered_images(&old_proxy, &old_chart);
+            let before = rendered_images(&old_proxy, &old_chart, OLD_CONTROLLER);
             assert_eq!(
                 before,
                 (
-                    "docker.io/envoyproxy/envoy:distroless-v1.39.6".to_owned(),
-                    "docker.io/envoyproxy/gateway:v1.9.4".to_owned()
+                    "docker.io/envoyproxy/envoy:distroless-v1.39.5".to_owned(),
+                    "docker.io/envoyproxy/gateway:v1.9.3".to_owned()
                 )
             );
-            let after = rendered_images(&new_proxy, &new_chart);
+            let after = rendered_images(&new_proxy, &new_chart, NEW_CONTROLLER);
             assert_eq!(after, (super::ENVOY_IMAGE.to_owned(), super::ENVOY_GATEWAY_IMAGE.to_owned()));
-            // The chart first: nothing changes until the EnvoyProxy does.
-            assert_eq!(rendered_images(&old_proxy, &new_chart), before);
+            // The chart first: the shutdown manager stays until the
+            // EnvoyProxy changes it. Envoy only moves when the new
+            // controller's own default did.
+            let chart_first = rendered_images(&old_proxy, &new_chart, NEW_CONTROLLER);
+            assert_eq!(chart_first.1, before.1);
+            assert_eq!(chart_first.0 == before.0, NEW_CONTROLLER.0 == OLD_CONTROLLER.0);
             // The EnvoyProxy first: the chart changes nothing after it.
-            assert_eq!(rendered_images(&new_proxy, &old_chart), after);
+            assert_eq!(rendered_images(&new_proxy, &old_chart, OLD_CONTROLLER), after);
         }
     }
 
@@ -3881,7 +3893,7 @@ mod tests {
         let cdn = cdn_client_policy_spec("cloudflare", "ns-web", &["h-1".into()], WebSettings::default(), &["173.245.48.0/20".into()]);
         assert_eq!(cdn["timeout"]["http"]["streamIdleTimeout"], "1h");
         let policy = crate::rbac::admission("w", "g")[0].to_string();
-        assert!(policy.contains("'proxyProtocol', 'timeout', 'http3']"));
+        assert!(policy.contains("'proxyProtocol', 'timeout', 'http3', 'http2', 'path']"));
         // A request's own limit: 5 minutes unless the service sets one, 0 is none.
         assert_eq!(request_timeout(None), "300s");
         assert_eq!(request_timeout(Some(0)), "0s");
