@@ -1573,6 +1573,13 @@ pub struct AgentScope {
     /// agent wrote them without that (`gateway.rs` `write_client_policy`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headers_kept: bool,
+    /// The cluster's admission policy is older than the agent's and
+    /// refused Pyo Gateway's new settings (its Envoy version, the key
+    /// exchange groups, the HTTP/2 limits), so the agent wrote the proxies
+    /// and client policies as the release before did (`gateway.rs`
+    /// `write_envoy_proxy`, `write_client_policy`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gateway_kept: bool,
     /// What the verifier on the cluster's first server last said (the
     /// `pyo-system/pyo-verifier` ConfigMap): none when there's none, or
     /// the install doesn't let the agent read it yet. Only ever shown.
@@ -2090,6 +2097,46 @@ mod tests {
         assert!(ctp.contains("['connection', 'tls', 'proxyProtocol', 'timeout', 'http3', 'http2', 'path'].all(k,"));
         // A port's policy: no headers.
         assert!(ctp.contains("object.spec.all(k, k in ['targetRefs', 'connection', 'proxyProtocol'])"));
+    }
+
+    /// The admission policy lists the client policies and the proxies'
+    /// settings as this release writes them: the key exchange groups, the
+    /// HTTP/2 limits, the path handling, the underscore rule and the
+    /// overload action. The release before's forms aren't listed: only an
+    /// install not refreshed yet takes those, under its own older policy.
+    #[test]
+    fn the_gateway_hardening_is_what_the_policy_lists() {
+        let policy = admission(system::WAF_IMAGE_DEFAULT, system::GEOIP_IMAGE_DEFAULT);
+        let all = policy[0]["spec"]["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "gatewayAllowed")
+            .unwrap()["expression"]
+            .as_str()
+            .unwrap();
+        for (name, https) in [("pyo-http", false), ("pyo-https", true)] {
+            let variants = system::client_policy_variants(https);
+            assert!(all.contains(&format!("variables.objName == '{name}' && object.spec in {}", cel_literal(&json!(variants)))), "{name}");
+            for v in &variants {
+                assert_eq!(v["http2"], system::http2_limits(), "{v}");
+                assert_eq!(v["path"], system::path_settings(), "{v}");
+                assert_eq!(v["headers"]["withUnderscoresAction"], system::UNDERSCORE_HEADERS);
+                assert_eq!(v["tls"]["ecdhCurves"].is_array(), https, "{v}");
+                let before = system::client_policy_before_hardening(v).unwrap();
+                assert!(!variants.contains(&before), "{before}");
+            }
+        }
+        let tailnet = [system::tailnet_client_policy_for(false), system::tailnet_client_policy_for(true)];
+        assert!(all.contains(&format!("object.spec in {}", cel_literal(&json!(tailnet)))));
+        assert!(tailnet.iter().all(|t| t["tls"]["ecdhCurves"] == json!(system::ECDH_CURVES)));
+        // The proxies: published or not, with the bootstrap and this
+        // release's images.
+        let geoip = system::GEOIP_IMAGE_DEFAULT;
+        let proxies = json!([system::envoy_proxy(geoip, true)["spec"], system::envoy_proxy(geoip, false)["spec"]]);
+        assert!(all.contains(&cel_literal(&proxies)));
+        assert_eq!(proxies[0]["bootstrap"]["value"], system::OVERLOAD_BOOTSTRAP);
+        assert!(all.contains(&cel_literal(&json!(system::ENVOY_IMAGE))));
     }
 
     /// Websites on the servers' Tailscale addresses: the agent writes one

@@ -456,6 +456,7 @@ pub async fn detect(client: &Client, policy: Policy) -> AgentScope {
         roles_older,
         self_update,
         headers_kept: crate::gateway::headers_kept(),
+        gateway_kept: crate::gateway::gateway_kept(),
         verifier: read_verifier(client).await,
     }
 }

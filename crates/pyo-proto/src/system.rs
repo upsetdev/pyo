@@ -961,6 +961,42 @@ pub fn envoy_proxy_without_priority(proxy: &Value) -> Option<Value> {
     Some(older)
 }
 
+/// [`envoy_proxy`] as an install whose admission policy is older than this
+/// release lists it: without the bootstrap ([`OVERLOAD_BOOTSTRAP`]), and
+/// with Envoy's and the shutdown manager's images as the cluster's
+/// EnvoyProxy has them now (`stored`, its spec: the release before wrote
+/// it). So the proxies keep running what they run until the cluster is
+/// refreshed. An image `stored` doesn't set is left out too.
+pub fn envoy_proxy_as_stored(proxy: &Value, stored: &Value) -> Option<Value> {
+    let mut older = proxy.clone();
+    older["spec"].as_object_mut()?.remove("bootstrap");
+    let ds = &mut older["spec"]["provider"]["kubernetes"]["envoyDaemonSet"];
+    let was = &stored["provider"]["kubernetes"]["envoyDaemonSet"];
+    let container = ds["container"].as_object_mut()?;
+    match was["container"]["image"].as_str() {
+        Some(image) => container.insert("image".into(), json!(image)),
+        None => container.remove("image"),
+    };
+    let shutdown = |patch: &Value| -> Option<Value> {
+        patch["spec"]["template"]["spec"]["containers"]
+            .as_array()?
+            .iter()
+            .find(|c| c["name"] == "shutdown-manager")
+            .and_then(|c| c.get("image").cloned())
+    };
+    let was_shutdown = shutdown(&was["patch"]["value"]);
+    let containers = ds["patch"]["value"]["spec"]["template"]["spec"]["containers"].as_array_mut()?;
+    let c = containers
+        .iter_mut()
+        .find(|c| c["name"] == "shutdown-manager")?
+        .as_object_mut()?;
+    match was_shutdown {
+        Some(image) => c.insert("image".into(), image),
+        None => c.remove("image"),
+    };
+    Some(older)
+}
+
 pub fn gateway_class() -> Value {
     json!({
         "apiVersion": "gateway.networking.k8s.io/v1", "kind": "GatewayClass",
@@ -1909,6 +1945,28 @@ pub fn cdn_client_policy_spec(
     spec["clientIPDetection"] = json!({ "xForwardedFor": { "trustedCIDRs": trusted } });
     spec["headers"] = visitor_headers(cdn_own_headers(cdn));
     spec
+}
+
+/// A client policy's spec as the release before wrote it, without the
+/// listener hardening: no key exchange groups ([`ECDH_CURVES`]), HTTP/2
+/// limits, path handling or underscore rule. That's what an install whose
+/// admission policy is older lists, until the cluster is refreshed. None
+/// when there's nothing to leave out (a port's policy, or one already so).
+pub fn client_policy_before_hardening(spec: &Value) -> Option<Value> {
+    let mut older = spec.clone();
+    let m = older.as_object_mut()?;
+    let mut changed = m.remove("http2").is_some();
+    changed |= m.remove("path").is_some();
+    if let Some(tls) = m.get_mut("tls").and_then(Value::as_object_mut) {
+        changed |= tls.remove("ecdhCurves").is_some();
+        if tls.is_empty() {
+            m.remove("tls");
+        }
+    }
+    if let Some(headers) = m.get_mut("headers").and_then(Value::as_object_mut) {
+        changed |= headers.remove("withUnderscoresAction").is_some();
+    }
+    changed.then_some(older)
 }
 
 /// Every client policy spec the agent may write (the admission policy's list).
@@ -3465,6 +3523,100 @@ mod tests {
             } else {
                 assert!(spec.get("tls").is_none(), "{spec}");
             }
+        }
+    }
+
+    /// An install not refreshed yet gets each client policy exactly as the
+    /// release before wrote it: the hardening left out, everything else as
+    /// it was, the visitor headers' removal included.
+    #[test]
+    fn client_policies_before_the_hardening_are_as_the_release_before_wrote_them() {
+        let internal = json!([{ "type": "Prefix", "value": "x-eg-internal-" }]);
+        // The release before's pyo-https with every setting on, and its pyo-http.
+        let https = client_policy_spec(true, WebSettings { origin_pull: true, proxy_protocol: true, http3: true, tls13: true });
+        assert_eq!(
+            client_policy_before_hardening(&https),
+            Some(json!({
+                "targetSelectors": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "matchLabels": { GATEWAY_LABEL: "https" } }],
+                "clientIPDetection": { "directSourceIP": {} },
+                "connection": { "bufferLimit": WAF_BODY_LIMIT, "maxAcceptPerSocketEvent": 1 },
+                "headers": { "earlyRequestHeaders": { "remove": OTHER_VISITOR_HEADERS, "removeOnMatch": internal } },
+                "timeout": { "http": { "streamIdleTimeout": STREAM_IDLE_TIMEOUT } },
+                "tls": { "clientValidation": { "caCertificateRefs": [{ "group": "", "kind": "ConfigMap", "name": ORIGIN_PULL_SECRET }] }, "minVersion": "1.3" },
+                "http3": {},
+                "proxyProtocol": { "optional": true },
+            }))
+        );
+        let all: Vec<&str> = CDN_VISITOR_HEADERS.iter().chain(OTHER_VISITOR_HEADERS.iter()).copied().collect();
+        assert_eq!(
+            client_policy_before_hardening(&client_policy_spec(false, WebSettings::default())),
+            Some(json!({
+                "targetSelectors": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "matchLabels": { GATEWAY_LABEL: "http" } }],
+                "clientIPDetection": { "directSourceIP": {} },
+                "connection": { "bufferLimit": WAF_BODY_LIMIT, "maxAcceptPerSocketEvent": 1 },
+                "headers": { "earlyRequestHeaders": { "remove": all, "removeOnMatch": internal } },
+                "timeout": { "http": { "streamIdleTimeout": STREAM_IDLE_TIMEOUT } },
+            }))
+        );
+        // HTTPS with nothing else in tls: no tls at all, as before.
+        let plain = client_policy_before_hardening(&client_policy_spec(true, WebSettings::default())).unwrap();
+        assert!(plain.get("tls").is_none(), "{plain}");
+        // The tailnet's, with and without the TLS minimum.
+        let tn = |tls13: bool| client_policy_before_hardening(&tailnet_client_policy_for(tls13)).unwrap();
+        let mut was = json!({
+            "targetRefs": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "name": TAILNET_GATEWAY }],
+            "headers": { "earlyRequestHeaders": { "remove": all, "removeOnMatch": internal } },
+        });
+        assert_eq!(tn(false), was);
+        was["tls"] = json!({ "minVersion": "1.3" });
+        assert_eq!(tn(true), was);
+        // A CDN's: its own headers still pass, the rest as pyo-https's.
+        let cdn = cdn_client_policy_spec("cloudflare", "ns-web", &["h-1".into()], WebSettings::default(), &["173.245.48.0/20".into()]);
+        let cdn_was = client_policy_before_hardening(&cdn).unwrap();
+        let mut headers = visitor_headers(cdn_own_headers("cloudflare"));
+        headers.as_object_mut().unwrap().remove("withUnderscoresAction");
+        assert_eq!(cdn_was["headers"], headers);
+        for k in ["http2", "path", "tls"] {
+            assert!(cdn_was.get(k).is_none(), "{k}");
+        }
+        // Every variant has a previous form, and that has nothing more to leave out.
+        for v in client_policy_variants(true).into_iter().chain(client_policy_variants(false)) {
+            let was = client_policy_before_hardening(&v).expect("a previous form");
+            assert_eq!(client_policy_before_hardening(&was), None);
+            assert!(!was.to_string().contains("ecdhCurves") && !was.to_string().contains("withUnderscoresAction"));
+        }
+        // A port's policy: nothing to leave out.
+        let port = json!({ "targetRefs": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "ns-ports", "sectionName": "p-2222" }], "connection": { "maxAcceptPerSocketEvent": 1 } });
+        assert_eq!(client_policy_before_hardening(&port), None);
+    }
+
+    /// An install not refreshed yet gets the proxies' settings as the
+    /// release before wrote them: no bootstrap, and Envoy's and the
+    /// shutdown manager's images as the cluster has them, published or not.
+    #[test]
+    fn proxies_before_the_hardening_keep_their_images() {
+        let old_envoy = "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84";
+        let old_controller = "docker.io/envoyproxy/gateway:v1.9.3@sha256:192f";
+        for public in [true, false] {
+            let now = envoy_proxy("g", public);
+            let mut stored = now["spec"].clone();
+            stored.as_object_mut().unwrap().remove("bootstrap");
+            let ds = &mut stored["provider"]["kubernetes"]["envoyDaemonSet"];
+            ds["container"]["image"] = json!(old_envoy);
+            ds["patch"]["value"]["spec"]["template"]["spec"]["containers"][0]["image"] = json!(old_controller);
+            let older = envoy_proxy_as_stored(&now, &stored).unwrap();
+            assert_eq!(older["spec"], stored, "public {public}");
+            assert_eq!(older["metadata"], now["metadata"]);
+            // Written as an install from before the priority lists them.
+            let mut no_priority = stored.clone();
+            no_priority["provider"]["kubernetes"]["envoyDaemonSet"]["pod"].as_object_mut().unwrap().remove("priorityClassName");
+            assert_eq!(envoy_proxy_without_priority(&older).unwrap()["spec"], no_priority);
+            // One that set no images (0.51.0's): none.
+            let mut bare = stored.clone();
+            let ds = &mut bare["provider"]["kubernetes"]["envoyDaemonSet"];
+            ds["container"].as_object_mut().unwrap().remove("image");
+            ds["patch"]["value"]["spec"]["template"]["spec"]["containers"][0].as_object_mut().unwrap().remove("image");
+            assert_eq!(envoy_proxy_as_stored(&now, &bare).unwrap()["spec"], bare);
         }
     }
 
