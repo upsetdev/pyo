@@ -492,9 +492,20 @@ fn labels(spec: &DeploySpec) -> Value {
     })
 }
 
+/// How long past its start period a container gets before a health check
+/// that never passed restarts it, plus three periods. Liveness used to wait
+/// this long, so nothing is restarted sooner than before.
+const START_GRACE: i32 = 30;
+
+fn period(h: &pyo_proto::HealthCheck) -> i32 {
+    h.period_seconds.clamp(1, 300)
+}
+
+/// The health check as a probe, every period. Each check may take 5
+/// seconds: Kubernetes' own 1 second fails a busy app that answers.
 fn probe(spec: &DeploySpec) -> Option<Value> {
     let h = &spec.health_check;
-    let timing = json!({ "initialDelaySeconds": h.initial_delay_seconds.max(0), "periodSeconds": h.period_seconds.clamp(1, 300), "failureThreshold": 3 });
+    let timing = json!({ "periodSeconds": period(h), "timeoutSeconds": 5, "failureThreshold": 3 });
     let mut p = match h.kind.as_str() {
         "http" => {
             json!({ "httpGet": { "path": if h.path.is_empty() { "/" } else { &h.path }, "port": h.port } })
@@ -510,6 +521,20 @@ fn probe(spec: &DeploySpec) -> Option<Value> {
     }
     p.as_object_mut()?.extend(timing.as_object()?.clone());
     Some(p)
+}
+
+/// The start period (`initialDelaySeconds`), as Docker's: the same check
+/// every 2 seconds from the start, and the container is up at the first
+/// pass. Readiness and liveness only begin then, so a quick start is ready
+/// in seconds. It's restarted when no check passed within the start period,
+/// [`START_GRACE`] and three periods.
+fn startup_probe(probe: &Value, h: &pyo_proto::HealthCheck) -> Value {
+    let every = period(h).min(2);
+    let window = h.initial_delay_seconds.max(0) + START_GRACE + 3 * period(h);
+    let mut p = probe.clone();
+    p["periodSeconds"] = json!(every);
+    p["failureThreshold"] = json!((window + every - 1) / every);
+    p
 }
 
 /// Keeping traffic close: the gateway reaches a service through its
@@ -945,11 +970,9 @@ fn pod_template(spec: &DeploySpec, secret_name: &str) -> Value {
         },
     });
     if let Some(p) = probe(spec) {
+        container["startupProbe"] = startup_probe(&p, &spec.health_check);
         container["readinessProbe"] = p.clone();
-        // Liveness waits longer so a slow start isn't killed in a loop.
-        let mut live = p;
-        live["initialDelaySeconds"] = json!(spec.health_check.initial_delay_seconds.max(0) + 30);
-        container["livenessProbe"] = live;
+        container["livenessProbe"] = p;
     }
     // A stopping pod keeps serving for a moment while kube-proxy
     // drops it, so rollouts and rollbacks don't fail requests in flight.
@@ -1021,7 +1044,7 @@ fn cron_template(spec: &DeploySpec, secret_name: &str) -> Value {
     template["spec"]["restartPolicy"] = json!("Never");
     let container = &mut template["spec"]["containers"][0];
     if let Some(c) = container.as_object_mut() {
-        for field in ["readinessProbe", "livenessProbe", "lifecycle", "ports"] {
+        for field in ["startupProbe", "readinessProbe", "livenessProbe", "lifecycle", "ports"] {
             c.remove(field);
         }
     }
@@ -1767,11 +1790,12 @@ async fn watch_rollout(
     let deadline = started + Duration::from_secs(spec.timeout_seconds);
     let mut seen_events: HashSet<String> = HashSet::new();
     let since = now_ms() - 5_000;
-    // A health check that keeps failing won't fix itself: give it the probe's
-    // own delay plus six periods (at least a minute), then report why.
+    // A health check that keeps failing won't fix itself: give it the start
+    // period, the startup probe's grace and six periods (at least a
+    // minute), then report why.
     let h = &spec.health_check;
     let probe_grace = Duration::from_secs(
-        ((h.initial_delay_seconds.max(0) + 6 * h.period_seconds.max(1)) as u64).max(60),
+        ((h.initial_delay_seconds.max(0) + START_GRACE + 6 * period(h)) as u64).max(60),
     );
     let mut failing_probe: Option<(tokio::time::Instant, String)> = None;
 
@@ -1843,17 +1867,20 @@ async fn watch_rollout(
             }
         }
         fresh.sort_by_key(|e| e.at);
-        if let Some(e) = fresh
-            .iter()
-            .rev()
-            .find(|e| e.reason == "Unhealthy" && e.message.contains("Readiness probe failed"))
-        {
+        if let Some(e) = fresh.iter().rev().find(|e| {
+            e.reason == "Unhealthy"
+                && (e.message.contains("Readiness probe failed")
+                    || e.message.contains("Startup probe failed"))
+        }) {
             let first = failing_probe
                 .as_ref()
                 .map(|(t, _)| *t)
                 .unwrap_or_else(tokio::time::Instant::now);
             failing_probe = Some((first, e.message.clone()));
         }
+        // The startup check fails every 2 seconds while the app starts, as
+        // expected: left out of the log. One that never passes still says why.
+        fresh.retain(|e| !(e.reason == "Unhealthy" && e.message.contains("Startup probe failed")));
         r.events(fresh).await;
 
         // Hard failures in any new pod.
@@ -2563,10 +2590,45 @@ mod probe_tests {
         );
         assert_eq!(
             c["readinessProbe"],
-            json!({ "httpGet": { "path": "/", "port": 8080 }, "initialDelaySeconds": 10, "periodSeconds": 10, "failureThreshold": 3 })
+            json!({ "httpGet": { "path": "/", "port": 8080 }, "periodSeconds": 10, "timeoutSeconds": 5, "failureThreshold": 3 })
         );
-        assert_eq!(c["livenessProbe"]["httpGet"]["path"], "/");
-        assert_eq!(c["livenessProbe"]["initialDelaySeconds"], 40);
+        assert_eq!(c["livenessProbe"], c["readinessProbe"]);
+        // The start period: checked every 2 seconds, restarted after 10 +
+        // 30 + 3 periods without a pass.
+        assert_eq!(
+            c["startupProbe"],
+            json!({ "httpGet": { "path": "/", "port": 8080 }, "periodSeconds": 2, "timeoutSeconds": 5, "failureThreshold": 35 })
+        );
+    }
+
+    #[test]
+    fn the_start_period_doesnt_hold_back_a_quick_start() {
+        // A slow app: 120 seconds to start, checked every 10.
+        let c = container(
+            json!({ "type": "http", "path": "/", "port": 8080, "command": "", "initialDelaySeconds": 120, "periodSeconds": 10 }),
+        );
+        for p in ["startupProbe", "readinessProbe", "livenessProbe"] {
+            assert!(c[p].get("initialDelaySeconds").is_none(), "{p}");
+        }
+        assert_eq!(c["startupProbe"]["periodSeconds"], 2);
+        assert_eq!(c["startupProbe"]["failureThreshold"], 90);
+        // Never checked less often than its period.
+        let c = container(
+            json!({ "type": "exec", "path": "", "port": 0, "command": "pgrep worker", "initialDelaySeconds": 0, "periodSeconds": 1 }),
+        );
+        assert_eq!(
+            c["startupProbe"],
+            json!({ "exec": { "command": ["sh", "-c", "pgrep worker"] }, "periodSeconds": 1, "timeoutSeconds": 5, "failureThreshold": 33 })
+        );
+        // 6 + 30 + 9 seconds is 22.5 checks: rounded up.
+        let c = container(
+            json!({ "type": "tcp", "path": "", "port": 8080, "command": "", "initialDelaySeconds": 6, "periodSeconds": 3 }),
+        );
+        assert_eq!(c["startupProbe"]["tcpSocket"], json!({ "port": 8080 }));
+        assert_eq!(c["startupProbe"]["failureThreshold"], 23);
+        // As Kubernetes takes it.
+        let c: k8s_openapi::api::core::v1::Container = serde_json::from_value(c).unwrap();
+        assert_eq!(c.startup_probe.unwrap().failure_threshold, Some(23));
     }
 
     #[test]
@@ -2585,6 +2647,7 @@ mod probe_tests {
             json!({ "type": "none", "path": "", "port": 8080, "command": "", "initialDelaySeconds": 5, "periodSeconds": 10 }),
         );
         assert!(c.get("readinessProbe").is_none() && c.get("livenessProbe").is_none());
+        assert!(c.get("startupProbe").is_none());
     }
 }
 
@@ -2620,6 +2683,7 @@ mod cron_tests {
         assert!(
             c.get("readinessProbe").is_none()
                 && c.get("livenessProbe").is_none()
+                && c.get("startupProbe").is_none()
                 && c.get("lifecycle").is_none()
         );
     }
