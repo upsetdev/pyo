@@ -2223,6 +2223,8 @@ pub(crate) enum Op {
     SetDatabaseExtensions { id: String, extensions: Vec<String> },
     /// Start a Postgres database's failed setup over. Only while its status has `reason` "SetupFailed": setup failed before it held any data. It's made again with the same name, login and settings. Developers and up.
     RetryDatabaseSetup { id: String },
+    /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait a few seconds instead of failing. `effect` says what happens to connections. Owners and admins.
+    RestartDatabase { id: String },
     /// Change a database's size, instances, storage, version, pooler, REST API, read replicas or deletion protection. Instances are 1 for a single server, or for high availability 2 to 8 replicas for Postgres, 2 to 4 for KV, or 2 or 4 for MySQL. MySQL instances only grow. Storage only grows and the version only goes up. Only owners and admins can turn deletion protection off. Connected services get changed variables on their next deploy.
     UpdateDatabase {
         id: String,
@@ -3750,6 +3752,7 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         | Op::UpdateDatabase { .. }
         | Op::SetDatabaseExtensions { .. }
         | Op::RetryDatabaseSetup { .. }
+        | Op::RestartDatabase { .. }
         | Op::DeleteDatabase { .. }
         | Op::ConnectDatabase { .. }
         | Op::DisconnectDatabase { .. }
@@ -7565,6 +7568,11 @@ async fn apply(
         }
         Op::RetryDatabaseSetup { id } => {
             let r = crate::databases::retry_setup(s, tx, user, &id).await?;
+            wake.extend(r["clusterId"].as_str().map(str::to_owned));
+            Ok(r)
+        }
+        Op::RestartDatabase { id } => {
+            let r = crate::databases::restart(s, tx, user, &id).await?;
             wake.extend(r["clusterId"].as_str().map(str::to_owned));
             Ok(r)
         }

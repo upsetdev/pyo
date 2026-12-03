@@ -393,6 +393,14 @@ impl Kube<'_> {
             },
             "volumeClaimTemplates": [{ "metadata": { "name": "mysql-data" }, "spec": claim }],
         });
+        // A restart asked for: a new pod template, which MOCO rolls out
+        // replicas first, then switches the primary over.
+        if !s.restart.is_empty() {
+            spec["podTemplate"]["metadata"]["annotations"] = {
+                let key = crate::controller::RESTART_ANNOTATION;
+                json!({ key: s.restart })
+            };
+        }
         if crate::postgres::backup_on(self.db).is_some() {
             spec["backupPolicyName"] = json!(self.backup_name());
         }

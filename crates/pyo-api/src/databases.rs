@@ -458,14 +458,20 @@ async fn spec(
     if db.read_replicas > 0 {
         database["spec"]["readReplicas"] = json!({ "instances": db.read_replicas });
     }
-    // The last Retry setup (retry_setup); the controller acts on a new one.
-    let retry: Option<String> =
-        sqlx::query_scalar("SELECT setup_retry FROM pyo.databases WHERE id = $1")
+    // The last Retry setup (retry_setup) and Restart (restart); the
+    // controller acts on a new one.
+    let asked: Option<(String, String)> =
+        sqlx::query_as("SELECT setup_retry, restart FROM pyo.databases WHERE id = $1")
             .bind(&db.id)
             .fetch_optional(&mut **tx)
             .await?;
-    if let Some(r) = retry.filter(|r| !r.is_empty()) {
-        database["spec"]["setupRetry"] = json!(r);
+    if let Some((retry, restart)) = asked {
+        if !retry.is_empty() {
+            database["spec"]["setupRetry"] = json!(retry);
+        }
+        if !restart.is_empty() {
+            database["spec"]["restart"] = json!(restart);
+        }
     }
     let (secret_type, env) = if db.engine == "postgres" {
         database["spec"]["postgres"] = json!({ "database": PG_DATABASE, "owner": PG_USER, "pooler": db.pooler, "extensions": db.extensions });
@@ -848,6 +854,77 @@ pub async fn set_extensions(
     )
     .await?;
     Ok(json!({ "ok": true, "clusterId": db.cluster_id, "restarts": restarts }))
+}
+
+/// What a restart of `engine` with `instances` (and a Postgres pooler)
+/// does to connections, as the dashboard and the CLI say it.
+pub fn restart_effect(engine: &str, instances: i32, pooler: bool) -> &'static str {
+    match (engine, instances > 1) {
+        ("postgres", false) if pooler => {
+            "Queries through the pooler wait a few seconds while it restarts. Direct connections drop and reconnect."
+        }
+        (_, false) => "It's unavailable for a few seconds. Connections drop and reconnect.",
+        ("valkey", true) => {
+            "Replicas restart first, then the primary hands over. Writes pause for about a second."
+        }
+        (_, true) => {
+            "Replicas restart first, then the primary hands over to one. Queries running during the handover can fail, so retry them."
+        }
+    }
+}
+
+/// Restart a database: a new spec.restart, which its controller rolls
+/// through the instances. Only while it runs. Owners and admins.
+pub async fn restart(
+    s: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    user: &User,
+    id: &str,
+) -> ApiResult<Value> {
+    let db = load(tx, id).await?;
+    require_role(tx, user, &db.team_id, Role::Admin).await?;
+    if db.state != "active" {
+        return Err(ApiError::conflict("It's being deleted."));
+    }
+    let status: Value =
+        sqlx::query_scalar("SELECT coalesce(status, '{}'::jsonb) FROM pyo.databases WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if status["phase"] != "Ready" && status["phase"] != "Degraded" {
+        return Err(ApiError::conflict(format!(
+            "{} isn't running, so there's nothing to restart.",
+            db.name
+        )));
+    }
+    if matches!(status["import"]["phase"].as_str(), Some("Pending" | "Running")) {
+        return Err(ApiError::conflict(format!(
+            "{} is importing. Restart it once the import is done.",
+            db.name
+        )));
+    }
+    sqlx::query("UPDATE pyo.databases SET restart = $2 WHERE id = $1")
+        .bind(id)
+        .bind(format!("r{}", pyo_proto::now_ms()))
+        .execute(&mut **tx)
+        .await?;
+    send(s, tx, &db).await?;
+    log_activity(
+        tx,
+        &db.team_id,
+        &user.name,
+        "database.updated",
+        "info",
+        &format!("Restarted {}", db.name),
+        label_of(&db),
+        json!({ "clusterId": db.cluster_id }),
+    )
+    .await?;
+    Ok(json!({
+        "ok": true,
+        "clusterId": db.cluster_id,
+        "effect": restart_effect(&db.engine, db.instances, db.pooler),
+    }))
 }
 
 /// The status reason pyo-db-controller gives a Postgres database whose
@@ -3261,6 +3338,102 @@ mod tests {
                     .await
                     .unwrap();
             assert_eq!(kept, 2);
+        })
+    }
+
+    #[test]
+    fn a_restart_says_what_happens_to_connections() {
+        assert!(restart_effect("postgres", 1, true).starts_with("Queries through the pooler wait"));
+        assert!(restart_effect("postgres", 1, false).starts_with("It's unavailable for a few seconds"));
+        assert!(restart_effect("mysql", 1, false).starts_with("It's unavailable"));
+        assert!(restart_effect("postgres", 3, true).contains("hands over to one"));
+        assert!(restart_effect("mysql", 3, false).contains("hands over to one"));
+        assert!(restart_effect("valkey", 3, false).contains("Writes pause for about a second"));
+    }
+
+    /// Against a real Postgres (DATABASE_URL, a throwaway one): a restart
+    /// only while the database runs, by owners and admins, and the next
+    /// Database sent carries it.
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn a_running_database_restarts() {
+        run_big(async {
+            let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+            crate::migrate::run(&pool).await.unwrap();
+            crate::vault::init(crate::vault::Vault::new(
+                pool.clone(),
+                crate::vault::Provider::from_env(),
+            ));
+            let run = crate::ids::random_string(8).to_lowercase();
+            let (team, cluster, adm, dev, id) = (
+                format!("team_{run}"),
+                format!("cl_{run}"),
+                format!("adm_{run}"),
+                format!("dev_{run}"),
+                format!("mdb_{run}"),
+            );
+            sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+                .bind(&team)
+                .execute(&pool)
+                .await
+                .unwrap();
+            for (u, role) in [(&adm, "admin"), (&dev, "developer")] {
+                sqlx::query("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@t.test', $1, '')").bind(u).execute(&pool).await.unwrap();
+                sqlx::query("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1 || 'm', $2, $1, $1 || '@t.test', $3, 'active')").bind(u).bind(&team).bind(role).execute(&pool).await.unwrap();
+            }
+            sqlx::query("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash) VALUES ($1, $2, $1, $1)").bind(&cluster).bind(&team).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state) VALUES ($1, 'databases', 'v1', 'applied')").bind(&cluster).execute(&pool).await.unwrap();
+            let password = crate::vault::get().seal(&team, "pw").await.unwrap();
+            sqlx::query("INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, namespace, password, status) VALUES ($1, $2, $3, 'main', 'postgres', '18', 'small', 5, 1, true, $4, $5, $6)")
+                .bind(&id).bind(&team).bind(&cluster).bind(namespace_for(&team)).bind(&password)
+                .bind(json!({ "phase": "Creating", "message": "Setting up primary" }))
+                .execute(&pool).await.unwrap();
+            let s = crate::sandbox::e2e::test_state(pool.clone());
+            let user = |uid: &str| User {
+                id: uid.into(),
+                name: uid.into(),
+                email: String::new(),
+                timezone: "UTC".into(),
+                is_admin: false,
+                must_set_up: false,
+                key: None,
+            };
+            let restart_as = |who: User| {
+                let (s, pool, id) = (s.clone(), pool.clone(), id.clone());
+                async move {
+                    let mut tx = pool.begin().await.unwrap();
+                    let r = restart(&s, &mut tx, &who, &id).await;
+                    tx.commit().await.unwrap();
+                    r
+                }
+            };
+            // Not running yet: nothing to restart.
+            let e = restart_as(user(&adm)).await.unwrap_err();
+            assert!(e.message.contains("isn't running"), "{}", e.message);
+            sqlx::query("UPDATE pyo.databases SET status = $2 WHERE id = $1")
+                .bind(&id)
+                .bind(json!({ "phase": "Ready" }))
+                .execute(&pool)
+                .await
+                .unwrap();
+            // Developers can't.
+            assert!(restart_as(user(&dev)).await.is_err());
+            let r = restart_as(user(&adm)).await.unwrap();
+            assert!(r["effect"].as_str().unwrap().starts_with("Queries through the pooler wait"));
+            let asked: String = sqlx::query_scalar("SELECT restart FROM pyo.databases WHERE id = $1")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert!(asked.starts_with('r'), "{asked}");
+            let sent: Value = sqlx::query_scalar("SELECT command FROM pyo.commands WHERE cluster_id = $1 AND command->>'kind' = 'apply_database' ORDER BY created_at DESC LIMIT 1")
+                .bind(&cluster)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(sent["database"]["spec"]["restart"], json!(asked));
         })
     }
 

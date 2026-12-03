@@ -31,6 +31,9 @@ use crate::crd::{self, Database, DatabaseStatus, Engine};
 pub const OWNER: &str = "pyo-db-controller";
 pub const LABEL_DATABASE: &str = "pyo.dev/database";
 pub const LABEL_COMPONENT: &str = "pyo.dev/component";
+/// On an instance's pod template (MySQL and KV): spec.restart, so a new
+/// value rolls the instances.
+pub const RESTART_ANNOTATION: &str = "pyo.dev/restart";
 pub const LABEL_ROLE: &str = "pyo.dev/role";
 pub const LABEL_MANAGED_BY: &str = "app.kubernetes.io/managed-by";
 

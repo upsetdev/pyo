@@ -76,6 +76,11 @@ pub struct DatabaseSpec {
     /// status's `setupRetried` is the last one done.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub setup_retry: String,
+    /// A new value restarts the database: replicas first, then the primary
+    /// hands over (or, alone, restarts). Postgres alone behind its pooler
+    /// pauses the pooler meanwhile, so queries wait rather than fail.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub restart: String,
 }
 
 /// An import into the database.
@@ -298,6 +303,16 @@ pub struct DatabaseStatus {
     /// The last spec.setupRetry done.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub setup_retried: String,
+    /// The last spec.restart passed on to the instances (Postgres).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub restarted: String,
+    /// Since when (ms) the pooler is paused for a restart; 0: it isn't.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restart_paused_at: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 /// How an import is going: "Pending" (waiting for the database), "Running",
