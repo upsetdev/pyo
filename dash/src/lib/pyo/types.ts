@@ -1400,6 +1400,8 @@ export type Database = {
   status: {
     phase?: "Creating" | "Ready" | "Degraded" | "Failed" | string;
     message?: string;
+    /** Why it can't go on: "SetupFailed" (Retry setup starts it over) or "Unschedulable". */
+    reason?: string;
     instances?: number;
     readyInstances?: number;
     primary?: string;
