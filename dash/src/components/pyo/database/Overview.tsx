@@ -10,6 +10,7 @@ import { useState, type ReactNode } from "react";
 import {
   ENGINE_ICON,
   SIZES,
+  SetupTime,
   dbState,
   engineDetail,
   sizeSpec,
@@ -76,7 +77,7 @@ export function DatabaseOverview() {
           actions={
             <Status
               tone={st.tone}
-              label={d.status?.message ? `${st.label} · ${d.status.message}` : st.label}
+              label={<>{d.status?.message ? `${st.label} · ${d.status.message}` : st.label}<SetupTime d={d} /></>}
               className="text-[12.5px]"
             />
           }

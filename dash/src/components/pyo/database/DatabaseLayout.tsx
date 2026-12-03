@@ -2,7 +2,7 @@ import { ArrowClockwiseIcon, DatabaseIcon, DotsThreeIcon, DownloadSimpleIcon } f
 import { useState } from "react";
 import { Outlet, redirect, useParams, useRouterState } from "@tanstack/react-router";
 import { IconTile } from "~/components/pyo/common";
-import { ENGINE_ICON, dbState, engineDetail } from "~/components/pyo/Databases";
+import { ENGINE_ICON, SetupTime, dbState, engineDetail } from "~/components/pyo/Databases";
 import { Status } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
@@ -101,7 +101,7 @@ function DatabaseLayout({ section }: { section: DbSection }) {
           title={
             <span className="flex items-center gap-2.5">
               {d.name}
-              <Status tone={st.tone} label={st.label} className="text-[13px] font-normal" />
+              <Status tone={st.tone} label={<>{st.label}<SetupTime d={d} /></>} className="text-[13px] font-normal" />
             </span>
           }
           description={`${engineDetail(d)} on ${s.clusters.find((c) => c.id === d.clusterId)?.name ?? "a cluster"}`}
