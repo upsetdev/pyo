@@ -118,10 +118,20 @@ fn move_k3s(ctx: &Ctx, host: &str, ip: &str, name: &str) -> Result<Moved, Proble
     if !name.is_empty() {
         names.push(name);
     }
-    if !k3s::tailnet_config(ctx, ip, &names)? {
+    // A k3s set up by hand may pin its address in its unit, which wins over
+    // the drop-in: those flags go (and come back if k3s doesn't move).
+    let unit = ctx.read(k3s::SERVER_UNIT);
+    let pinned = unit.as_deref().and_then(k3s::without_address_flags);
+    let node = host.to_ascii_lowercase();
+    let wrote = k3s::tailnet_config(ctx, ip, &names)?;
+    if !wrote && pinned.is_none() && node_ip(ctx, &node) == ip {
         return Ok(Moved::Done);
     }
-    let node = host.to_ascii_lowercase();
+    if let Some(text) = &pinned {
+        ctx.write(k3s::SERVER_UNIT, text.as_bytes(), 0o644)?;
+        ctx.run(&["systemctl", "daemon-reload"]);
+        ctx.ui.line("k3s's own settings kept it on another address. Pyo took them out.");
+    }
     ctx.ui.line("Moving k3s to your tailnet. It restarts once. Services keep running.");
     ctx.run(&["systemctl", "restart", "k3s"]);
     if ready(ctx, &node, ip) {
@@ -139,6 +149,10 @@ fn move_k3s(ctx: &Ctx, host: &str, ip: &str, name: &str) -> Result<Moved, Proble
         None => {
             let _ = std::fs::remove_file(ctx.path(k3s::TAILNET_CONFIG));
         }
+    }
+    if let (Some(_), Some(text)) = (&pinned, &unit) {
+        ctx.write(k3s::SERVER_UNIT, text.as_bytes(), 0o644)?;
+        ctx.run(&["systemctl", "daemon-reload"]);
     }
     ctx.run(&["systemctl", "restart", "k3s"]);
     let was = node_ip(ctx, &node);
@@ -200,6 +214,42 @@ mod tests {
         assert_eq!(k.read(k3s::TAILNET_CONFIG), "node-ip: \"100.64.0.1\"\nflannel-iface: tailscale0\n");
         assert_eq!(k.tools.calls.borrow().iter().filter(|c| *c == "systemctl restart k3s").count(), 2);
         assert!(k.said().contains("it's back as it was"));
+    }
+
+    const PINNED: &str = "[Service]\nExecStart=/usr/local/bin/k3s \\\n    server \\\n\t'--node-ip' \\\n\t'10.0.0.10' \\\n\n";
+
+    #[test]
+    fn an_address_pinned_in_k3s_s_unit_goes() {
+        let k = Kit::new();
+        machine(&k);
+        // The drop-in alone wouldn't move it: the unit's flag wins.
+        k.write(k3s::TAILNET_CONFIG, "node-ip: \"100.64.0.7\"\nflannel-iface: tailscale0\ntls-san+:\n  - \"100.64.0.7\"\n");
+        k.write(k3s::SERVER_UNIT, PINNED);
+        k.tools.says(
+            "k3s kubectl get node server-1 -o json",
+            true,
+            r#"{"status":{"addresses":[{"type":"InternalIP","address":"100.64.0.7"}]}}"#,
+        );
+        assert_eq!(run(&k.ctx(), tailnet()).unwrap(), Moved::Done);
+        assert_eq!(k.read(k3s::SERVER_UNIT), "[Service]\nExecStart=/usr/local/bin/k3s \\\n    server \\\n\n");
+        assert!(k.tools.ran("systemctl daemon-reload"));
+        assert!(k.tools.ran("systemctl restart k3s"));
+        assert!(k.said().contains("Pyo took them out."));
+    }
+
+    #[test]
+    fn a_pinned_address_comes_back_when_k3s_doesn_t_move() {
+        let k = Kit::new();
+        machine(&k);
+        k.write(k3s::SERVER_UNIT, PINNED);
+        k.tools.says(
+            "k3s kubectl get node server-1 -o json",
+            true,
+            r#"{"status":{"addresses":[{"type":"InternalIP","address":"10.0.0.10"}]}}"#,
+        );
+        assert_eq!(run(&k.ctx(), tailnet()).unwrap(), Moved::PutBack);
+        assert_eq!(k.read(k3s::SERVER_UNIT), PINNED);
+        assert_eq!(k.tools.calls.borrow().iter().filter(|c| *c == "systemctl daemon-reload").count(), 2);
     }
 
     #[test]
