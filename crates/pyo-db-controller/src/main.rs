@@ -196,15 +196,27 @@ fn operator_clusters(
     ar: &ApiResource,
     wc: watcher::Config,
 ) -> impl futures::Stream<Item = Result<DynamicObject, watcher::Error>> + Send + 'static {
+    // kube's predicate_filter needs a type known at compile time: the same
+    // by hand, each cluster's last state by its uid.
+    let mut seen: std::collections::HashMap<String, u64> = Default::default();
     watcher(Api::<DynamicObject>::all_with(client.clone(), ar), wc)
         .default_backoff()
         .applied_objects()
-        .predicate_filter(cluster_state, Default::default())
+        .filter(move |r| {
+            let pass = match r {
+                Ok(o) => {
+                    let state = cluster_state(o);
+                    seen.insert(o.metadata.uid.clone().unwrap_or_default(), state) != Some(state)
+                }
+                Err(_) => true,
+            };
+            futures::future::ready(pass)
+        })
 }
 
 /// What a pass acts on in an operator's cluster, hashed: its generation,
 /// phase, ready instances, primary and the conditions' states.
-fn cluster_state(o: &DynamicObject) -> Option<u64> {
+fn cluster_state(o: &DynamicObject) -> u64 {
     use std::hash::{Hash, Hasher};
     let s = &o.data["status"];
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -216,7 +228,7 @@ fn cluster_state(o: &DynamicObject) -> Option<u64> {
         c["type"].to_string().hash(&mut h);
         c["status"].to_string().hash(&mut h);
     }
-    Some(h.finish())
+    h.finish()
 }
 
 #[cfg(test)]
