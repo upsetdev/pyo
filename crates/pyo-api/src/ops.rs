@@ -1098,9 +1098,13 @@ async fn join_parts(
         }));
     }
     // The control plane's address, which new servers join through: its
-    // Tailscale address when it has one.
+    // Tailscale address when it has one. It's on the tailnet only when its
+    // k3s is too (its node address is the tailnet one): a machine on the
+    // tailnet whose k3s keeps a private address (one connected with its
+    // own k3s) lets new servers register, but they can't reach it after.
     let control: Option<(String, Option<String>, bool)> = sqlx::query_as(
-        "SELECT name, coalesce(nullif(report->>'tailnetIp', ''), report->>'internalIP'), coalesce(report->>'tailnetIp', '') <> ''
+        "SELECT name, coalesce(nullif(report->>'tailnetIp', ''), report->>'internalIP'),
+                coalesce(report->>'tailnetIp', '') <> '' AND report->>'internalIP' = report->>'tailnetIp'
            FROM pyo.servers WHERE cluster_id = $1 AND report->'roles' ? 'control-plane'
           ORDER BY (report->>'status' = 'ready') DESC LIMIT 1",
     )
@@ -1122,8 +1126,9 @@ async fn join_parts(
     )
     .await?;
     let registry = registry_door(tx, s, cluster_id).await?;
-    // A cluster connected without Tailscale (Pyo Cloud): its control-plane
-    // server joins the tailnet first, so new servers can reach it there.
+    // A cluster connected without Tailscale (Pyo Cloud), or whose k3s isn't
+    // on the tailnet yet: its control-plane server and k3s move onto it
+    // first (pyo-server tailnet), so new servers can reach it there.
     let tailnet_first = if on_tailnet {
         None
     } else {
