@@ -876,15 +876,17 @@ fn distribution_for(mode: &str, major: &str, minor: &str) -> Option<&'static str
     }
 }
 
-/// How a Deployment rolls. A new pod normally starts before an old one
-/// stops; a ReadWriteOnce volume can't be mounted by both, and a GPU service
-/// would need a spare GPU, so those stop one old pod first.
+/// How a Deployment rolls. New pods normally start before old ones stop:
+/// `surge` of them at once (all, when the servers have room for them next
+/// to the old ones, else 1). A ReadWriteOnce volume can't be mounted by
+/// both, and a GPU service would need a spare GPU, so those stop one old
+/// pod first.
 ///
 /// `waiting`: the live Deployment's replicas that aren't available, usually
 /// ones with no room on the servers. Those don't count, and one running pod
 /// more may stop first: with the servers full a new pod would otherwise
 /// wait for room forever.
-fn deployment_strategy(single_writer: bool, gpu: u32, waiting: i32) -> Value {
+fn deployment_strategy(single_writer: bool, gpu: u32, waiting: i32, surge: i32) -> Value {
     let waiting = waiting.max(0);
     if single_writer {
         json!({ "type": "Recreate", "rollingUpdate": null })
@@ -893,8 +895,33 @@ fn deployment_strategy(single_writer: bool, gpu: u32, waiting: i32) -> Value {
     } else if waiting > 0 {
         json!({ "type": "RollingUpdate", "rollingUpdate": { "maxUnavailable": 1 + waiting, "maxSurge": 1 } })
     } else {
-        json!({ "type": "RollingUpdate", "rollingUpdate": { "maxUnavailable": 0, "maxSurge": 1 } })
+        json!({ "type": "RollingUpdate", "rollingUpdate": { "maxUnavailable": 0, "maxSurge": surge.max(1) } })
     }
+}
+
+/// How many new replicas start at once: all of them when the servers have
+/// room for every one next to the replicas running now (they stop only once
+/// the new ones are ready), else 1. Only an update of a running Deployment
+/// asks: a new one starts all its replicas anyway, and a full one, a GPU
+/// one or one that stops its old pod first rolls as before. Not knowing
+/// (the cluster can't be read) is no room.
+async fn surge(client: &kube::Client, template: &Value, replicas: i32, rolling: bool) -> i32 {
+    if !rolling || replicas <= 1 {
+        return 1;
+    }
+    let Some(pod) = as_pod(template) else {
+        return 1;
+    };
+    match crate::room::room_for(client, &pod).await {
+        Some(n) if n >= replicas as usize => replicas,
+        _ => 1,
+    }
+}
+
+/// A pod template as the pod it makes, for the scheduler's sums.
+fn as_pod(template: &Value) -> Option<Pod> {
+    serde_json::from_value(json!({ "metadata": template["metadata"], "spec": template["spec"] }))
+        .ok()
 }
 
 /// Replicas of a live Deployment that aren't available.
@@ -1461,15 +1488,25 @@ async fn apply_objects(
     } else {
         let deployments = Api::<Deployment>::namespaced(client.clone(), ns);
         let live = deployments.get_opt(name).await?;
-        let strategy = deployment_strategy(
-            single_writer,
-            spec.resources.gpu,
-            live.as_ref().map(unavailable).unwrap_or(0),
-        );
+        let waiting = live.as_ref().map(unavailable).unwrap_or(0);
         let replicas = match &spec.autoscale {
-            Some(a) => autoscaled_replicas(live.and_then(|d| d.spec).and_then(|s| s.replicas), a),
+            Some(a) => autoscaled_replicas(
+                live.as_ref().and_then(|d| d.spec.as_ref()).and_then(|s| s.replicas),
+                a,
+            ),
             None => spec.replicas,
         };
+        let rolling =
+            live.is_some() && !single_writer && spec.resources.gpu == 0 && waiting == 0;
+        let surge = surge(&client, &template, replicas, rolling).await;
+        if surge > 1 {
+            r.log(
+                "info",
+                &format!("The servers have room: all {surge} new replicas start at once"),
+            )
+            .await;
+        }
+        let strategy = deployment_strategy(single_writer, spec.resources.gpu, waiting, surge);
         apply(&deployments, name, &json!({
             "apiVersion": "apps/v1", "kind": "Deployment",
             "metadata": { "name": name, "labels": labels(spec) },
@@ -2805,7 +2842,7 @@ mod gpu_tests {
             json!([{ "matchExpressions": [{ "key": "pyo/tag-fast", "operator": "In", "values": ["true"] }] }])
         );
         // And it's a valid Deployment.
-        let d: Deployment = serde_json::from_value(json!({ "metadata": { "name": "x" }, "spec": { "selector": {}, "template": t, "strategy": deployment_strategy(false, 2, 0) } })).unwrap();
+        let d: Deployment = serde_json::from_value(json!({ "metadata": { "name": "x" }, "spec": { "selector": {}, "template": t, "strategy": deployment_strategy(false, 2, 0, 1) } })).unwrap();
         let st = d.spec.unwrap().strategy.unwrap().rolling_update.unwrap();
         assert_eq!(
             st.max_surge,
@@ -2900,20 +2937,51 @@ mod gpu_tests {
         );
         assert!(pod.get("nodeSelector").is_none());
         assert_eq!(
-            deployment_strategy(false, 0, 0)["rollingUpdate"]["maxSurge"],
+            deployment_strategy(false, 0, 0, 1)["rollingUpdate"]["maxSurge"],
             1
         );
-        assert_eq!(deployment_strategy(true, 1, 0)["type"], "Recreate");
+        assert_eq!(deployment_strategy(true, 1, 0, 1)["type"], "Recreate");
         // Servers full: what's waiting doesn't count, and one more may stop
         // so a new replica gets room.
         assert_eq!(
-            deployment_strategy(false, 0, 3)["rollingUpdate"],
+            deployment_strategy(false, 0, 3, 1)["rollingUpdate"],
             json!({ "maxUnavailable": 4, "maxSurge": 1 })
         );
         assert_eq!(
-            deployment_strategy(false, 1, 2)["rollingUpdate"],
+            deployment_strategy(false, 1, 2, 1)["rollingUpdate"],
             json!({ "maxUnavailable": 3, "maxSurge": 0 })
         );
+        // Room for all 3 new replicas: they start at once, and the old ones
+        // stop as they're ready.
+        assert_eq!(
+            deployment_strategy(false, 0, 0, 3)["rollingUpdate"],
+            json!({ "maxUnavailable": 0, "maxSurge": 3 })
+        );
+        // Not for a full, GPU or single-writer one.
+        assert_eq!(
+            deployment_strategy(false, 0, 1, 3)["rollingUpdate"]["maxSurge"],
+            1
+        );
+        assert_eq!(
+            deployment_strategy(false, 1, 0, 3)["rollingUpdate"]["maxSurge"],
+            0
+        );
+        assert_eq!(deployment_strategy(true, 0, 0, 3)["type"], "Recreate");
+        // The room is judged for the pod the template makes: its requests
+        // and the servers it may run on.
+        let p = as_pod(&pod_template(&spec(0), "env")).unwrap();
+        assert_eq!(
+            crate::observe::pod_requests(&p),
+            (1.0, 4096.0 * 1048576.0)
+        );
+        let fast: k8s_openapi::api::core::v1::Node = serde_json::from_value(json!({
+            "metadata": { "name": "a", "labels": { "pyo/tag-fast": "true" } },
+            "status": { "conditions": [{ "type": "Ready", "status": "True" }] },
+        }))
+        .unwrap();
+        let mut slow = fast.clone();
+        slow.metadata.labels = None;
+        assert!(crate::room::may_run_on(&p, &fast) && !crate::room::may_run_on(&p, &slow));
         assert_eq!(
             waiting_note(1),
             "1 replica is waiting for room on the servers. It starts when there's room."
@@ -2942,7 +3010,7 @@ mod gpu_tests {
         let s = spec(1);
         let body = json!({
             "apiVersion": "apps/v1", "kind": "Deployment", "metadata": { "name": "ollama", "namespace": "default" },
-            "spec": { "replicas": 1, "strategy": deployment_strategy(false, 1, 0), "selector": { "matchLabels": labels(&s) }, "template": pod_template(&s, "env") },
+            "spec": { "replicas": 1, "strategy": deployment_strategy(false, 1, 0, 1), "selector": { "matchLabels": labels(&s) }, "template": pod_template(&s, "env") },
         });
         let api = Api::<Deployment>::namespaced(client.clone(), "default");
         let d = api
@@ -3113,7 +3181,7 @@ mod gpu_tests {
         template["spec"]["affinity"] = json!({ "nodeAffinity": { "requiredDuringSchedulingIgnoredDuringExecution": { "nodeSelectorTerms": [
             { "matchExpressions": [{ "key": "kubernetes.io/hostname", "operator": "In", "values": servers.map(|(n, _)| n) }] }] } } });
         let deploy = json!({ "apiVersion": "apps/v1", "kind": "Deployment", "metadata": { "name": name, "namespace": ns },
-            "spec": { "replicas": 4, "selector": { "matchLabels": labels(&s) }, "template": template, "strategy": deployment_strategy(false, 0, 0) } });
+            "spec": { "replicas": 4, "selector": { "matchLabels": labels(&s) }, "template": template, "strategy": deployment_strategy(false, 0, 0, 1) } });
         deployments
             .patch(
                 &name,

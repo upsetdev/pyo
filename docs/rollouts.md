@@ -12,6 +12,10 @@ its health check decides when a replica is ready.
 - **2026-12-03.** Each check may take 5 seconds before it counts as failed.
   Before, Kubernetes' default of 1 second failed apps that answered slowly
   under load.
+- **2026-12-03.** A deploy starts all new replicas at once when the
+  servers have room for all of them next to the running ones. Otherwise
+  they start one at a time, as before. Old replicas still stop only once
+  new ones are ready.
 
 ## Who it affects and where
 
@@ -20,9 +24,29 @@ its health check decides when a replica is ready.
 | Start period | every service with a health check (HTTP, TCP or command), on its next deploy | pyo-agent, self-hosted and Pyo Cloud |
 | 5 second check timeout | the same services | pyo-agent, self-hosted and Pyo Cloud |
 | "Time to start" field | the health check form in the dashboard | dashboard |
+| All replicas at once | deploys of a running service with 2 or more replicas, no GPU and no ReadWriteOnce volume | pyo-agent, self-hosted and Pyo Cloud |
 
-Services with no health check, cron jobs and static sites served by
-pyo-static don't change.
+For the health check changes, services with no health check, cron jobs
+and static sites served by pyo-static don't change.
+
+## Replicas during a deploy
+
+A deploy of a running service keeps its old replicas serving until new ones
+are ready, so there's no downtime:
+
+| Service | How it rolls |
+|---|---|
+| Room on the servers for every new replica | all new replicas start at once. Each old one stops as a new one is ready |
+| Not enough room for all of them | one new replica at a time |
+| Replicas already waiting for room | old replicas may stop first to make room |
+| A GPU | one old replica stops, then a new one starts |
+| A ReadWriteOnce volume | all old replicas stop, then the new ones start |
+
+Room is judged when the deploy starts, from each server's allocatable CPU
+and memory minus what the pods on it request. Only servers the service may
+run on count (placement, tags, taints, ready). A replica has to fit on one
+server. When the cluster can't be read, it counts as no room. The deploy
+log says "all N new replicas start at once" when they do.
 
 ## Health checks
 
