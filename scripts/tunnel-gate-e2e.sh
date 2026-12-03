@@ -31,7 +31,7 @@
 # Needs docker. Leaves nothing behind.
 set -euo pipefail
 
-ENVOY_IMAGE="${ENVOY_IMAGE:-docker.io/envoyproxy/envoy:distroless-v1.39.5}"
+ENVOY_IMAGE="${ENVOY_IMAGE:-docker.io/envoyproxy/envoy:distroless-v1.39.6}"
 CURL_IMAGE="${CURL_IMAGE:-docker.io/curlimages/curl:8.17.0}"
 # A tunnel route's X-Forwarded-For for the service, as Envoy Gateway writes
 # a route's RequestHeaderModifier "set" (system.rs forwarded_for_visitor).

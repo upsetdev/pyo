@@ -22,10 +22,10 @@
 # Exits 1 when a change that should change only routes changes a listener.
 set -euo pipefail
 
-EG_VERSION=v1.9.3
+EG_VERSION=v1.9.4
 case "$(uname -m)" in
-  x86_64) ARCH=amd64 SHA=82b6164a6cd966fcb6e244a5931c6c3e46193816714a0b69043db1606098150f ;;
-  aarch64 | arm64) ARCH=arm64 SHA=6c8f6e880fe27db3adab5778098bc668f71576cd6c1692e1310c07d7d60e9291 ;;
+  x86_64) ARCH=amd64 SHA=3030c6934e1089ebd398c74922697ba96dd2bf6a4dcb5eb6db8ef5a6ef65d731 ;;
+  aarch64 | arm64) ARCH=arm64 SHA=f10af32454c64e7bd3465e90621aa1256d11fed5fa9ffe8ed2483c7b0ca7e0db ;;
   *) echo "No egctl for $(uname -m)." >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"

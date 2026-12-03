@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# websocket.sh WAF [OLD_WAF]: WebSockets through pyo-waf and Envoy v1.39.5
-# (the one Envoy Gateway v1.9.3 runs), in docker. WAF: a pyo-waf binary
+# websocket.sh WAF [OLD_WAF]: WebSockets through pyo-waf and Envoy v1.39.6
+# (the one Envoy Gateway v1.9.4 runs), in docker. WAF: a pyo-waf binary
 # (./build.sh writes bin/pyo-waf). OLD_WAF: optional, an older one, to
 # check it with Pyo's new policy.
 #
@@ -16,7 +16,7 @@
 set -uo pipefail
 WAF=$(realpath "${1:?usage: websocket.sh WAF [OLD_WAF]}")
 OLD=${2:+$(realpath "$2")}
-ENVOY=docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0
+ENVOY=docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994
 BACKEND=docker.io/traefik/whoami:v1.11.0@sha256:200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab
 HERE=$(cd "$(dirname "$0")" && pwd)
 PROBE="python3 -I $HERE/ws-probe.py"

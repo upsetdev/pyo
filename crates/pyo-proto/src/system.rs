@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 pub const CERT_MANAGER_VERSION: &str = "v1.21.2";
 
 /// Envoy Gateway release (Helm chart [`ENVOY_GATEWAY_CHART`]).
-/// v1.9.3: the newest patch of the newest minor with one (1.10.0 is a day old).
-pub const ENVOY_GATEWAY_VERSION: &str = "v1.9.3";
+/// v1.9.4: the newest patch of 1.9, with Envoy 1.39.6.
+pub const ENVOY_GATEWAY_VERSION: &str = "v1.9.4";
 
 /// Envoy Gateway's chart, its controller's image (also its certificate job
 /// and the proxies' shutdown manager) and Envoy's, for
@@ -38,8 +38,8 @@ pub const ENVOY_GATEWAY_VERSION: &str = "v1.9.3";
 /// shutdown manager's ([`envoy_proxy`]). A chart is pulled by tag: Helm
 /// takes no digest.
 pub const ENVOY_GATEWAY_CHART: &str = "oci://docker.io/envoyproxy/gateway-helm";
-pub const ENVOY_GATEWAY_IMAGE: &str = "docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f";
-pub const ENVOY_IMAGE: &str = "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0";
+pub const ENVOY_GATEWAY_IMAGE: &str = "docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164";
+pub const ENVOY_IMAGE: &str = "docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994";
 
 /// The agent's relay for Vector's server figures (pyo-agent's relay.rs), on
 /// its pod's address. platform.yaml's pyo-agent policy lets Vector in here.
@@ -775,7 +775,7 @@ pub const ENVOY_GATEWAY_VALUES: &str = r#"crds:
 global:
   images:
     envoyGateway:
-      image: docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f
+      image: docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164
 config:
   envoyGateway:
     gateway:
@@ -2456,7 +2456,7 @@ mod tests {
     }
 
     /// The controller's settings, as the chart renders them: what the
-    /// values set, else the chart's own (Envoy Gateway v1.9.3's
+    /// values set, else the chart's own (Envoy Gateway v1.9.4's
     /// `eg.default-envoy-gateway-config`: the shutdown manager runs the
     /// controller's image, `docker.io/envoyproxy/gateway:<version>` when the
     /// values name none).
@@ -2478,7 +2478,7 @@ mod tests {
         let ds = &spec["provider"]["kubernetes"]["envoyDaemonSet"];
         let envoy = ds["container"]["image"]
             .as_str()
-            .unwrap_or("docker.io/envoyproxy/envoy:distroless-v1.39.5")
+            .unwrap_or("docker.io/envoyproxy/envoy:distroless-v1.39.6")
             .to_owned();
         let containers = ds["patch"]["value"]["spec"]["template"]["spec"]["containers"]
             .as_array()
@@ -2520,8 +2520,8 @@ mod tests {
             assert_eq!(
                 before,
                 (
-                    "docker.io/envoyproxy/envoy:distroless-v1.39.5".to_owned(),
-                    "docker.io/envoyproxy/gateway:v1.9.3".to_owned()
+                    "docker.io/envoyproxy/envoy:distroless-v1.39.6".to_owned(),
+                    "docker.io/envoyproxy/gateway:v1.9.4".to_owned()
                 )
             );
             let after = rendered_images(&new_proxy, &new_chart);

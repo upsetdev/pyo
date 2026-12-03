@@ -1,6 +1,6 @@
 # The Gateway API v1.6.1, standard channel: its CRDs (without the
-# safe-upgrades admission policy), as Envoy Gateway v1.9.3 bundles them
-# (oci://docker.io/envoyproxy/gateway-crds-helm:v1.9.3,
+# safe-upgrades admission policy), as Envoy Gateway v1.9.4 bundles them
+# (oci://docker.io/envoyproxy/gateway-crds-helm:v1.9.4,
 # templates/standard-gatewayapi-crds.yaml), each labelled
 # pyo.dev/gateway-api: "true" and owned like k3s 1.37+'s own copy (Helm
 # release gateway-api-crd in kube-system, kept on uninstall), so k3s's chart
