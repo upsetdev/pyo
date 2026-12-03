@@ -31,6 +31,10 @@
     {
       "date": "2026-12-03",
       "note": "Envoy 1.39.6 and Envoy Gateway 1.9.4"
+    },
+    {
+      "date": "2026-12-03",
+      "note": "Proxies stop accepting connections near their heap limit (bootstrap)"
     }
   ],
   "pods": {
@@ -44,6 +48,10 @@
       "waf": "9a8a95aa5758ce70"
     },
     "proxies": {
+      "bootstrap": {
+        "type": "Merge",
+        "value": "overload_manager:\n  actions:\n  - name: envoy.overload_actions.stop_accepting_connections\n    triggers:\n    - name: envoy.resource_monitors.fixed_heap\n      threshold:\n        value: 0.98\n"
+      },
       "geoIP": {
         "provider": {
           "maxMind": {

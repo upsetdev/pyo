@@ -892,6 +892,7 @@ pub fn envoy_proxy(geoip_image: &str, public: bool) -> Value {
             // PreStop waits for the shutdown manager, which closes that wait
             // at 10 s (the EOF it failed with), so the drain ends before.
             "shutdown": { "drainTimeout": "6s", "minDrainDuration": "3s" },
+            "bootstrap": { "type": "Merge", "value": OVERLOAD_BOOTSTRAP },
             // The firewall's country rules place visitors with this.
             "geoIP": { "provider": { "type": "MaxMind", "maxMind": { "countryDbSource": { "local": { "path": GEOIP_PATH } } } } },
             "telemetry": { "accessLog": { "settings": [{
@@ -901,6 +902,24 @@ pub fn envoy_proxy(geoip_image: &str, public: bool) -> Value {
         },
     })
 }
+
+/// What Pyo adds to Envoy's overload manager, merged into Envoy Gateway's
+/// own bootstrap (a merge appends to its lists and leaves the admin and
+/// xDS settings alone). Envoy Gateway already watches the heap: from the
+/// proxies' memory limit (512Mi) it sets a fixed_heap monitor at 80% of
+/// it (about 410 MiB), shrinks the heap at 95% of that and stops taking
+/// requests at 98%. At 98% the proxy also stops accepting connections, as
+/// Envoy's edge proxy guide does, so new connections can't push it into
+/// the container's limit. Its readiness listener bypasses the overload
+/// manager and keeps answering.
+pub const OVERLOAD_BOOTSTRAP: &str = "overload_manager:
+  actions:
+  - name: envoy.overload_actions.stop_accepting_connections
+    triggers:
+    - name: envoy.resource_monitors.fixed_heap
+      threshold:
+        value: 0.98
+";
 
 /// The proxies' Service: published on the servers or not. Envoy Gateway's
 /// schema gives externalTrafficPolicy Local either way (it's only used for
@@ -2649,6 +2668,31 @@ mod tests {
             assert_eq!(kept, [80, 443, 2222, 5353]);
             assert!(TAILNET_PORTS.iter().all(|t| !kept.contains(t)));
         }
+    }
+
+    /// Near the heap limit a proxy stops accepting connections. Pyo adds
+    /// only that one action, merged into Envoy Gateway's bootstrap: no
+    /// admin, listener, cluster or xDS settings of its own. The trigger is
+    /// the heap monitor Envoy Gateway writes from the memory limit, so the
+    /// limit stays set.
+    #[test]
+    fn proxies_stop_accepting_connections_near_their_heap_limit() {
+        for public in [true, false] {
+            let p = envoy_proxy("g", public);
+            assert_eq!(p["spec"]["bootstrap"], json!({ "type": "Merge", "value": OVERLOAD_BOOTSTRAP }));
+            let limit = &p["spec"]["provider"]["kubernetes"]["envoyDaemonSet"]["container"]["resources"]["limits"]["memory"];
+            assert_eq!(limit, "512Mi");
+        }
+        let merged: Value = serde_norway::from_str(OVERLOAD_BOOTSTRAP).unwrap();
+        assert_eq!(merged.as_object().unwrap().keys().collect::<Vec<_>>(), ["overload_manager"]);
+        assert_eq!(merged["overload_manager"].as_object().unwrap().len(), 1, "no monitors or refresh interval of its own");
+        assert_eq!(
+            merged["overload_manager"]["actions"],
+            json!([{
+                "name": "envoy.overload_actions.stop_accepting_connections",
+                "triggers": [{ "name": "envoy.resource_monitors.fixed_heap", "threshold": { "value": 0.98 } }],
+            }])
+        );
     }
 
     /// A server short of disk keeps its proxy, WAF and tailnet pod: the
