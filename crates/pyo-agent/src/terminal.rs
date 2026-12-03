@@ -146,7 +146,7 @@ where
             &AttachParams::interactive_tty(),
         )
         .await
-        .map_err(|e| no_sh(&name, e))?;
+        .map_err(|e| no_sh(pod, e))?;
     let mut stdin = proc.stdin().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     let mut stdout = proc.stdout().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
     let mut size = proc
