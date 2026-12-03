@@ -5,5 +5,15 @@
 
 export const SUITES: Record<string, string[]> = {
   smoke: ["install/single", "deploy/image", "network/tls", "database/postgres"],
-  full: ["smoke", "install/join", "upgrade/previous"],
+  full: [
+    "smoke",
+    "gateway/routes",
+    "install/join",
+    "gateway/cdn-gate",
+    "gateway/tunnel-gate",
+    "gateway/geoip-spoof",
+    "install/registry-fallback",
+    "upgrade/previous",
+    "upgrade/traffic",
+  ],
 };
