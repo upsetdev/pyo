@@ -1242,7 +1242,8 @@ pub fn tailnet_policy(servers: &[String]) -> Value {
 /// The tailnet listeners' client policy: the headers that name a visitor
 /// are removed ([`visitor_headers`]), as on the public listeners. Nothing
 /// sits in front of these listeners but Tailscale, so the visitor is the
-/// connection (the proxies' default).
+/// connection (the proxies' default). HTTP/2 limits, path handling and
+/// the key exchange groups as on the public listeners.
 pub fn tailnet_client_policy_spec() -> Value {
     tailnet_client_policy_for(false)
 }
@@ -1253,9 +1254,12 @@ pub fn tailnet_client_policy_for(tls13: bool) -> Value {
     let mut spec = json!({
         "targetRefs": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "name": TAILNET_GATEWAY }],
         "headers": visitor_headers(&[]),
+        "http2": http2_limits(),
+        "path": path_settings(),
+        "tls": { "ecdhCurves": ECDH_CURVES },
     });
     if tls13 {
-        spec["tls"] = json!({ "minVersion": "1.3" });
+        spec["tls"]["minVersion"] = json!("1.3");
     }
     spec
 }
@@ -1726,7 +1730,8 @@ pub const INTERNAL_HEADER_PREFIX: &str = "x-eg-internal-";
 /// address they saw, and Pyo reads it right to left. Every header Envoy
 /// Gateway keeps for itself ([`INTERNAL_HEADER_PREFIX`]) is removed too,
 /// on every listener, before any HTTP filter runs (Envoy's early header
-/// mutation, part of the listener, so no route changes it).
+/// mutation, part of the listener, so no route changes it). A header with
+/// an underscore in its name is dropped ([`UNDERSCORE_HEADERS`]).
 pub fn visitor_headers(kept: &[&str]) -> Value {
     let remove: Vec<&str> = CDN_VISITOR_HEADERS
         .iter()
@@ -1734,10 +1739,42 @@ pub fn visitor_headers(kept: &[&str]) -> Value {
         .filter(|h| !kept.contains(h))
         .copied()
         .collect();
-    json!({ "earlyRequestHeaders": {
-        "remove": remove,
-        "removeOnMatch": [{ "type": "Prefix", "value": INTERNAL_HEADER_PREFIX }],
-    } })
+    json!({
+        "earlyRequestHeaders": {
+            "remove": remove,
+            "removeOnMatch": [{ "type": "Prefix", "value": INTERNAL_HEADER_PREFIX }],
+        },
+        "withUnderscoresAction": UNDERSCORE_HEADERS,
+    })
+}
+
+/// What the proxies do with a request header whose name has an
+/// underscore: drop it and serve the request. Proxies and frameworks
+/// treat `x_user` and `x-user` as the same header in different ways, so
+/// a client could slip one past a rule that checks the other. Envoy
+/// Gateway's default refuses the whole request (400).
+pub const UNDERSCORE_HEADERS: &str = "DropHeader";
+
+/// The key exchange groups HTTPS offers, in order: the post-quantum
+/// hybrid first, then Envoy's own default (X25519, P-256), so a client
+/// without the hybrid still connects. HTTP/3 doesn't read this: Envoy's
+/// QUIC handshake uses BoringSSL's own list, which already starts with
+/// X25519MLKEM768.
+pub const ECDH_CURVES: [&str; 3] = ["X25519MLKEM768", "X25519", "P-256"];
+
+/// HTTP/2 limits per connection: 100 streams at once, a 64 KiB window per
+/// stream and 1 MiB per connection (Envoy's edge values). Envoy Gateway
+/// uses the same when none are set. Written out so they're pinned.
+pub fn http2_limits() -> Value {
+    json!({ "maxConcurrentStreams": 100, "initialStreamWindowSize": "64Ki", "initialConnectionWindowSize": "1Mi" })
+}
+
+/// Path handling: `//` merges into `/`, and a path with an escaped slash
+/// (`%2F`) is redirected to its unescaped form, so a route matches the
+/// path the backend sees. Envoy Gateway's default, written out so it's
+/// pinned.
+pub fn path_settings() -> Value {
+    json!({ "escapedSlashesAction": "UnescapeAndRedirect", "disableMergeSlashes": false })
 }
 
 /// Client traffic policies, on every Pyo Gateway: the visitor is the
@@ -1756,7 +1793,9 @@ pub fn visitor_headers(kept: &[&str]) -> Value {
 /// stored spec is exactly one the admission policy lists. A WebSocket or a
 /// stream stays open while quiet for [`STREAM_IDLE_TIMEOUT`]. Headers that
 /// name the visitor are removed ([`visitor_headers`]), except a CDN's own
-/// on HTTPS with origin pull on, where only the CDN gets through.
+/// on HTTPS with origin pull on, where only the CDN gets through. HTTP/2
+/// limits ([`http2_limits`]) and path handling ([`path_settings`]) on
+/// every listener, and on HTTPS the key exchange groups ([`ECDH_CURVES`]).
 pub fn client_policy_spec(https: bool, w: WebSettings) -> Value {
     let (origin_pull, proxy_protocol) = (w.origin_pull, w.proxy_protocol);
     let kept: &[&str] = if https && origin_pull {
@@ -1769,10 +1808,17 @@ pub fn client_policy_spec(https: bool, w: WebSettings) -> Value {
         "clientIPDetection": { "directSourceIP": {} },
         "connection": { "bufferLimit": WAF_BODY_LIMIT, "maxAcceptPerSocketEvent": 1 },
         "headers": visitor_headers(kept),
+        "http2": http2_limits(),
+        "path": path_settings(),
         "timeout": { "http": { "streamIdleTimeout": STREAM_IDLE_TIMEOUT } },
     });
+    // The key exchange groups: every HTTPS filter chain changes, so every
+    // HTTPS connection drains once when this first lands.
+    if https {
+        spec["tls"] = json!({ "ecdhCurves": ECDH_CURVES });
+    }
     if https && origin_pull {
-        spec["tls"] = json!({ "clientValidation": { "caCertificateRefs": [{ "group": "", "kind": "ConfigMap", "name": ORIGIN_PULL_SECRET }] } });
+        spec["tls"]["clientValidation"] = json!({ "caCertificateRefs": [{ "group": "", "kind": "ConfigMap", "name": ORIGIN_PULL_SECRET }] });
     }
     // TLS 1.3 only: every HTTPS filter chain changes, so every HTTPS
     // connection drains once when it's saved. 1.2 is Envoy Gateway's
@@ -3315,10 +3361,11 @@ mod tests {
     fn listener_settings_on_https_only() {
         let w = |http3, tls13| WebSettings { http3, tls13, ..Default::default() };
         let off = client_policy_spec(true, WebSettings::default());
-        assert!(off.get("http3").is_none() && off.get("tls").is_none(), "as before: {off}");
+        assert!(off.get("http3").is_none(), "as before: {off}");
+        assert_eq!(off["tls"], json!({ "ecdhCurves": ECDH_CURVES }), "the key exchange groups only");
         let on = client_policy_spec(true, w(true, true));
         assert_eq!(on["http3"], json!({}));
-        assert_eq!(on["tls"], json!({ "minVersion": "1.3" }));
+        assert_eq!(on["tls"], json!({ "ecdhCurves": ECDH_CURVES, "minVersion": "1.3" }));
         // Origin pull and TLS 1.3 together: one tls object.
         let both = client_policy_spec(true, WebSettings { origin_pull: true, tls13: true, ..Default::default() });
         assert_eq!(both["tls"]["minVersion"], "1.3");
@@ -3342,8 +3389,39 @@ mod tests {
         assert_eq!(cdn["tls"]["minVersion"], "1.3");
         // The tailnet's: the TLS minimum only.
         assert_eq!(tailnet_client_policy_for(false), tailnet_client_policy_spec());
-        assert_eq!(tailnet_client_policy_for(true)["tls"], json!({ "minVersion": "1.3" }));
+        assert_eq!(tailnet_client_policy_for(true)["tls"], json!({ "ecdhCurves": ECDH_CURVES, "minVersion": "1.3" }));
         assert!(tailnet_client_policy_for(true).get("http3").is_none());
+    }
+
+    /// Every client policy Pyo writes (the shared ones in each variant, a
+    /// CDN's and the tunnel's, the tailnet's) carries the HTTP/2 limits,
+    /// the path handling and the underscore rule, and on HTTPS the key
+    /// exchange groups, post-quantum first. Plain HTTP has no TLS settings.
+    #[test]
+    fn client_policies_carry_the_listener_hardening() {
+        assert_eq!(ECDH_CURVES, ["X25519MLKEM768", "X25519", "P-256"]);
+        assert_eq!(http2_limits(), json!({ "maxConcurrentStreams": 100, "initialStreamWindowSize": "64Ki", "initialConnectionWindowSize": "1Mi" }));
+        assert_eq!(path_settings(), json!({ "escapedSlashesAction": "UnescapeAndRedirect", "disableMergeSlashes": false }));
+        let mut https = client_policy_variants(true);
+        let w = WebSettings { origin_pull: true, proxy_protocol: true, http3: true, tls13: true };
+        for cdn in ["cloudflare", TUNNEL_CDN] {
+            https.push(cdn_client_policy_spec(cdn, "ns-web", &["h-1".into()], w, &["173.245.48.0/20".into()]));
+            https.push(cdn_client_policy_spec(cdn, "ns-web", &["h-1".into()], WebSettings::default(), &["173.245.48.0/20".into()]));
+        }
+        https.extend([tailnet_client_policy_for(false), tailnet_client_policy_for(true)]);
+        let http = client_policy_variants(false);
+        assert_eq!(https.len(), 16 + 4 + 2);
+        assert_eq!(http.len(), 2);
+        for (spec, on_https) in https.iter().map(|s| (s, true)).chain(http.iter().map(|s| (s, false))) {
+            assert_eq!(spec["http2"], http2_limits(), "{spec}");
+            assert_eq!(spec["path"], path_settings(), "{spec}");
+            assert_eq!(spec["headers"]["withUnderscoresAction"], UNDERSCORE_HEADERS, "{spec}");
+            if on_https {
+                assert_eq!(spec["tls"]["ecdhCurves"], json!(ECDH_CURVES), "{spec}");
+            } else {
+                assert!(spec.get("tls").is_none(), "{spec}");
+            }
+        }
     }
 
     /// Compression: one list, each compressor with its type's own object
@@ -3544,8 +3622,9 @@ mod tests {
 
         for https in [false, true] {
             for spec in client_policy_variants(https) {
-                // Only the settings' headers: nothing else in them.
-                assert_eq!(spec["headers"].as_object().unwrap().len(), 1, "{spec}");
+                // Only the settings' headers and the underscore rule.
+                assert_eq!(spec["headers"].as_object().unwrap().len(), 2, "{spec}");
+                assert_eq!(spec["headers"]["withUnderscoresAction"], "DropHeader");
                 assert_eq!(spec["headers"]["earlyRequestHeaders"].as_object().unwrap().len(), 2);
                 // Envoy Gateway's own headers go on every listener.
                 assert_eq!(
