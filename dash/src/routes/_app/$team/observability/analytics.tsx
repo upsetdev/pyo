@@ -362,10 +362,10 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
     },
     {
       id: "p95",
-      name: "p95 response time",
+      name: "p95",
       label: (
         <span title="95 of 100 requests were answered within this time.">
-          p95 response time
+          p95
         </span>
       ),
       value: ms(a.latency.p95),
