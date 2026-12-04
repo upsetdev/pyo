@@ -2174,7 +2174,7 @@ export type AnalyticsSummary = {
   statusCodes: { code: "2xx" | "3xx" | "4xx" | "5xx"; count: number }[];
   topPaths: { path: string; requests: number }[];
   /** Paths by 5xx answers. Counted by agents from 0.54 on. */
-  errorPaths?: { path: string; errors: number }[];
+  errorPaths?: { host: string; path: string; errors: number }[];
   /** By page views. Counted by agents from 0.54 on. */
   operatingSystems?: { label: string; views: number }[];
   /** As sent, cut to 200 characters. By requests. */
@@ -2187,7 +2187,7 @@ export type AnalyticsSummary = {
   /** By requests; "??" when unknown. */
   countries: { code: string; requests: number }[];
   /** Page views per full URL as requested (query string kept, sensitive values redacted). */
-  pages: { url: string; path: string; views: number }[];
+  pages: { host: string; url: string; path: string; views: number }[];
   pageviews: number;
   devices: { label: string; views: number }[];
   browsers: { label: string; views: number }[];
