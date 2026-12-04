@@ -6,7 +6,8 @@ import { Status } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Menu } from "~/components/ui/Menu";
 import { importing } from "~/lib/pyo/imports";
-import { EmptyState, Page, PageHeader } from "~/components/ui/Panel";
+import { EmptyState, Page } from "~/components/ui/Panel";
+import { GroupedPage } from "~/components/ui/Grouped";
 import { RouteTabs } from "~/components/ui/Table";
 import { databaseTabs, routeTabs, tabPaths } from "~/lib/pyo/tabs";
 import { DB_SECTION, databaseHref, getState, usePyo, type DbSection } from "~/lib/pyo/store";
@@ -78,54 +79,49 @@ function DatabaseLayout({ section }: { section: DbSection }) {
   const st = dbState(d);
   const base = databaseHref(d.engine, d.id);
   return (
-    <Page>
-      <div className="space-y-4">
-        <PageHeader
-          icon={<IconTile icon={ENGINE_ICON[d.engine]} size="lg" />}
-          title={
-            <span className="flex items-center gap-2.5">
-              {d.name}
-              <Status tone={st.tone} label={st.label} className="text-[13px] font-normal" />
-            </span>
-          }
-          description={`${engineDetail(d)} on ${s.clusters.find((c) => c.id === d.clusterId)?.name ?? "a cluster"}`}
-          actions={
-            <span className="flex items-center gap-2">
-              {/* Not on the Connect tab itself. */}
-              {pathname.endsWith("/connect") ? null : (
-                <ButtonLink href={`${base}/connect`} size="sm" variant="secondary">
-                  Connect
-                </ButtonLink>
+    <GroupedPage
+      wide
+      title={
+        <span className="flex items-center gap-2.5">
+          <IconTile icon={ENGINE_ICON[d.engine]} size="sm" />
+          {d.name}
+          <Status tone={st.tone} label={st.label} className="text-[12.5px] font-normal" />
+        </span>
+      }
+      subtitle={`${engineDetail(d)} on ${s.clusters.find((c) => c.id === d.clusterId)?.name ?? "a cluster"}`}
+      actions={
+        <span className="flex items-center gap-2">
+          {/* Not on the Connect tab itself. */}
+          {pathname.endsWith("/connect") ? null : (
+            <ButtonLink href={`${base}/connect`} size="sm" variant="secondary">
+              Connect
+            </ButtonLink>
+          )}
+          {d.engine !== "valkey" && admin ? (
+            <Menu
+              label="More"
+              items={[
+                {
+                  label: "Import…",
+                  icon: <DownloadSimpleIcon size={14} />,
+                  disabled: importing(d) || d.state !== "active" || !!d.restoredFrom,
+                  hint: "Into an empty database",
+                  href: `/import?engine=${d.engine}&into=${d.id}`,
+                },
+              ]}
+              trigger={(t) => (
+                <Button {...t} variant="secondary" size="icon" className="h-8 w-8" aria-label="More">
+                  <DotsThreeIcon size={16} weight="bold" />
+                </Button>
               )}
-              {d.engine !== "valkey" && admin ? (
-                <Menu
-                  label="More"
-                  items={[
-                    {
-                      label: "Import…",
-                      icon: <DownloadSimpleIcon size={14} />,
-                      disabled: importing(d) || d.state !== "active" || !!d.restoredFrom,
-                      hint: "Into an empty database",
-                      href: `/import?engine=${d.engine}&into=${d.id}`,
-                    },
-                  ]}
-                  trigger={(t) => (
-                    <Button {...t} variant="secondary" size="icon" className="h-8 w-8" aria-label="More">
-                      <DotsThreeIcon size={16} weight="bold" />
-                    </Button>
-                  )}
-                />
-              ) : null}
-            </span>
-          }
-        />
-        <RouteTabs
-          label="Database sections"
-          tabs={routeTabs(databaseTabs(d), base)}
-        />
-      </div>
+            />
+          ) : null}
+        </span>
+      }
+    >
+      <RouteTabs label="Database sections" tabs={routeTabs(databaseTabs(d), base)} />
       <Outlet />
-    </Page>
+    </GroupedPage>
   );
 }
 

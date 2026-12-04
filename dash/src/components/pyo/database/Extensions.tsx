@@ -113,7 +113,7 @@ function Extensions({ d }: { d: Database }) {
     );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       {q.status !== "success" ? (
         <Panel title={title}>
           <div className="space-y-3 p-4">

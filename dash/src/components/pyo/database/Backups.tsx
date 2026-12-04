@@ -104,7 +104,7 @@ function Backups({ d }: { d: Database }) {
   const showFailure = !!st?.message || (failed !== null && (succeeded === null || failed > succeeded));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       {cfg.enabled ? (
         <Panel
           title="Restore"
@@ -220,7 +220,7 @@ function KvBackups({ d }: { d: Database }) {
   const runs = reg?.runs ?? [];
   const busy = runs[0]?.status === "running" || runs[0]?.status === "queued";
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       {reg ? (
         <Panel
           title="Snapshots"

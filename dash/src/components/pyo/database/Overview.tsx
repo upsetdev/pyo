@@ -58,8 +58,8 @@ export function DatabaseOverview() {
     ["REST", e.rest],
   ];
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
-      <div className="min-w-0 space-y-6">
+    <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="min-w-0 space-y-7">
         <ImportPanel d={d} />
         <Panel
           title={
@@ -85,7 +85,7 @@ export function DatabaseOverview() {
               {endpoints
                 .filter(([, v]) => v)
                 .map(([k, v]) => (
-                  <li key={k} className="flex items-center justify-between gap-4 px-4 py-2.5 text-[13px]">
+                  <li key={k} className="flex min-h-10 items-center justify-between gap-4 px-3.5 py-2 text-[13px]">
                     <span className="shrink-0 text-muted-foreground">{k}</span>
                     <span className="flex min-w-0 items-center gap-1">
                       <code className="truncate font-mono text-[12px]">{v}</code>
@@ -101,7 +101,7 @@ export function DatabaseOverview() {
           )}
         </Panel>
       </div>
-      <div className="min-w-0 space-y-6">
+      <div className="min-w-0 space-y-7">
       <Health d={d} />
       <Panel title="Details">
         <KeyValue
@@ -185,7 +185,7 @@ function Health({ d }: { d: Database }) {
       <ul className="list-rows">
         {rows.map((r) => (
           <li key={r.label}>
-            <AppLink href={databaseHref(d.engine, d.id, "analytics")} className="flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-accent/30">
+            <AppLink href={databaseHref(d.engine, d.id, "analytics")} className="flex items-center gap-3 px-3.5 py-2.5 text-[13px] transition-colors hover:bg-accent/60">
               <span className="min-w-0 flex-1">
                 <span className="block text-[12px] text-muted-foreground">{r.label}</span>
                 <span className="block truncate tabular-nums">{r.value}</span>
