@@ -188,12 +188,12 @@ export function RouteTabs({
     if (opened) lastRouteTab.set(label, opened);
   }, [label, opened]);
   return (
-    // A pill bar: the page's main navigation, a size above the chips.
+    // Underline tabs: the page's main navigation, with the active one's line in blue.
     <Tabs
       label={label}
       value={active}
       from={from}
-      pill
+      variant="underline"
       items={tabs.map((t) => ({ value: t.to, href: t.to, exact: t.exact, label: t.label, count: t.count }))}
     />
   );

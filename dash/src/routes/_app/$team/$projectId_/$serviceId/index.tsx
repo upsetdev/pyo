@@ -1,6 +1,4 @@
 import { AppLink } from "~/components/ui/AppLink";
-import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
-import { Segmented } from "~/components/ui/Field";
 import { Layered } from "~/components/ui/Layered";
 import {
   ArrowClockwiseIcon,
@@ -16,12 +14,15 @@ import {
   GlobeSimpleIcon,
   HardDrivesIcon,
   HashIcon,
+  HeartbeatIcon,
+  LinkSimpleIcon,
   LockSimpleIcon,
   MapPinIcon,
   MinusCircleIcon,
   PlayIcon,
   PulseIcon as StatusIcon,
   RocketLaunchIcon,
+  SlidersHorizontalIcon,
   StackIcon,
   TimerIcon,
   WarningCircleIcon,
@@ -36,18 +37,13 @@ import { TrafficCanvas } from "~/components/pyo/TrafficCanvas";
 import { ServerRole } from "~/components/pyo/infra";
 import { ConnectionsCard, hasPublicPorts } from "~/components/pyo/ConnectionsCard";
 import { useState, type ReactNode } from "react";
-import { TimeSeriesChart } from "~/components/charts/Charts";
-import {
-  DeploymentsTable,
-  previousVersion,
-  RollbackDialog,
-} from "~/components/pyo/DeploymentsTable";
+import { previousVersion, RollbackDialog, TRIGGER_LABEL } from "~/components/pyo/DeploymentsTable";
+import { deployStatus } from "~/components/pyo/lists";
 import { DeploymentStatusBadge, Dot } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Meter, Skeleton } from "~/components/ui/Panel";
 import { StatusNote, type NoteTone } from "~/components/ui/StatusNote";
 import { CopyButton } from "~/components/ui/Table";
-import { fetchAnalytics } from "~/lib/pyo/backend";
 import {
   compact,
   cpu,
@@ -107,6 +103,7 @@ function AppOverview() {
         s={s}
         onRollback={setRollbackTo}
       />
+      {app.workloadKind === "CronJob" ? null : <TrafficCanvas app={app} />}
       <div className="grid items-start gap-7 lg:grid-cols-2">
         <Production
           app={app}
@@ -116,27 +113,10 @@ function AppOverview() {
         />
         <Resources app={app} s={s} />
       </div>
-      {app.workloadKind === "CronJob" ? null : <AnalyticsCard app={app} />}
       {app.workloadKind !== "CronJob" && hasPublicPorts(app) ? (
         <ConnectionsCard app={app} />
       ) : null}
-      {app.workloadKind === "CronJob" ? null : <TrafficCanvas app={app} />}
-      <DeploymentsTable
-        title="Deployments"
-        action={
-          <Link
-            to="/$team/$projectId/$serviceId/deployments"
-            params={{ team: currentSlug(), ...serviceParams(app.id) }}
-            className="text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            View all {deployments.length > 5 ? `(${deployments.length})` : ""}
-          </Link>
-        }
-        deployments={deployments.slice(0, 5)}
-        s={s}
-        showService={false}
-        filters={false}
-      />
+      <RecentDeployments app={app} deployments={deployments} />
       <RollbackDialog
         s={s}
         to={rollbackTo}
@@ -172,6 +152,10 @@ function Production({
   const src = current?.source ?? app.source;
 
   const places = servicePlaces(s, app);
+  // How its project's other services reach it.
+  const port = app.ports[0]?.containerPort;
+  const namespace = s.projects.find((p) => p.id === app.projectId)?.namespace;
+  const internal = !cron && port && namespace ? `${app.name}.${namespace}:${port}` : null;
   const revision =
     src.type === "git"
       ? src.commit ||
@@ -191,24 +175,24 @@ function Production({
       }
       action={
         current ? (
-          <>
-            <ButtonLink href={deploymentPath(current.id)} size="xs" variant="secondary">
+          <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            <AppLink href={deploymentPath(current.id)} className="transition-colors hover:text-foreground">
               Build logs
-            </ButtonLink>
-            <ButtonLink href={servicePath(app.id, "logs")} size="xs" variant="secondary">
-              Runtime logs
-            </ButtonLink>
+            </AppLink>
             {previous ? (
-              <Button
-                size="xs"
-                variant="secondary"
-                onClick={() => onRollback(previous)}
-                title={`Go back to ${previous.revisionLabel || previous.id}, deployed ${timeAgo(previous.createdAt)}`}
-              >
-                <ArrowCounterClockwiseIcon size={12} /> Instant rollback
-              </Button>
+              <>
+                <span aria-hidden>·</span>
+                <button
+                  type="button"
+                  onClick={() => onRollback(previous)}
+                  title={`Go back to ${previous.revisionLabel || previous.id}, deployed ${timeAgo(previous.createdAt)}`}
+                  className="transition-colors hover:text-foreground"
+                >
+                  Rollback
+                </button>
+              </>
             ) : null}
-          </>
+          </span>
         ) : null
       }
     >
@@ -280,6 +264,14 @@ function Production({
               )}
             </DetailRow>
           )}
+          {internal ? (
+            <DetailRow icon={LinkSimpleIcon} label="Internal">
+              <span className="truncate font-mono text-[12px]" title={internal}>
+                {internal}
+              </span>
+              <CopyButton value={internal} label="Copy the internal address" className="-my-1" />
+            </DetailRow>
+          ) : null}
           <DetailRow icon={GitBranchIcon} label="Source">
             {/* One label: repo and deployed commit, or image and tag. */}
             <SourcePill source={src} revision={revision} />
@@ -316,6 +308,17 @@ function Production({
               </span>
             </DetailRow>
           )}
+          {cron || app.runtime.static || app.healthCheck.type === "none" ? null : (
+            <DetailRow icon={HeartbeatIcon} label="Health check">
+              <span className="truncate font-mono text-[12px]">
+                {app.healthCheck.type === "http"
+                  ? `HTTP ${app.healthCheck.path || "/"}`
+                  : app.healthCheck.type === "tcp"
+                    ? `TCP :${app.healthCheck.port}`
+                    : "Command"}
+              </span>
+            </DetailRow>
+          )}
           {cron ? null : (
             <DetailRow icon={TimerIcon} label="Uptime">
               {app.runtime.since && !stopped ? (
@@ -342,208 +345,61 @@ function Production({
   );
 }
 
-// ── Analytics (requests and visitors) ───────────────────────────────────────
+// ── Recent deployments ──────────────────────────────────────────────────────
 
-const RANGES = ["24h", "7d", "30d"] as const;
-
-function AnalyticsCard({ app }: { app: Application }) {
-  const team = currentSlug();
-  const [range, setRange] = useState<(typeof RANGES)[number]>("24h");
-  const [metric, setMetric] = useState(0);
-  const hasDomain = app.domains.length > 0;
-  const on = useObservabilityOn();
-  const q = useQuery(
-    `app-traffic:${app.id}:${range}:${hasDomain && on}`,
-    () =>
-      hasDomain && on
-        ? fetchAnalytics({
-            team: app.teamId,
-            project: "all",
-            site: "all",
-            service: app.id,
-            range,
-          })
-        : Promise.resolve(null),
-    {
-      refreshMs: 30_000,
-    },
-  );
-
-  if (!on)
-    return (
-      <Layered title={<><ChartLineUpIcon size={14} weight="fill" /> Analytics</>}>
-        <ObservabilityOff compact />
-      </Layered>
-    );
-  if (!hasDomain)
-    return (
-      <Layered title={<><ChartLineUpIcon size={14} weight="fill" /> Analytics</>}>
-        <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-          <AnalyticsGhost />
-          <p className="max-w-sm text-[13px] text-muted-foreground">
-            {hasPublicPorts(app)
-              ? "Add a domain for website analytics."
-              : "Analytics show up here once the service has a domain."}
-          </p>
-          <ButtonLink
-            href={servicePath(app.id, "domains")}
-            size="xs"
-            variant="secondary"
-          >
-            Add domain
-          </ButtonLink>
-        </div>
-      </Layered>
-    );
-
-  const data = q.status === "success" ? q.data : null;
-  const series = data?.series ?? [];
-  const sum = data?.summary;
-  const metrics = [
-    {
-      label: "Requests",
-      value: sum ? compact(sum.requests) : "–",
-      values: series.map((p) => p.requests),
-      format: compact,
-    },
-    {
-      label: "Visitors",
-      value: sum ? compact(sum.estimatedVisitors) : "–",
-      values: series.map((p) => p.visitors),
-      format: compact,
-    },
-    {
-      label: "Server errors",
-      value: sum ? pct(sum.errorRate, 1) : "–",
-      values: series.map((p) => (p.requests ? p.errors / p.requests : 0)),
-      format: (v: number) => pct(v, 1),
-    },
-    {
-      label: "p95 response",
-      value: sum ? `${Math.round(sum.latency.p95)} ms` : "–",
-      values: series.map((p) => p.p95),
-      format: (v: number) => `${Math.round(v)} ms`,
-    },
-  ];
-  const m = metrics[metric];
-
+/** The latest few, each a row to its page; all of them on the Deployments tab. */
+function RecentDeployments({ app, deployments }: { app: Application; deployments: Deployment[] }) {
   return (
     <Layered
       bare
-      title={<><ChartLineUpIcon size={14} weight="fill" /> Analytics</>}
+      title={<><RocketLaunchIcon size={14} weight="fill" /> Recent deployments</>}
       action={
-        <>
+        deployments.length ? (
           <Link
-            to="/$team/observability/analytics"
-            params={{ team }}
-            search={{
-              project: app.projectId,
-              site: app.domains.length === 1 ? app.domains[0].id : undefined,
-            }}
-            className="text-[12px] text-muted-foreground hover:text-foreground"
+            to="/$team/$projectId/$serviceId/deployments"
+            params={{ team: currentSlug(), ...serviceParams(app.id) }}
+            className="text-[12px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            Open
+            View all ({deployments.length})
           </Link>
-          <Segmented
-            label="Time range"
-            size="xs"
-            value={range}
-            onChange={setRange}
-            options={RANGES.map((r) => ({ value: r, label: r }))}
-          />
-        </>
+        ) : null
       }
     >
-      <section
-        aria-label="Analytics"
-        className="overflow-hidden rounded-xl bg-muted"
-      >
-        <div
-          role="tablist"
-          aria-label="Metric"
-          className="grid grid-cols-2 sm:grid-cols-4"
-        >
-          {metrics.map((x, i) => (
-            <button
-              key={x.label}
-              type="button"
-              role="tab"
-              aria-selected={i === metric}
-              onClick={() => setMetric(i)}
-              className={`relative border-b border-divider px-4 py-3 text-left transition-colors odd:border-r sm:border-r sm:last:border-r-0 ${i === metric ? "bg-accent/50" : "hover:bg-accent/25"}`}
-            >
-              <span className="block text-[12px] text-muted-foreground">
-                {x.label}
-              </span>
-              <span className="mt-0.5 block text-[20px] font-semibold tabular-nums tracking-tight">
-                {q.status === "loading" ? (
-                  <Skeleton className="mt-1 h-6 w-14" />
-                ) : (
-                  x.value
-                )}
-              </span>
-              {i === metric ? (
-                <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
-              ) : null}
-            </button>
-          ))}
-        </div>
-        <div className="px-3 pb-3 pt-4 sm:px-4">
-          {q.status === "error" ? (
-            <p className="py-12 text-center text-[13px] text-muted-foreground">
-              {q.error}
-            </p>
-          ) : q.status === "loading" ? (
-            <Skeleton className="h-[200px] w-full" />
-          ) : (
-            <TimeSeriesChart
-              label={`${m.label} over the last ${range}`}
-              area
-              times={series.map((p) => p.at)}
-              series={[
-                {
-                  key: m.label,
-                  label: m.label,
-                  color: "var(--series-1)",
-                  values: m.values,
-                },
-              ]}
-              format={m.format}
-              height={200}
-            />
-          )}
-        </div>
-      </section>
+      <Group>
+        {deployments.length ? (
+          deployments.slice(0, 5).map((d) => {
+            const st = deployStatus(d.status);
+            const what = d.revisionLabel || (d.source.type === "git" ? d.source.branch : "");
+            return (
+              <AppLink
+                key={d.id}
+                href={deploymentPath(d.id)}
+                className="flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent/60"
+              >
+                <Dot tone={st.tone} className="h-2 w-2" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium">
+                    {TRIGGER_LABEL[d.trigger]}
+                    {what ? ` · ${what}` : ""}
+                  </span>
+                  <span className="block truncate text-[12px] text-muted-foreground">
+                    <span className={st.tone === "danger" ? "text-destructive" : ""}>{st.label}</span> · {d.actor} ·{" "}
+                    {timeAgo(d.createdAt)}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">
+                  {d.autoRolledBack ? "Rolled back" : d.finishedAt ? duration(d.finishedAt - d.createdAt) : ""}
+                </span>
+              </AppLink>
+            );
+          })
+        ) : (
+          <DetailRow icon={RocketLaunchIcon} label="No deployments yet">
+            {null}
+          </DetailRow>
+        )}
+      </Group>
     </Layered>
-  );
-}
-
-/** A faint, dashed chart outline for the empty state. */
-function AnalyticsGhost() {
-  return (
-    <svg
-      width="160"
-      height="48"
-      viewBox="0 0 160 48"
-      aria-hidden
-      className="text-muted-foreground/40"
-    >
-      <path
-        d="M0 40 C 20 38, 30 30, 45 32 S 70 18, 90 22 S 120 10, 135 14 S 155 6, 160 8"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeDasharray="4 4"
-      />
-      <line
-        x1="0"
-        y1="47"
-        x2="160"
-        y2="47"
-        stroke="currentColor"
-        strokeWidth="1"
-      />
-    </svg>
   );
 }
 
@@ -570,18 +426,43 @@ function Resources({ app, s }: { app: Application; s: PyoState }) {
   const n = Math.max(1, stopped ? 0 : desiredReplicas(app));
   // Servers its pods run on, as the agent last saw them.
   const workload = s.systemWorkloads.find((w) => w.serviceId === app.id);
+  // Volumes that report their use get a meter each.
+  const volumes = s.volumes.filter((v) => v.serviceId === app.id && v.usedGi != null);
   const nodes = (workload?.servers ?? []).map((name) => ({
     name,
     node: s.servers.find((x) => x.name === name && x.clusterId === app.clusterId),
   }));
   return (
-    <Layered bare title={<><CpuIcon size={14} weight="fill" /> Resources</>}>
+    <Layered
+      bare
+      title={<><CpuIcon size={14} weight="fill" /> Resources</>}
+      action={
+        <AppLink
+          href={servicePath(app.id, "resources")}
+          className="text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          Edit
+        </AppLink>
+      }
+    >
       <div className="space-y-2">
         <Group>
           <div className="space-y-4 px-3.5 py-3.5">
             <Usage label="CPU" used={app.runtime.cpuMillis} max={app.resources.cpuLimit * n} fmt={cpu} />
             <Usage label="Memory" used={app.runtime.memoryMi} max={app.resources.memoryLimit * n} fmt={mem} />
+            {volumes.map((v) => (
+              <Usage
+                key={v.id}
+                label={`Storage · ${v.name}`}
+                used={(v.usedGi ?? 0) * 1024}
+                max={v.sizeGi * 1024}
+                fmt={mem}
+              />
+            ))}
           </div>
+          <DetailRow icon={SlidersHorizontalIcon} label="Per replica">
+            {cpu(app.resources.cpuLimit)} · {mem(app.resources.memoryLimit)}
+          </DetailRow>
           <DetailRow icon={ArrowsDownUpIcon} label="Network">
             <span className="tabular-nums">
               {app.runtime.netRxBps == null && app.runtime.netTxBps == null ? (
@@ -594,11 +475,13 @@ function Resources({ app, s }: { app: Application; s: PyoState }) {
               )}
             </span>
           </DetailRow>
-          <DetailRow icon={DatabaseIcon} label="Storage used">
-            <span className="tabular-nums">
-              {app.runtime.storageMi == null ? "—" : mem(app.runtime.storageMi)}
-            </span>
-          </DetailRow>
+          {volumes.length ? null : (
+            <DetailRow icon={DatabaseIcon} label="Storage used">
+              <span className="tabular-nums">
+                {app.runtime.storageMi == null ? "—" : mem(app.runtime.storageMi)}
+              </span>
+            </DetailRow>
+          )}
           <DetailRow icon={ArrowClockwiseIcon} label="Restarts">
             <span className={`tabular-nums ${app.runtime.restarts > 5 ? "text-destructive" : ""}`}>
               {app.runtime.restarts}

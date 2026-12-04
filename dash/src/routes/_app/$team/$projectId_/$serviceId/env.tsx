@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
 import { useState } from "react";
 import { EnvEditor } from "~/components/pyo/editors";
 import { SecretImports } from "~/components/pyo/SecretStores";
@@ -17,12 +16,10 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/env")({
     const serviceId = serviceIdOf(Route.useParams());
     const app = usePyo().services.find((a) => a.id === serviceId);
     return app ? (
-      <SettingsFrame items={serviceSettingsNav(app.id)}>
-        <div className="space-y-7">
-          <EnvTab key={app.id} app={app} />
-          <SecretImports key={`imports-${app.id}`} app={app} />
-        </div>
-      </SettingsFrame>
+      <div className="space-y-7">
+        <EnvTab key={app.id} app={app} />
+        <SecretImports key={`imports-${app.id}`} app={app} />
+      </div>
     ) : null;
   },
 });
