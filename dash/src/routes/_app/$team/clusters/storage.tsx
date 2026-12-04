@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { InfraHeader } from "~/components/pyo/infra";
+import { InfraPage } from "~/components/pyo/infra";
 import { VolumeTable } from "~/components/pyo/tables";
 import { Segmented, Select } from "~/components/ui/Field";
-import { EmptyState, Page, Panel } from "~/components/ui/Panel";
+import { EmptyState, Panel } from "~/components/ui/Panel";
 import { clustersIn, usePyo, volumesIn } from "~/lib/pyo/store";
 import { seo } from "~/lib/seo";
 
@@ -28,8 +28,7 @@ function StoragePage() {
       (attached === "all" || !!v.serviceId === (attached === "attached")),
   );
   return (
-    <Page>
-      <InfraHeader />
+    <InfraPage>
       <Panel
         title="Volumes"
         actions={
@@ -72,6 +71,6 @@ function StoragePage() {
           <VolumeTable s={s} volumes={volumes} showProject />
         )}
       </Panel>
-    </Page>
+    </InfraPage>
   );
 }
