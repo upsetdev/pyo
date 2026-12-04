@@ -70,38 +70,64 @@ export function Group({ children, tone }: { children: ReactNode; tone?: "danger"
   );
 }
 
-/** A row: an icon tile, a title and a muted line, and what goes on the right. */
+/**
+ * A row: an icon tile, a title and a muted line, and what goes on the
+ * right. With `onClick` the whole row is a button (then `right` holds no
+ * controls of its own).
+ */
 export function Row({
   icon: IconCmp,
   iconNode,
+  bareIcon,
   title,
   subtitle,
   right,
+  onClick,
   children,
 }: {
   icon?: Icon;
-  /** Any icon tile content instead of `icon` (a logo, an avatar). */
+  /** Any icon content instead of `icon` (a logo, an avatar). */
   iconNode?: ReactNode;
+  /** `iconNode` as it is, without the tile behind it (an avatar). */
+  bareIcon?: boolean;
   title: ReactNode;
   subtitle?: ReactNode;
   right?: ReactNode;
+  onClick?: () => void;
   /** Shown under the row's line, full width (a field, a note). */
   children?: ReactNode;
 }) {
+  const icon =
+    iconNode && bareIcon ? (
+      <span className="flex size-8 shrink-0 items-center justify-center">{iconNode}</span>
+    ) : IconCmp || iconNode ? (
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
+        {iconNode ?? (IconCmp ? <IconCmp size={15} /> : null)}
+      </span>
+    ) : null;
+  const line = (
+    <div className="flex min-h-9 items-center gap-3">
+      {icon}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-medium text-foreground">{title}</div>
+        {subtitle ? <div className="truncate text-[12px] text-muted-foreground">{subtitle}</div> : null}
+      </div>
+      {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
+    </div>
+  );
+  if (onClick)
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="block w-full px-3 py-2.5 text-left transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+      >
+        {line}
+      </button>
+    );
   return (
     <div className="px-3 py-2.5">
-      <div className="flex min-h-9 items-center gap-3">
-        {IconCmp || iconNode ? (
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
-            {iconNode ?? (IconCmp ? <IconCmp size={15} /> : null)}
-          </span>
-        ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-foreground">{title}</div>
-          {subtitle ? <div className="truncate text-[12px] text-muted-foreground">{subtitle}</div> : null}
-        </div>
-        {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
-      </div>
+      {line}
       {children ? <div className="mt-2.5">{children}</div> : null}
     </div>
   );

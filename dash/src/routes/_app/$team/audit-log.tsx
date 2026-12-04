@@ -1,6 +1,14 @@
 import {
+  BrowserIcon,
+  ClockIcon,
+  CursorClickIcon,
   DownloadSimpleIcon,
+  GearSixIcon,
+  type Icon,
+  KeyIcon,
   ListMagnifyingGlassIcon,
+  LockSimpleIcon,
+  SparkleIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
@@ -8,18 +16,10 @@ import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
 import { Input, Select } from "~/components/ui/Field";
-import { ListSection } from "~/components/ui/Layered";
-import {
-  EmptyState,
-  ErrorState,
-  KeyValue,
-  Page,
-  PageHeader,
-  Panel,
-} from "~/components/ui/Panel";
-import { Table, Td, Th, Tr } from "~/components/ui/Table";
+import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
+import { ErrorState, KeyValue } from "~/components/ui/Panel";
 import { audit, type AuditFilter, type AuditPage } from "~/lib/pyo/backend";
-import { dateTime, timeAgo } from "~/lib/pyo/format";
+import { dateTime } from "~/lib/pyo/format";
 import { usePyo } from "~/lib/pyo/store";
 import type { AuditEvent } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -54,6 +54,39 @@ const VIA: Record<AuditEvent["via"], string> = {
   mcp: "Assistant",
   system: "Pyo",
 };
+
+const VIA_ICONS: Record<AuditEvent["via"], Icon> = {
+  dashboard: BrowserIcon,
+  api: KeyIcon,
+  mcp: SparkleIcon,
+  system: GearSixIcon,
+};
+
+/** Entries by the day they happened, newest first, each with its label. */
+function byDay(events: AuditEvent[]): [string, AuditEvent[]][] {
+  const out = new Map<string, AuditEvent[]>();
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86_400_000);
+  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  for (const e of events) {
+    const d = new Date(e.at);
+    const label = same(d, today)
+      ? "Today"
+      : same(d, yesterday)
+        ? "Yesterday"
+        : d.toLocaleDateString(undefined, {
+            weekday: "short",
+            day: "numeric",
+            month: "short",
+            ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+          });
+    out.set(label, [...(out.get(label) ?? []), e]);
+  }
+  return [...out];
+}
+
+/** "14:05", in the visitor's own clock. */
+const clockTime = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** "Firefox on macOS", from a User-Agent. */
 function browserOf(ua: string): string {
@@ -142,178 +175,130 @@ function AuditLogPage() {
 
   if (!allowed)
     return (
-      <Page>
-        <PageHeader title="Audit log" />
-        <Panel>
-          <EmptyState
-            icon={ListMagnifyingGlassIcon}
-            title="For owners and admins"
-            description="Ask an owner or admin of this team."
-          />
-        </Panel>
-      </Page>
+      <GroupedPage title="Audit log">
+        <Group>
+          <Row icon={LockSimpleIcon} title="For owners and admins" subtitle="Ask an owner or admin of this team." />
+        </Group>
+      </GroupedPage>
     );
 
   const filtered = !!(person || kind || from || to);
+  const days = page ? byDay(page.events) : [];
   return (
-    <Page>
-      <PageHeader
-        title="Audit log"
-        description={
-          page
-            ? `Kept ${page.days} days.${page.ips === "none" ? " No addresses." : page.ips === "anonymized" ? " Addresses anonymized." : ""}`
-            : undefined
-        }
-        actions={
-          team ? (
-            <a
-              href={audit.csvHref(team.id, filter)}
-              download
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12.5px] font-medium transition-colors hover:bg-accent"
-            >
-              <DownloadSimpleIcon size={14} />
-              CSV
-            </a>
-          ) : null
-        }
-      />
-      <ListSection
-        toolbar={
-          <>
-            <div className="w-44">
-              <Select
-                value={person}
-                onChange={(e) => setPerson(e.target.value)}
-                aria-label="Person"
-                heading="Person"
-              >
-                <option value="">Everyone</option>
-                {page?.people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name || p.email}
-                  </option>
-                ))}
-                <option value="pyo">Pyo</option>
-              </Select>
-            </div>
-            <div className="w-48">
-              <Select
-                value={kind}
-                onChange={(e) => setKind(e.target.value)}
-                aria-label="Action"
-                heading="Action"
-              >
-                <option value="">All actions</option>
-                {Object.entries(KINDS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <Input
-              type="date"
-              aria-label="From"
-              value={from}
-              max={to || undefined}
-              onChange={(e) => setFrom(e.target.value)}
-              className="!w-auto"
-            />
-            <span className="text-[12px] text-muted-foreground">to</span>
-            <Input
-              type="date"
-              aria-label="To"
-              value={to}
-              min={from || undefined}
-              onChange={(e) => setTo(e.target.value)}
-              className="!w-auto"
-            />
-          </>
-        }
-      >
-        <Panel>
-          {error ? (
-            <ErrorState title={error} onRetry={() => setTries((n) => n + 1)} />
-          ) : !page ? (
-            <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">
-              Loading…
-            </p>
-          ) : !page.events.length ? (
-            <EmptyState
-              icon={ListMagnifyingGlassIcon}
-              title={filtered ? "Nothing matches" : "Nothing yet"}
-              compact
-            />
-          ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <Th>When</Th>
-                  <Th>Person</Th>
-                  <Th>Action</Th>
-                  <Th>How</Th>
-                  <Th>From</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.events.map((e) => (
-                  <Tr key={e.id} onClick={() => setOpen(e)}>
-                    <Td className="whitespace-nowrap text-muted-foreground">
-                      <span title={dateTime(e.at)}>{timeAgo(e.at)}</span>
-                    </Td>
-                    <Td>
-                      <p className="max-w-[180px] truncate font-medium">
-                        {e.actor.name}
-                      </p>
-                      {e.actor.email ? (
-                        <p className="max-w-[180px] truncate text-[11.5px] text-muted-foreground">
-                          {e.actor.email}
-                        </p>
-                      ) : null}
-                    </Td>
-                    <Td>
-                      <span className="flex items-center gap-2">
-                        {e.outcome === "failed" ? (
-                          <Badge tone="danger">Failed</Badge>
-                        ) : null}
-                        <span className="line-clamp-2">{e.title}</span>
-                      </span>
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      {VIA[e.via]}
-                      {e.key ? (
-                        <p className="max-w-[140px] truncate text-[11.5px] text-muted-foreground">
-                          {e.key}
-                        </p>
-                      ) : null}
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      <span className="font-mono text-[11.5px]">
-                        {e.ip ?? ""}
-                      </span>
-                      <p className="text-[11.5px] text-muted-foreground">
-                        {browserOf(e.userAgent)}
-                      </p>
-                    </Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-          {page?.next ? (
-            <div className="flex justify-center border-t border-border px-4 py-3">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={more}
-                onClick={loadMore}
-              >
-                {more ? "Loading…" : "Load more"}
-              </Button>
-            </div>
-          ) : null}
-        </Panel>
-      </ListSection>
+    <GroupedPage
+      title="Audit log"
+      actions={
+        team ? (
+          <a
+            href={audit.csvHref(team.id, filter)}
+            download
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12px] font-medium transition-colors hover:bg-accent"
+          >
+            <DownloadSimpleIcon size={12} />
+            CSV
+          </a>
+        ) : null
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-40">
+          <Select value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person" heading="Person">
+            <option value="">Everyone</option>
+            {page?.people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name || p.email}
+              </option>
+            ))}
+            <option value="pyo">Pyo</option>
+          </Select>
+        </div>
+        <div className="w-44">
+          <Select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Action" heading="Action">
+            <option value="">All actions</option>
+            {Object.entries(KINDS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <Input
+          type="date"
+          aria-label="From"
+          value={from}
+          max={to || undefined}
+          onChange={(e) => setFrom(e.target.value)}
+          className="!h-8 !w-auto !text-[12.5px]"
+        />
+        <span className="text-[12px] text-muted-foreground">to</span>
+        <Input
+          type="date"
+          aria-label="To"
+          value={to}
+          min={from || undefined}
+          onChange={(e) => setTo(e.target.value)}
+          className="!h-8 !w-auto !text-[12.5px]"
+        />
+      </div>
+      {error ? (
+        <Group>
+          <ErrorState title={error} onRetry={() => setTries((n) => n + 1)} />
+        </Group>
+      ) : !page ? (
+        <Group>
+          <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">Loading…</p>
+        </Group>
+      ) : !page.events.length ? (
+        <Group>
+          <Row icon={ListMagnifyingGlassIcon} title={filtered ? "Nothing matches" : "Nothing yet"} />
+        </Group>
+      ) : (
+        days.map(([label, events]) => (
+          <Section key={label} label={label}>
+            <Group>
+              {events.map((e) => (
+                <Row
+                  key={e.id}
+                  icon={VIA_ICONS[e.via]}
+                  title={
+                    <span className="flex items-center gap-2">
+                      {e.outcome === "failed" ? <Badge tone="danger">Failed</Badge> : null}
+                      <span className="truncate">{e.title}</span>
+                    </span>
+                  }
+                  subtitle={[e.actor.name, e.key ? `${VIA[e.via]} · ${e.key}` : VIA[e.via], e.ip, browserOf(e.userAgent)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  right={
+                    <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
+                      {clockTime(e.at)}
+                    </span>
+                  }
+                  onClick={() => setOpen(e)}
+                />
+              ))}
+            </Group>
+          </Section>
+        ))
+      )}
+      {page?.next ? (
+        <div className="flex justify-center">
+          <Button size="xs" variant="secondary" disabled={more} onClick={loadMore}>
+            {more ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      ) : null}
+      {page ? (
+        <Footnotes
+          items={[
+            {
+              icon: ClockIcon,
+              text: `Kept ${page.days} days.${page.ips === "none" ? " Addresses aren't kept." : page.ips === "anonymized" ? " Addresses are anonymized." : ""}`,
+            },
+            { icon: CursorClickIcon, text: "Select an entry to see all its details." },
+          ]}
+        />
+      ) : null}
       <Sheet
         open={!!open}
         onClose={() => setOpen(null)}
@@ -366,6 +351,6 @@ function AuditLogPage() {
           </div>
         ) : null}
       </Sheet>
-    </Page>
+    </GroupedPage>
   );
 }
