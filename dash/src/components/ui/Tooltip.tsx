@@ -17,10 +17,13 @@ export function Tooltip({
   content,
   children,
   focusable = true,
+  className = "",
 }: {
   content: ReactNode;
   children: ReactNode;
   focusable?: boolean;
+  /** On the trigger, e.g. `min-w-0` so a long label can truncate. */
+  className?: string;
 }) {
   const trigger = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLSpanElement>(null);
@@ -74,7 +77,7 @@ export function Tooltip({
         onMouseLeave={hide}
         onFocus={show}
         onBlur={hide}
-        className="inline-flex cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={`inline-flex cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring ${className}`}
       >
         {children}
       </span>
