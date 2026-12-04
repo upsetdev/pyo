@@ -27,6 +27,8 @@ struct HostAgg {
     t: HostTotals,
     paths: TopK,
     error_paths: TopK,
+    user_agents: TopK,
+    ips: TopK,
     pages: TopK,
     referrers: TopK,
     params: TopK,
@@ -40,6 +42,8 @@ impl HostAgg {
             t: HostTotals { minute, host: host.to_owned(), service_id: service_id.to_owned(), ..Default::default() },
             paths: TopK::new(t::TOP_PATHS * TRACK),
             error_paths: TopK::new(t::TOP_ERROR_PATHS * TRACK),
+            user_agents: TopK::new(t::TOP_USER_AGENTS * TRACK),
+            ips: TopK::new(t::TOP_IPS * TRACK),
             pages: TopK::new(t::TOP_PAGES * TRACK),
             referrers: TopK::new(t::TOP_REFERRERS * TRACK),
             params: TopK::new(t::TOP_PARAMS * TRACK),
@@ -51,6 +55,8 @@ impl HostAgg {
     fn finish(mut self) -> HostTotals {
         self.t.paths = self.paths.top(t::TOP_PATHS);
         self.t.error_paths = self.error_paths.top(t::TOP_ERROR_PATHS);
+        self.t.user_agents = self.user_agents.top(t::TOP_USER_AGENTS);
+        self.t.ips = self.ips.top(t::TOP_IPS);
         self.t.pages = self.pages.top(t::TOP_PAGES);
         self.t.referrers = self.referrers.top(t::TOP_REFERRERS);
         self.t.params = self.params.top(t::TOP_PARAMS);
@@ -80,7 +86,7 @@ pub struct Aggregator {
 impl Aggregator {
     pub fn add(&mut self, c: &Cleaned) {
         match c {
-            Cleaned::Request { row, visitor, pageview, params } => {
+            Cleaned::Request { row, visitor, pageview, params, os } => {
                 let Some(a) = self.host(row.at, &row.host, &row.service_id) else { return };
                 let h = &mut a.t;
                 h.requests += 1;
@@ -109,6 +115,13 @@ impl Aggregator {
                     a.blocked_paths.add(&cut(&row.path), 1);
                 }
                 a.paths.add(&cut(&row.path), 1);
+                if !row.user_agent.is_empty() {
+                    a.user_agents.add(&row.user_agent.chars().take(200).collect::<String>(), 1);
+                }
+                // Empty when the team keeps no addresses.
+                if !row.ip.is_empty() {
+                    a.ips.add(&row.ip, 1);
+                }
                 for p in params.iter().take(20) {
                     a.params.add(&cut(p), 1);
                 }
@@ -120,6 +133,7 @@ impl Aggregator {
                     }
                     bump(&mut h.devices, &row.device);
                     bump(&mut h.browsers, &row.browser);
+                    bump(&mut h.oses, os);
                 }
             }
             Cleaned::Waf { row, visitor } => {
@@ -219,11 +233,14 @@ mod tests {
                 device: "Desktop".into(),
                 browser: "Chrome".into(),
                 server: "sg-1".into(),
+                ip: "203.0.113.0".into(),
+                user_agent: "Mozilla/5.0 test".into(),
                 ..Default::default()
             },
             visitor,
             pageview,
             params: vec![],
+            os: "Linux".into(),
         }
     }
 
@@ -258,6 +275,11 @@ mod tests {
         assert_eq!(hll_estimate(&h.visitors).round(), 2.0);
         assert_eq!(h.paths["/"], 2);
         assert_eq!(h.pages["/"], 2);
+        assert_eq!(h.error_paths["/x"], 1);
+        // Operating systems count page views; agents and addresses count requests.
+        assert_eq!(h.oses["Linux"], 2);
+        assert_eq!(h.user_agents["Mozilla/5.0 test"], 3);
+        assert_eq!(h.ips["203.0.113.0"], 3);
         assert_eq!(h.servers["sg-1"], 3);
         assert_eq!(h.server_errors["sg-1"], 1);
         assert_eq!(h.waf_blocked["942100"], 1);
