@@ -1,4 +1,3 @@
-import { Layered, TOOLBAR } from "~/components/ui/Layered";
 import {
   ArrowDownRightIcon,
   ArrowUpRightIcon,
@@ -6,7 +5,7 @@ import {
   CpuIcon,
   GlobeSimpleIcon,
   TreeStructureIcon,
-  XIcon,
+  ListBulletsIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -14,8 +13,11 @@ import { z } from "zod";
 import { TimeSeriesChart } from "~/components/charts/Charts";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ButtonLink } from "~/components/ui/Button";
-import { Segmented, Select } from "~/components/ui/Field";
-import { EmptyState, ErrorState, Panel, Skeleton } from "~/components/ui/Panel";
+import { Segmented } from "~/components/ui/Field";
+import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Group, Section } from "~/components/ui/Grouped";
+import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { SearchInput } from "~/components/ui/Table";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
@@ -117,6 +119,7 @@ function AnalyticsPage() {
   const rangePicker = (
     <Segmented
       label="Time range"
+      size="xs"
       className="shrink-0 sm:ml-auto"
       value={range}
       onChange={(r) => setFilter({ range: r })}
@@ -139,14 +142,15 @@ function AnalyticsPage() {
           range: undefined,
         })
       }
-      className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground"
+      className="ml-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
     >
-      <XIcon size={12} weight="bold" /> Reset
+      Clear
     </button>
   ) : null;
   const viewSwitch = (
     <Segmented
       label="Analytics view"
+      size="xs"
       value={view}
       onChange={(v) =>
         setFilter({
@@ -159,7 +163,7 @@ function AnalyticsPage() {
           value: "web",
           label: (
             <span className="inline-flex items-center gap-1.5">
-              <GlobeSimpleIcon size={13} /> Traffic
+              <GlobeSimpleIcon size={12} /> Traffic
             </span>
           ),
         },
@@ -167,7 +171,7 @@ function AnalyticsPage() {
           value: "server",
           label: (
             <span className="inline-flex items-center gap-1.5">
-              <CpuIcon size={13} /> Servers
+              <CpuIcon size={12} /> Servers
             </span>
           ),
         },
@@ -175,52 +179,39 @@ function AnalyticsPage() {
     />
   );
   const bar = (controls: ReactNode) => (
-    <Layered bare>
-      <div className={TOOLBAR.replace("mb-1.5 ", "")}>
-        {viewSwitch}
-        {controls}
-        {reset}
-        {rangePicker}
-      </div>
-    </Layered>
+    <div className="flex flex-wrap items-center gap-1.5">
+      {viewSwitch}
+      {controls}
+      {reset}
+      {rangePicker}
+    </div>
   );
 
   if (!on)
     return (
-      <Panel>
+      <Group>
         <ObservabilityOff />
-      </Panel>
+      </Group>
     );
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       {view === "server" ? (
         <>
           {bar(
             clusters.length > 1 ? (
-              <div className="w-full sm:w-52">
-                <Select
-                  value={cluster}
-                  onChange={(e) =>
-                    setFilter({
-                      cluster:
-                        e.target.value === "all" ? undefined : e.target.value,
-                    })
-                  }
-                  aria-label="Cluster"
-                  heading="Cluster"
-                >
-                  <option value="all">All clusters</option>
-                  {clusters.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+              <FilterChip
+                icon={TreeStructureIcon}
+                label={clusters.find((c) => c.id === cluster)?.name ?? "All clusters"}
+                active={cluster !== "all"}
+                menuLabel="Cluster"
+                items={[{ value: "all", label: "All clusters" }, ...clusters.map((c) => ({ value: c.id, label: c.name }))]}
+                value={cluster}
+                onChange={(v) => setFilter({ cluster: v === "all" ? undefined : v })}
+              />
             ) : clusters[0] ? (
               // One cluster: nothing to pick, so say what's shown.
-              <span className="inline-flex h-9 items-center gap-2 px-2.5 text-[13px] text-muted-foreground">
-                <TreeStructureIcon size={14} />
+              <span className="inline-flex h-7 items-center gap-1.5 px-2 text-[12px] text-muted-foreground">
+                <TreeStructureIcon size={13} />
                 <span className="font-medium text-foreground">
                   {clusters[0].name}
                 </span>
@@ -239,7 +230,7 @@ function AnalyticsPage() {
           />
         </>
       ) : !allSites.length ? (
-        <Panel>
+        <Group>
           <EmptyState
             icon={ChartLineUpIcon}
             title="No websites to analyze yet"
@@ -250,60 +241,31 @@ function AnalyticsPage() {
               </ButtonLink>
             }
           />
-        </Panel>
+        </Group>
       ) : (
         <>
           {bar(
             <>
               {projects.length > 1 ? (
-                <div className="w-[calc(50%-3px)] sm:w-44">
-                  <Select
-                    value={project}
-                    onChange={(e) =>
-                      setFilter({
-                        project:
-                          e.target.value === "all" ? undefined : e.target.value,
-                        site: undefined,
-                      })
-                    }
-                    aria-label="Project"
-                    heading="Project"
-                  >
-                    <option value="all">All projects</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+                <FilterChip
+                  icon={ProjectIcon}
+                  label={projects.find((p) => p.id === project)?.name ?? "All projects"}
+                  active={project !== "all"}
+                  menuLabel="Project"
+                  items={[{ value: "all", label: "All projects" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+                  value={project}
+                  onChange={(v) => setFilter({ project: v === "all" ? undefined : v, site: undefined })}
+                />
               ) : null}
-              <div
-                className={
-                  projects.length > 1
-                    ? "w-[calc(50%-3px)] sm:w-64"
-                    : "w-full sm:w-64"
-                }
-              >
-                <Select
-                  value={site}
-                  onChange={(e) =>
-                    setFilter({
-                      site:
-                        e.target.value === "all" ? undefined : e.target.value,
-                    })
-                  }
-                  aria-label="Website"
-                  heading="Website"
-                >
-                  <option value="all">All websites ({sites.length})</option>
-                  {sites.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.host}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+              <FilterChip
+                icon={GlobeSimpleIcon}
+                label={sites.find((x) => x.id === site)?.host ?? `All websites (${sites.length})`}
+                active={site !== "all"}
+                menuLabel="Website"
+                items={[{ value: "all", label: `All websites (${sites.length})` }, ...sites.map((x) => ({ value: x.id, label: x.host }))]}
+                value={site}
+                onChange={(v) => setFilter({ site: v === "all" ? undefined : v })}
+              />
             </>,
           )}
 
@@ -317,13 +279,13 @@ function AnalyticsPage() {
               </div>
             </div>
           ) : q.status === "error" ? (
-            <Panel>
+            <Group>
               <ErrorState
                 title="Couldn't load analytics"
                 description={q.error}
                 onRetry={q.retry}
               />
-            </Panel>
+            </Group>
           ) : q.data ? (
             <Loaded data={q.data} />
           ) : null}
@@ -340,13 +302,13 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
   const prev = { summary: data.previous };
   if (!data.summary.requests)
     return (
-      <Panel>
+      <Group>
         <EmptyState
           icon={ChartLineUpIcon}
           title="No traffic in this range yet"
           description="Shown within two minutes."
         />
-      </Panel>
+      </Group>
     );
   const [metric, setMetric] = useState<MetricId>("visitors");
   const a = now.summary;
@@ -408,15 +370,12 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
 
   return (
     <>
-      <Layered bare>
-        <section
-          aria-label="Traffic"
-          className="overflow-hidden rounded-[14px] border border-card-border bg-card"
-        >
+      <Section label="Traffic" icon={ChartLineUpIcon}>
+        <section aria-label="Traffic" className="overflow-hidden rounded-xl bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
-            className="grid grid-cols-3 border-b border-border"
+            className="grid grid-cols-3 border-b border-divider"
           >
             {metrics.map((m) => {
               const on = m.id === metric;
@@ -428,7 +387,7 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
                   role="tab"
                   aria-selected={on}
                   onClick={() => setMetric(m.id)}
-                  className={`relative border-r border-border px-4 py-4 text-left transition-colors last:border-r-0 sm:px-6 sm:py-5 ${on ? "bg-accent/40" : "hover:bg-accent/20"}`}
+                  className={`relative border-r border-divider px-4 py-4 text-left transition-colors last:border-r-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
                 >
                   <span className="block text-[12.5px] font-medium text-muted-foreground">
                     {m.label}
@@ -485,10 +444,10 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
             />
           </div>
         </section>
-      </Layered>
+      </Section>
 
-      <Layered bare>
-        <div className="grid gap-1.5 lg:grid-cols-2">
+      <Section label="Top" icon={ListBulletsIcon}>
+        <div className="grid gap-2 lg:grid-cols-2">
           <TopList
             label="Pages"
             tabs={[
@@ -603,7 +562,7 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
             ]}
           />
         </div>
-      </Layered>
+      </Section>
     </>
   );
 }
@@ -642,9 +601,9 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
   return (
     <section
       aria-label={label}
-      className="flex flex-col overflow-hidden rounded-[14px] border border-card-border bg-card"
+      className="flex flex-col overflow-hidden rounded-xl bg-muted"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4">
+      <div className="flex items-center justify-between gap-3 border-b border-divider px-4">
         <div
           role="tablist"
           aria-label={label}
@@ -675,7 +634,7 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
       </div>
 
       {all ? (
-        <div className="border-b border-border px-3 py-2">
+        <div className="border-b border-divider px-3 py-2">
           <SearchInput
             value={query}
             onChange={setQuery}
@@ -719,7 +678,7 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
       )}
 
       {tab.note || tab.rows.length > SHOWN ? (
-        <div className="flex min-h-10 items-center justify-between gap-3 border-t border-border px-4 py-1.5">
+        <div className="flex min-h-10 items-center justify-between gap-3 border-t border-divider px-4 py-1.5">
           <span className="min-w-0 truncate text-[12px] text-muted-foreground">
             {tab.note ?? ""}
           </span>

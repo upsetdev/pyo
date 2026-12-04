@@ -282,10 +282,17 @@ export function Metric({
 export function MetricStrip({
   children,
   cols = "grid-cols-2 sm:grid-cols-4",
+  flat = false,
 }: {
   children: ReactNode;
   cols?: string;
+  /** As a group of the grouped pages (Grouped.tsx): no frame around it. */
+  flat?: boolean;
 }) {
+  if (flat)
+    return (
+      <div className={`grid ${cols} gap-px overflow-hidden rounded-xl bg-divider [&>*]:bg-muted`}>{children}</div>
+    );
   const strip = (
     <div
       className={`grid ${cols} gap-px overflow-hidden rounded-[14px] border border-card-border bg-border [&>*]:bg-card`}

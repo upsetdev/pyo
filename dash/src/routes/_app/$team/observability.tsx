@@ -1,6 +1,6 @@
 import { useTeamPathname } from "~/lib/pyo/paths";
 import { createFileRoute, Outlet, useSearch } from "@tanstack/react-router";
-import { Page, PageHeader } from "~/components/ui/Panel";
+import { GroupedPage } from "~/components/ui/Grouped";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { seo } from "~/lib/seo";
 
@@ -22,26 +22,24 @@ function ObservabilityLayout() {
       ? "Updates every minute."
       : "Updates every 5 seconds.";
   return (
-    <Page>
-      <div className="space-y-4">
-        <PageHeader
-          title={
-            <span className="inline-flex items-center gap-3">
-              {logs ? "Logs" : "Analytics"}
-              <Tooltip content={every}>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-success/25 bg-success/10 px-2 py-0.5 text-[11.5px] font-medium tracking-normal text-success">
-                  <span className="relative flex h-1.5 w-1.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
-                  </span>
-                  Live
-                </span>
-              </Tooltip>
+    <GroupedPage
+      wide
+      title={
+        <span className="inline-flex items-center gap-2.5">
+          {logs ? "Logs" : "Analytics"}
+          <Tooltip content={every}>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium tracking-normal text-success">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
+              </span>
+              Live
             </span>
-          }
-        />
-      </div>
+          </Tooltip>
+        </span>
+      }
+    >
       <Outlet />
-    </Page>
+    </GroupedPage>
   );
 }

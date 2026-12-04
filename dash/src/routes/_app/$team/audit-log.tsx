@@ -2,8 +2,6 @@ import {
   ArrowRightIcon,
   BrowserIcon,
   CalendarBlankIcon,
-  CaretDownIcon,
-  CheckIcon,
   CheckCircleIcon,
   DesktopIcon,
   HashIcon,
@@ -27,7 +25,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { Menu } from "~/components/ui/Menu";
+import { FilterChip } from "~/components/ui/FilterChip";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { ErrorState } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
@@ -131,52 +129,6 @@ function rangeLabel(from: string, to: string, custom: boolean): string {
   if (preset) return preset.label;
   if (from && to) return `${shortDate(from)} – ${shortDate(to)}`;
   return from ? `Since ${shortDate(from)}` : `Until ${shortDate(to)}`;
-}
-
-/** A filter as a small pill that opens its choices; blue while it filters. */
-function FilterChip({
-  icon: IconCmp,
-  label,
-  active,
-  menuLabel,
-  items,
-  value,
-  onChange,
-}: {
-  icon: Icon;
-  label: string;
-  active: boolean;
-  menuLabel: string;
-  items: { value: string; label: string }[];
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <Menu
-      label={menuLabel}
-      align="start"
-      width="w-60"
-      items={items.map((i) => ({
-        label: i.label,
-        current: i.value === value,
-        icon: i.value === value ? <CheckIcon size={13} weight="bold" className="text-primary" /> : <span className="w-[13px]" />,
-        onSelect: () => onChange(i.value),
-      }))}
-      trigger={(t) => (
-        <button
-          {...t}
-          type="button"
-          className={`inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors ${
-            active ? "bg-primary/15 text-primary hover:bg-primary/20" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
-          }`}
-        >
-          <IconCmp size={13} className="shrink-0" />
-          <span className="truncate">{label}</span>
-          <CaretDownIcon size={10} weight="bold" className="shrink-0 opacity-70" />
-        </button>
-      )}
-    />
-  );
 }
 
 /** A date field of the custom range: no box of its own. The browser's
