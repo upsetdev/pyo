@@ -1,5 +1,7 @@
 import {
+  ArrowRightIcon,
   BrowserIcon,
+  CalendarBlankIcon,
   ClockIcon,
   CursorClickIcon,
   DownloadSimpleIcon,
@@ -9,13 +11,14 @@ import {
   ListMagnifyingGlassIcon,
   LockSimpleIcon,
   SparkleIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { Input, Select } from "~/components/ui/Field";
+import { Select } from "~/components/ui/Field";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { ErrorState, KeyValue } from "~/components/ui/Panel";
 import { audit, type AuditFilter, type AuditPage } from "~/lib/pyo/backend";
@@ -84,6 +87,11 @@ function byDay(events: AuditEvent[]): [string, AuditEvent[]][] {
   }
   return [...out];
 }
+
+/** A date field inside the range pill: no box of its own. The browser's
+ * calendar icon follows the theme (color-scheme on the root). */
+const DATE =
+  "w-[118px] bg-transparent text-foreground outline-none [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-50 hover:[&::-webkit-calendar-picker-indicator]:opacity-90";
 
 /** "14:05", in the visitor's own clock. */
 const clockTime = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -200,45 +208,71 @@ function AuditLogPage() {
         ) : null
       }
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="w-40">
-          <Select value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person" heading="Person">
-            <option value="">Everyone</option>
-            {page?.people.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name || p.email}
-              </option>
-            ))}
-            <option value="pyo">Pyo</option>
-          </Select>
+      <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-muted p-1.5">
+        <Select
+          className="!h-8 w-40 !text-[12.5px]"
+          value={person}
+          onChange={(e) => setPerson(e.target.value)}
+          aria-label="Person"
+          heading="Person"
+        >
+          <option value="">Everyone</option>
+          {page?.people.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name || p.email}
+            </option>
+          ))}
+          <option value="pyo">Pyo</option>
+        </Select>
+        <Select
+          className="!h-8 w-44 !text-[12.5px]"
+          value={kind}
+          onChange={(e) => setKind(e.target.value)}
+          aria-label="Action"
+          heading="Action"
+        >
+          <option value="">All actions</option>
+          {Object.entries(KINDS).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </Select>
+        <div className="flex h-8 items-center gap-1 rounded-full border border-input bg-field pl-3 pr-2 text-[12.5px] shadow-field transition-colors focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/20 hover:border-input-hover">
+          <CalendarBlankIcon size={13} className="shrink-0 text-muted-foreground" aria-hidden />
+          <input
+            type="date"
+            aria-label="From"
+            value={from}
+            max={to || undefined}
+            onChange={(e) => setFrom(e.target.value)}
+            className={DATE}
+          />
+          <ArrowRightIcon size={11} className="shrink-0 text-muted-foreground" aria-hidden />
+          <input
+            type="date"
+            aria-label="To"
+            value={to}
+            min={from || undefined}
+            onChange={(e) => setTo(e.target.value)}
+            className={DATE}
+          />
         </div>
-        <div className="w-44">
-          <Select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Action" heading="Action">
-            <option value="">All actions</option>
-            {Object.entries(KINDS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <Input
-          type="date"
-          aria-label="From"
-          value={from}
-          max={to || undefined}
-          onChange={(e) => setFrom(e.target.value)}
-          className="!h-8 !w-auto !text-[12.5px]"
-        />
-        <span className="text-[12px] text-muted-foreground">to</span>
-        <Input
-          type="date"
-          aria-label="To"
-          value={to}
-          min={from || undefined}
-          onChange={(e) => setTo(e.target.value)}
-          className="!h-8 !w-auto !text-[12.5px]"
-        />
+        {filtered ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => {
+              setPerson("");
+              setKind("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            <XIcon size={12} /> Clear
+          </Button>
+        ) : null}
       </div>
       {error ? (
         <Group>
