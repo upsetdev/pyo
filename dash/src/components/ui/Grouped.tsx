@@ -6,23 +6,58 @@ import type { ReactNode } from "react";
 // icon, a title and a muted line, with its controls on the right. Notes go
 // under a group in muted text.
 
-/** The page's column and its title row: a small title, actions on the right. */
+/**
+ * The page's column and its title row: a small title, actions on the
+ * right. Settings and lists are one narrow column. `wide` is for pages
+ * that lay their sections side by side (the overview, dashboards).
+ */
 export function GroupedPage({
   title,
   actions,
+  wide,
   children,
 }: {
   title: ReactNode;
   actions?: ReactNode;
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="mx-auto w-full max-w-[680px] px-4 pb-16 pt-8 md:pt-12">
+    <div className={`mx-auto w-full ${wide ? "max-w-[1120px]" : "max-w-[680px]"} px-4 pb-16 pt-8 md:px-6 md:pt-12`}>
       <div className="mb-6 flex min-h-8 flex-wrap items-center justify-between gap-3">
         <h1 className="text-[17px] font-semibold tracking-tight text-foreground">{title}</h1>
         {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
       </div>
       <div className="space-y-7">{children}</div>
+    </div>
+  );
+}
+
+/** A number at a glance: an icon, the value with an optional dot, and what it counts. */
+export function Stat({
+  icon: IconCmp,
+  value,
+  label,
+  tone,
+}: {
+  icon: Icon;
+  value: ReactNode;
+  label: ReactNode;
+  /** Beside the value, e.g. a status dot. */
+  tone?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-3 rounded-xl bg-muted p-3.5">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
+        <IconCmp size={16} />
+      </span>
+      <span className="min-w-0">
+        <span className="flex items-center gap-2 text-[17px] font-semibold tabular-nums tracking-tight text-foreground">
+          <span className="truncate">{value}</span>
+          {tone}
+        </span>
+        <span className="block truncate text-[12px] text-muted-foreground">{label}</span>
+      </span>
     </div>
   );
 }

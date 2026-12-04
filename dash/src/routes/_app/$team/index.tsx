@@ -10,7 +10,6 @@ import {
   ChartLineUpIcon,
   CheckIcon,
   FolderSimpleIcon,
-  GaugeIcon,
   GlobeSimpleIcon,
   HardDrivesIcon,
   InfoIcon,
@@ -19,7 +18,7 @@ import {
   RocketLaunchIcon,
   StackIcon,
 } from "@phosphor-icons/react";
-import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
+import { Footnotes, Group, GroupedPage, Row, Section, Stat } from "~/components/ui/Grouped";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { useState } from "react";
 import { deployStatus } from "~/components/pyo/lists";
@@ -126,6 +125,7 @@ function OverviewPage() {
   );
   return (
     <GroupedPage
+      wide
       title={ws.name}
       actions={
         <ButtonLink href="/projects/new" size="xs" variant="secondary">
@@ -136,28 +136,32 @@ function OverviewPage() {
       <RemoteAccessNote />
       <FirstRunChecklist s={s} />
 
-      <Section label="Status" icon={GaugeIcon}>
-        <Group>
-          <Row
-            icon={StackIcon}
-            title={`${running} of ${plural(apps.length, "service")} running`}
-            right={<Dot tone={running < apps.length ? "warning" : "success"} />}
-          />
-          <Row
-            icon={HardDrivesIcon}
-            title={`${nodes.ready} of ${plural(nodes.total, "server")} online`}
-            right={<Dot tone={nodes.ready < nodes.total ? "warning" : "success"} />}
-          />
-          {lastDeploy ? (
-            <Row
-              icon={RocketLaunchIcon}
-              title={`Last deploy ${timeAgo(lastDeploy.createdAt)}`}
-              subtitle={apps.find((a) => a.id === lastDeploy.serviceId)?.name}
-            />
-          ) : null}
-        </Group>
-      </Section>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat
+          icon={StackIcon}
+          value={`${running} of ${apps.length}`}
+          label={apps.length === 1 ? "service running" : "services running"}
+          tone={<Dot tone={running < apps.length ? "warning" : "success"} />}
+        />
+        <Stat
+          icon={HardDrivesIcon}
+          value={`${nodes.ready} of ${nodes.total}`}
+          label={nodes.total === 1 ? "server online" : "servers online"}
+          tone={<Dot tone={nodes.ready < nodes.total ? "warning" : "success"} />}
+        />
+        <Stat
+          icon={RocketLaunchIcon}
+          value={lastDeploy ? timeAgo(lastDeploy.createdAt) : "None yet"}
+          label={
+            lastDeploy
+              ? `Last deploy · ${apps.find((a) => a.id === lastDeploy.serviceId)?.name ?? "deleted service"}`
+              : "Last deploy"
+          }
+        />
+      </div>
 
+      <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-7">
       <Section
         label={`Projects · ${projects.length}`}
         icon={FolderSimpleIcon}
@@ -229,6 +233,8 @@ function OverviewPage() {
         </Group>
       </Section>
 
+        </div>
+        <aside className="min-w-0 space-y-7">
       <Section label="Recent deployments" icon={RocketLaunchIcon}>
         <Group>
           {deployments.length ? (
@@ -317,6 +323,9 @@ function OverviewPage() {
           </Section>
         );
       })}
+
+        </aside>
+      </div>
 
       {s.observabilitySettings.enabled ? (
         <Pulse team={ws.id} hasSites={apps.some((a) => a.domains.some((d) => d.status === "active"))} />
@@ -437,14 +446,14 @@ function Pulse({ team, hasSites }: { team: string; hasSites: boolean }) {
         </AppLink>
       }
     >
-      <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-muted">
+      <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-muted lg:grid-cols-4">
         {tiles.map((t, i) => (
           <Link
             key={t.label}
             to="/$team/observability/analytics"
             params={{ team: currentSlug() }}
             search={t.server ? { view: "server" } : {}}
-            className={`group flex min-w-0 flex-col gap-2 overflow-hidden border-divider px-4 py-4 transition-colors hover:bg-accent/40 ${i % 2 === 0 ? "border-r" : ""} ${i < 2 ? "border-b" : ""}`}
+            className={`group flex min-w-0 flex-col gap-2 overflow-hidden border-divider px-4 py-4 transition-colors hover:bg-accent/40 ${i % 2 === 0 ? "border-r" : ""} ${i < 2 ? "border-b lg:border-b-0" : ""} lg:border-r lg:last:border-r-0`}
           >
             <span className="flex items-baseline justify-between gap-2 text-[12.5px]">
               <span className="font-medium text-muted-foreground">
