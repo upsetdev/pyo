@@ -7,7 +7,6 @@ import {
   ArrowsOutLineHorizontalIcon,
   ArrowsOutSimpleIcon,
   ChartLineUpIcon,
-  CloudArrowUpIcon,
   DotsThreeIcon,
   MinusIcon,
   PlusIcon,
@@ -192,7 +191,7 @@ function AppLayout() {
             </ButtonLink>
           ) : (
             <Button size="sm" onClick={deploy}>
-              <CloudArrowUpIcon size={14} /> {stopped ? "Start" : "Deploy"}
+              <RocketLaunchIcon size={14} /> {stopped ? "Start" : "Deploy"}
             </Button>
           )}
           {current ? (
@@ -292,7 +291,7 @@ function AppLayout() {
         ) : null}
       </div>
       <div className="mt-6">
-        <RouteTabs label="Service sections" tabs={tabs} />
+        <RouteTabs label="Service sections" tabs={tabs} underline />
       </div>
       <div className="mt-7">
         <Outlet />

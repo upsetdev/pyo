@@ -158,10 +158,14 @@ export function sortBy<T, K extends string>(
   });
 }
 
-/** Route-backed tabs (underline). `exact` marks tabs that match only their own path. */
+/**
+ * Route-backed tabs: a pill bar, or `underline` (a service's pages).
+ * `exact` marks tabs that match only their own path.
+ */
 export function RouteTabs({
   tabs,
   label,
+  underline,
 }: {
   tabs: {
     label: ReactNode;
@@ -171,6 +175,7 @@ export function RouteTabs({
     also?: string[];
   }[];
   label: string;
+  underline?: boolean;
 }) {
   const pathname = useTeamPathname();
   const active = tabs.find((t) =>
@@ -188,12 +193,13 @@ export function RouteTabs({
     if (opened) lastRouteTab.set(label, opened);
   }, [label, opened]);
   return (
-    // Underline tabs: the page's main navigation, with the active one's line in blue.
+    // The page's main navigation: a pill bar a size above the chips, or
+    // underlines with the active one's line in blue.
     <Tabs
       label={label}
       value={active}
       from={from}
-      variant="underline"
+      {...(underline ? { variant: "underline" as const } : { pill: true })}
       items={tabs.map((t) => ({ value: t.to, href: t.to, exact: t.exact, label: t.label, count: t.count }))}
     />
   );
