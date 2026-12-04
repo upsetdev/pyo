@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Api } from "./api";
 import { Cli, cliBinary } from "./cli";
 import { failure } from "./exec";
-import { isReleaseVersion, releaseJson, SCRIPTS } from "./release";
+import { installShUrl, isCandidate, isInstallable, releaseJson } from "./release";
 import { addSecret } from "./secrets";
 import type { Machine, Pyo } from "./types";
 import { waitFor } from "./wait";
@@ -19,21 +19,23 @@ type Log = (line: string) => void;
 
 /**
  * Runs the release's install.sh on the machine: a fresh install, or an
- * update of the Pyo there. install.sh is fetched from pyo.dev and checked
+ * update of the Pyo there. install.sh is fetched (pyo.dev, or a candidate's
+ * GitHub pre-release with --allow-rc) and checked
  * against the release's release.json (install.sh then checks
  * release.json's signature itself).
  */
 export async function runInstallSh(m: Machine, version: string, log: Log): Promise<void> {
-  if (!isReleaseVersion(version)) throw new Error(`"${version}" isn't a release version like 0.52.0. install.sh takes no release candidates.`);
+  if (!isInstallable(version)) throw new Error(`"${version}" isn't a release like 0.52.0 or a release candidate like 0.53.0-rc.1.`);
+  const allowRc = isCandidate(version) ? " --allow-rc" : "";
   const sum = (await releaseJson(version)).scripts?.["install.sh"];
   if (!/^[0-9a-f]{64}$/.test(sum ?? "")) throw new Error(`The release.json of ${version} doesn't list its install.sh.`);
   log(`Running install.sh ${version} on ${m.name}`);
   const r = await m.exec(
     `set -euo pipefail
 cd /root
-curl -fsSL --proto '=https' --max-time 120 -o install.sh '${SCRIPTS}/${version}/install.sh'
+curl -fsSL --proto '=https' --max-time 120 -o install.sh '${installShUrl(version)}'
 [ "$(sha256sum install.sh | cut -d' ' -f1)" = '${sum}' ] || { echo "install.sh isn't the one release.json lists." >&2; exit 1; }
-PYO_TELEMETRY=off bash install.sh --version '${version}' --yes </dev/null
+PYO_TELEMETRY=off bash install.sh --version '${version}'${allowRc} --yes </dev/null
 `,
     { timeoutMs: 40 * 60_000, check: false },
   );

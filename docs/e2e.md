@@ -53,8 +53,12 @@ Options:
 
 `list` prints the suites and each test with what it needs.
 
-`--version` takes a published release like `0.52.0`. `install.sh` refuses
-release candidates (`-rc.N`, see RELEASING.md), so the runner does too.
+`--version` takes a published release like `0.52.0`, or a release
+candidate like `0.53.0-rc.1`. A candidate's `install.sh` comes from its
+GitHub pre-release, since pyo.dev never has candidates, and runs with
+`--allow-rc`. That flag is in `install.sh` from the release after 0.53.0,
+so older candidates can't be installed this way. A candidate counts as
+its release for [features](#features).
 
 ## What the tests check
 

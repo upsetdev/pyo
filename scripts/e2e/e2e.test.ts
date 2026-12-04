@@ -11,7 +11,7 @@ import { Cleanup } from "./lib/cleanup";
 import { compareVersions, missingFeature } from "./lib/features";
 import { parseHandshake } from "./lib/http";
 import { isOurs, nameFor, runId, runOf } from "./lib/names";
-import { isReleaseVersion, previousRelease } from "./lib/release";
+import { installShUrl, isInstallable, isReleaseVersion, previousRelease } from "./lib/release";
 import { markdown, summary, table, writeReport } from "./lib/report";
 import { runTests, skipReason, type RunnerDeps } from "./lib/runner";
 import { addSecret, clearSecrets, hide } from "./lib/secrets";
@@ -320,6 +320,15 @@ describe("versions, features and parsing", () => {
     expect(isReleaseVersion("0.52.0")).toBe(true);
     expect(isReleaseVersion("0.52.0-rc.1")).toBe(false);
   });
+  test("a release candidate installs from its GitHub pre-release", () => {
+    expect(isInstallable("0.53.0-rc.4")).toBe(true);
+    expect(isInstallable("0.53.0-beta.1")).toBe(false);
+    expect(installShUrl("0.53.0")).toBe("https://pyo.dev/v/0.53.0/install.sh");
+    expect(installShUrl("0.53.0-rc.4")).toBe("https://github.com/upsetdev/pyo/releases/download/v0.53.0-rc.4/install.sh");
+  });
+  test("a candidate's previous release is the last stable one before it", async () => {
+    expect(await previousRelease("0.54.0-rc.1", ["0.54.0-rc.1", "0.53.1", "0.53.0", "0.53.0-rc.4"])).toBe("0.53.1");
+  });
   test("the previous release skips candidates and newer ones", async () => {
     expect(await previousRelease("0.52.0", ["0.53.0", "0.52.0", "0.51.2", "0.52.0-rc.1", "0.9.0", "0.51.10"])).toBe("0.51.10");
     await expect(previousRelease("0.1.0", ["0.1.0"])).rejects.toThrow("There's no stable release before 0.1.0.");
@@ -359,7 +368,8 @@ describe("versions, features and parsing", () => {
     });
     expect(parseArgs(["sweep", "--machines", "hetzner", "--run", "abc123", "--dry-run"])).toMatchObject({ command: "sweep", machines: "hetzner", run: "abc123", dryRun: true });
     expect(() => parseArgs(["smoke"])).toThrow(/Set --version/);
-    expect(() => parseArgs(["smoke", "--version", "0.52.0-rc.1"])).toThrow(/no release candidates/);
+    expect(parseArgs(["smoke", "--version", "0.52.0-rc.1"])).toMatchObject({ version: "0.52.0-rc.1" });
+    expect(() => parseArgs(["smoke", "--version", "0.52.0-beta.1"])).toThrow(/or a release candidate like/);
     expect(() => parseArgs(["smoke", "--version", "0.52.0", "--machines", "aws"])).toThrow(/--machines takes multipass, hetzner, sandbox/);
     expect(() => parseArgs(["smoke", "--version", "0.52.0", "--nope"])).toThrow(/Unknown option --nope/);
     expect(() => parseArgs(["sweep", "--run", "x"])).toThrow(/run id/);

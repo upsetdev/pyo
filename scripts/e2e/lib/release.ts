@@ -8,9 +8,25 @@ export const RELEASES = "https://github.com/upsetdev/pyo/releases/download";
 export const SCRIPTS = "https://pyo.dev/v";
 const API = "https://api.github.com/repos/upsetdev/pyo/releases?per_page=100";
 
-/** A release version install.sh takes: X.Y.Z, no -rc.N (install.sh valid_version). */
+/** A stable release version: X.Y.Z (install.sh valid_version). */
 export function isReleaseVersion(v: string): boolean {
   return /^\d+\.\d+\.\d+$/.test(v);
+}
+
+/** A release candidate: X.Y.Z-rc.N, which install.sh takes with --allow-rc. */
+export function isCandidate(v: string): boolean {
+  return /^\d+\.\d+\.\d+-rc\.\d+$/.test(v);
+}
+
+/** A version the suite can install: a release or a release candidate. */
+export function isInstallable(v: string): boolean {
+  return isReleaseVersion(v) || isCandidate(v);
+}
+
+/** Where a version's install.sh is: pyo.dev for a release, the GitHub
+ * pre-release's assets for a candidate (pyo.dev never has those, RELEASING.md). */
+export function installShUrl(version: string): string {
+  return isCandidate(version) ? `${RELEASES}/v${version}/install.sh` : `${SCRIPTS}/${version}/install.sh`;
 }
 
 export async function releaseJson(version: string): Promise<any> {

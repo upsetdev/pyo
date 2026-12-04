@@ -15,7 +15,7 @@ import { have } from "./lib/exec";
 import { FEATURES } from "./lib/features";
 import { installPyo } from "./lib/install";
 import { nameFor, runId } from "./lib/names";
-import { isReleaseVersion } from "./lib/release";
+import { isInstallable } from "./lib/release";
 import { type RunMeta, summary, table, writeReport } from "./lib/report";
 import { active, runTests } from "./lib/runner";
 import { listTests, select } from "./lib/select";
@@ -83,7 +83,7 @@ export function parseArgs(argv: string[]): Args {
   for (const f of a.with) if (!FEATURES[f]) throw new Error(`--with ${f}: there's no such feature. Features: ${Object.keys(FEATURES).join(", ")}.`);
   if (a.command === "run") {
     if (!a.version) throw new Error(`Set --version to the Pyo release to test, like --version 0.52.0.\n\n${usage()}`);
-    if (!isReleaseVersion(a.version)) throw new Error(`--version ${a.version}: give a release like 0.52.0. install.sh takes no release candidates.`);
+    if (!isInstallable(a.version)) throw new Error(`--version ${a.version}: give a release like 0.52.0 or a release candidate like 0.53.0-rc.1.`);
   }
   if (a.run !== undefined && !/^[a-z0-9]{6}$/.test(a.run)) throw new Error("--run takes a run id: 6 lowercase letters and digits.");
   return a;
