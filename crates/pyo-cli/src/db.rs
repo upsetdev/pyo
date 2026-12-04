@@ -1,5 +1,6 @@
 //! `pyo db import`: copy a Postgres or MySQL database (by its URL) or a
 //! dump file into one of the team's built-in databases, and follow it.
+//! `pyo db restart`: restart one while it runs.
 
 use std::time::Duration;
 
@@ -40,6 +41,22 @@ fn find<'a>(state: &'a Value, team: Option<&str>, which: &str) -> Result<&'a Val
         bail!("More than one of your teams has a database {which}: say which with --team.");
     }
     Ok(first)
+}
+
+/// Restart a running database. Pyo says what it does to connections.
+pub async fn restart(api: &Api, team: Option<&str>, which: &str) -> Result<()> {
+    let state = api.state().await?.0;
+    let db = find(&state, team, which)?;
+    let (id, name) = (
+        db["id"].as_str().unwrap_or(""),
+        db["name"].as_str().unwrap_or(""),
+    );
+    let r = api.op("restartDatabase", json!({ "id": id })).await?;
+    ui::ok(&format!("Restarting {name}"));
+    if let Some(effect) = r["effect"].as_str() {
+        eprintln!("  {}", ui::dim(effect));
+    }
+    Ok(())
 }
 
 /// Tries for each request of an upload, and the wait before the next.

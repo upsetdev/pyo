@@ -1,16 +1,19 @@
-import { DatabaseIcon, DotsThreeIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
+import { ArrowClockwiseIcon, DatabaseIcon, DotsThreeIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
+import { useState } from "react";
 import { Outlet, redirect, useParams, useRouterState } from "@tanstack/react-router";
 import { IconTile } from "~/components/pyo/common";
 import { ENGINE_ICON, dbState, engineDetail } from "~/components/pyo/Databases";
 import { Status } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
+import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
 import { importing } from "~/lib/pyo/imports";
 import { EmptyState, Page } from "~/components/ui/Panel";
 import { GroupedPage } from "~/components/ui/Grouped";
 import { RouteTabs } from "~/components/ui/Table";
 import { databaseTabs, routeTabs, tabPaths } from "~/lib/pyo/tabs";
-import { DB_SECTION, databaseHref, getState, usePyo, type DbSection } from "~/lib/pyo/store";
+import { DB_SECTION, api, databaseHref, getState, usePyo, type DbSection } from "~/lib/pyo/store";
+import { toast } from "~/lib/pyo/toast";
 import type { Database } from "~/lib/pyo/types";
 
 // A database's pages live under its engine's section: /postgres/<id>/...,
@@ -37,6 +40,18 @@ export function canonicalDatabaseHref(team: string, id: string, rest: string[], 
   return `/${team}${path}${known ? searchStr : ""}${hash ? `#${hash}` : ""}`;
 }
 
+/** What a restart does to connections (pyo-api's databases.rs `restart_effect`). */
+function restartEffect(d: Database) {
+  if (d.instances <= 1) {
+    return d.engine === "postgres" && d.pooler
+      ? "Queries through the pooler wait a few seconds while it restarts. Direct connections drop and reconnect."
+      : "It's unavailable for a few seconds. Connections drop and reconnect.";
+  }
+  return d.engine === "valkey"
+    ? "Replicas restart first, then the primary hands over. Writes pause for about a second."
+    : "Replicas restart first, then the primary hands over to one. Queries running during the handover can fail, so retry them.";
+}
+
 /** The route options of /<section>/<id>: a database of another engine moves to its own section. */
 export const databaseRoute = (section: DbSection) => ({
   beforeLoad: ({
@@ -61,6 +76,7 @@ function DatabaseLayout({ section }: { section: DbSection }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const role = s.members.find((m) => m.teamId === s.currentTeamId && m.email === s.user.email)?.role;
   const admin = role === "owner" || role === "admin";
+  const [restartOpen, setRestartOpen] = useState(false);
   if (!d)
     return (
       <Page>
@@ -97,16 +113,27 @@ function DatabaseLayout({ section }: { section: DbSection }) {
               Connect
             </ButtonLink>
           )}
-          {d.engine !== "valkey" && admin ? (
+          {admin ? (
             <Menu
               label="More"
               items={[
+                ...(d.engine !== "valkey"
+                  ? [
+                      {
+                        label: "Import…",
+                        icon: <DownloadSimpleIcon size={14} />,
+                        disabled: importing(d) || d.state !== "active" || !!d.restoredFrom,
+                        hint: "Into an empty database",
+                        href: `/import?engine=${d.engine}&into=${d.id}`,
+                      },
+                    ]
+                  : []),
                 {
-                  label: "Import…",
-                  icon: <DownloadSimpleIcon size={14} />,
-                  disabled: importing(d) || d.state !== "active" || !!d.restoredFrom,
-                  hint: "Into an empty database",
-                  href: `/import?engine=${d.engine}&into=${d.id}`,
+                  label: "Restart…",
+                  icon: <ArrowClockwiseIcon size={14} />,
+                  disabled: d.state !== "active" || importing(d) || (d.status?.phase !== "Ready" && d.status?.phase !== "Degraded"),
+                  hint: "While it runs",
+                  onSelect: () => setRestartOpen(true),
                 },
               ]}
               trigger={(t) => (
@@ -121,6 +148,20 @@ function DatabaseLayout({ section }: { section: DbSection }) {
     >
       <RouteTabs label="Database sections" tabs={routeTabs(databaseTabs(d), base)} />
       <Outlet />
+      <ConfirmDialog
+        open={restartOpen}
+        onClose={() => setRestartOpen(false)}
+        onConfirm={async () => {
+          setRestartOpen(false);
+          const r = await api.restartDatabase(d.id);
+          if ("error" in r) toast({ tone: "error", title: "Not restarted", description: r.error });
+          else toast({ title: `Restarting ${d.name}` });
+        }}
+        tone="primary"
+        title={`Restart ${d.name}?`}
+        description={restartEffect(d)}
+        confirmLabel="Restart"
+      />
     </GroupedPage>
   );
 }

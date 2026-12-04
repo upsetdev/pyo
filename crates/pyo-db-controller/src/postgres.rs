@@ -51,6 +51,57 @@ pub(crate) fn gave_up(st: &mut DatabaseStatus, blank: bool) {
     }
 }
 
+/// CloudNativePG restarts a Cluster's instances when this annotation
+/// changes (what `kubectl cnpg restart` sets): replicas first, then the
+/// primary hands over or, alone, restarts.
+pub(crate) const RESTARTED_AT: &str = "kubectl.kubernetes.io/restartedAt";
+/// How long the pooler is paused before a lone primary restarts: PgBouncer
+/// lets running transactions finish and holds new queries.
+const PAUSE_FIRST_MS: i64 = 3_000;
+/// The longest the pooler stays paused for a restart: queries wait at most
+/// this long, even if the primary isn't back.
+const PAUSE_MOST_MS: i64 = 90_000;
+
+/// What a restart does this pass.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Restart {
+    Nothing,
+    /// Pause the pooler (a lone primary behind it).
+    Pause,
+    /// Pass the restart on to CloudNativePG ([`RESTARTED_AT`]).
+    Apply,
+    /// The primary is back (or it took too long): the pooler goes on.
+    Resume,
+}
+
+/// The restart's next step. `want`: spec.restart; `restarted`: the last
+/// passed on; `paused_ms`: how long the pooler has been paused for it;
+/// `behind_pooler`: a lone primary with a pooler, which waits paused;
+/// `primary_back`: the primary restarted and ready.
+pub(crate) fn restart_step(
+    want: &str,
+    restarted: &str,
+    paused_ms: Option<i64>,
+    behind_pooler: bool,
+    primary_back: bool,
+) -> Restart {
+    let asked = !want.is_empty() && want != restarted;
+    match paused_ms {
+        None if asked && behind_pooler => Restart::Pause,
+        None if asked => Restart::Apply,
+        None => Restart::Nothing,
+        Some(ms) if asked => {
+            if ms >= PAUSE_FIRST_MS {
+                Restart::Apply
+            } else {
+                Restart::Nothing
+            }
+        }
+        Some(ms) if !behind_pooler || primary_back || ms >= PAUSE_MOST_MS => Restart::Resume,
+        Some(_) => Restart::Nothing,
+    }
+}
+
 pub fn owner(db: &Database) -> String {
     db.spec
         .postgres
@@ -293,6 +344,11 @@ async fn metrics(pod_ip: &str) -> Option<String> {
     tokio::time::timeout(Duration::from_secs(3), fetch)
         .await
         .ok()?
+}
+
+/// When the instance's Postgres started (ms), from its metrics.
+async fn started_ms(pod_ip: &str) -> Option<i64> {
+    metric(&metrics(pod_ip).await?, "cnpg_pg_postmaster_start_time").map(|s| (s * 1000.0) as i64)
 }
 
 /// A metric's value, from a line without labels.
@@ -568,6 +624,16 @@ impl Kube<'_> {
             "rw",
             self.db.spec.instances,
         )
+    }
+
+    /// [`Self::postgres_pooler`], paused (PgBouncer's PAUSE: running
+    /// transactions finish, new queries wait) while a restart needs it.
+    pub fn paused_pooler(&self, paused: bool) -> Value {
+        let mut p = self.postgres_pooler();
+        if paused {
+            p["spec"]["pgbouncer"]["paused"] = json!(true);
+        }
+        p
     }
 
     /// The read replicas' pooler: every instance of the read cluster is a
@@ -868,6 +934,26 @@ impl Kube<'_> {
         if self.retry_setup(&mut st).await? {
             return Ok((st, Duration::from_secs(3)));
         }
+        // A restart asked for (spec.restart). A lone primary behind its
+        // pooler waits with the pooler paused; otherwise CloudNativePG
+        // restarts the replicas, then the primary hands over.
+        let behind_pooler = self.db.spec.instances <= 1 && pooler_on(self.db);
+        let now = pyo_proto::now_ms();
+        let paused_ms = (st.restart_paused_at > 0).then(|| now - st.restart_paused_at);
+        match restart_step(&self.db.spec.restart, &st.restarted, paused_ms, behind_pooler, false) {
+            Restart::Pause => st.restart_paused_at = now,
+            Restart::Apply => {
+                st.restarted = self.db.spec.restart.clone();
+                let note = if behind_pooler {
+                    "Restarting. Queries through the pooler wait meanwhile"
+                } else {
+                    "Restarting: replicas first, then the primary"
+                };
+                self.event(false, "Restarting", note.into()).await;
+            }
+            Restart::Resume => st.restart_paused_at = 0,
+            Restart::Nothing => {}
+        }
         let mut cm = self.object("v1", "ConfigMap", &monitoring(&name), INSTANCE);
         // CloudNativePG reloads the queries when they change.
         cm["metadata"]["labels"]["cnpg.io/reload"] = json!("");
@@ -875,6 +961,9 @@ impl Kube<'_> {
         self.apply(&cm).await?;
         let ext = self.extensions_plan(&name).await?;
         let mut cluster = self.postgres_cluster(&ext);
+        if !st.restarted.is_empty() {
+            cluster["metadata"]["annotations"][RESTARTED_AT] = json!(st.restarted);
+        }
         // With high availability CloudNativePG refuses a new image and new
         // settings at once (a switchover in between): the image first, the
         // settings at the next pass.
@@ -923,7 +1012,7 @@ impl Kube<'_> {
         }
         let pooler = format!("{name}-pooler");
         if pooler_on(self.db) {
-            self.apply(&self.postgres_pooler()).await?;
+            self.apply(&self.paused_pooler(st.restart_paused_at > 0)).await?;
         } else {
             self.remove(CNPG, "Pooler", &pooler).await?;
         }
@@ -1003,6 +1092,32 @@ impl Kube<'_> {
             .pods(&format!("cnpg.io/cluster={name},cnpg.io/podRole=instance"))
             .await?;
         st.members = crate::controller::members(&pods, &primary, Some("cnpg.io/instanceRole"));
+        // Paused for a restart: the pooler goes on once the primary's
+        // Postgres started after the pause and it's ready (or it took too long).
+        if st.restart_paused_at > 0 {
+            let ready = st.members.iter().any(|m| m.name == primary && m.ready);
+            let ip = pods
+                .iter()
+                .find(|p| p.metadata.name.as_deref() == Some(primary.as_str()))
+                .and_then(|p| p.status.as_ref()?.pod_ip.clone());
+            let back = ready
+                && match ip {
+                    Some(ip) => started_ms(&ip).await.is_some_and(|t| t > st.restart_paused_at),
+                    None => false,
+                };
+            let paused_ms = Some(pyo_proto::now_ms() - st.restart_paused_at);
+            if restart_step(&self.db.spec.restart, &st.restarted, paused_ms, behind_pooler, back)
+                == Restart::Resume
+            {
+                st.restart_paused_at = 0;
+                if pooler_on(self.db) {
+                    self.apply(&self.paused_pooler(false)).await?;
+                }
+            }
+        }
+        if st.restart_paused_at > 0 {
+            st.message = "Restarting. Queries through the pooler wait meanwhile".into();
+        }
         if st.phase != crate::crd::READY {
             // Every pod of it: the first instance starts as an initdb job.
             let all = self
@@ -1063,7 +1178,11 @@ impl Kube<'_> {
         st.extensions = ext.status;
         self.import(&mut st, !primary.is_empty() && ready > 0)
             .await?;
-        let next = crate::import::requeue(&st, Duration::from_secs(10));
+        let mut next = crate::import::requeue(&st, Duration::from_secs(10));
+        // Queries wait while the pooler is paused: look often.
+        if st.restart_paused_at > 0 {
+            next = next.min(Duration::from_secs(2));
+        }
         Ok((st, next))
     }
 }
@@ -1210,6 +1329,32 @@ mod tests {
         assert!(backup_status(&bad, None).message.starts_with(
             "WAL archiving fails: the storage refused it. Check the bucket and the access keys ("
         ));
+    }
+
+    #[test]
+    fn a_lone_primary_restarts_with_its_pooler_paused() {
+        use Restart::*;
+        // Asked: the pooler pauses first, and the restart waits for it.
+        assert_eq!(restart_step("r2", "r1", None, true, false), Pause);
+        assert_eq!(restart_step("r2", "r1", Some(1_000), true, false), Nothing);
+        assert_eq!(restart_step("r2", "r1", Some(PAUSE_FIRST_MS), true, false), Apply);
+        // Passed on: paused until the primary is back.
+        assert_eq!(restart_step("r2", "r2", Some(10_000), true, false), Nothing);
+        assert_eq!(restart_step("r2", "r2", Some(10_000), true, true), Resume);
+        // Never longer than PAUSE_MOST_MS.
+        assert_eq!(restart_step("r2", "r2", Some(PAUSE_MOST_MS), true, false), Resume);
+        // Nothing asked: nothing to do.
+        assert_eq!(restart_step("", "", None, true, false), Nothing);
+        assert_eq!(restart_step("r1", "r1", None, true, false), Nothing);
+    }
+
+    #[test]
+    fn replicas_or_no_pooler_restart_through_cloudnativepg_at_once() {
+        use Restart::*;
+        assert_eq!(restart_step("r2", "r1", None, false, false), Apply);
+        assert_eq!(restart_step("r1", "", None, false, false), Apply);
+        // Paused from before (replicas added meanwhile): it goes on.
+        assert_eq!(restart_step("r2", "r2", Some(1_000), false, false), Resume);
     }
 
     #[test]

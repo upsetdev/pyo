@@ -793,6 +793,15 @@ enum DbCommand {
         #[arg(long)]
         detach: bool,
     },
+    /// Restart a database while it runs. With replicas they restart first,
+    /// then the primary hands over. Owners and admins.
+    Restart {
+        /// The database: its name or id.
+        database: String,
+        /// The team (slug or id), when several have a database by that name.
+        #[arg(long)]
+        team: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1273,6 +1282,9 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             )
             .await
         }
+        Command::Db {
+            command: DbCommand::Restart { database, team },
+        } => db::restart(&config::client(url, token)?, team.as_deref(), &database).await,
         Command::Volume { command, to } => {
             let api = config::client(url, token)?;
             if to.service.is_some() && !matches!(command, VolumeCommand::Attach { .. }) {
