@@ -22,6 +22,8 @@ import { Footnotes, Group, GroupedPage, Row, Section, Stat } from "~/components/
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { useState } from "react";
 import { deployStatus } from "~/components/pyo/lists";
+import { AddToAgent } from "~/components/pyo/AgentSetup";
+import { ProjectCard } from "~/components/pyo/ProjectCard";
 import { FirstRunChecklist } from "~/components/pyo/FirstRunChecklist";
 import { RemoteAccessNote } from "~/components/pyo/RemoteAccess";
 import { DomainStatus } from "~/components/pyo/DomainState";
@@ -50,7 +52,6 @@ import {
   currentTeam,
   deploymentPath,
   deploymentsWhere,
-  projectParams,
   projectsIn,
   projectStats,
   servicePath,
@@ -128,9 +129,12 @@ function OverviewPage() {
       wide
       title={ws.name}
       actions={
-        <ButtonLink href="/projects/new" size="xs" variant="secondary">
-          <PlusIcon size={12} weight="bold" /> New project
-        </ButtonLink>
+        <>
+          <AddToAgent />
+          <ButtonLink href="/projects/new" size="xs" variant="secondary">
+            <PlusIcon size={12} weight="bold" /> New project
+          </ButtonLink>
+        </>
       }
     >
       <RemoteAccessNote />
@@ -178,45 +182,14 @@ function OverviewPage() {
           ) : null
         }
       >
-        <Group>
-          {shown.length ? (
-            shown.map(({ p, st }) => (
-              <Link
-                key={p.id}
-                to="/$team/$projectId"
-                params={{ team: currentSlug(), ...projectParams(p.id) }}
-                className="block transition-colors hover:bg-accent/40"
-              >
-                <Row
-                  iconNode={<ProjectIcon size={15} />}
-                  title={p.name}
-                  subtitle={`${projectSubtitle(st)}${st.apps.length ? ` · ${plural(st.apps.length, "service")}` : ""}`}
-                  right={
-                    st.apps.length ? (
-                      <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                        <Dot
-                          tone={
-                            st.failing
-                              ? "danger"
-                              : st.running === st.apps.length
-                                ? "success"
-                                : st.deploying
-                                  ? "progress"
-                                  : "warning"
-                          }
-                        />
-                        {st.running === st.apps.length
-                          ? "All running"
-                          : st.failing
-                            ? `${st.failing} failing`
-                            : `${st.running} running`}
-                      </span>
-                    ) : null
-                  }
-                />
-              </Link>
-            ))
-          ) : (
+        {shown.length ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {shown.map(({ p, st }) => (
+              <ProjectCard key={p.id} p={p} st={st} />
+            ))}
+          </div>
+        ) : (
+          <Group>
             <Row
               icon={ql ? MagnifyingGlassIcon : FolderSimpleIcon}
               title={ql ? `No projects match “${query.trim()}”` : "No projects yet"}
@@ -228,9 +201,17 @@ function OverviewPage() {
                 ) : null
               }
             />
-          )}
-          {!ql && projects.length > shown.length ? viewAll("/projects", `View all ${projects.length} projects`) : null}
-        </Group>
+          </Group>
+        )}
+        {!ql && projects.length > shown.length ? (
+          <AppLink
+            href="/projects"
+            className="group inline-flex items-center gap-1 px-1 text-[12px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            View all {projects.length} projects
+            <ArrowRightIcon size={12} className="transition-transform group-hover:translate-x-0.5" />
+          </AppLink>
+        ) : null}
       </Section>
 
         </div>
