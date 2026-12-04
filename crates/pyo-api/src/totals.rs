@@ -529,6 +529,12 @@ impl Observability {
                 "SELECT k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys({col}) AS k, mapValues({col}) AS v WHERE {W} GROUP BY k ORDER BY n DESC, k LIMIT {limit}"
             )
         };
+        // The same, with the hostname, for paths shown as full addresses.
+        let top_by_host = |col: &str, limit: u32| {
+            format!(
+                "SELECT host, k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys({col}) AS k, mapValues({col}) AS v WHERE {W} GROUP BY host, k ORDER BY n DESC, k LIMIT {limit}"
+            )
+        };
         let (cur, prev, series, paths, error_paths, pages, refs, countries, devices, browsers, oses, agents, ips, params) = tokio::try_join!(
             ch.rows(summary_sql.clone(), p(start, end)),
             ch.rows(summary_sql.clone(), p(prev_start, start)),
@@ -541,8 +547,8 @@ impl Observability {
                 p(start, end)
             ),
             ch.rows(top("paths", 100), p(start, end)),
-            ch.rows(top("error_paths", 50), p(start, end)),
-            ch.rows(top("pages", 100), p(start, end)),
+            ch.rows(top_by_host("error_paths", 100), p(start, end)),
+            ch.rows(top_by_host("pages", 250), p(start, end)),
             ch.rows(top("referrers", 25), p(start, end)),
             ch.rows(top("countries", 25), p(start, end)),
             ch.rows(top("devices", 10), p(start, end)),
@@ -600,15 +606,27 @@ impl Observability {
             }
             addresses.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         }
-        let mut shown: Vec<(String, f64)> = vec![];
+        let mut shown: Vec<(String, String, f64)> = vec![];
         for r in &pages {
+            let host = r["host"].as_str().unwrap_or("").to_owned();
             let url = t::shape_url(r["k"].as_str().unwrap_or(""), qs.as_str());
-            match shown.iter_mut().find(|p| p.0 == url) {
-                Some(p) => p.1 += num(r, "n"),
-                None => shown.push((url, num(r, "n"))),
+            match shown.iter_mut().find(|p| p.0 == host && p.1 == url) {
+                Some(p) => p.2 += num(r, "n"),
+                None => shown.push((host, url, num(r, "n"))),
             }
         }
-        shown.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        shown.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+        // 5xx per path, and the site each path is on.
+        let mut bad: Vec<(String, String, f64)> = vec![];
+        for r in &error_paths {
+            let host = r["host"].as_str().unwrap_or("").to_owned();
+            let path = r["k"].as_str().unwrap_or("").to_owned();
+            match bad.iter_mut().find(|p| p.0 == host && p.1 == path) {
+                Some(p) => p.2 += num(r, "n"),
+                None => bad.push((host, path, num(r, "n"))),
+            }
+        }
+        bad.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
         let params = if qs == crate::teamobs::QueryStrings::None { vec![] } else { params };
         let summary = json!({
             "range": range,
@@ -620,10 +638,10 @@ impl Observability {
             "latency": { "p50": q(&lat, 0.5), "p95": q(&lat, 0.95), "p99": q(&lat, 0.99) },
             "statusCodes": status_codes,
             "topPaths": kv(&paths, "path", "requests"),
-            "errorPaths": kv(&error_paths, "path", "errors"),
+            "errorPaths": bad.iter().map(|(host, path, n)| json!({ "host": host, "path": path, "errors": n })).collect::<Vec<_>>(),
             "referrers": kv(&refs, "source", "views"),
             "countries": countries.iter().map(|r| json!({ "code": r["k"].as_str().filter(|c| !c.is_empty()).unwrap_or("??"), "requests": num(r, "n") })).collect::<Vec<_>>(),
-            "pages": shown.iter().map(|(url, n)| json!({ "url": url, "path": path_of(url), "views": n })).collect::<Vec<_>>(),
+            "pages": shown.iter().map(|(host, url, n)| json!({ "host": host, "url": url, "path": path_of(url), "views": n })).collect::<Vec<_>>(),
             "devices": kv(&devices, "label", "views"),
             "browsers": kv(&browsers, "label", "views"),
             "operatingSystems": kv(&oses, "label", "views"),
@@ -1213,12 +1231,12 @@ mod tests {
             assert_eq!(s["statusCodes"][3], json!({ "code": "5xx", "count": 3.0 }));
             assert_eq!(s["topPaths"][0], json!({ "path": "/", "requests": 18.0 }));
             // 5xx per path, also through the hourly rollup.
-            assert_eq!(s["errorPaths"][0], json!({ "path": "/api", "errors": 3.0 }), "{range}");
+            assert_eq!(s["errorPaths"][0], json!({ "host": "a.example", "path": "/api", "errors": 3.0 }), "{range}");
             assert_eq!(s["operatingSystems"][0], json!({ "label": "Linux", "views": 12.0 }));
             assert_eq!(s["userAgents"][0], json!({ "label": "Mozilla/5.0 test", "requests": 30.0 }));
             // The team keeps no addresses (the default): none shown, even stored ones.
             assert_eq!((s["ipMode"].as_str(), s["ips"].as_array().map(|a| a.len())), (Some("none"), Some(0)));
-            assert_eq!(s["pages"][0]["path"], "/");
+            assert_eq!((s["pages"][0]["path"].as_str(), s["pages"][0]["host"].as_str()), (Some("/"), Some("a.example")));
             assert_eq!(s["countries"][1], json!({ "code": "??", "requests": 9.0 }));
             assert_eq!(s["queryParams"][0]["redacted"], true);
             assert!((s["errorRate"].as_f64().unwrap() - 0.1).abs() < 1e-9);
