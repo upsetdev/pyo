@@ -32,6 +32,7 @@ import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
 import { EmptyState, Page } from "~/components/ui/Panel";
+import { GroupedPage } from "~/components/ui/Grouped";
 import { StatusNote } from "~/components/ui/StatusNote";
 import {
   deploymentPath,
@@ -107,55 +108,53 @@ function AppLayout() {
   const domain = app.domains.find((d) => d.status === "active");
 
   return (
-    <Page>
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="truncate text-[24px] font-semibold tracking-tight">
-              {app.name}
-            </h1>
-            <p className="mt-1 text-[13px] text-muted-foreground">
-              {parent ? (
-                <>
-                  Preview of{" "}
-                  <AppLink
-                    href={servicePath(parent.id, "previews")}
-                    className="text-foreground hover:text-primary"
-                  >
-                    {parent.name}
-                  </AppLink>{" "}
-                  in{" "}
-                </>
-              ) : (
-                <>Service in </>
-              )}
-              {project ? (
-                <Link
-                  to="/$team/$projectId"
-                  params={{ team: currentSlug(), ...projectParams(project.id) }}
-                  className="text-foreground hover:text-primary"
-                >
-                  {project.name}
-                </Link>
-              ) : (
-                "a deleted project"
-              )}
-              {cluster ? (
-                <>
-                  {" "}
-                  on{" "}
-                  <Link
-                    to="/$team/clusters/$clusterId"
-                    params={{ team: currentSlug(), clusterId: cluster.name }}
-                    className="text-foreground hover:text-primary"
-                  >
-                    {cluster.name}
-                  </Link>
-                </>
-              ) : null}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
+    <GroupedPage
+      wide
+      title={app.name}
+      subtitle={
+        <>
+          {parent ? (
+            <>
+              Preview of{" "}
+              <AppLink
+                href={servicePath(parent.id, "previews")}
+                className="text-foreground hover:text-primary"
+              >
+                {parent.name}
+              </AppLink>{" "}
+              in{" "}
+            </>
+          ) : (
+            <>Service in </>
+          )}
+          {project ? (
+            <Link
+              to="/$team/$projectId"
+              params={{ team: currentSlug(), ...projectParams(project.id) }}
+              className="text-foreground hover:text-primary"
+            >
+              {project.name}
+            </Link>
+          ) : (
+            "a deleted project"
+          )}
+          {cluster ? (
+            <>
+              {" "}
+              on{" "}
+              <Link
+                to="/$team/clusters/$clusterId"
+                params={{ team: currentSlug(), clusterId: cluster.name }}
+                className="text-foreground hover:text-primary"
+              >
+                {cluster.name}
+              </Link>
+            </>
+          ) : null}
+        </>
+      }
+      actions={
+        <>
             {domain && app.status !== "stopped" ? (
               <a
                 href={domainUrl(domain)}
@@ -242,41 +241,41 @@ function AppLayout() {
                 </Button>
               )}
             />
-          </div>
-        </div>
-        {app.pendingChanges && !active ? (
-          <StatusNote
-            label="Unapplied changes"
-            tone="warning"
-            icon={<WarningIcon size={14} weight="bold" />}
-            title="Changes not live yet"
-            action={
-              <Button size="sm" onClick={deploy}>
-                Redeploy
-              </Button>
-            }
-          >
-            You changed the settings. Redeploy to apply them.
-          </StatusNote>
-        ) : null}
-        {app.deleteError ? (
-          <StatusNote
-            label="Delete failed"
-            tone="danger"
-            icon={<WarningIcon size={14} weight="bold" />}
-            title={app.deleteError}
-            action={
-              <Button size="sm" variant="secondary" onClick={() => setConfirm("delete")}>
-                Delete
-              </Button>
-            }
-          />
-        ) : null}
-        <RouteTabs
-          label="Service sections"
-          tabs={routeTabs(serviceTabs(app), base)}
+        </>
+      }
+    >
+      {app.pendingChanges && !active ? (
+        <StatusNote
+          label="Unapplied changes"
+          tone="warning"
+          icon={<WarningIcon size={14} weight="bold" />}
+          title="Changes not live yet"
+          action={
+            <Button size="sm" onClick={deploy}>
+              Redeploy
+            </Button>
+          }
+        >
+          You changed the settings. Redeploy to apply them.
+        </StatusNote>
+      ) : null}
+      {app.deleteError ? (
+        <StatusNote
+          label="Delete failed"
+          tone="danger"
+          icon={<WarningIcon size={14} weight="bold" />}
+          title={app.deleteError}
+          action={
+            <Button size="sm" variant="secondary" onClick={() => setConfirm("delete")}>
+              Delete
+            </Button>
+          }
         />
-      </div>
+      ) : null}
+      <RouteTabs
+        label="Service sections"
+        tabs={routeTabs(serviceTabs(app), base)}
+      />
       <Outlet />
       <ScaleDialog
         key={String(scaling)}
@@ -319,7 +318,7 @@ function AppLayout() {
           })
         }
       />
-    </Page>
+    </GroupedPage>
   );
 }
 

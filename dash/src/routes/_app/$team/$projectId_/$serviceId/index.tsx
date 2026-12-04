@@ -4,15 +4,31 @@ import { Segmented } from "~/components/ui/Field";
 import { fetchPreview } from "~/lib/pyo/backend";
 import { Layered } from "~/components/ui/Layered";
 import {
+  ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
+  ArrowsDownUpIcon,
+  ChartLineUpIcon,
   CircleNotchIcon,
+  ClockIcon,
+  CpuIcon,
+  DatabaseIcon,
+  FileIcon,
+  GitBranchIcon,
   GlobeSimpleIcon,
   HardDrivesIcon,
+  HashIcon,
   LockSimpleIcon,
+  MapPinIcon,
   MinusCircleIcon,
+  PlayIcon,
+  PulseIcon as StatusIcon,
+  RocketLaunchIcon,
+  StackIcon,
+  TimerIcon,
   WarningCircleIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
+import { DetailRow, Group } from "~/components/ui/Grouped";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { servicePlaces, SourcePill } from "~/components/pyo/ProjectCard";
 import { PlaceFlags } from "~/components/ui/Flag";
@@ -29,7 +45,7 @@ import {
 } from "~/components/pyo/DeploymentsTable";
 import { DeploymentStatusBadge, Dot } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { Meter, Panel, Skeleton } from "~/components/ui/Panel";
+import { Meter, Skeleton } from "~/components/ui/Panel";
 import { StatusNote, type NoteTone } from "~/components/ui/StatusNote";
 import { CopyButton } from "~/components/ui/Table";
 import { fetchAnalytics } from "~/lib/pyo/backend";
@@ -164,247 +180,196 @@ function Production({
   const up = app.status === "running" || app.status === "degraded";
   const src = current?.source ?? app.source;
 
+  const places = servicePlaces(s, app);
+  const revision =
+    src.type === "git"
+      ? src.commit ||
+        (current?.revisionLabel && current.revisionLabel !== src.branch
+          ? current.revisionLabel
+          : src.branch)
+      : src.type === "image" || src.type === "template"
+        ? src.reference
+        : undefined;
   return (
-    <Layered bare>
-      <section
+    <Layered
+      bare
+      title={
+        <>
+          <RocketLaunchIcon size={14} weight="fill" /> Production
+        </>
+      }
+      action={
+        current ? (
+          <>
+            <ButtonLink href={deploymentPath(current.id)} size="xs" variant="secondary">
+              Build logs
+            </ButtonLink>
+            <ButtonLink href={servicePath(app.id, "logs")} size="xs" variant="secondary">
+              Runtime logs
+            </ButtonLink>
+            {previous ? (
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => onRollback(previous)}
+                title={`Go back to ${previous.revisionLabel || previous.id}, deployed ${timeAgo(previous.createdAt)}`}
+              >
+                <ArrowCounterClockwiseIcon size={12} /> Instant rollback
+              </Button>
+            ) : null}
+          </>
+        ) : null
+      }
+    >
+      <div
         aria-label="Production"
-        className="overflow-hidden rounded-xl bg-muted"
+        className={`grid gap-2 ${cron ? "" : "md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"}`}
       >
-        <div
-          className={`grid ${cron ? "" : "md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"}`}
-        >
+        {cron ? null : (
+          <div className="rounded-xl bg-muted p-2">
+            <Preview
+              serviceId={app.id}
+              url={live && up ? domainUrl(live) : undefined}
+              name={app.name}
+            />
+          </div>
+        )}
+        <Group>
+          <DetailRow icon={StatusIcon} label="Status">
+            {current ? (
+              <>
+                <span className="text-[12px] text-muted-foreground">
+                  {timeAgo(current.finishedAt ?? current.createdAt)}
+                </span>
+                <DeploymentStatusBadge status={current.status} />
+              </>
+            ) : (
+              <span className="text-muted-foreground">Not deployed</span>
+            )}
+          </DetailRow>
+          <DetailRow icon={HashIcon} label="Deployment">
+            {current ? (
+              <AppLink
+                href={deploymentPath(current.id)}
+                className="truncate font-mono text-[12px] hover:text-primary"
+              >
+                {current.id}
+              </AppLink>
+            ) : (
+              <span className="text-muted-foreground">None yet</span>
+            )}
+          </DetailRow>
           {cron ? null : (
-            <div className="border-b border-border p-4 md:border-b-0 md:border-r">
-              <Preview
-                serviceId={app.id}
-                url={live && up ? domainUrl(live) : undefined}
-                name={app.name}
-              />
-            </div>
-          )}
-          <div className="grid content-start gap-5 p-5 sm:grid-cols-2">
-            <div className="space-y-5">
-              <Field label="Deployment">
-                {current ? (
-                  <AppLink
-                    href={deploymentPath(current.id)}
-                    className="font-mono text-[12.5px] hover:text-primary"
+            <DetailRow icon={GlobeSimpleIcon} label={domains.length > 1 ? "Domains" : "Domain"}>
+              {domains.length ? (
+                <>
+                  <a
+                    href={domainUrl(domains[0])}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="truncate hover:text-primary"
                   >
-                    {current.id}
-                  </AppLink>
-                ) : (
-                  <span className="text-muted-foreground">None yet</span>
-                )}
-              </Field>
-              {cron ? null : (
-              <Field label={domains.length > 1 ? "Domains" : "Domain"}>
-                {domains.length ? (
-                  <span className="flex flex-col gap-1">
-                    {domains.slice(0, 2).map((d) => (
-                      <a
-                        key={d.id}
-                        href={domainUrl(d)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex min-w-0 items-center gap-1.5 hover:text-primary"
-                      >
-                        <GlobeSimpleIcon
-                          size={13}
-                          className="shrink-0 text-muted-foreground"
-                        />
-                        <span className="truncate">{d.hostname}</span>
-                        {d.status !== "active" ? (
-                          <span className="shrink-0 text-[12px] text-warning">
-                            {d.status === "error"
-                              ? "DNS error"
-                              : "Waiting for DNS"}
-                          </span>
-                        ) : null}
-                      </a>
-                    ))}
-                    {domains.length > 2 ? (
-                      <Link
-                        to="/$team/$projectId/$serviceId/domains"
-                        params={{ team, ...serviceParams(app.id) }}
-                        className="w-fit text-[12.5px] text-muted-foreground hover:text-foreground"
-                      >
-                        See more ({domains.length - 2})
-                      </Link>
-                    ) : null}
-                  </span>
-                ) : (
-                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                      <LockSimpleIcon size={13} className="shrink-0" />
-                      Private
+                    {domains[0].hostname}
+                  </a>
+                  {domains[0].status !== "active" ? (
+                    <span className="shrink-0 text-[12px] text-warning">
+                      {domains[0].status === "error" ? "DNS error" : "Waiting for DNS"}
                     </span>
+                  ) : null}
+                  {domains.length > 1 ? (
                     <Link
                       to="/$team/$projectId/$serviceId/domains"
                       params={{ team, ...serviceParams(app.id) }}
-                      className="text-[12.5px] text-muted-foreground hover:text-foreground"
+                      className="shrink-0 rounded-full bg-accent px-1.5 text-[11.5px] tabular-nums text-muted-foreground hover:text-foreground"
                     >
-                      Add domain
+                      +{domains.length - 1}
                     </Link>
-                  </span>
-                )}
-              </Field>
-              )}
-              <Field label="Source">
-                {/* One label: repo and deployed commit, or image and tag. */}
-                <SourcePill
-                  source={src}
-                  revision={
-                    src.type === "git"
-                      ? src.commit ||
-                        (current?.revisionLabel &&
-                        current.revisionLabel !== src.branch
-                          ? current.revisionLabel
-                          : src.branch)
-                      : src.type === "image" || src.type === "template"
-                        ? src.reference
-                        : undefined
-                  }
-                />
-              </Field>
-            </div>
-            <div className="space-y-5">
-              <Field label="Status">
-                {current ? (
-                  <span className="inline-flex items-center gap-2">
-                    <DeploymentStatusBadge status={current.status} />
-                    <span className="text-muted-foreground">
-                      {timeAgo(current.finishedAt ?? current.createdAt)}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">Not deployed</span>
-                )}
-              </Field>
-              {app.workloadKind === "CronJob" ? (
-                <Field label="Schedule">
-                  <span className="font-mono text-[12.5px]">
-                    {app.schedule} UTC
-                  </span>
-                </Field>
-              ) : null}
-              {app.workloadKind === "CronJob" ? (
-                <Field label="Last run">
-                  <LastRun app={app} />
-                </Field>
-              ) : app.runtime.static ? (
-                <Field label="Served as">
-                  <span>Static files</span>
-                </Field>
+                  ) : null}
+                </>
               ) : (
-              <Field label="Replicas">
-                <span className="flex items-center gap-2">
-                  <span className="flex gap-0.5" aria-hidden>
-                    {Array.from(
-                      { length: Math.min(Math.max(want, 1), 12) },
-                      (_, i) => (
-                        <span
-                          key={i}
-                          className={`h-3.5 w-2 rounded-[2px] ${want === 0 ? "bg-muted" : i < ready ? "bg-success" : "bg-destructive/70"}`}
-                        />
-                      ),
-                    )}
+                <>
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <LockSimpleIcon size={12} /> Private
                   </span>
-                  <span className="tabular-nums">
-                    {ready}{" "}
-                    <span className="text-muted-foreground">
-                      of {want} ready
-                      {app.autoscale
-                        ? ` · autoscaling ${app.autoscale.min}–${app.autoscale.max}`
-                        : ""}
-                    </span>
-                  </span>
-                </span>
-              </Field>
- )}
-              {cron ? null : (
-              <Field label="Uptime">
-                {app.runtime.since && !stopped ? (
-                  <span className="tabular-nums">
-                    {duration(Date.now() - app.runtime.since)}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">Not running</span>
-                )}
-              </Field>
-              )}
-              <Field label={servicePlaces(s, app).length > 1 ? "Regions" : "Region"}>
-                {(() => {
-                  const places = servicePlaces(s, app);
-                  if (!places.length)
-                    return (
-                      <span className="text-muted-foreground">Unknown</span>
-                    );
-                  return (
-                    <span className="flex items-center gap-2">
-                      <PlaceFlags places={places} size={24} />
-                      {places.length === 1 ? (
-                        <span className="truncate">
-                          {locationLabel(places[0])}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">
-                          {places.length} regions
-                        </span>
-                      )}
-                    </span>
-                  );
-                })()}
-              </Field>
-            </div>
-            {current ? (
-              <div className="flex flex-wrap gap-2 sm:col-span-2">
-                <ButtonLink
-                  href={deploymentPath(current.id)}
-                  size="xs"
-                  variant="secondary"
-                >
-                  Build logs
-                </ButtonLink>
-                <ButtonLink
-                  href={servicePath(app.id, "logs")}
-                  size="xs"
-                  variant="secondary"
-                >
-                  Runtime logs
-                </ButtonLink>
-                {previous ? (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    onClick={() => onRollback(previous)}
-                    title={`Go back to ${previous.revisionLabel || previous.id}, deployed ${timeAgo(previous.createdAt)}`}
+                  <Link
+                    to="/$team/$projectId/$serviceId/domains"
+                    params={{ team, ...serviceParams(app.id) }}
+                    className="text-[12.5px] text-primary hover:underline"
                   >
-                    <ArrowCounterClockwiseIcon size={12} /> Instant rollback
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </section>
+                    Add domain
+                  </Link>
+                </>
+              )}
+            </DetailRow>
+          )}
+          <DetailRow icon={GitBranchIcon} label="Source">
+            {/* One label: repo and deployed commit, or image and tag. */}
+            <SourcePill source={src} revision={revision} />
+          </DetailRow>
+          {cron ? (
+            <>
+              <DetailRow icon={ClockIcon} label="Schedule">
+                <span className="font-mono text-[12px]">{app.schedule} UTC</span>
+              </DetailRow>
+              <DetailRow icon={PlayIcon} label="Last run">
+                <LastRun app={app} />
+              </DetailRow>
+            </>
+          ) : app.runtime.static ? (
+            <DetailRow icon={FileIcon} label="Served as">
+              Static files
+            </DetailRow>
+          ) : (
+            <DetailRow icon={StackIcon} label="Replicas">
+              <span className="flex gap-0.5" aria-hidden>
+                {Array.from({ length: Math.min(Math.max(want, 1), 12) }, (_, i) => (
+                  <span
+                    key={i}
+                    className={`h-3.5 w-1.5 rounded-[2px] ${want === 0 ? "bg-accent" : i < ready ? "bg-success" : "bg-destructive/70"}`}
+                  />
+                ))}
+              </span>
+              <span className="tabular-nums">
+                {ready}{" "}
+                <span className="text-muted-foreground">
+                  of {want} ready
+                  {app.autoscale ? ` · autoscaling ${app.autoscale.min}–${app.autoscale.max}` : ""}
+                </span>
+              </span>
+            </DetailRow>
+          )}
+          {cron ? null : (
+            <DetailRow icon={TimerIcon} label="Uptime">
+              {app.runtime.since && !stopped ? (
+                <span className="tabular-nums">{duration(Date.now() - app.runtime.since)}</span>
+              ) : (
+                <span className="text-muted-foreground">Not running</span>
+              )}
+            </DetailRow>
+          )}
+          <DetailRow icon={MapPinIcon} label={places.length > 1 ? "Regions" : "Region"}>
+            {!places.length ? (
+              <span className="text-muted-foreground">Unknown</span>
+            ) : (
+              <>
+                <span className="truncate">
+                  {places.length === 1 ? locationLabel(places[0]) : `${places.length} regions`}
+                </span>
+                <PlaceFlags places={places} size={20} />
+              </>
+            )}
+          </DetailRow>
+        </Group>
+      </div>
     </Layered>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <p className="mb-1 text-[12px] text-muted-foreground">{label}</p>
-      <div className="text-[13px]">{children}</div>
-    </div>
   );
 }
 
 /** The preview's frame when there's nothing to show yet: theme surfaces only. */
 function PreviewBlank({ children, pulse = false }: { children: ReactNode; pulse?: boolean }) {
   return (
-    <div className={`absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted text-center ${pulse ? "motion-safe:animate-pulse" : ""}`}>
-      <span className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-card">
+    <div className={`absolute inset-0 flex flex-col items-center justify-center gap-2 bg-accent/60 text-center ${pulse ? "motion-safe:animate-pulse" : ""}`}>
+      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
         <GlobeSimpleIcon size={18} />
       </span>
       {children}
@@ -423,7 +388,7 @@ function Preview({ serviceId, url, name }: { serviceId: string; url?: string; na
   const host = url?.replace(/^https?:\/\//, "") ?? "";
   if (!url)
     return (
-      <div className="relative aspect-[16/10] overflow-hidden rounded-lg border border-border">
+      <div className="relative aspect-[16/10] overflow-hidden rounded-lg">
         <PreviewBlank>
           <p className="px-6 text-[12.5px] text-muted-foreground">No public preview of {name}. Add a domain to see the site here.</p>
         </PreviewBlank>
@@ -435,7 +400,7 @@ function Preview({ serviceId, url, name }: { serviceId: string; url?: string; na
       target="_blank"
       rel="noreferrer"
       aria-label={`Open ${url}`}
-      className="group relative block aspect-[16/10] overflow-hidden rounded-lg border border-border bg-muted"
+      className="group relative block aspect-[16/10] overflow-hidden rounded-lg bg-accent"
     >
       {!frameable || !loaded ? (
         <PreviewBlank pulse={check.status === "loading" || (frameable && !loaded)}>
@@ -495,13 +460,13 @@ function AnalyticsCard({ app }: { app: Application }) {
 
   if (!on)
     return (
-      <Panel title="Analytics">
+      <Layered title={<><ChartLineUpIcon size={14} weight="fill" /> Analytics</>}>
         <ObservabilityOff compact />
-      </Panel>
+      </Layered>
     );
   if (!hasDomain)
     return (
-      <Panel title="Analytics">
+      <Layered title={<><ChartLineUpIcon size={14} weight="fill" /> Analytics</>}>
         <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
           <AnalyticsGhost />
           <p className="max-w-sm text-[13px] text-muted-foreground">
@@ -517,7 +482,7 @@ function AnalyticsCard({ app }: { app: Application }) {
             Add domain
           </ButtonLink>
         </div>
-      </Panel>
+      </Layered>
     );
 
   const data = q.status === "success" ? q.data : null;
@@ -552,26 +517,22 @@ function AnalyticsCard({ app }: { app: Application }) {
   const m = metrics[metric];
 
   return (
-    <Layered bare>
-      <section
-        aria-label="Analytics"
-        className="overflow-hidden rounded-xl bg-muted"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="flex items-center gap-3">
-            <h2 className="text-[14px] font-medium tracking-tight">Analytics</h2>
-            <Link
-              to="/$team/observability/analytics"
-              params={{ team }}
-              search={{
-                project: app.projectId,
-                site: app.domains.length === 1 ? app.domains[0].id : undefined,
-              }}
-              className="text-[12.5px] text-muted-foreground hover:text-foreground"
-            >
-              Open analytics
-            </Link>
-          </div>
+    <Layered
+      bare
+      title={<><ChartLineUpIcon size={14} weight="fill" /> Analytics</>}
+      action={
+        <>
+          <Link
+            to="/$team/observability/analytics"
+            params={{ team }}
+            search={{
+              project: app.projectId,
+              site: app.domains.length === 1 ? app.domains[0].id : undefined,
+            }}
+            className="text-[12px] text-muted-foreground hover:text-foreground"
+          >
+            Open
+          </Link>
           <Segmented
             label="Time range"
             size="xs"
@@ -579,7 +540,13 @@ function AnalyticsCard({ app }: { app: Application }) {
             onChange={setRange}
             options={RANGES.map((r) => ({ value: r, label: r }))}
           />
-        </div>
+        </>
+      }
+    >
+      <section
+        aria-label="Analytics"
+        className="overflow-hidden rounded-xl bg-muted"
+      >
         <div
           role="tablist"
           aria-label="Metric"
@@ -592,7 +559,7 @@ function AnalyticsCard({ app }: { app: Application }) {
               role="tab"
               aria-selected={i === metric}
               onClick={() => setMetric(i)}
-              className={`relative border-b border-border px-4 py-3 text-left transition-colors odd:border-r sm:border-r sm:last:border-r-0 ${i === metric ? "bg-accent/40" : "hover:bg-accent/20"}`}
+              className={`relative border-b border-divider px-4 py-3 text-left transition-colors odd:border-r sm:border-r sm:last:border-r-0 ${i === metric ? "bg-accent/50" : "hover:bg-accent/25"}`}
             >
               <span className="block text-[12px] text-muted-foreground">
                 {x.label}
@@ -697,23 +664,14 @@ function Resources({ app, s }: { app: Application; s: PyoState }) {
     node: s.servers.find((x) => x.name === name && x.clusterId === app.clusterId),
   }));
   return (
-    <Panel title="Resources">
-      <div className="space-y-5 px-4 py-4">
-        <Usage
-          label="CPU"
-          used={app.runtime.cpuMillis}
-          max={app.resources.cpuLimit * n}
-          fmt={cpu}
-        />
-        <Usage
-          label="Memory"
-          used={app.runtime.memoryMi}
-          max={app.resources.memoryLimit * n}
-          fmt={mem}
-        />
-        <div className="space-y-1.5 border-t border-border pt-3 text-[12.5px]">
-          <div className="flex items-baseline justify-between">
-            <span className="text-muted-foreground">Network</span>
+    <Layered bare title={<><CpuIcon size={14} weight="fill" /> Resources</>}>
+      <div className="space-y-2">
+        <Group>
+          <div className="space-y-4 px-3.5 py-3.5">
+            <Usage label="CPU" used={app.runtime.cpuMillis} max={app.resources.cpuLimit * n} fmt={cpu} />
+            <Usage label="Memory" used={app.runtime.memoryMi} max={app.resources.memoryLimit * n} fmt={mem} />
+          </div>
+          <DetailRow icon={ArrowsDownUpIcon} label="Network">
             <span className="tabular-nums">
               {app.runtime.netRxBps == null && app.runtime.netTxBps == null ? (
                 "—"
@@ -724,74 +682,55 @@ function Resources({ app, s }: { app: Application; s: PyoState }) {
                 </>
               )}
             </span>
-          </div>
-          <div className="flex items-baseline justify-between">
-            <span className="text-muted-foreground">Storage used</span>
+          </DetailRow>
+          <DetailRow icon={DatabaseIcon} label="Storage used">
             <span className="tabular-nums">
               {app.runtime.storageMi == null ? "—" : mem(app.runtime.storageMi)}
             </span>
-          </div>
-        </div>
-        <div className="flex items-baseline justify-between border-t border-border pt-3 text-[12.5px]">
-          <span className="text-muted-foreground">Restarts</span>
-          <span
-            className={`tabular-nums ${app.runtime.restarts > 5 ? "text-destructive" : ""}`}
-          >
-            {app.runtime.restarts}
-          </span>
-        </div>
-        <div className="border-t border-border pt-3 text-[12.5px]">
-          <p className="mb-2 text-muted-foreground">Running on</p>
+          </DetailRow>
+          <DetailRow icon={ArrowClockwiseIcon} label="Restarts">
+            <span className={`tabular-nums ${app.runtime.restarts > 5 ? "text-destructive" : ""}`}>
+              {app.runtime.restarts}
+            </span>
+          </DetailRow>
+        </Group>
+        <Group>
           {nodes.length ? (
-            <ul className="space-y-1.5">
-              {nodes.map(({ name, node }) => (
-                <li key={name}>
-                  <Link
-                    to="/$team/clusters/$clusterId/$serverId"
-                    params={{
-                      team,
-                      clusterId: clusterRef(s, app.clusterId),
-                      serverId: name,
-                    }}
-                    className="flex items-center gap-2 rounded-md hover:text-foreground"
-                  >
-                    <Dot
-                      tone={
-                        node?.status === "ready"
-                          ? "success"
-                          : node
-                            ? "danger"
-                            : "neutral"
-                      }
-                    />
-                    <HardDrivesIcon
-                      size={13}
-                      className="shrink-0 text-muted-foreground"
-                    />
-                    <span className="truncate">{name}</span>
-                    <span className="ml-auto shrink-0 text-muted-foreground">
-                      {node ? (
-                        node.status === "ready" ? (
-                          <ServerRole node={node} focusable={false} />
-                        ) : (
-                          "Offline"
-                        )
-                      ) : null}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            nodes.map(({ name, node }) => (
+              <Link
+                key={name}
+                to="/$team/clusters/$clusterId/$serverId"
+                params={{
+                  team,
+                  clusterId: clusterRef(s, app.clusterId),
+                  serverId: name,
+                }}
+                className="flex min-h-10 items-center gap-2.5 px-3.5 py-2 text-[13px] transition-colors hover:bg-accent/60"
+              >
+                <HardDrivesIcon size={14} className="shrink-0 text-muted-foreground" />
+                <span className="truncate">{name}</span>
+                <Dot tone={node?.status === "ready" ? "success" : node ? "danger" : "neutral"} />
+                <span className="ml-auto shrink-0 text-[12px] text-muted-foreground">
+                  {node ? (
+                    node.status === "ready" ? (
+                      <ServerRole node={node} focusable={false} />
+                    ) : (
+                      "Offline"
+                    )
+                  ) : null}
+                </span>
+              </Link>
+            ))
           ) : (
-            <p className="text-muted-foreground">
-              {stopped
-                ? "Nothing runs while it's stopped"
-                : "Waiting for the agent to report"}
-            </p>
+            <DetailRow icon={HardDrivesIcon} label="Running on">
+              <span className="text-muted-foreground">
+                {stopped ? "Nothing while it's stopped" : "Waiting for the agent"}
+              </span>
+            </DetailRow>
           )}
-        </div>
+        </Group>
       </div>
-    </Panel>
+    </Layered>
   );
 }
 

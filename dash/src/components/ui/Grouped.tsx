@@ -13,11 +13,14 @@ import type { ReactNode } from "react";
  */
 export function GroupedPage({
   title,
+  subtitle,
   actions,
   wide,
   children,
 }: {
   title: ReactNode;
+  /** A muted line under the title (where a thing lives). */
+  subtitle?: ReactNode;
   actions?: ReactNode;
   wide?: boolean;
   children: ReactNode;
@@ -25,8 +28,11 @@ export function GroupedPage({
   return (
     <div className={`mx-auto w-full ${wide ? "max-w-[1120px]" : "max-w-[680px]"} px-4 pb-16 pt-8 md:px-6 md:pt-12`}>
       <div className="mb-6 flex min-h-8 flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[17px] font-semibold tracking-tight text-foreground">{title}</h1>
-        {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+        <div className="min-w-0">
+          <h1 className="truncate text-[17px] font-semibold tracking-tight text-foreground">{title}</h1>
+          {subtitle ? <p className="mt-0.5 text-[12.5px] text-muted-foreground">{subtitle}</p> : null}
+        </div>
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
       <div className="space-y-7">{children}</div>
     </div>
@@ -164,6 +170,25 @@ export function Row({
     <div className="px-3 py-2.5">
       {line}
       {children ? <div className="mt-2.5">{children}</div> : null}
+    </div>
+  );
+}
+
+/** A fact as a compact row of a group: its label on the left, the value on the right. */
+export function DetailRow({
+  icon: IconCmp,
+  label,
+  children,
+}: {
+  icon?: Icon;
+  label: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-10 items-center gap-2.5 px-3.5 py-2 text-[13px]">
+      {IconCmp ? <IconCmp size={14} className="shrink-0 text-muted-foreground" /> : null}
+      <span className="shrink-0 text-[12.5px] text-muted-foreground">{label}</span>
+      <div className="ml-auto flex min-w-0 items-center justify-end gap-2 text-right">{children}</div>
     </div>
   );
 }
