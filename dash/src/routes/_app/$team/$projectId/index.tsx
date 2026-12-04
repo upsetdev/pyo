@@ -4,6 +4,9 @@ import {
   PlusIcon,
   RocketLaunchIcon,
   GearSixIcon,
+  SortAscendingIcon,
+  StackIcon,
+  WarningIcon,
   ScrollIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
@@ -27,7 +30,8 @@ import {
 import { collectIssues } from "~/components/pyo/widgets";
 import { DeletingStatus, ServiceStatusBadge } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { Select } from "~/components/ui/Field";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Section } from "~/components/ui/Grouped";
 import { Menu, type MenuItem } from "~/components/ui/Menu";
 import { SearchInput } from "~/components/ui/Table";
 import { deploymentsWhere, listedServices, usePyo, serviceParams, servicePath, projectIdOf } from "~/lib/pyo/store";
@@ -39,6 +43,11 @@ export const Route = createFileRoute("/_app/$team/$projectId/")({
 });
 
 type SortKey = "activity" | "name" | "status";
+const SORTS: Record<SortKey, string> = {
+  activity: "Recent activity",
+  name: "Name",
+  status: "Status",
+};
 const STATUS_ORDER: Application["status"][] = [
   "failed",
   "degraded",
@@ -97,7 +106,7 @@ function ProjectOverview() {
     return (
       <Layered>
         <div className="flex flex-col items-center px-6 py-16 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-muted-foreground">
             <RocketLaunchIcon size={20} />
           </span>
           <p className="mt-5 text-[15px] font-semibold">Nothing deployed yet</p>
@@ -155,54 +164,35 @@ function ProjectOverview() {
 
   const q = query.trim();
   return (
-    <div className="space-y-5">
-      <Layered
-        id="services-h"
-        title={
-          <span className="inline-flex items-center gap-2">
-            Services
-            <span className="rounded-full bg-foreground/[0.06] px-1.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
-              {total}
-            </span>
-          </span>
-        }
-        action={
-          <div className="flex items-center gap-2">
-            <div className="w-36">
-              <Select
-                value={sort}
-                onChange={(e) => setSort(e.target.value as SortKey)}
-                aria-label="Sort services"
-                heading="Sort by"
-                className="h-8 rounded-full text-[12.5px]"
-              >
-                <option value="activity">Recent activity</option>
-                <option value="name">Name</option>
-                <option value="status">Status</option>
-              </Select>
-            </div>
+    <div className="space-y-7">
+      <Section
+        label={`Services · ${total}`}
+        icon={StackIcon}
+        actions={
+          <>
+            {total > 3 ? (
+              <SearchInput
+                value={query}
+                onChange={setQuery}
+                shortcut="/"
+                placeholder="Search"
+                label="Search services"
+                className="w-44"
+              />
+            ) : null}
+            <FilterChip
+              icon={SortAscendingIcon}
+              label={SORTS[sort]}
+              active={false}
+              menuLabel="Sort by"
+              items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
+              value={sort}
+              onChange={(v) => setSort(v as SortKey)}
+            />
             <ViewToggle value={view} onChange={setView} />
-          </div>
+          </>
         }
-        footer={
-          q && rows.length ? (
-            <>
-              {plural(rows.length, "service")} match “{q}”
-            </>
-          ) : undefined
-        }
-        bare
       >
-        {total > 3 ? (
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            shortcut="/"
-            placeholder="Search services…"
-            className="mb-1.5 [&_input]:rounded-[10px] [&_input]:pl-9 [&_svg]:left-3.5"
-          />
-        ) : null}
-
         {!rows.length ? (
           <NoMatches
             query={q}
@@ -211,7 +201,7 @@ function ProjectOverview() {
             onClear={() => setQuery("")}
           />
         ) : view === "grid" ? (
-          <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map(({ a, latest }) => (
               <AppCard
                 key={a.id}
@@ -264,23 +254,17 @@ function ProjectOverview() {
             ))}
           </ul>
         )}
-      </Layered>
+        {q && rows.length ? (
+          <p className="px-1 text-[12px] text-muted-foreground">
+            {plural(rows.length, "service")} match “{q}”
+          </p>
+        ) : null}
+      </Section>
 
       {issues.length ? (
-        <Layered
-          id="issues-h"
-          title={
-            <span className="inline-flex items-center gap-2">
-              Issues
-              <span className="rounded-full bg-destructive/10 px-1.5 text-[11.5px] font-medium tabular-nums text-destructive">
-                {issues.length}
-              </span>
-            </span>
-          }
-          bare
-        >
+        <Section label={`Issues · ${issues.length}`} icon={WarningIcon} tone="danger">
           <IssueRows issues={issues} />
-        </Layered>
+        </Section>
       ) : null}
 
       <DeleteServiceDialog

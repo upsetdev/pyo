@@ -27,7 +27,7 @@ function ProjectNetworking() {
   const apps = listedServices(s).filter((a) => a.projectId === projectId);
   const domains = apps.flatMap((a) => a.domains.map((d) => ({ a, d })));
   return (
-    <div className="space-y-4">
+    <div className="space-y-7">
       <Panel title="Domains">
         {domains.length ? (
           <Table>

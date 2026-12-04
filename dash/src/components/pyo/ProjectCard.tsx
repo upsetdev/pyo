@@ -694,12 +694,13 @@ export function ViewToggle({
   return (
     <Segmented
       label="View"
+      size="xs"
       className="shrink-0"
       value={value}
       onChange={onChange}
       options={[
-        { value: "grid", label: <SquaresFourIcon size={14} />, ariaLabel: "Grid view", title: "Grid view" },
-        { value: "list", label: <ListBulletsIcon size={14} />, ariaLabel: "List view", title: "List view" },
+        { value: "grid", label: <SquaresFourIcon size={13} />, ariaLabel: "Grid view", title: "Grid view" },
+        { value: "list", label: <ListBulletsIcon size={13} />, ariaLabel: "List view", title: "List view" },
       ]}
     />
   );
