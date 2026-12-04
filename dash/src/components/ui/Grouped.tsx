@@ -1,0 +1,123 @@
+import type { Icon } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
+
+// Grouped lists, as in a settings app: a page is a narrow column of
+// sections, each a small label over one rounded group of rows. A row is an
+// icon, a title and a muted line, with its controls on the right. Notes go
+// under a group in muted text.
+
+/** The page's column and its title row: a small title, actions on the right. */
+export function GroupedPage({
+  title,
+  actions,
+  children,
+}: {
+  title: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="mx-auto w-full max-w-[680px] px-4 pb-16 pt-8 md:pt-12">
+      <div className="mb-6 flex min-h-8 flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[17px] font-semibold tracking-tight text-foreground">{title}</h1>
+        {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      </div>
+      <div className="space-y-7">{children}</div>
+    </div>
+  );
+}
+
+/** A label over a group, with an optional icon and controls on its right. */
+export function Section({
+  label,
+  icon: IconCmp,
+  actions,
+  tone,
+  children,
+}: {
+  label?: ReactNode;
+  icon?: Icon;
+  actions?: ReactNode;
+  tone?: "danger";
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      {label || actions ? (
+        <div className="flex min-h-6 items-center justify-between gap-3 px-1">
+          <h2
+            className={`flex items-center gap-2 text-[12.5px] font-medium ${tone === "danger" ? "text-destructive" : "text-muted-foreground"}`}
+          >
+            {IconCmp ? <IconCmp size={14} weight="fill" className="shrink-0" /> : null}
+            {label}
+          </h2>
+          {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+        </div>
+      ) : null}
+      {children}
+    </section>
+  );
+}
+
+/** One rounded group of rows, divided by hairlines. */
+export function Group({ children, tone }: { children: ReactNode; tone?: "danger" }) {
+  return (
+    <div
+      className={`overflow-hidden rounded-xl ${tone === "danger" ? "bg-destructive/[0.07]" : "bg-muted"} [&>*+*]:border-t [&>*+*]:border-divider`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A row: an icon tile, a title and a muted line, and what goes on the right. */
+export function Row({
+  icon: IconCmp,
+  iconNode,
+  title,
+  subtitle,
+  right,
+  children,
+}: {
+  icon?: Icon;
+  /** Any icon tile content instead of `icon` (a logo, an avatar). */
+  iconNode?: ReactNode;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  right?: ReactNode;
+  /** Shown under the row's line, full width (a field, a note). */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="px-3 py-2.5">
+      <div className="flex min-h-9 items-center gap-3">
+        {IconCmp || iconNode ? (
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
+            {iconNode ?? (IconCmp ? <IconCmp size={15} /> : null)}
+          </span>
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-medium text-foreground">{title}</div>
+          {subtitle ? <div className="truncate text-[12px] text-muted-foreground">{subtitle}</div> : null}
+        </div>
+        {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
+      </div>
+      {children ? <div className="mt-2.5">{children}</div> : null}
+    </div>
+  );
+}
+
+/** Muted notes under a group, each with a small icon. */
+export function Footnotes({ items }: { items: { icon: Icon; text: ReactNode }[] }) {
+  if (!items.length) return null;
+  return (
+    <ul className="space-y-1.5 px-1 pt-1">
+      {items.map((n, i) => (
+        <li key={i} className="flex items-start gap-2 text-[12px] text-muted-foreground">
+          <n.icon size={13} className="mt-[2px] shrink-0" />
+          <span>{n.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
