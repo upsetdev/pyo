@@ -52,6 +52,9 @@ const TRAFFIC_COLUMNS: &str = "
     referrers SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     devices SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     browsers SimpleAggregateFunction(sumMap, Map(String, UInt64)),
+    oses SimpleAggregateFunction(sumMap, Map(String, UInt64)),
+    user_agents SimpleAggregateFunction(sumMap, Map(String, UInt64)),
+    ips SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     params SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     servers SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     server_errors SimpleAggregateFunction(sumMap, Map(String, UInt64)),
@@ -138,9 +141,16 @@ pub fn schema() -> Vec<String> {
     vec![
         table("traffic_1m", TRAFFIC_COLUMNS, "team_id, host, ts, service_id", "toYYYYMMDD(ts)", "ts + INTERVAL 3 DAY"),
         table("traffic_1h", TRAFFIC_COLUMNS, "team_id, host, ts, service_id", "toYYYYMM(ts)", "ts + INTERVAL 12 MONTH"),
-        // Columns added after the tables were first made (0.54: 5xx per path).
+        // Columns added after the tables were first made (0.54: 5xx per
+        // path, operating systems, user agents and addresses).
         add_column("traffic_1m", "error_paths", "paths"),
         add_column("traffic_1h", "error_paths", "paths"),
+        add_column("traffic_1m", "oses", "browsers"),
+        add_column("traffic_1h", "oses", "browsers"),
+        add_column("traffic_1m", "user_agents", "oses"),
+        add_column("traffic_1h", "user_agents", "oses"),
+        add_column("traffic_1m", "ips", "user_agents"),
+        add_column("traffic_1h", "ips", "user_agents"),
         // The hourly rollup lists its columns, so a new column needs a new
         // view. The new one is made before the old one goes, so no minute
         // misses its hour.
@@ -199,7 +209,9 @@ pub fn host_row(cluster_id: &str, o: &Owner, h: &HostTotals) -> Value {
         "statuses": capped(&h.statuses, 8), "methods": capped(&h.methods, 16), "latency": hist(&h.latency),
         "visitors": hll(&h.visitors), "countries": capped(&h.countries, 8),
         "paths": capped(&h.paths, 400), "error_paths": capped(&h.error_paths, 400), "pages": capped(&h.pages, 400), "referrers": capped(&h.referrers, 260),
-        "devices": capped(&h.devices, 32), "browsers": capped(&h.browsers, 64), "params": capped(&h.params, 300),
+        "devices": capped(&h.devices, 32), "browsers": capped(&h.browsers, 64),
+        "oses": capped(&h.oses, 32), "user_agents": capped(&h.user_agents, 800), "ips": capped(&h.ips, 64),
+        "params": capped(&h.params, 300),
         "servers": capped(&h.servers, 260), "server_errors": capped(&h.server_errors, 260), "server_latency": capped(&h.server_latency, 270),
         "blocked": capped(&h.blocked, 200), "blocked_countries": capped(&h.blocked_countries, 8), "blocked_paths": capped(&h.blocked_paths, 400),
         "waf_blocked": capped(&h.waf_blocked, 16), "waf_logged": capped(&h.waf_logged, 16),
@@ -517,7 +529,7 @@ impl Observability {
                 "SELECT k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys({col}) AS k, mapValues({col}) AS v WHERE {W} GROUP BY k ORDER BY n DESC, k LIMIT {limit}"
             )
         };
-        let (cur, prev, series, paths, error_paths, pages, refs, countries, devices, browsers, params) = tokio::try_join!(
+        let (cur, prev, series, paths, error_paths, pages, refs, countries, devices, browsers, oses, agents, ips, params) = tokio::try_join!(
             ch.rows(summary_sql.clone(), p(start, end)),
             ch.rows(summary_sql.clone(), p(prev_start, start)),
             ch.rows(
@@ -535,6 +547,9 @@ impl Observability {
             ch.rows(top("countries", 25), p(start, end)),
             ch.rows(top("devices", 10), p(start, end)),
             ch.rows(top("browsers", 15), p(start, end)),
+            ch.rows(top("oses", 15), p(start, end)),
+            ch.rows(top("user_agents", 50), p(start, end)),
+            ch.rows(top("ips", 50), p(start, end)),
             ch.rows(top("params", 30), p(start, end)),
         )?;
         let c = cur.first().cloned().unwrap_or_default();
@@ -566,7 +581,25 @@ impl Observability {
         let path_of = |url: &str| url.split('?').next().unwrap_or(url).to_owned();
         // Pages and parameter names as the team keeps them now, also those
         // stored before it chose.
-        let qs = self.team(team_id).await.query_strings;
+        let team = self.team(team_id).await;
+        let qs = team.query_strings;
+        // Addresses as the team keeps them now, also those stored before it
+        // chose: none, or the last part removed.
+        let ip_mode = crate::teamobs::ip_str(team.ip_mode);
+        let mut addresses: Vec<(String, f64)> = vec![];
+        if ip_mode != "none" {
+            for r in &ips {
+                let ip = t::mask_ip(ip_mode, r["k"].as_str().unwrap_or(""));
+                if ip.is_empty() {
+                    continue;
+                }
+                match addresses.iter_mut().find(|a| a.0 == ip) {
+                    Some(a) => a.1 += num(r, "n"),
+                    None => addresses.push((ip, num(r, "n"))),
+                }
+            }
+            addresses.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        }
         let mut shown: Vec<(String, f64)> = vec![];
         for r in &pages {
             let url = t::shape_url(r["k"].as_str().unwrap_or(""), qs.as_str());
@@ -593,6 +626,11 @@ impl Observability {
             "pages": shown.iter().map(|(url, n)| json!({ "url": url, "path": path_of(url), "views": n })).collect::<Vec<_>>(),
             "devices": kv(&devices, "label", "views"),
             "browsers": kv(&browsers, "label", "views"),
+            "operatingSystems": kv(&oses, "label", "views"),
+            "userAgents": kv(&agents, "label", "requests"),
+            "ips": addresses.iter().map(|(ip, n)| json!({ "ip": ip, "requests": n })).collect::<Vec<_>>(),
+            // What the team keeps of addresses: "none", "anonymized" or "full".
+            "ipMode": ip_mode,
             "queryParams": params.iter().map(|r| json!({ "key": r["k"], "requests": num(r, "n"), "redacted": t::sensitive(r["k"].as_str().unwrap_or("")) })).collect::<Vec<_>>(),
         });
         let prev_requests = num(&pv, "requests");
@@ -990,14 +1028,14 @@ mod tests {
     #[test]
     fn hourly_views_merge_every_column() {
         let s = schema();
-        assert_eq!(s.len(), 10);
+        assert_eq!(s.len(), 16);
         let view = s.iter().find(|x| x.contains("traffic_1h_mv2 ")).unwrap();
         assert!(view.contains("sumMap(statuses) AS statuses"));
         assert!(view.contains("maxMap(visitors) AS visitors"));
         assert!(view.contains("sum(requests) AS requests"));
         assert!(view.contains("anyLast(cluster_id) AS cluster_id"));
         // Every aggregate column is in the view, and nothing else but the keys.
-        assert_eq!(merges(TRAFFIC_COLUMNS).len(), 30);
+        assert_eq!(merges(TRAFFIC_COLUMNS).len(), 33);
         assert!(view.contains("sumMap(error_paths) AS error_paths"));
         // Existing tables get the new column, and the old view goes after the new one is made.
         assert_eq!(
@@ -1127,6 +1165,9 @@ mod tests {
             h.paths.insert("/".into(), 6);
             h.paths.insert("/api".into(), 4);
             h.error_paths.insert("/api".into(), 1);
+            h.oses.insert("Linux".into(), 4);
+            h.user_agents.insert("Mozilla/5.0 test".into(), 10);
+            h.ips.insert("203.0.113.7".into(), 10);
             h.pages.insert("/?token=[redacted]".into(), 4);
             h.referrers.insert("news.example".into(), 3);
             h.countries.insert("ID".into(), 7);
@@ -1173,6 +1214,10 @@ mod tests {
             assert_eq!(s["topPaths"][0], json!({ "path": "/", "requests": 18.0 }));
             // 5xx per path, also through the hourly rollup.
             assert_eq!(s["errorPaths"][0], json!({ "path": "/api", "errors": 3.0 }), "{range}");
+            assert_eq!(s["operatingSystems"][0], json!({ "label": "Linux", "views": 12.0 }));
+            assert_eq!(s["userAgents"][0], json!({ "label": "Mozilla/5.0 test", "requests": 30.0 }));
+            // The team keeps no addresses (the default): none shown, even stored ones.
+            assert_eq!((s["ipMode"].as_str(), s["ips"].as_array().map(|a| a.len())), (Some("none"), Some(0)));
             assert_eq!(s["pages"][0]["path"], "/");
             assert_eq!(s["countries"][1], json!({ "code": "??", "requests": 9.0 }));
             assert_eq!(s["queryParams"][0]["redacted"], true);

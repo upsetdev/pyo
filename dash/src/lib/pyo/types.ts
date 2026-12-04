@@ -2175,6 +2175,13 @@ export type AnalyticsSummary = {
   topPaths: { path: string; requests: number }[];
   /** Paths by 5xx answers. Counted by agents from 0.54 on. */
   errorPaths?: { path: string; errors: number }[];
+  /** By page views. Counted by agents from 0.54 on. */
+  operatingSystems?: { label: string; views: number }[];
+  /** As sent, cut to 200 characters. By requests. */
+  userAgents?: { label: string; requests: number }[];
+  /** As the team keeps addresses (`ipMode`). By requests. */
+  ips?: { ip: string; requests: number }[];
+  ipMode?: "none" | "anonymized" | "full";
   /** By page views. */
   referrers: { source: string; views: number }[];
   /** By requests; "??" when unknown. */

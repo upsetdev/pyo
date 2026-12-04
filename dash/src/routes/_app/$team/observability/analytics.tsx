@@ -7,7 +7,7 @@ import {
   GlobeSimpleIcon,
   TreeStructureIcon,
   CaretRightIcon,
-  ListBulletsIcon,
+  CornersOutIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -15,6 +15,8 @@ import { z } from "zod";
 import { TimeSeriesChart } from "~/components/charts/Charts";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ButtonLink } from "~/components/ui/Button";
+import { Dialog } from "~/components/ui/Dialog";
+import { MenuPath } from "~/components/ui/MenuPath";
 import { Segmented } from "~/components/ui/Field";
 import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import { FilterChip } from "~/components/ui/FilterChip";
@@ -486,116 +488,116 @@ function Loaded({
         </section>
       </Section>
 
-      <Section label="Top" icon={ListBulletsIcon}>
-        <div className="grid gap-2 lg:grid-cols-2">
-          <TopList
-            label="Pages"
-            tabs={[
-              {
-                id: "paths",
-                label: "Paths",
-                mono: true,
-                column: "Views",
-                note: "Query strings are kept, with sensitive values redacted.",
-                rows: paths.map((p) => {
-                  const urls = a.pages.filter((u) => u.path === p.key);
-                  const variants = urls.length > 1 || (urls[0] && urls[0].url !== p.key);
-                  return {
-                    ...p,
-                    text: p.key,
-                    tip: origin + p.key,
-                    // Its full URLs, when there's more than the path itself.
-                    // Without them the path leads to its requests.
-                    href: variants ? undefined : logsFor(p.key),
-                    children: variants
-                      ? urls.map((u) => ({
-                          key: u.url,
-                          label: <UrlLabel url={u.url} />,
-                          text: u.url,
-                          tip: origin + u.url,
-                          value: u.views,
-                          href: logsFor(u.url),
-                        }))
-                      : undefined,
-                  };
-                }),
-              },
-              {
-                id: "errors",
-                label: "Errors",
-                mono: true,
-                column: "5xx",
-                note: "Requests answered with a server error.",
-                rows: (a.errorPaths ?? []).map((p) => ({
-                  key: p.path,
-                  label: p.path,
-                  text: p.path,
-                  tip: origin + p.path,
-                  value: p.errors,
-                  href: logsFor(p.path, "5xx"),
-                })),
-              },
-            ]}
-          />
-          <TopList
-            label="Referrers"
-            tabs={[
-              {
-                id: "referrers",
-                label: "Referrers",
-                rows: a.referrers.map((r) => ({
-                  key: r.source,
-                  label: r.source,
-                  value: r.views,
-                })),
-              },
-            ]}
-          />
-          <TopList
-            label="Locations"
-            tabs={[
-              {
-                id: "countries",
-                label: "Countries",
-                column: "Requests",
-                rows: a.countries.map((c) => {
-                  const name =
-                    c.code === "??" ? "Unknown" : countryName(c.code);
-                  return {
-                    key: c.code,
-                    label: `${flag(c.code)} ${name}`,
-                    text: name,
-                    value: c.requests,
-                  };
-                }),
-              },
-            ]}
-          />
-          <TopList
-            label="Technology"
-            tabs={[
-              {
-                id: "devices",
-                label: "Devices",
-                rows: a.devices.map((d) => ({
-                  key: d.label,
-                  label: d.label,
-                  value: d.views,
-                })),
-              },
-              {
-                id: "browsers",
-                label: "Browsers",
-                rows: a.browsers.map((d) => ({
-                  key: d.label,
-                  label: d.label,
-                  value: d.views,
-                })),
-              },
-            ]}
-          />
-        </div>
-      </Section>
+      <div className="grid items-start gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <Card
+          title="Paths"
+          summary={`${compact(a.pageviews)} views across ${plural(paths.length, "path")}`}
+          column="Views"
+          mono
+          note="Query strings are kept, with sensitive values redacted."
+          rows={paths.map((p) => {
+            const urls = a.pages.filter((u) => u.path === p.key);
+            const variants = urls.length > 1 || (urls[0] && urls[0].url !== p.key);
+            return {
+              ...p,
+              text: p.key,
+              tip: origin + p.key,
+              // Its full URLs, when there's more than the path itself.
+              // Without them the path leads to its requests.
+              href: variants ? undefined : logsFor(p.key),
+              children: variants
+                ? urls.map((u) => ({
+                    key: u.url,
+                    label: <UrlLabel url={u.url} />,
+                    text: u.url,
+                    tip: origin + u.url,
+                    value: u.views,
+                    href: logsFor(u.url),
+                  }))
+                : undefined,
+            };
+          })}
+        />
+        <Card
+          title="Errors"
+          summary={
+            a.errorPaths?.length
+              ? `${compact(a.errorPaths.reduce((n, p) => n + p.errors, 0))} server errors on ${plural(a.errorPaths.length, "path")}`
+              : "Requests answered with a server error"
+          }
+          column="5xx"
+          mono
+          empty="No server errors"
+          rows={(a.errorPaths ?? []).map((p) => ({
+            key: p.path,
+            label: p.path,
+            text: p.path,
+            tip: origin + p.path,
+            value: p.errors,
+            href: logsFor(p.path, "5xx"),
+          }))}
+        />
+        <Card
+          title="Referrers"
+          summary={`Views from ${plural(a.referrers.length, "source")}`}
+          column="Views"
+          rows={a.referrers.map((r) => ({ key: r.source, label: r.source, value: r.views }))}
+        />
+        <Card
+          title="Locations"
+          summary={`Requests from ${plural(a.countries.length, "country", "countries")}`}
+          column="Requests"
+          rows={a.countries.map((c) => {
+            const name = c.code === "??" ? "Unknown" : countryName(c.code);
+            return { key: c.code, label: `${flag(c.code)} ${name}`, text: name, value: c.requests };
+          })}
+        />
+        <Card
+          title="Browsers"
+          summary={`Views across ${plural(a.browsers.length, "browser")}`}
+          column="Views"
+          rows={a.browsers.map((d) => ({ key: d.label, label: d.label, value: d.views }))}
+        />
+        <Card
+          title="Operating systems"
+          summary={`Views across ${plural(a.operatingSystems?.length ?? 0, "operating system")}`}
+          column="Views"
+          rows={(a.operatingSystems ?? []).map((d) => ({ key: d.label, label: d.label, value: d.views }))}
+        />
+        <Card
+          title="Devices"
+          summary={`Views across ${plural(a.devices.length, "device type")}`}
+          column="Views"
+          rows={a.devices.map((d) => ({ key: d.label, label: d.label, value: d.views }))}
+        />
+        <Card
+          title="User agents"
+          summary={`Requests from ${plural(a.userAgents?.length ?? 0, "user agent")}`}
+          column="Requests"
+          mono
+          rows={(a.userAgents ?? []).map((u) => ({ key: u.label, label: u.label, text: u.label, tip: u.label, value: u.requests }))}
+        />
+        <Card
+          title="IPs"
+          summary={
+            a.ipMode === "anonymized"
+              ? "Addresses with the last part removed"
+              : a.ipMode === "full"
+                ? `Requests from ${plural(a.ips?.length ?? 0, "address", "addresses")}`
+                : "Addresses aren't kept"
+          }
+          column="Requests"
+          mono
+          empty={
+            a.ipMode === "none" || !a.ipMode ? (
+              <>
+                Turn them on in <MenuPath steps={["Settings", "Observability"]} />.
+              </>
+            ) : undefined
+          }
+          rows={(a.ips ?? []).map((p) => ({ key: p.ip, label: p.ip, text: p.ip, tip: p.ip, value: p.requests }))}
+        />
+      </div>
     </>
   );
 }
@@ -620,133 +622,125 @@ type Row = {
   /** Its full address, shown on hover with a copy button. */
   tip?: string;
 };
-type Tab = {
-  id: string;
-  label: string;
+/** Rows a card shows; the expand button shows them all. */
+const SHOWN = 8;
+
+/**
+ * One breakdown as its own card: a title and a summary line, the column's
+ * name, the top rows over bars as long as their share, and an expand
+ * button that opens every row with a filter.
+ */
+function Card({
+  title,
+  summary,
+  column,
+  rows,
+  mono,
+  note,
+  empty = "No data for this range",
+}: {
+  title: string;
+  summary: ReactNode;
+  column: string;
   rows: Row[];
-  column?: string;
   mono?: boolean;
   note?: string;
-};
-
-const SHOWN = 7;
-
-/** Vercel-style top list: tabs on the left, the column on the right, rows with a proportional bar. */
-function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
-  const [tabId, setTabId] = useState(tabs[0].id);
+  empty?: ReactNode;
+}) {
   const [all, setAll] = useState(false);
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const tab = tabs.find((t) => t.id === tabId) ?? tabs[0];
-  const sorted = [...tab.rows].sort((x, y) => y.value - x.value);
-  const filtered = sorted.filter(
-    (r) =>
-      !query ||
-      (r.text ?? String(r.label)).toLowerCase().includes(query.toLowerCase()),
-  );
-  const rows = all ? filtered : filtered.slice(0, SHOWN);
-  const top = Math.max(1, ...tab.rows.map((r) => r.value));
-
+  const sorted = [...rows].sort((x, y) => y.value - x.value);
   return (
-    <section
-      aria-label={label}
-      className="flex flex-col overflow-hidden rounded-xl bg-muted"
-    >
-      <div className="flex items-center justify-between gap-3 border-b border-divider px-4">
-        <div
-          role="tablist"
-          aria-label={label}
-          className="scrollbar-none -mb-px flex gap-4 overflow-x-auto"
-        >
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={t.id === tab.id}
-              onClick={() => {
-                setTabId(t.id);
-                setQuery("");
-              }}
-              className={`relative h-11 shrink-0 text-[13px] font-medium transition-colors ${t.id === tab.id ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-            >
-              {t.label}
-              {t.id === tab.id && tabs.length > 1 ? (
-                <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground" />
-              ) : null}
-            </button>
-          ))}
+    <section aria-label={title} className="flex min-w-0 flex-col rounded-xl bg-muted">
+      <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
+        <div className="min-w-0">
+          <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
+          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{summary}</p>
         </div>
-        <span className="shrink-0 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">
-          {tab.column ?? "Views"}
-        </span>
+        {rows.length > SHOWN ? (
+          <button
+            type="button"
+            onClick={() => setAll(true)}
+            aria-label={`Show all: ${title}`}
+            title="Show all"
+            className="-mr-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <CornersOutIcon size={14} />
+          </button>
+        ) : null}
       </div>
-
-      {all ? (
-        <div className="border-b border-divider px-3 py-2">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            placeholder={`Filter ${tab.label.toLowerCase()}…`}
-            label={`Filter ${tab.label}`}
-            className="w-full"
-          />
-        </div>
-      ) : null}
-
       {rows.length ? (
-        <ul className="flex-1 space-y-0.5 p-2">
-          {rows.map((r) => {
-            const opened = open === r.key && !!r.children?.length;
-            return (
-              <li key={r.key}>
-                <BarRow
-                  r={r}
-                  top={top}
-                  mono={tab.mono}
-                  open={r.children?.length ? opened : undefined}
-                  onToggle={() => setOpen(opened ? null : r.key)}
-                />
-                {opened ? (
-                  <ul className="mb-1 ml-4 space-y-0.5 border-l border-divider pl-2">
-                    {r.children!.map((c) => (
-                      <li key={c.key}>
-                        <BarRow r={c} top={top} mono small />
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <div className="flex justify-end px-4 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            {column}
+          </div>
+          <Rows rows={sorted.slice(0, SHOWN)} mono={mono} />
+        </>
       ) : (
-        <p className="flex-1 px-4 py-10 text-center text-[13px] text-muted-foreground">
-          {query ? "Nothing matches" : "No data"}
+        <p className="flex min-h-40 flex-1 items-center justify-center px-4 pb-6 text-center text-[12.5px] text-muted-foreground">
+          {empty}
         </p>
       )}
-
-      {tab.note || tab.rows.length > SHOWN ? (
-        <div className="flex min-h-10 items-center justify-between gap-3 border-t border-divider px-4 py-1.5">
-          <span className="min-w-0 truncate text-[12px] text-muted-foreground">
-            {tab.note ?? ""}
-          </span>
-          {tab.rows.length > SHOWN ? (
-            <button
-              type="button"
-              onClick={() => {
-                setAll((v) => !v);
-                setQuery("");
-              }}
-              aria-expanded={all}
-              className="shrink-0 rounded-full px-2.5 py-1 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              {all ? "Show less" : `View all ${tab.rows.length}`}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <Dialog open={all} onClose={() => setAll(false)} title={title} description={summary} width="max-w-2xl">
+        {all ? <AllRows rows={sorted} mono={mono} column={column} note={note} /> : null}
+      </Dialog>
     </section>
+  );
+}
+
+/** Rows over bars, each opening to its children (a path's URLs). */
+function Rows({ rows, mono }: { rows: Row[]; mono?: boolean }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const top = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    <ul className="flex-1 space-y-0.5 px-2 pb-2">
+      {rows.map((r) => {
+        const opened = open === r.key && !!r.children?.length;
+        return (
+          <li key={r.key}>
+            <BarRow
+              r={r}
+              top={top}
+              mono={mono}
+              open={r.children?.length ? opened : undefined}
+              onToggle={() => setOpen(opened ? null : r.key)}
+            />
+            {opened ? (
+              <ul className="mb-1 ml-4 space-y-0.5 border-l border-divider pl-2">
+                {r.children!.map((c) => (
+                  <li key={c.key}>
+                    <BarRow r={c} top={top} mono small />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Every row of a card, with a filter. */
+function AllRows({ rows, mono, column, note }: { rows: Row[]; mono?: boolean; column: string; note?: string }) {
+  const [query, setQuery] = useState("");
+  const shown = rows.filter(
+    (r) => !query || (r.text ?? String(r.label)).toLowerCase().includes(query.toLowerCase()),
+  );
+  return (
+    <div className="space-y-2">
+      <SearchInput value={query} onChange={setQuery} placeholder="Filter…" label="Filter" className="w-full" />
+      <div className="max-h-[60vh] overflow-y-auto rounded-xl bg-background/40">
+        <div className="flex justify-end px-4 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+          {column}
+        </div>
+        {shown.length ? (
+          <Rows rows={shown} mono={mono} />
+        ) : (
+          <p className="px-4 py-8 text-center text-[12.5px] text-muted-foreground">Nothing matches</p>
+        )}
+      </div>
+      {note ? <p className="px-1 text-[12px] text-muted-foreground">{note}</p> : null}
+    </div>
   );
 }
 

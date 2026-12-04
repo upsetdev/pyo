@@ -49,6 +49,8 @@ pub const TOP_REFERRERS: usize = 20;
 pub const TOP_PARAMS: usize = 20;
 pub const TOP_BLOCKED_PATHS: usize = 20;
 pub const TOP_ERROR_PATHS: usize = 25;
+pub const TOP_USER_AGENTS: usize = 20;
+pub const TOP_IPS: usize = 20;
 /// Most rows a query answers with.
 pub const MAX_ROWS: u32 = 500;
 
@@ -511,6 +513,13 @@ pub struct HostTotals {
     pub referrers: BTreeMap<String, u64>,
     pub devices: BTreeMap<String, u64>,
     pub browsers: BTreeMap<String, u64>,
+    /// Operating system -> page views. Agents before 0.54 send none.
+    pub oses: BTreeMap<String, u64>,
+    /// Top user agents as sent (cut to 200 characters) -> requests.
+    pub user_agents: BTreeMap<String, u64>,
+    /// Top client addresses as the team's IP setting keeps them ->
+    /// requests. None when it keeps no addresses.
+    pub ips: BTreeMap<String, u64>,
     /// Top query parameter names -> requests (values never).
     pub params: BTreeMap<String, u64>,
     /// The server that answered -> requests, 5xx answers.
