@@ -159,6 +159,7 @@ export function Sheet({
   description,
   children,
   footer,
+  bare,
 }: {
   open: boolean;
   onClose: () => void;
@@ -166,6 +167,8 @@ export function Sheet({
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** Content that brings its own groups (Grouped.tsx): no card around it. */
+  bare?: boolean;
 }) {
   const ref = useNativeDialog(open, onClose);
   return (
@@ -201,7 +204,11 @@ export function Sheet({
               <XIcon size={15} />
             </button>
           </div>
-          <div className={CARD}>{children}</div>
+          {bare ? (
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-1 pb-2 pt-1">{children}</div>
+          ) : (
+            <div className={CARD}>{children}</div>
+          )}
           {footer ? (
             <div className="flex items-center justify-end gap-2 px-2 pb-1 pt-2.5">
               {footer}

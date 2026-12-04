@@ -2,6 +2,14 @@ import {
   ArrowRightIcon,
   BrowserIcon,
   CalendarBlankIcon,
+  CheckCircleIcon,
+  DesktopIcon,
+  HashIcon,
+  LightningIcon,
+  MapPinIcon,
+  TargetIcon,
+  UserIcon,
+  XCircleIcon,
   ClockIcon,
   CursorClickIcon,
   DownloadSimpleIcon,
@@ -14,13 +22,14 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
 import { Select } from "~/components/ui/Field";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
-import { ErrorState, KeyValue } from "~/components/ui/Panel";
+import { ErrorState } from "~/components/ui/Panel";
+import { CopyButton } from "~/components/ui/Table";
 import { audit, type AuditFilter, type AuditPage } from "~/lib/pyo/backend";
 import { dateTime } from "~/lib/pyo/format";
 import { usePyo } from "~/lib/pyo/store";
@@ -338,51 +347,64 @@ function AuditLogPage() {
         onClose={() => setOpen(null)}
         title={open?.title ?? ""}
         description={open ? dateTime(open.at) : undefined}
+        bare
       >
         {open ? (
-          <div className="-mx-5 -mt-4">
-            <KeyValue
-              items={[
-                [
-                  "Action",
-                  <span className="font-mono text-[11.5px]">{open.action}</span>,
-                ],
-                [
-                  "Result",
-                  open.outcome === "failed" ? (
-                    <Badge tone="danger">Failed</Badge>
-                  ) : (
-                    <Badge tone="success">Done</Badge>
-                  ),
-                ],
-                [
-                  "Person",
-                  open.actor.email
-                    ? `${open.actor.name} · ${open.actor.email}`
-                    : open.actor.name,
-                ],
-                ["How", open.key ? `${VIA[open.via]} · ${open.key}` : VIA[open.via]],
-                ...(open.target.label
-                  ? [["Target", open.target.label] as [string, string]]
-                  : []),
-                ["Address", open.ip ?? "Not kept"],
-                ...(open.userAgent
-                  ? [
-                      [
-                        "Browser",
-                        <span className="break-all text-[11.5px]">
-                          {open.userAgent}
-                        </span>,
-                      ] as [string, ReactNode],
-                    ]
-                  : []),
-                [
-                  "Entry ID",
-                  <span className="font-mono text-[11.5px]">{open.id}</span>,
-                ],
-              ]}
-            />
-          </div>
+          <>
+            <Section label="What">
+              <Group>
+                <Row
+                  iconNode={
+                    open.outcome === "failed" ? (
+                      <XCircleIcon size={15} weight="fill" className="text-destructive" />
+                    ) : (
+                      <CheckCircleIcon size={15} weight="fill" className="text-success" />
+                    )
+                  }
+                  title={open.outcome === "failed" ? "Failed" : "Done"}
+                  subtitle="Result"
+                />
+                <Row
+                  icon={LightningIcon}
+                  title={<span className="font-mono text-[12px]">{open.action}</span>}
+                  subtitle="Action"
+                />
+                {open.target.label ? <Row icon={TargetIcon} title={open.target.label} subtitle="Target" /> : null}
+              </Group>
+            </Section>
+            <Section label="Who">
+              <Group>
+                <Row icon={UserIcon} title={open.actor.name} subtitle={open.actor.email || "Person"} />
+                <Row icon={VIA_ICONS[open.via]} title={VIA[open.via]} subtitle={open.key ? `Key ${open.key}` : "How"} />
+              </Group>
+            </Section>
+            <Section label="From">
+              <Group>
+                <Row
+                  icon={MapPinIcon}
+                  title={open.ip ? <span className="font-mono text-[12px]">{open.ip}</span> : "Not kept"}
+                  subtitle="Address"
+                />
+                {open.userAgent ? (
+                  <Row icon={DesktopIcon} title={browserOf(open.userAgent)} subtitle="Browser">
+                    <p className="break-all pl-11 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                      {open.userAgent}
+                    </p>
+                  </Row>
+                ) : null}
+              </Group>
+            </Section>
+            <Section>
+              <Group>
+                <Row
+                  icon={HashIcon}
+                  title={<span className="font-mono text-[12px]">{open.id}</span>}
+                  subtitle="Entry ID"
+                  right={<CopyButton value={open.id} label="Copy entry ID" />}
+                />
+              </Group>
+            </Section>
+          </>
         ) : null}
       </Sheet>
     </GroupedPage>
