@@ -1,3 +1,4 @@
+import { AppLink } from "~/components/ui/AppLink";
 import {
   ArrowDownRightIcon,
   ArrowUpRightIcon,
@@ -96,6 +97,14 @@ function AnalyticsPage() {
   // keep the hostname, so only when one website is shown.
   const shown = site !== "all" ? sites.find((x) => x.id === site) : sites.length === 1 ? sites[0] : undefined;
   const origin = shown ? `${shown.https ? "https" : "http"}://${shown.host}` : "";
+  // A path's server errors in Logs, for the same website and range.
+  const errorLogs = (path: string) =>
+    `/observability/logs?${new URLSearchParams({
+      ...(site !== "all" ? { site } : {}),
+      range,
+      status: "5xx",
+      q: path,
+    })}`;
   const clusters = clustersIn(s);
   const cluster = clusters.some((c) => c.id === search.cluster)
     ? search.cluster!
@@ -293,7 +302,7 @@ function AnalyticsPage() {
               />
             </Group>
           ) : q.data ? (
-            <Loaded data={q.data} origin={origin} />
+            <Loaded data={q.data} origin={origin} errorLogs={errorLogs} />
           ) : null}
         </>
       )}
@@ -303,7 +312,15 @@ function AnalyticsPage() {
 
 type MetricId = "visitors" | "pageviews" | "requests" | "p95";
 
-function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
+function Loaded({
+  data,
+  origin,
+  errorLogs,
+}: {
+  data: AnalyticsResponse;
+  origin: string;
+  errorLogs: (path: string) => string;
+}) {
   const now = data;
   const prev = { summary: data.previous };
   if (!data.summary.requests)
@@ -464,6 +481,7 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
               height={240}
             />
           </div>
+          <StatusBar codes={a.statusCodes} />
         </section>
       </Section>
 
@@ -507,6 +525,7 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
                   label: p.path,
                   text: origin + p.path,
                   value: p.errors,
+                  href: errorLogs(p.path),
                 })),
               },
             ]}
@@ -589,6 +608,8 @@ type Row = {
   value: number;
   /** Shown under the row when it's opened (a path's full URLs). */
   children?: Row[];
+  /** Where the row leads (a path's errors in Logs). */
+  href?: string;
 };
 type Tab = {
   id: string;
@@ -720,6 +741,39 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
   );
 }
 
+const STATUS_TONE: Record<string, string> = {
+  "2xx": "bg-success",
+  "3xx": "bg-muted-foreground/50",
+  "4xx": "bg-warning",
+  "5xx": "bg-destructive",
+};
+
+/** Requests by status class for the range: one thin stacked bar and the counts. */
+function StatusBar({ codes }: { codes: AnalyticsResponse["summary"]["statusCodes"] }) {
+  const total = codes.reduce((n, c) => n + c.count, 0);
+  if (!total) return null;
+  return (
+    <div className="border-t border-divider px-4 py-3 sm:px-6">
+      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+        {codes
+          .filter((c) => c.count)
+          .map((c) => (
+            <span key={c.code} className={STATUS_TONE[c.code]} style={{ width: `${(c.count / total) * 100}%` }} />
+          ))}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+        {codes.map((c) => (
+          <span key={c.code} className="inline-flex items-center gap-1.5">
+            <span className={`size-1.5 rounded-full ${STATUS_TONE[c.code]}`} aria-hidden />
+            {c.code}
+            <span className="tabular-nums text-foreground">{compact(c.count)}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** A row of a top list: its label over a bar as long as its share, the number on the right. */
 function BarRow({
   r,
@@ -768,6 +822,10 @@ function BarRow({
     <button type="button" aria-expanded={open} onClick={onToggle} className={cls}>
       {body}
     </button>
+  ) : r.href ? (
+    <AppLink href={r.href} className={`${cls} rounded-md transition-colors hover:bg-accent/40`}>
+      {body}
+    </AppLink>
   ) : (
     <div className={cls}>{body}</div>
   );
