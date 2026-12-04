@@ -710,8 +710,12 @@ It pins the candidate's verifier and sets it up with `channel=rc` in
 server only, `soak_hours=0` there skips the day's wait. A stable verifier
 refuses both.
 
+To install one on a test machine, `install.sh --version X.Y.Z-rc.N
+--allow-rc` (or `PYO_ALLOW_RC=1`). Without `--allow-rc` it refuses a
+release candidate. The end-to-end suite (docs/e2e.md) passes it.
+
 What doesn't take a release candidate: `--version` in the scripts
-(`run_release`), `install.sh --version` and the dashboard's updates. Run
+(`run_release`) and the dashboard's updates. Run
 `cargo test --workspace` with the candidate's version before tagging:
 code that reads its own version as `X.Y.Z` may not expect `-rc.N`.
 
