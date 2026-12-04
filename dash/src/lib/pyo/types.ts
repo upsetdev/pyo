@@ -706,7 +706,8 @@ export type ClusterGpu = {
 };
 
 export type ServerRoleKind = "control-plane" | "etcd" | "worker";
-export type ServerStatus = "ready" | "not_ready" | "unknown";
+/** "unreachable": up, but the cluster's control plane can't reach it. */
+export type ServerStatus = "ready" | "not_ready" | "unknown" | "unreachable";
 
 export type ClusterServer = {
   id: ID;

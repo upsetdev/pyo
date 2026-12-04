@@ -733,7 +733,8 @@ pub struct ServerReport {
     pub name: String,
     /// "control-plane", "etcd", "worker".
     pub roles: Vec<String>,
-    /// "ready", "not_ready" or "unknown".
+    /// "ready", "not_ready", "unknown", or "unreachable": ready by its own
+    /// word, but the control plane can't reach it (pyo-agent's kubelet.rs).
     pub status: String,
     pub schedulable: bool,
     /// Set by Pyo's maintenance action (cordon plus an annotation).

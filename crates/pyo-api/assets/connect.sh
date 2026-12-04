@@ -1202,21 +1202,80 @@ k3s_ready() {
     k3s kubectl -n pyo-system rollout status "$d" --timeout=300s >/dev/null 2>&1 || return 1
   done
 }
+# >>> pyo:k3s-unpin (connect.sh only; join.rs tests it, as pyo-server's k3s.rs)
+# A k3s set up by hand may pin its address or interface in its unit, which
+# wins over the drop-in. k3s_unit_unpin takes those flags out (each with
+# its value, one argument a line as k3s's installer writes them) and keeps
+# the unit as it was in $K3S_UNIT_OLD. Fails when it has none of them.
+K3S_UNIT=${K3S_UNIT:-/etc/systemd/system/k3s.service}
+K3S_UNIT_OLD=""
+k3s_unit_unpin() {
+  local new
+  [ -f "$K3S_UNIT" ] || return 1
+  new=$(mktemp)
+  # shellcheck disable=SC2016 # awk's own variables
+  if ! awk -v q="'" '
+    function cont(l) { return l ~ /\\[[:space:]]*$/ }
+    function flag(l,   t) {
+      t = l
+      sub(/\\[[:space:]]*$/, "", t)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", t)
+      gsub("^[" q "\"]|[" q "\"]$", "", t)
+      if (t == "--node-ip" || t == "--advertise-address" || t == "--flannel-iface") return 2
+      if (t ~ /^--(node-ip|advertise-address|flannel-iface)=/) return 1
+      return 0
+    }
+    {
+      if (exec && (f = flag($0))) {
+        changed = 1
+        more = cont($0)
+        if (f == 2 && more) more = ((getline nxt) > 0) ? cont(nxt) : 0
+        # What went was the last argument: the one before ends it.
+        if (!more) { if (n) sub(/[[:space:]]*\\[[:space:]]*$/, "", out[n]); exec = 0 }
+        next
+      }
+      if (exec) exec = cont($0); else exec = ($0 ~ /^[[:space:]]*ExecStart=/ && cont($0))
+      out[++n] = $0
+    }
+    END { if (!changed) exit 1; for (i = 1; i <= n; i++) print out[i] }
+  ' "$K3S_UNIT" >"$new"; then
+    rm -f "$new"
+    return 1
+  fi
+  K3S_UNIT_OLD=$(mktemp)
+  cat "$K3S_UNIT" >"$K3S_UNIT_OLD"
+  cat "$new" >"$K3S_UNIT"
+  rm -f "$new"
+}
+# <<< pyo:k3s-unpin
 k3s_move_to_tailnet() {
-  local old="" node
+  local old="" node wrote=""
   [ -f "$K3S_TAILNET_CONFIG" ] && old=$(cat "$K3S_TAILNET_CONFIG")
-  k3s_tailnet_config "$TS_IP" "$TS_IP" ${TS_NAME:+"$TS_NAME"} || return 0
+  node=$(hostname | tr 'A-Z' 'a-z')
+  k3s_tailnet_config "$TS_IP" "$TS_IP" ${TS_NAME:+"$TS_NAME"} && wrote=1
+  if k3s_unit_unpin; then
+    systemctl daemon-reload
+    echo "k3s's own settings kept it on another address. Pyo took them out."
+  elif [ -z "$wrote" ] && [ "$(k3s kubectl get node "$node" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)" = "$TS_IP" ]; then
+    return 0
+  fi
   echo "Moving k3s to your tailnet. It restarts once. Services keep running."
   systemctl restart k3s
   if quietly "Waiting for k3s…" k3s_ready "$TS_IP"; then
     # Flannel's address for this server, as other servers reach it.
     node=$(hostname | tr 'A-Z' 'a-z')
     k3s kubectl annotate node "$node" --overwrite "flannel.alpha.coreos.com/public-ip=$TS_IP" >/dev/null 2>&1 || true
+    [ -z "$K3S_UNIT_OLD" ] || rm -f "$K3S_UNIT_OLD"
     echo "k3s is on your tailnet."
     return 0
   fi
   echo "k3s didn't come back on your tailnet. Putting it back." >&2
   if [ -n "$old" ]; then printf '%s\n' "$old" > "$K3S_TAILNET_CONFIG"; else rm -f "$K3S_TAILNET_CONFIG"; fi
+  if [ -n "$K3S_UNIT_OLD" ]; then
+    cat "$K3S_UNIT_OLD" >"$K3S_UNIT"
+    rm -f "$K3S_UNIT_OLD"
+    systemctl daemon-reload
+  fi
   systemctl restart k3s
   k3s_ready "$(k3s kubectl get node "$(hostname | tr 'A-Z' 'a-z')" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)" || true
   echo "k3s couldn't move to the tailnet, so it's back as it was."

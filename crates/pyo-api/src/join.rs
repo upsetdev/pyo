@@ -1066,6 +1066,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A k3s set up by hand with its address pinned in its unit: the flags
+    /// go, as pyo-server's k3s.rs takes them out, and the old unit is kept.
+    #[test]
+    fn k3s_unit_unpinned() {
+        let block = script_block("k3s-unpin", CONNECT_SCRIPT);
+        let dir = std::env::temp_dir().join(format!("pyo-k3s-unpin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let unit = dir.join("k3s.service");
+        let head = "[Service]\nExecStart=/usr/local/bin/k3s \\\n    server \\\n";
+        let unpin = |text: &str| {
+            std::fs::write(&unit, text).unwrap();
+            let out = std::process::Command::new("bash")
+                .args(["-c", &format!("{block}\nk3s_unit_unpin && cat \"$K3S_UNIT_OLD\"")])
+                .env("K3S_UNIT", &unit)
+                .output()
+                .unwrap();
+            (
+                out.status.success(),
+                std::fs::read_to_string(&unit).unwrap(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+        };
+        let pinned = format!("{head}\t'--write-kubeconfig-mode' \\\n\t'600' \\\n\t'--node-ip' \\\n\t'10.0.0.10' \\\n\n");
+        assert_eq!(
+            unpin(&pinned),
+            (true, format!("{head}\t'--write-kubeconfig-mode' \\\n\t'600' \\\n\n"), pinned.clone())
+        );
+        let last = format!("{head}\t'--disable=traefik' \\\n\t'--advertise-address=10.0.0.10'\nRestart=always\n");
+        assert_eq!(unpin(&last).1, format!("{head}\t'--disable=traefik'\nRestart=always\n"));
+        let middle = format!(
+            "{head}\t'--node-ip=10.0.0.10' \\\n\t'--flannel-iface' \\\n\t'eth1' \\\n\t'--disable' \\\n\t'traefik' \\\n\n"
+        );
+        assert_eq!(unpin(&middle).1, format!("{head}\t'--disable' \\\n\t'traefik' \\\n\n"));
+        let plain = format!("{head}\t'--disable' \\\n\t'traefik' \\\n\n");
+        assert_eq!(unpin(&plain), (false, plain.clone(), String::new()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The helper's k3s config drop-in: what kubelet sets aside for k3s and
     /// the system, by memory, so the scheduler doesn't count it as room.
     #[test]

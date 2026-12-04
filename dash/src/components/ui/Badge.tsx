@@ -174,6 +174,13 @@ export function ClusterStatusBadge({ status }: { status: ClusterStatus }) {
   return <Status tone={clusterTone[status]} label={clusterLabel[status]} />;
 }
 
+/** What a server that isn't ready shows. */
+export function downLabel(status: ServerStatus) {
+  if (status === "not_ready") return "Offline";
+  if (status === "unreachable") return "Unreachable";
+  return "Unknown";
+}
+
 export function NodeStatusBadge({
   status,
   schedulable,
@@ -183,13 +190,7 @@ export function NodeStatusBadge({
   schedulable: boolean;
   maintenance: boolean;
 }) {
-  if (status !== "ready")
-    return (
-      <Status
-        tone="danger"
-        label={status === "not_ready" ? "Offline" : "Unknown"}
-      />
-    );
+  if (status !== "ready") return <Status tone="danger" label={downLabel(status)} />;
   if (maintenance) return <Status tone="warning" label="Maintenance" />;
   return (
     <Status

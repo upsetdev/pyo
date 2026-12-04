@@ -498,7 +498,10 @@ pub async fn heartbeat(client: &Client) -> anyhow::Result<Heartbeat> {
                 gpu_memory_mib: crate::gpu::memory_mib(n),
                 gpu_status: crate::gpu::status(n).into(),
                 roles,
+                // Ready by its own word, but the control plane can't reach
+                // it: its pods can't be reached either (kubelet.rs).
                 status: match ready {
+                    Some("True") if k.unreachable.contains(&name) => "unreachable",
                     Some("True") => "ready",
                     Some("False") => "not_ready",
                     _ => "unknown",
