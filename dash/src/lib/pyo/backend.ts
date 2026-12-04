@@ -422,7 +422,7 @@ export type AnalyticsResponse = {
   previous: Pick<
     AnalyticsSummary,
     "requests" | "estimatedVisitors" | "pageviews" | "errorRate"
-  >;
+  > & { latency?: { p95: number } };
 };
 
 /** Traffic for a team's websites (all, one project's, one service's, or one domain). */

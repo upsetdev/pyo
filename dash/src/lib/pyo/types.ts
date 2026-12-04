@@ -2173,6 +2173,8 @@ export type AnalyticsSummary = {
   latency: { p50: number; p95: number; p99: number };
   statusCodes: { code: "2xx" | "3xx" | "4xx" | "5xx"; count: number }[];
   topPaths: { path: string; requests: number }[];
+  /** Paths by 5xx answers. Counted by agents from 0.54 on. */
+  errorPaths?: { path: string; errors: number }[];
   /** By page views. */
   referrers: { source: string; views: number }[];
   /** By requests; "??" when unknown. */
