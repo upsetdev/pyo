@@ -8,6 +8,8 @@ import {
   TreeStructureIcon,
   CaretRightIcon,
   CornersOutIcon,
+  CheckIcon,
+  CopyIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -22,7 +24,8 @@ import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
-import { CopyButton, SearchInput } from "~/components/ui/Table";
+import { SearchInput } from "~/components/ui/Table";
+import { copyText } from "~/lib/pyo/clipboard";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
@@ -821,13 +824,16 @@ function BarRow({
           />
         ) : null}
         {r.tip ? (
-          <Tooltip
-            focusable={false}
-            className="min-w-0"
-            content={<span className="block max-w-[28rem] break-all font-mono text-[11.5px]">{r.tip}</span>}
-          >
-            {text}
-          </Tooltip>
+          <>
+            <Tooltip
+              focusable={false}
+              className="min-w-0"
+              content={<span className="block max-w-[28rem] break-all font-mono text-[11.5px]">{r.tip}</span>}
+            >
+              {text}
+            </Tooltip>
+            <CopyInline value={r.tip} />
+          </>
         ) : (
           text
         )}
@@ -850,16 +856,36 @@ function BarRow({
     ) : (
       <div className={cls}>{body}</div>
     );
-  if (!r.tip) return row;
+  return row;
+}
+
+/** A copy button right after a row's label. The row itself is a link or a
+ * button, so this is a span that keeps its click to itself. */
+function CopyInline({ value }: { value: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      await copyText(value);
+      setDone(true);
+      setTimeout(() => setDone(false), 1200);
+    } catch {
+      // Nothing could copy it.
+    }
+  };
   return (
-    <div className="group/row flex items-center gap-1">
-      {row}
-      <CopyButton
-        value={r.tip}
-        label="Copy the address"
-        className="shrink-0 opacity-0 transition-opacity focus:opacity-100 group-hover/row:opacity-100"
-      />
-    </div>
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label="Copy the address"
+      title="Copy the address"
+      onClick={copy}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && copy(e)}
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition hover:bg-accent hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+    >
+      {done ? <CheckIcon size={12} className="text-success" /> : <CopyIcon size={12} />}
+    </span>
   );
 }
 
