@@ -1251,7 +1251,7 @@ export function HealthCheckFields({
       ) : null}
       {value.type !== "none" ? (
         <>
-          <Field label="First check after (s)">
+          <Field label="Time to start (s)">
             {(p) => (
               <Input
                 {...p}

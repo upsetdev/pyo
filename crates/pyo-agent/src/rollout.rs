@@ -492,9 +492,20 @@ fn labels(spec: &DeploySpec) -> Value {
     })
 }
 
+/// How long past its start period a container gets before a health check
+/// that never passed restarts it, plus three periods. Liveness used to wait
+/// this long, so nothing is restarted sooner than before.
+const START_GRACE: i32 = 30;
+
+fn period(h: &pyo_proto::HealthCheck) -> i32 {
+    h.period_seconds.clamp(1, 300)
+}
+
+/// The health check as a probe, every period. Each check may take 5
+/// seconds: Kubernetes' own 1 second fails a busy app that answers.
 fn probe(spec: &DeploySpec) -> Option<Value> {
     let h = &spec.health_check;
-    let timing = json!({ "initialDelaySeconds": h.initial_delay_seconds.max(0), "periodSeconds": h.period_seconds.clamp(1, 300), "failureThreshold": 3 });
+    let timing = json!({ "periodSeconds": period(h), "timeoutSeconds": 5, "failureThreshold": 3 });
     let mut p = match h.kind.as_str() {
         "http" => {
             json!({ "httpGet": { "path": if h.path.is_empty() { "/" } else { &h.path }, "port": h.port } })
@@ -510,6 +521,20 @@ fn probe(spec: &DeploySpec) -> Option<Value> {
     }
     p.as_object_mut()?.extend(timing.as_object()?.clone());
     Some(p)
+}
+
+/// The start period (`initialDelaySeconds`), as Docker's: the same check
+/// every 2 seconds from the start, and the container is up at the first
+/// pass. Readiness and liveness only begin then, so a quick start is ready
+/// in seconds. It's restarted when no check passed within the start period,
+/// [`START_GRACE`] and three periods.
+fn startup_probe(probe: &Value, h: &pyo_proto::HealthCheck) -> Value {
+    let every = period(h).min(2);
+    let window = h.initial_delay_seconds.max(0) + START_GRACE + 3 * period(h);
+    let mut p = probe.clone();
+    p["periodSeconds"] = json!(every);
+    p["failureThreshold"] = json!((window + every - 1) / every);
+    p
 }
 
 /// Keeping traffic close: the gateway reaches a service through its
@@ -851,15 +876,17 @@ fn distribution_for(mode: &str, major: &str, minor: &str) -> Option<&'static str
     }
 }
 
-/// How a Deployment rolls. A new pod normally starts before an old one
-/// stops; a ReadWriteOnce volume can't be mounted by both, and a GPU service
-/// would need a spare GPU, so those stop one old pod first.
+/// How a Deployment rolls. New pods normally start before old ones stop:
+/// `surge` of them at once (all, when the servers have room for them next
+/// to the old ones, else 1). A ReadWriteOnce volume can't be mounted by
+/// both, and a GPU service would need a spare GPU, so those stop one old
+/// pod first.
 ///
 /// `waiting`: the live Deployment's replicas that aren't available, usually
 /// ones with no room on the servers. Those don't count, and one running pod
 /// more may stop first: with the servers full a new pod would otherwise
 /// wait for room forever.
-fn deployment_strategy(single_writer: bool, gpu: u32, waiting: i32) -> Value {
+fn deployment_strategy(single_writer: bool, gpu: u32, waiting: i32, surge: i32) -> Value {
     let waiting = waiting.max(0);
     if single_writer {
         json!({ "type": "Recreate", "rollingUpdate": null })
@@ -868,8 +895,33 @@ fn deployment_strategy(single_writer: bool, gpu: u32, waiting: i32) -> Value {
     } else if waiting > 0 {
         json!({ "type": "RollingUpdate", "rollingUpdate": { "maxUnavailable": 1 + waiting, "maxSurge": 1 } })
     } else {
-        json!({ "type": "RollingUpdate", "rollingUpdate": { "maxUnavailable": 0, "maxSurge": 1 } })
+        json!({ "type": "RollingUpdate", "rollingUpdate": { "maxUnavailable": 0, "maxSurge": surge.max(1) } })
     }
+}
+
+/// How many new replicas start at once: all of them when the servers have
+/// room for every one next to the replicas running now (they stop only once
+/// the new ones are ready), else 1. Only an update of a running Deployment
+/// asks: a new one starts all its replicas anyway, and a full one, a GPU
+/// one or one that stops its old pod first rolls as before. Not knowing
+/// (the cluster can't be read) is no room.
+async fn surge(client: &kube::Client, template: &Value, replicas: i32, rolling: bool) -> i32 {
+    if !rolling || replicas <= 1 {
+        return 1;
+    }
+    let Some(pod) = as_pod(template) else {
+        return 1;
+    };
+    match crate::room::room_for(client, &pod).await {
+        Some(n) if n >= replicas as usize => replicas,
+        _ => 1,
+    }
+}
+
+/// A pod template as the pod it makes, for the scheduler's sums.
+fn as_pod(template: &Value) -> Option<Pod> {
+    serde_json::from_value(json!({ "metadata": template["metadata"], "spec": template["spec"] }))
+        .ok()
 }
 
 /// Replicas of a live Deployment that aren't available.
@@ -945,11 +997,9 @@ fn pod_template(spec: &DeploySpec, secret_name: &str) -> Value {
         },
     });
     if let Some(p) = probe(spec) {
+        container["startupProbe"] = startup_probe(&p, &spec.health_check);
         container["readinessProbe"] = p.clone();
-        // Liveness waits longer so a slow start isn't killed in a loop.
-        let mut live = p;
-        live["initialDelaySeconds"] = json!(spec.health_check.initial_delay_seconds.max(0) + 30);
-        container["livenessProbe"] = live;
+        container["livenessProbe"] = p;
     }
     // A stopping pod keeps serving for a moment while kube-proxy
     // drops it, so rollouts and rollbacks don't fail requests in flight.
@@ -1021,7 +1071,7 @@ fn cron_template(spec: &DeploySpec, secret_name: &str) -> Value {
     template["spec"]["restartPolicy"] = json!("Never");
     let container = &mut template["spec"]["containers"][0];
     if let Some(c) = container.as_object_mut() {
-        for field in ["readinessProbe", "livenessProbe", "lifecycle", "ports"] {
+        for field in ["startupProbe", "readinessProbe", "livenessProbe", "lifecycle", "ports"] {
             c.remove(field);
         }
     }
@@ -1438,15 +1488,25 @@ async fn apply_objects(
     } else {
         let deployments = Api::<Deployment>::namespaced(client.clone(), ns);
         let live = deployments.get_opt(name).await?;
-        let strategy = deployment_strategy(
-            single_writer,
-            spec.resources.gpu,
-            live.as_ref().map(unavailable).unwrap_or(0),
-        );
+        let waiting = live.as_ref().map(unavailable).unwrap_or(0);
         let replicas = match &spec.autoscale {
-            Some(a) => autoscaled_replicas(live.and_then(|d| d.spec).and_then(|s| s.replicas), a),
+            Some(a) => autoscaled_replicas(
+                live.as_ref().and_then(|d| d.spec.as_ref()).and_then(|s| s.replicas),
+                a,
+            ),
             None => spec.replicas,
         };
+        let rolling =
+            live.is_some() && !single_writer && spec.resources.gpu == 0 && waiting == 0;
+        let surge = surge(&client, &template, replicas, rolling).await;
+        if surge > 1 {
+            r.log(
+                "info",
+                &format!("The servers have room: all {surge} new replicas start at once"),
+            )
+            .await;
+        }
+        let strategy = deployment_strategy(single_writer, spec.resources.gpu, waiting, surge);
         apply(&deployments, name, &json!({
             "apiVersion": "apps/v1", "kind": "Deployment",
             "metadata": { "name": name, "labels": labels(spec) },
@@ -1767,11 +1827,12 @@ async fn watch_rollout(
     let deadline = started + Duration::from_secs(spec.timeout_seconds);
     let mut seen_events: HashSet<String> = HashSet::new();
     let since = now_ms() - 5_000;
-    // A health check that keeps failing won't fix itself: give it the probe's
-    // own delay plus six periods (at least a minute), then report why.
+    // A health check that keeps failing won't fix itself: give it the start
+    // period, the startup probe's grace and six periods (at least a
+    // minute), then report why.
     let h = &spec.health_check;
     let probe_grace = Duration::from_secs(
-        ((h.initial_delay_seconds.max(0) + 6 * h.period_seconds.max(1)) as u64).max(60),
+        ((h.initial_delay_seconds.max(0) + START_GRACE + 6 * period(h)) as u64).max(60),
     );
     let mut failing_probe: Option<(tokio::time::Instant, String)> = None;
 
@@ -1843,17 +1904,20 @@ async fn watch_rollout(
             }
         }
         fresh.sort_by_key(|e| e.at);
-        if let Some(e) = fresh
-            .iter()
-            .rev()
-            .find(|e| e.reason == "Unhealthy" && e.message.contains("Readiness probe failed"))
-        {
+        if let Some(e) = fresh.iter().rev().find(|e| {
+            e.reason == "Unhealthy"
+                && (e.message.contains("Readiness probe failed")
+                    || e.message.contains("Startup probe failed"))
+        }) {
             let first = failing_probe
                 .as_ref()
                 .map(|(t, _)| *t)
                 .unwrap_or_else(tokio::time::Instant::now);
             failing_probe = Some((first, e.message.clone()));
         }
+        // The startup check fails every 2 seconds while the app starts, as
+        // expected: left out of the log. One that never passes still says why.
+        fresh.retain(|e| !(e.reason == "Unhealthy" && e.message.contains("Startup probe failed")));
         r.events(fresh).await;
 
         // Hard failures in any new pod.
@@ -2563,10 +2627,45 @@ mod probe_tests {
         );
         assert_eq!(
             c["readinessProbe"],
-            json!({ "httpGet": { "path": "/", "port": 8080 }, "initialDelaySeconds": 10, "periodSeconds": 10, "failureThreshold": 3 })
+            json!({ "httpGet": { "path": "/", "port": 8080 }, "periodSeconds": 10, "timeoutSeconds": 5, "failureThreshold": 3 })
         );
-        assert_eq!(c["livenessProbe"]["httpGet"]["path"], "/");
-        assert_eq!(c["livenessProbe"]["initialDelaySeconds"], 40);
+        assert_eq!(c["livenessProbe"], c["readinessProbe"]);
+        // The start period: checked every 2 seconds, restarted after 10 +
+        // 30 + 3 periods without a pass.
+        assert_eq!(
+            c["startupProbe"],
+            json!({ "httpGet": { "path": "/", "port": 8080 }, "periodSeconds": 2, "timeoutSeconds": 5, "failureThreshold": 35 })
+        );
+    }
+
+    #[test]
+    fn the_start_period_doesnt_hold_back_a_quick_start() {
+        // A slow app: 120 seconds to start, checked every 10.
+        let c = container(
+            json!({ "type": "http", "path": "/", "port": 8080, "command": "", "initialDelaySeconds": 120, "periodSeconds": 10 }),
+        );
+        for p in ["startupProbe", "readinessProbe", "livenessProbe"] {
+            assert!(c[p].get("initialDelaySeconds").is_none(), "{p}");
+        }
+        assert_eq!(c["startupProbe"]["periodSeconds"], 2);
+        assert_eq!(c["startupProbe"]["failureThreshold"], 90);
+        // Never checked less often than its period.
+        let c = container(
+            json!({ "type": "exec", "path": "", "port": 0, "command": "pgrep worker", "initialDelaySeconds": 0, "periodSeconds": 1 }),
+        );
+        assert_eq!(
+            c["startupProbe"],
+            json!({ "exec": { "command": ["sh", "-c", "pgrep worker"] }, "periodSeconds": 1, "timeoutSeconds": 5, "failureThreshold": 33 })
+        );
+        // 6 + 30 + 9 seconds is 22.5 checks: rounded up.
+        let c = container(
+            json!({ "type": "tcp", "path": "", "port": 8080, "command": "", "initialDelaySeconds": 6, "periodSeconds": 3 }),
+        );
+        assert_eq!(c["startupProbe"]["tcpSocket"], json!({ "port": 8080 }));
+        assert_eq!(c["startupProbe"]["failureThreshold"], 23);
+        // As Kubernetes takes it.
+        let c: k8s_openapi::api::core::v1::Container = serde_json::from_value(c).unwrap();
+        assert_eq!(c.startup_probe.unwrap().failure_threshold, Some(23));
     }
 
     #[test]
@@ -2585,6 +2684,7 @@ mod probe_tests {
             json!({ "type": "none", "path": "", "port": 8080, "command": "", "initialDelaySeconds": 5, "periodSeconds": 10 }),
         );
         assert!(c.get("readinessProbe").is_none() && c.get("livenessProbe").is_none());
+        assert!(c.get("startupProbe").is_none());
     }
 }
 
@@ -2620,6 +2720,7 @@ mod cron_tests {
         assert!(
             c.get("readinessProbe").is_none()
                 && c.get("livenessProbe").is_none()
+                && c.get("startupProbe").is_none()
                 && c.get("lifecycle").is_none()
         );
     }
@@ -2741,7 +2842,7 @@ mod gpu_tests {
             json!([{ "matchExpressions": [{ "key": "pyo/tag-fast", "operator": "In", "values": ["true"] }] }])
         );
         // And it's a valid Deployment.
-        let d: Deployment = serde_json::from_value(json!({ "metadata": { "name": "x" }, "spec": { "selector": {}, "template": t, "strategy": deployment_strategy(false, 2, 0) } })).unwrap();
+        let d: Deployment = serde_json::from_value(json!({ "metadata": { "name": "x" }, "spec": { "selector": {}, "template": t, "strategy": deployment_strategy(false, 2, 0, 1) } })).unwrap();
         let st = d.spec.unwrap().strategy.unwrap().rolling_update.unwrap();
         assert_eq!(
             st.max_surge,
@@ -2836,20 +2937,51 @@ mod gpu_tests {
         );
         assert!(pod.get("nodeSelector").is_none());
         assert_eq!(
-            deployment_strategy(false, 0, 0)["rollingUpdate"]["maxSurge"],
+            deployment_strategy(false, 0, 0, 1)["rollingUpdate"]["maxSurge"],
             1
         );
-        assert_eq!(deployment_strategy(true, 1, 0)["type"], "Recreate");
+        assert_eq!(deployment_strategy(true, 1, 0, 1)["type"], "Recreate");
         // Servers full: what's waiting doesn't count, and one more may stop
         // so a new replica gets room.
         assert_eq!(
-            deployment_strategy(false, 0, 3)["rollingUpdate"],
+            deployment_strategy(false, 0, 3, 1)["rollingUpdate"],
             json!({ "maxUnavailable": 4, "maxSurge": 1 })
         );
         assert_eq!(
-            deployment_strategy(false, 1, 2)["rollingUpdate"],
+            deployment_strategy(false, 1, 2, 1)["rollingUpdate"],
             json!({ "maxUnavailable": 3, "maxSurge": 0 })
         );
+        // Room for all 3 new replicas: they start at once, and the old ones
+        // stop as they're ready.
+        assert_eq!(
+            deployment_strategy(false, 0, 0, 3)["rollingUpdate"],
+            json!({ "maxUnavailable": 0, "maxSurge": 3 })
+        );
+        // Not for a full, GPU or single-writer one.
+        assert_eq!(
+            deployment_strategy(false, 0, 1, 3)["rollingUpdate"]["maxSurge"],
+            1
+        );
+        assert_eq!(
+            deployment_strategy(false, 1, 0, 3)["rollingUpdate"]["maxSurge"],
+            0
+        );
+        assert_eq!(deployment_strategy(true, 0, 0, 3)["type"], "Recreate");
+        // The room is judged for the pod the template makes: its requests
+        // and the servers it may run on.
+        let p = as_pod(&pod_template(&spec(0), "env")).unwrap();
+        assert_eq!(
+            crate::observe::pod_requests(&p),
+            (1.0, 4096.0 * 1048576.0)
+        );
+        let fast: k8s_openapi::api::core::v1::Node = serde_json::from_value(json!({
+            "metadata": { "name": "a", "labels": { "pyo/tag-fast": "true" } },
+            "status": { "conditions": [{ "type": "Ready", "status": "True" }] },
+        }))
+        .unwrap();
+        let mut slow = fast.clone();
+        slow.metadata.labels = None;
+        assert!(crate::room::may_run_on(&p, &fast) && !crate::room::may_run_on(&p, &slow));
         assert_eq!(
             waiting_note(1),
             "1 replica is waiting for room on the servers. It starts when there's room."
@@ -2878,7 +3010,7 @@ mod gpu_tests {
         let s = spec(1);
         let body = json!({
             "apiVersion": "apps/v1", "kind": "Deployment", "metadata": { "name": "ollama", "namespace": "default" },
-            "spec": { "replicas": 1, "strategy": deployment_strategy(false, 1, 0), "selector": { "matchLabels": labels(&s) }, "template": pod_template(&s, "env") },
+            "spec": { "replicas": 1, "strategy": deployment_strategy(false, 1, 0, 1), "selector": { "matchLabels": labels(&s) }, "template": pod_template(&s, "env") },
         });
         let api = Api::<Deployment>::namespaced(client.clone(), "default");
         let d = api
@@ -3049,7 +3181,7 @@ mod gpu_tests {
         template["spec"]["affinity"] = json!({ "nodeAffinity": { "requiredDuringSchedulingIgnoredDuringExecution": { "nodeSelectorTerms": [
             { "matchExpressions": [{ "key": "kubernetes.io/hostname", "operator": "In", "values": servers.map(|(n, _)| n) }] }] } } });
         let deploy = json!({ "apiVersion": "apps/v1", "kind": "Deployment", "metadata": { "name": name, "namespace": ns },
-            "spec": { "replicas": 4, "selector": { "matchLabels": labels(&s) }, "template": template, "strategy": deployment_strategy(false, 0, 0) } });
+            "spec": { "replicas": 4, "selector": { "matchLabels": labels(&s) }, "template": template, "strategy": deployment_strategy(false, 0, 0, 1) } });
         deployments
             .patch(
                 &name,
