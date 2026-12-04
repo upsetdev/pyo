@@ -497,6 +497,11 @@ pub const OUTDATED: &str = "This cluster's agent needs an update. Run the comman
 /// (`AgentScope::headers_kept`).
 pub const HEADERS_KEPT: &str = "This cluster's install is older than Pyo's. Run the command under Refresh this cluster in the cluster's settings so client-sent visitor headers are removed.";
 
+/// An outdated install that refused Pyo Gateway's new version and
+/// settings: its agent kept the proxies and client policies as the
+/// release before wrote them (`AgentScope::gateway_kept`).
+pub const GATEWAY_KEPT: &str = "This cluster's install is older than Pyo's. Pyo Gateway keeps its previous version and has no post-quantum key exchange on HTTPS yet. Run the command under Refresh this cluster in the cluster's settings.";
+
 /// What an install that's current except for some of its roles needs (a
 /// refresh brought the admission policy and the image pins, and couldn't
 /// write those roles): shown with its "Update needed", and by the features
@@ -517,10 +522,13 @@ pub fn bundles_ready(state: Option<&str>, bundles: Option<bool>) -> bool {
 }
 
 /// Why an outdated install needs its connect command, when nothing more
-/// particular is known.
+/// particular is known. Visitor headers first: a client can claim any
+/// address while they stay.
 fn outdated_message(scope: &pyo_proto::rbac::AgentScope) -> &'static str {
     if scope.headers_kept {
         HEADERS_KEPT
+    } else if scope.gateway_kept {
+        GATEWAY_KEPT
     } else {
         OUTDATED
     }
@@ -1270,6 +1278,32 @@ mod tests {
         assert!(serde_json::to_value(&older).unwrap().get("headersKept").is_none());
     }
 
+    /// A cluster whose install refused Pyo Gateway's new version and
+    /// settings says so, and what to run. Visitor headers kept say theirs
+    /// first.
+    #[test]
+    fn an_install_that_keeps_the_previous_gateway_says_so() {
+        let mut s = scope("old", false);
+        s.gateway_kept = true;
+        assert_eq!(install_state(&s, "h1", None).0, "outdated");
+        assert_eq!(outdated_message(&s), GATEWAY_KEPT);
+        assert!(GATEWAY_KEPT.contains("Refresh this cluster"));
+        assert!(!GATEWAY_KEPT.contains(';'));
+        s.headers_kept = true;
+        assert_eq!(outdated_message(&s), HEADERS_KEPT);
+        // As the agent sends it, and as older agents (without it) do.
+        let sent: AgentScope = serde_json::from_value(serde_json::json!({
+            "access": "limited", "admission": "enforced", "gatewayKept": true,
+        }))
+        .unwrap();
+        assert!(sent.gateway_kept);
+        let older: AgentScope =
+            serde_json::from_value(serde_json::json!({ "access": "limited", "admission": "enforced" }))
+                .unwrap();
+        assert!(!older.gateway_kept);
+        assert!(serde_json::to_value(&older).unwrap().get("gatewayKept").is_none());
+    }
+
     #[test]
     fn a_missing_admission_policy_waits_for_the_connect_command() {
         let missing = AgentScope {
@@ -1803,6 +1837,7 @@ mod tests {
             partial("h", false, &["ClusterRole/pyo-agent-read"]),
             AgentScope { admission: "missing".into(), ..scope("old", false) },
             AgentScope { headers_kept: true, ..scope("old", false) },
+            AgentScope { gateway_kept: true, ..scope("old", false) },
         ];
         for base in &bases {
             for last in [None, Some(&failed)] {

@@ -902,9 +902,9 @@ pub fn admission_with(
                 object.spec.all(k, k in ['targetRefs', 'connection', 'proxyProtocol']) && object.spec.targetRefs.all(t, t.group == 'gateway.networking.k8s.io' && t.kind == 'Gateway' && t.name.endsWith('-ports') && has(t.sectionName)) && \
                 (!has(object.spec.connection) || (object.spec.connection.all(k, k in ['connectionLimit', 'maxAcceptPerSocketEvent']) && (!has(object.spec.connection.maxAcceptPerSocketEvent) || object.spec.connection.maxAcceptPerSocketEvent == 1) && (!has(object.spec.connection.connectionLimit) || (object.spec.connection.connectionLimit.all(k, k == 'value') && object.spec.connection.connectionLimit.value >= 1)))) && \
                 (!has(object.spec.proxyProtocol) || object.spec.proxyProtocol == {pp_optional})) || \
-                (object.metadata.labels[?'{cdn_label}'].orValue('') in {behind} && object.spec.all(k, k in ['targetRefs', 'clientIPDetection', 'connection', 'headers', 'tls', 'proxyProtocol', 'timeout', 'http3']) && ({cdn_headers}) && \
+                (object.metadata.labels[?'{cdn_label}'].orValue('') in {behind} && object.spec.all(k, k in ['targetRefs', 'clientIPDetection', 'connection', 'headers', 'tls', 'proxyProtocol', 'timeout', 'http3', 'http2', 'path']) && ({cdn_headers}) && \
                     size(object.spec.targetRefs) >= 1 && object.spec.targetRefs.all(t, t.group == 'gateway.networking.k8s.io' && t.kind == 'Gateway' && t.name + (object.metadata.labels[?'{cdn_label}'].orValue('') == '{tunnel_cdn}' ? '-{tunnel_cdn}' : '-cdn') == variables.objName && has(t.sectionName) && t.sectionName.startsWith('h-')) && \
-                    {ctp_https}.exists(v, ['connection', 'tls', 'proxyProtocol', 'timeout', 'http3'].all(k, (k in v) == (k in object.spec) && (!(k in v) || v[k] == object.spec[k]))) && \
+                    {ctp_https}.exists(v, ['connection', 'tls', 'proxyProtocol', 'timeout', 'http3', 'http2', 'path'].all(k, (k in v) == (k in object.spec) && (!(k in v) || v[k] == object.spec[k]))) && \
                     object.spec.clientIPDetection.all(k, k == 'xForwardedFor') && object.spec.clientIPDetection.xForwardedFor.all(k, k == 'trustedCIDRs') && \
                     size(object.spec.clientIPDetection.xForwardedFor.trustedCIDRs) >= 1 && size(object.spec.clientIPDetection.xForwardedFor.trustedCIDRs) <= {max_trusted} && \
                     object.spec.clientIPDetection.xForwardedFor.trustedCIDRs.all(c, c.matches({trusted_v4}) || c.matches({trusted_v6}))))))) || \
@@ -1573,6 +1573,13 @@ pub struct AgentScope {
     /// agent wrote them without that (`gateway.rs` `write_client_policy`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headers_kept: bool,
+    /// The cluster's admission policy is older than the agent's and
+    /// refused Pyo Gateway's new settings (its Envoy version, the key
+    /// exchange groups, the HTTP/2 limits), so the agent wrote the proxies
+    /// and client policies as the release before did (`gateway.rs`
+    /// `write_envoy_proxy`, `write_client_policy`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gateway_kept: bool,
     /// What the verifier on the cluster's first server last said (the
     /// `pyo-system/pyo-verifier` ConfigMap): none when there's none, or
     /// the install doesn't let the agent read it yet. Only ever shown.
@@ -2083,12 +2090,53 @@ mod tests {
             "(object.metadata.labels[?'{}'].orValue('') == 'cloudflare' && has(object.spec.headers) && object.spec.headers == {cloudflare})",
             system::CDN_LABEL
         )));
-        assert!(ctp.contains("['targetRefs', 'clientIPDetection', 'connection', 'headers', 'tls', 'proxyProtocol', 'timeout', 'http3']"));
+        assert!(ctp.contains("['targetRefs', 'clientIPDetection', 'connection', 'headers', 'tls', 'proxyProtocol', 'timeout', 'http3', 'http2', 'path']"));
         // A CDN's or the tunnel's: its listener settings as one of
-        // pyo-https's variants, HTTP/3 and the TLS minimum among them.
-        assert!(ctp.contains("['connection', 'tls', 'proxyProtocol', 'timeout', 'http3'].all(k,"));
+        // pyo-https's variants, HTTP/3, the TLS minimum, the key exchange
+        // groups, the HTTP/2 limits and the path handling among them.
+        assert!(ctp.contains("['connection', 'tls', 'proxyProtocol', 'timeout', 'http3', 'http2', 'path'].all(k,"));
         // A port's policy: no headers.
         assert!(ctp.contains("object.spec.all(k, k in ['targetRefs', 'connection', 'proxyProtocol'])"));
+    }
+
+    /// The admission policy lists the client policies and the proxies'
+    /// settings as this release writes them: the key exchange groups, the
+    /// HTTP/2 limits, the path handling, the underscore rule and the
+    /// overload action. The release before's forms aren't listed: only an
+    /// install not refreshed yet takes those, under its own older policy.
+    #[test]
+    fn the_gateway_hardening_is_what_the_policy_lists() {
+        let policy = admission(system::WAF_IMAGE_DEFAULT, system::GEOIP_IMAGE_DEFAULT);
+        let all = policy[0]["spec"]["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "gatewayAllowed")
+            .unwrap()["expression"]
+            .as_str()
+            .unwrap();
+        for (name, https) in [("pyo-http", false), ("pyo-https", true)] {
+            let variants = system::client_policy_variants(https);
+            assert!(all.contains(&format!("variables.objName == '{name}' && object.spec in {}", cel_literal(&json!(variants)))), "{name}");
+            for v in &variants {
+                assert_eq!(v["http2"], system::http2_limits(), "{v}");
+                assert_eq!(v["path"], system::path_settings(), "{v}");
+                assert_eq!(v["headers"]["withUnderscoresAction"], system::UNDERSCORE_HEADERS);
+                assert_eq!(v["tls"]["ecdhCurves"].is_array(), https, "{v}");
+                let before = system::client_policy_before_hardening(v).unwrap();
+                assert!(!variants.contains(&before), "{before}");
+            }
+        }
+        let tailnet = [system::tailnet_client_policy_for(false), system::tailnet_client_policy_for(true)];
+        assert!(all.contains(&format!("object.spec in {}", cel_literal(&json!(tailnet)))));
+        assert!(tailnet.iter().all(|t| t["tls"]["ecdhCurves"] == json!(system::ECDH_CURVES)));
+        // The proxies: published or not, with the bootstrap and this
+        // release's images.
+        let geoip = system::GEOIP_IMAGE_DEFAULT;
+        let proxies = json!([system::envoy_proxy(geoip, true)["spec"], system::envoy_proxy(geoip, false)["spec"]]);
+        assert!(all.contains(&cel_literal(&proxies)));
+        assert_eq!(proxies[0]["bootstrap"]["value"], system::OVERLOAD_BOOTSTRAP);
+        assert!(all.contains(&cel_literal(&json!(system::ENVOY_IMAGE))));
     }
 
     /// Websites on the servers' Tailscale addresses: the agent writes one
@@ -2758,6 +2806,9 @@ mod tests {
     /// copy at ghcr.io/upsetdev/pyo-mirror. As with 0.51.1, a cluster gets
     /// the chart with its connect command (the one Pyo runs on runs it by
     /// itself), and runs on the chart it has until then.
+    /// The gateway hardening changes no role, but Envoy Gateway's chart
+    /// moves to v1.9.4: as above, a cluster gets it with its connect
+    /// command, and runs on the chart it has until then.
     #[test]
     fn the_roles_are_as_0_52_1s() {
         assert_eq!(
@@ -2766,7 +2817,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "54bfe18b32132112"
+            "5a6c591c4b0cc968"
         );
     }
 

@@ -2045,13 +2045,13 @@ pub async fn remove(client: &Client, service_id: &str) {
 /// One the cluster's install refuses (older than Pyo's, until the
 /// cluster's connect command runs) waits for that install to change. So do
 /// client policies and the proxies' settings written as an older install
-/// accepts them ([`headers_kept`], [`priority_left_out`]): they're written
-/// again once it changes.
+/// accepts them ([`headers_kept`], [`priority_left_out`],
+/// [`gateway_kept`]): they're written again once it changes.
 pub async fn ensure(client: Client) {
     let mut refusals = 0;
     loop {
         match ensure_once(&client).await {
-            Ok(()) if headers_kept() || priority_left_out() || FILTER_REFUSED.load(Ordering::Relaxed) => {
+            Ok(()) if headers_kept() || priority_left_out() || gateway_kept() || FILTER_REFUSED.load(Ordering::Relaxed) => {
                 refusals += 1;
                 crate::refused::wait_for_install(&client, refusals).await;
             }
@@ -2191,32 +2191,67 @@ pub fn priority_left_out() -> bool {
     LEFT_OUT.load(Ordering::Relaxed)
 }
 
+/// Said once in the agent's log when the cluster's install refuses Pyo
+/// Gateway's new version or settings.
+pub const GATEWAY_KEPT: &str = "This cluster's install is older than Pyo's, so Pyo Gateway keeps its previous version and settings. Run the command under Refresh this cluster in the cluster's settings to update it.";
+
+/// Whether the agent last wrote the proxies' settings, or a client
+/// policy, as the release before did because the install refused this
+/// release's. Sent with each heartbeat (`AgentScope::gateway_kept`).
+static PROXY_KEPT: crate::flag::Flag = crate::flag::Flag::new();
+static POLICY_KEPT: crate::flag::Flag = crate::flag::Flag::new();
+
+pub fn gateway_kept() -> bool {
+    PROXY_KEPT.load(Ordering::Relaxed) || POLICY_KEPT.load(Ordering::Relaxed)
+}
+
 /// Write the proxies' settings, published or not. When the cluster's
-/// install refuses them (its admission policy is older than this agent's
-/// and lists them without their pods' priority), they're written as that
-/// install accepts, so the gateway's other settings still follow and
-/// public traffic can still be switched. That's said once
-/// ([`PRIORITY_LEFT_OUT`]), and [`ensure`] writes them whole once the
+/// install refuses them (its admission policy is older than this agent's),
+/// they're written as that install accepts, so the gateway's other
+/// settings still follow and public traffic can still be switched: as the
+/// release before wrote them (no bootstrap, Envoy's and the shutdown
+/// manager's images as the cluster has them now), then also without their
+/// pods' priority (0.5.5's). That's said once ([`GATEWAY_KEPT`],
+/// [`PRIORITY_LEFT_OUT`]), and [`ensure`] writes them whole once the
 /// install changes.
 async fn write_envoy_proxy(proxies: &Api<DynamicObject>, public: bool) -> kube::Result<()> {
     let o = system::envoy_proxy(&system::geoip_image_from_env(), public);
     let refused = match proxies.patch("pyo", &pp(), &Patch::Apply(&o)).await {
         Ok(_) => {
             LEFT_OUT.store(false, Ordering::Relaxed);
+            PROXY_KEPT.store(false, Ordering::Relaxed);
             return Ok(());
         }
         Err(e) => e,
     };
-    let Some(older) = system::envoy_proxy_without_priority(&o)
-        .filter(|_| crate::refused::is_refusal(&refused))
-    else {
+    if !crate::refused::is_refusal(&refused) {
+        return Err(refused);
+    }
+    let stored = proxies.get_opt("pyo").await.ok().flatten();
+    let Some(previous) = stored.and_then(|p| system::envoy_proxy_as_stored(&o, &p.data["spec"])) else {
         return Err(refused);
     };
-    proxies.patch("pyo", &pp(), &Patch::Apply(&older)).await?;
-    if !LEFT_OUT.swap(true, Ordering::Relaxed) {
-        tracing::warn!(error = %refused, "{PRIORITY_LEFT_OUT}");
+    let without_priority = system::envoy_proxy_without_priority(&previous);
+    let mut last = refused.to_string();
+    for (older, left_out) in [(Some(previous), false), (without_priority, true)] {
+        let Some(older) = older else { continue };
+        match proxies.patch("pyo", &pp(), &Patch::Apply(&older)).await {
+            Ok(_) => {
+                if !PROXY_KEPT.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(error = %refused, "{GATEWAY_KEPT}");
+                }
+                if !left_out {
+                    LEFT_OUT.store(false, Ordering::Relaxed);
+                } else if !LEFT_OUT.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(error = %last, "{PRIORITY_LEFT_OUT}");
+                }
+                return Ok(());
+            }
+            Err(e) if crate::refused::is_refusal(&e) => last = e.to_string(),
+            Err(e) => return Err(e),
+        }
     }
-    Ok(())
+    Err(refused)
 }
 
 /// The Tailscale addresses the websites are published on: every server's
@@ -2745,32 +2780,58 @@ pub fn without_internal(o: &Value) -> Option<Value> {
     Some(older)
 }
 
-/// Write a ClientTrafficPolicy. When the cluster's install refuses one
-/// that removes visitor headers (its admission policy is older than this
-/// agent's, and the cluster can't refresh it), it's written as that
-/// install accepts: without removing Envoy Gateway's own headers, else
+/// A client policy as the release before wrote it: without the key
+/// exchange groups, HTTP/2 limits, path handling and underscore rule
+/// (system.rs `client_policy_before_hardening`).
+pub fn before_hardening(o: &Value) -> Option<Value> {
+    let mut older = o.clone();
+    older["spec"] = system::client_policy_before_hardening(&o["spec"])?;
+    Some(older)
+}
+
+/// Write a ClientTrafficPolicy. When the cluster's install refuses it
+/// (its admission policy is older than this agent's, until the cluster is
+/// refreshed), it's written as that install accepts: as the release
+/// before wrote it ([`before_hardening`]), and from that, for an older
+/// install still, without removing Envoy Gateway's own headers, else
 /// without its `headers` at all. So routes, certificates and the rest
-/// still go on. That's said once ([`HEADERS_KEPT`]) and reported until
-/// such a write goes through.
-async fn write_client_policy(api: &Api<DynamicObject>, name: &str, o: &Value) -> kube::Result<()> {
+/// still go on, and nothing changes on a cluster not refreshed. That's
+/// said once ([`GATEWAY_KEPT`], [`HEADERS_KEPT`]) and reported until such
+/// a write goes through.
+pub(crate) async fn write_client_policy(api: &Api<DynamicObject>, name: &str, o: &Value) -> kube::Result<()> {
     let first = match api.patch(name, &pp(), &Patch::Apply(o)).await {
         Ok(_) => {
             if o["spec"].get("headers").is_some() {
                 KEPT.store(false, Ordering::Relaxed);
             }
+            if before_hardening(o).is_some() {
+                POLICY_KEPT.store(false, Ordering::Relaxed);
+            }
             return Ok(());
         }
         Err(e) => e,
     };
+    let previous = before_hardening(o);
+    let base = previous.as_ref().unwrap_or(o);
+    let older = [
+        previous.clone().map(|p| (p, false)),
+        without_internal(base).map(|p| (p, true)),
+        without_headers(base).map(|p| (p, true)),
+    ];
     let mut refused = first.to_string();
     let mut last = first;
-    for older in [without_internal(o), without_headers(o)].into_iter().flatten() {
+    for (older, without_some_headers) in older.into_iter().flatten() {
         if !crate::refused::is_refusal(&last) {
             break;
         }
         match api.patch(name, &pp(), &Patch::Apply(&older)).await {
             Ok(_) => {
-                if !KEPT.swap(true, Ordering::Relaxed) {
+                if previous.is_some() && !POLICY_KEPT.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(policy = name, error = %refused, "{GATEWAY_KEPT}");
+                }
+                if !without_some_headers {
+                    KEPT.store(false, Ordering::Relaxed);
+                } else if !KEPT.swap(true, Ordering::Relaxed) {
                     tracing::warn!(policy = name, error = %refused, "{HEADERS_KEPT}");
                 }
                 return Ok(());
@@ -6533,13 +6594,14 @@ mod tests {
         let shared: Vec<Value> = [false, true]
             .into_iter()
             .flat_map(system::client_policy_variants)
-            .filter_map(|v| without_headers(&json!({ "spec": v })).map(|o| o["spec"].clone()))
+            .filter_map(|v| before_hardening(&json!({ "spec": v })))
+            .filter_map(|o| without_headers(&o).map(|o| o["spec"].clone()))
             .collect();
         let spec = &w.body["spec"];
         let ok = match w.name.as_str() {
             "pyo-http" | "pyo-https" => shared.contains(spec),
             system::TAILNET_GATEWAY => false,
-            _ => spec.get("headers").is_none(),
+            _ => spec.get("headers").is_none() && system::client_policy_before_hardening(spec).is_none(),
         };
         (!ok).then(|| (403, format!("clienttrafficpolicies.gateway.envoyproxy.io \"{}\" is forbidden: ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request: failed expression: gatewayAllowed", w.name)))
     }
@@ -6612,6 +6674,7 @@ mod tests {
         }
         assert!(kube.get(&at("HTTPRoute", "shop-web-old")).is_none(), "the stale route");
         assert!(headers_kept());
+        assert!(gateway_kept());
 
         // The gateway's settings (origin pull, PROXY protocol): the shared
         // policies as 0.5.4 lists them, and the CDN's follows.
@@ -6622,7 +6685,7 @@ mod tests {
             let p = kube.get(&at("ClientTrafficPolicy", name)).expect(name);
             assert!(p["spec"].get("headers").is_none(), "{p}");
             let w = system::WebSettings { origin_pull: https, proxy_protocol: true, ..Default::default() };
-            assert_eq!(Some(p), without_headers(&system::client_policy(https, w)).map(|mut o| {
+            assert_eq!(Some(p), before_hardening(&system::client_policy(https, w)).and_then(|o| without_headers(&o)).map(|mut o| {
                 o["metadata"]["resourceVersion"] = json!("1");
                 o["metadata"]["creationTimestamp"] = json!("2026-01-01T00:00:00Z");
                 o
@@ -6645,6 +6708,7 @@ mod tests {
             assert_eq!(p["spec"]["headers"], system::visitor_headers(&[]), "{name}");
         }
         assert!(!headers_kept());
+        assert!(!gateway_kept());
 
         // Refused for anything else: an error, as before.
         kube.admit(|w| {
@@ -6674,14 +6738,132 @@ mod tests {
             let early = &p["spec"]["headers"]["earlyRequestHeaders"];
             assert_eq!(early["remove"], system::visitor_headers(&[])["earlyRequestHeaders"]["remove"], "{name}");
             assert!(early.get("removeOnMatch").is_none(), "{name}");
+            // Older than this release's settings too.
+            assert!(p["spec"].get("http2").is_none(), "{name}");
         }
         assert!(headers_kept());
+        assert!(gateway_kept());
 
         // The new install takes them whole.
         kube.admit(|_| None);
         write_web(&client, system::WebSettings::default()).await.unwrap();
         assert_eq!(kube.get(&at("pyo-https")).unwrap()["spec"]["headers"], system::visitor_headers(&[]));
         assert!(!headers_kept());
+        assert!(!gateway_kept());
+    }
+
+    /// What a cluster still on the release before's admission policy
+    /// accepts of the gateway: the client policies and the proxies exactly
+    /// as that release wrote them (no key exchange groups, HTTP/2 limits,
+    /// path handling, underscore rule or bootstrap, the previous images),
+    /// visitor headers removed. Kubernetes' words for a refusal.
+    fn admission_before_hardening(w: &crate::fakekube::Write) -> Option<(u16, String)> {
+        if w.method == "DELETE" {
+            return None;
+        }
+        let spec = &w.body["spec"];
+        let listed = |variants: Vec<Value>| {
+            variants
+                .iter()
+                .filter_map(system::client_policy_before_hardening)
+                .any(|v| v == *spec)
+        };
+        let ok = match (w.plural.as_str(), w.name.as_str()) {
+            ("clienttrafficpolicies", "pyo-http") => listed(system::client_policy_variants(false)),
+            ("clienttrafficpolicies", "pyo-https") => listed(system::client_policy_variants(true)),
+            ("clienttrafficpolicies", system::TAILNET_GATEWAY) => {
+                listed(vec![system::tailnet_client_policy_for(false), system::tailnet_client_policy_for(true)])
+            }
+            // A CDN's or the tunnel's: with its headers, without the new keys.
+            ("clienttrafficpolicies", _) => spec["headers"].is_object() && system::client_policy_before_hardening(spec).is_none(),
+            ("envoyproxies", _) => [true, false].into_iter().any(|public| proxies_before(public)["spec"] == *spec),
+            _ => true,
+        };
+        (!ok).then(|| (403, format!("{}.gateway.envoyproxy.io \"{}\" is forbidden: ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request: failed expression: gatewayAllowed", w.plural, w.name)))
+    }
+
+    /// A cluster whose install wasn't refreshed keeps the release before's
+    /// admission policy after the agent moves on. Nothing changes there:
+    /// the proxies keep their Envoy and settings, and every client policy
+    /// (the shared ones, the tailnet's, a CDN's) goes in as the release
+    /// before wrote it, visitor headers still removed. Public traffic, the
+    /// TLS minimum and a deploy behind a CDN still go on, and it's reported
+    /// (the heartbeat's `gatewayKept`) until the cluster is refreshed. Then
+    /// everything is written whole.
+    #[tokio::test]
+    async fn an_install_before_the_hardening_keeps_the_gateway_as_it_was() {
+        let _one = OLDER_INSTALL.lock().await;
+        // Nothing heard from the API, nothing refused before (other tests').
+        PUBLIC.store(0, Ordering::Relaxed);
+        *PUBLIC_REFUSED.lock().unwrap() = None;
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let at = |plural: &str, name: &str| format!("apis/gateway.envoyproxy.io/v1alpha1/namespaces/{GATEWAY_NS}/{plural}/{name}");
+        let proxy = at("envoyproxies", "pyo");
+        let policy = |name: &str| kube.get(&at("clienttrafficpolicies", name)).unwrap_or_else(|| panic!("{name}"));
+        let before = |spec: &Value| system::client_policy_before_hardening(spec).expect("a previous form");
+        // As the release before's agent left them.
+        kube.put(&proxy, proxies_before(true));
+        kube.put(
+            &at("clienttrafficpolicies", system::TAILNET_GATEWAY),
+            json!({ "apiVersion": "gateway.envoyproxy.io/v1alpha1", "kind": "ClientTrafficPolicy", "metadata": {}, "spec": before(&system::tailnet_client_policy_spec()) }),
+        );
+        kube.admit(admission_before_hardening);
+
+        // A start of the agent: refused whole, then written as before.
+        ensure_once(&client).await.expect("the gateway's settings");
+        assert_eq!(kube.get(&proxy).unwrap()["spec"], proxies_before(true)["spec"]);
+        assert!(gateway_kept());
+        assert!(!priority_left_out() && !headers_kept());
+        for (https, name) in [(false, "pyo-http"), (true, "pyo-https")] {
+            let want = before(&system::client_policy_spec(https, system::WebSettings::default()));
+            assert_eq!(policy(name)["spec"], want, "{name}");
+        }
+        assert_eq!(policy(system::TAILNET_GATEWAY)["spec"], before(&system::tailnet_client_policy_spec()));
+        let refused = kube.refused();
+        assert!(refused.iter().any(|w| w.name == "pyo-https" && w.body["spec"]["tls"]["ecdhCurves"].is_array()));
+        assert!(refused.iter().any(|w| w.plural == "envoyproxies" && w.body["spec"]["bootstrap"].is_object()));
+
+        // Public traffic off: the proxies as before, not published.
+        set_public_traffic(&client, false).await;
+        assert_eq!(kube.get(&proxy).unwrap()["spec"], proxies_before(false)["spec"]);
+        // TLS 1.3 only: the shared and tailnet policies as before, with it.
+        let tls13 = system::WebSettings { tls13: true, ..Default::default() };
+        write_web(&client, tls13).await.expect("TLS 1.3");
+        assert_eq!(policy("pyo-https")["spec"], before(&system::client_policy_spec(true, tls13)));
+        assert_eq!(policy("pyo-https")["spec"]["tls"], json!({ "minVersion": "1.3" }));
+        assert_eq!(policy(system::TAILNET_GATEWAY)["spec"], before(&system::tailnet_client_policy_for(true)));
+
+        // A deploy behind Cloudflare: its client policy as before, with
+        // Cloudflare's own headers passing.
+        let mut b = spec(vec![domain("shop.example.com", "http", "letsencrypt", true)]);
+        b.firewall = Some(Firewall {
+            behind: Some("cloudflare".into()),
+            presets: [("cloudflare".to_owned(), vec!["173.245.48.0/20".to_owned()])].into(),
+            ..Default::default()
+        });
+        let pyo = PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        let notes = apply(&client, &pyo, &b).await.expect("the deploy's routes");
+        assert!(notes.is_empty(), "{notes:?}");
+        let cdn = policy("shop-web-cdn");
+        let mut headers = system::visitor_headers(system::cdn_own_headers("cloudflare"));
+        headers.as_object_mut().unwrap().remove("withUnderscoresAction");
+        assert_eq!(cdn["spec"]["headers"], headers);
+        assert_eq!(cdn["spec"]["tls"], json!({ "minVersion": "1.3" }));
+        assert!(cdn["spec"].get("http2").is_none() && cdn["spec"].get("path").is_none(), "{cdn}");
+        assert!(gateway_kept() && !headers_kept());
+
+        // The cluster was refreshed: the new policy takes them whole.
+        kube.admit(|_| None);
+        ensure_once(&client).await.expect("the gateway's settings");
+        apply(&client, &pyo, &b).await.expect("the deploy's routes");
+        let p = kube.get(&proxy).unwrap();
+        assert_eq!(p["spec"]["bootstrap"], json!({ "type": "Merge", "value": system::OVERLOAD_BOOTSTRAP }));
+        assert_eq!(p["spec"]["provider"]["kubernetes"]["envoyDaemonSet"]["container"]["image"], system::ENVOY_IMAGE);
+        assert_eq!(policy("pyo-https")["spec"], system::client_policy_spec(true, tls13));
+        assert_eq!(policy(system::TAILNET_GATEWAY)["spec"], system::tailnet_client_policy_for(true));
+        assert_eq!(policy("shop-web-cdn")["spec"]["headers"], system::visitor_headers(system::cdn_own_headers("cloudflare")));
+        assert_eq!(policy("shop-web-cdn")["spec"]["http2"], system::http2_limits());
+        assert!(!gateway_kept());
     }
 
     /// An install whose admission policy is older refuses a country rule
@@ -6711,6 +6893,18 @@ mod tests {
         apply(&client, &pyo, &t).await.expect("the tunnel domain's routes");
     }
 
+    /// The proxies' settings as the release before this one wrote them:
+    /// Envoy 1.39.5's and Envoy Gateway 1.9.3's images, no bootstrap.
+    fn proxies_before(public: bool) -> Value {
+        let mut p = system::envoy_proxy(&system::geoip_image_from_env(), public);
+        p["spec"].as_object_mut().unwrap().remove("bootstrap");
+        let ds = &mut p["spec"]["provider"]["kubernetes"]["envoyDaemonSet"];
+        ds["container"]["image"] = json!("docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84");
+        ds["patch"]["value"]["spec"]["template"]["spec"]["containers"][0]["image"] =
+            json!("docker.io/envoyproxy/gateway:v1.9.3@sha256:192f");
+        p
+    }
+
     /// What a cluster still on 0.5.5's admission policy accepts of the
     /// proxies' settings: exactly as listed then, without their pods'
     /// priority, published or not. Kubernetes' words for a refusal.
@@ -6720,10 +6914,7 @@ mod tests {
         }
         let listed: Vec<Value> = [true, false]
             .into_iter()
-            .filter_map(|public| {
-                let now = system::envoy_proxy(&system::geoip_image_from_env(), public);
-                system::envoy_proxy_without_priority(&now).map(|o| o["spec"].clone())
-            })
+            .filter_map(|public| system::envoy_proxy_without_priority(&proxies_before(public)).map(|o| o["spec"].clone()))
             .collect();
         (!listed.contains(&w.body["spec"])).then(|| (403, "envoyproxies.gateway.envoyproxy.io \"pyo\" is forbidden: ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request: failed expression: gatewayAllowed".to_owned()))
     }
@@ -6746,11 +6937,7 @@ mod tests {
             o["spec"]["provider"]["kubernetes"]["envoyDaemonSet"]["pod"]["priorityClassName"].clone()
         };
         // As 0.5.5's agent left them: published, no priority.
-        let was = system::envoy_proxy_without_priority(&system::envoy_proxy(
-            &system::geoip_image_from_env(),
-            true,
-        ))
-        .unwrap();
+        let was = system::envoy_proxy_without_priority(&proxies_before(true)).unwrap();
         kube.put(&proxy, was);
         kube.admit(admission_055);
 
@@ -6760,6 +6947,7 @@ mod tests {
         assert!(!system::envoy_proxy_public(&p["spec"]), "{p}");
         assert!(priority(&p).is_null());
         assert!(priority_left_out());
+        assert!(gateway_kept());
         assert!(
             kube.refused()
                 .iter()
@@ -6787,6 +6975,7 @@ mod tests {
         assert_eq!(priority(&p), system::SERVER_CRITICAL);
         assert!(system::envoy_proxy_public(&p["spec"]));
         assert!(!priority_left_out());
+        assert!(!gateway_kept());
 
         // Refused either way: left as they are, and an error at a start.
         kube.admit(|w| {

@@ -635,6 +635,9 @@ pub async fn apply(kube: &Client, wanted: &TailnetWanted, same_cluster: bool) {
                 .patch(name, &pp(), &Patch::Apply(o))
                 .await
                 .map(|_| ())
+        } else if kind == "ClientTrafficPolicy" {
+            // As an install not refreshed yet accepts it, when it refuses this one.
+            crate::gateway::write_client_policy(&crate::gateway::api_of_kind(kube, kind), name, o).await
         } else {
             crate::gateway::api_of_kind(kube, kind)
                 .patch(name, &pp(), &Patch::Apply(o))

@@ -1,5 +1,5 @@
-# Envoy Gateway v1.9.3's own CRDs (gateway.envoyproxy.io), from its Helm chart
-# oci://docker.io/envoyproxy/gateway-helm:v1.9.3 (charts/crds/crds/generated/),
+# Envoy Gateway v1.9.4's own CRDs (gateway.envoyproxy.io), from its Helm chart
+# oci://docker.io/envoyproxy/gateway-helm:v1.9.4 (charts/crds/crds/generated/),
 # each labelled app.kubernetes.io/managed-by: pyo. Pyo installs Envoy Gateway
 # with the chart's CRDs off (they come with the experimental Gateway API,
 # which k3s 1.37+ refuses); connect.sh applies these before it, served as

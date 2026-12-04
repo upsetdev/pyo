@@ -56,9 +56,9 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.0` | `sha256:fcb69dfef815…` | KV databases, by Valkey version |
 | [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.1` | `sha256:5032c4dd7abe…` | KV databases, by Valkey version |
 | [`docker.io/valkey/valkey-bundle`](https://hub.docker.com/r/valkey/valkey-bundle) | `8.1.12` | `sha256:ca9d1c30a6b3…` | KV databases with modules: Valkey 8.1 |
-| [`docker.io/envoyproxy/gateway-helm`](https://hub.docker.com/r/envoyproxy/gateway-helm) | `v1.9.3` | `sha256:be1b8f163a33…` | Pyo Gateway: Envoy Gateway's Helm chart |
-| [`docker.io/envoyproxy/gateway`](https://hub.docker.com/r/envoyproxy/gateway) | `v1.9.3` | `sha256:192fc9bdadb6…` | Pyo Gateway: Envoy Gateway's controller |
-| [`docker.io/envoyproxy/envoy`](https://hub.docker.com/r/envoyproxy/envoy) | `distroless-v1.39.5` | `sha256:9d84a586119a…` | Pyo Gateway: the proxies |
+| [`docker.io/envoyproxy/gateway-helm`](https://hub.docker.com/r/envoyproxy/gateway-helm) | `v1.9.4` | `sha256:34ea35e4e799…` | Pyo Gateway: Envoy Gateway's Helm chart |
+| [`docker.io/envoyproxy/gateway`](https://hub.docker.com/r/envoyproxy/gateway) | `v1.9.4` | `sha256:defcc385af09…` | Pyo Gateway: Envoy Gateway's controller |
+| [`docker.io/envoyproxy/envoy`](https://hub.docker.com/r/envoyproxy/envoy) | `distroless-v1.39.6` | `sha256:1cac8b3a2f72…` | Pyo Gateway: the proxies |
 
 ## Old names
 

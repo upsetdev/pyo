@@ -44,8 +44,8 @@ docker.io/valkey/valkey:8.1@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef
 # KV databases with modules: Valkey 8.1 (pyo-db-controller).
 docker.io/valkey/valkey-bundle:8.1.12@sha256:ca9d1c30a6b3c30de34691ff5ddff6fb77f5c8c727a63723c62d8ebd280e7921
 # Pyo Gateway: Envoy Gateway's Helm chart (pyo-proto system.rs).
-docker.io/envoyproxy/gateway-helm:v1.9.3@sha256:be1b8f163a338f94e7d6532336c08d6856fc70a0b790ac14a2826a54d23e0dd3
+docker.io/envoyproxy/gateway-helm:v1.9.4@sha256:34ea35e4e79924115ed18f454caaa26d0d416cd5536de53f10a2b1f419776e44
 # Pyo Gateway: Envoy Gateway's controller (pyo-proto system.rs).
-docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f
+docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164
 # Pyo Gateway: the proxies (pyo-proto system.rs).
-docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0
+docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994

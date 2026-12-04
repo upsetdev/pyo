@@ -27,19 +27,31 @@
     {
       "date": "2026-11-29",
       "note": "Third-party images come from Docker Hub by digest, digests unchanged"
+    },
+    {
+      "date": "2026-12-03",
+      "note": "Envoy 1.39.6 and Envoy Gateway 1.9.4"
+    },
+    {
+      "date": "2026-12-03",
+      "note": "Proxies stop accepting connections near their heap limit (bootstrap)"
     }
   ],
   "pods": {
     "envoyGateway": {
-      "image": "docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f",
+      "image": "docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164",
       "shutdownManagerSetting": "docker.io/envoyproxy/gateway:v1.9.3",
-      "version": "v1.9.3"
+      "version": "v1.9.4"
     },
     "images": {
       "geoip": "2026-11-06",
       "waf": "9a8a95aa5758ce70"
     },
     "proxies": {
+      "bootstrap": {
+        "type": "Merge",
+        "value": "overload_manager:\n  actions:\n  - name: envoy.overload_actions.stop_accepting_connections\n    triggers:\n    - name: envoy.resource_monitors.fixed_heap\n      threshold:\n        value: 0.98\n"
+      },
       "geoIP": {
         "provider": {
           "maxMind": {
@@ -62,7 +74,7 @@
         "kubernetes": {
           "envoyDaemonSet": {
             "container": {
-              "image": "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0",
+              "image": "docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994",
               "resources": {
                 "limits": {
                   "memory": "512Mi"
@@ -89,7 +101,7 @@
                       "automountServiceAccountToken": false,
                       "containers": [
                         {
-                          "image": "docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f",
+                          "image": "docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164",
                           "name": "shutdown-manager",
                           "resources": {
                             "requests": {

@@ -21,7 +21,7 @@
 # Needs docker. Leaves nothing behind.
 set -euo pipefail
 
-ENVOY_IMAGE="${ENVOY_IMAGE:-docker.io/envoyproxy/envoy:distroless-v1.39.5}"
+ENVOY_IMAGE="${ENVOY_IMAGE:-docker.io/envoyproxy/envoy:distroless-v1.39.6}"
 CURL_IMAGE="${CURL_IMAGE:-docker.io/curlimages/curl:8.17.0}"
 NET="pyo-cdn-gate-$$"
 SUBNET="172.30.$((RANDOM % 200 + 20)).0/24"
