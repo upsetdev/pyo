@@ -824,5 +824,19 @@ check "its unit: refused" "$out" "^This machine is a sandbox server\." has
 check "its unit: stops" "$out" "^ok$" lacks
 rm -rf "$sbx"
 
+# Release candidates: only with --allow-rc, for test machines.
+out=$( (defaults; parse_args --version 0.54.0-rc.1 && echo ok) 2>&1 || true)
+check "a release candidate needs --allow-rc" "$out" "0\.54\.0-rc\.1 is a release candidate\. To install it on a test machine, add --allow-rc\.$" has
+check "a release candidate without --allow-rc: stops" "$out" "^ok$" lacks
+out=$( (defaults; parse_args --version 0.54.0-rc.1 --allow-rc && echo "ok $VERSION") 2>&1 || true)
+check "with --allow-rc: taken" "$out" "^ok 0\.54\.0-rc\.1$" has
+out=$( (defaults; PYO_ALLOW_RC=1 defaults; parse_args --version v0.54.0-rc.2 && echo "ok $VERSION") 2>&1 || true)
+check "PYO_ALLOW_RC=1 does the same" "$out" "^ok 0\.54\.0-rc\.2$" has
+out=$( (defaults; parse_args --version 0.54.0-beta.1 --allow-rc && echo ok) 2>&1 || true)
+check "--allow-rc takes only -rc.N" "$out" "isn't a release version" has
+out=$( (version_ge 0.54.0 0.54.0-rc.2 && version_ge 0.54.0-rc.2 0.54.0-rc.1 && version_ge 0.54.0-rc.1 0.53.9 &&
+  version_ge 0.54.0-rc.10 0.54.0-rc.9 && ! version_ge 0.54.0-rc.9 0.54.0 && ! version_ge 0.53.9 0.54.0-rc.1 && echo ordered) 2>&1 || true)
+check "versions: a release candidate comes before its release" "$out" "^ordered$" has
+
 [ "$failed" = 0 ] && echo "install.sh: all checks passed"
 exit "$failed"

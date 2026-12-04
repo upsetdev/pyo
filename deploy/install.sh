@@ -7,6 +7,8 @@
 # Options (or environment variables):
 #   --version X   a release instead of the latest (PYO_VERSION)
 #   --yes         don't ask before an update that has notices (PYO_YES=1)
+#   --allow-rc    let --version name a release candidate, like 0.2.0-rc.1,
+#                 for test machines only (PYO_ALLOW_RC=1)
 #   PYO_TELEMETRY=off  don't count this install at api.pyo.dev, and start
 #                      Pyo with anonymous usage counts off
 #
@@ -35,6 +37,7 @@ defaults() {
   SOURCE=${PYO_UPDATE_SOURCE:-https://api.github.com/repos/upsetdev/pyo}
   VERSION=${PYO_VERSION:-}
   YES=${PYO_YES:-}
+  ALLOW_RC=${PYO_ALLOW_RC:-}
   TELEMETRY=${PYO_TELEMETRY:-}
   WORK=""
   UNINSTALL="" PURGE="" KEEP_K3S="" REMOVE_K3S="" DRY_RUN=""
@@ -196,14 +199,15 @@ parse_args() {
       --version) VERSION="${2:-}"; shift 2 ;;
       --version=*) VERSION="${1#*=}"; shift ;;
       --yes | -y) YES=1; shift ;;
+      --allow-rc) ALLOW_RC=1; shift ;;
       --uninstall) UNINSTALL=1; shift ;;
       --purge) PURGE=1; shift ;;
       --keep-k3s) KEEP_K3S=1; shift ;;
       --remove-k3s) REMOVE_K3S=1; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
       -h | --help)
-        sed -n '2,20p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true
-        echo "Usage: install.sh [--version X] [--yes]"
+        sed -n '2,23p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true
+        echo "Usage: install.sh [--version X [--allow-rc]] [--yes]"
         echo "       install.sh --uninstall [--purge] [--keep-k3s | --remove-k3s] [--dry-run] [--yes] [--version X]"
         exit 0
         ;;
@@ -212,6 +216,9 @@ parse_args() {
   done
   VERSION=${VERSION#v}
   if [ -n "$VERSION" ] && ! valid_version "$VERSION"; then
+    if [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+      fail "$VERSION is a release candidate. To install it on a test machine, add --allow-rc."
+    fi
     fail "\"$VERSION\" isn't a release version, like 0.1.0."
   fi
   if [ -z "$UNINSTALL" ] && [ -n "$PURGE$KEEP_K3S$REMOVE_K3S$DRY_RUN" ]; then
@@ -222,10 +229,29 @@ parse_args() {
   fi
 }
 
-valid_version() { [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+# A release version like 0.1.0, or with --allow-rc a release candidate
+# like 0.1.0-rc.1.
+valid_version() {
+  [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    { [ -n "${ALLOW_RC:-}" ] && [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; }
+}
 
-# a >= b, for versions like 0.1.0.
-version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]; }
+# A version as sort -V orders it: a release candidate before its release
+# (0.1.0-rc.2 is 0.1.0.2, 0.1.0 is 0.1.0.999999).
+version_key() {
+  case $1 in
+    *-rc.*) echo "${1%%-rc.*}.${1##*-rc.}" ;;
+    *) echo "$1.999999" ;;
+  esac
+}
+
+# a >= b, for versions like 0.1.0 or 0.1.0-rc.1.
+version_ge() {
+  local a b
+  a=$(version_key "$1")
+  b=$(version_key "$2")
+  [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n1)" = "$b" ]
+}
 
 # Root, or again with sudo. Piped from curl there's no file to run again, so
 # the script travels as its functions plus the settings it sets outside them
@@ -241,7 +267,7 @@ become_root() {
   # shellcheck disable=SC2086 # a list of names
   settings=$(declare -p SETTINGS $SETTINGS)
   # shellcheck disable=SC2016 # expanded by the new shell
-  exec sudo env "${keep[@]}" PYO_VERSION="$VERSION" PYO_YES="$YES" PYO_UPDATE_SOURCE="$SOURCE" PYO_TELEMETRY="$TELEMETRY" \
+  exec sudo env "${keep[@]}" PYO_VERSION="$VERSION" PYO_YES="$YES" PYO_ALLOW_RC="$ALLOW_RC" PYO_UPDATE_SOURCE="$SOURCE" PYO_TELEMETRY="$TELEMETRY" \
     bash -c "$settings; $(declare -f); main \"\$@\"" install.sh "$@"
 }
 
