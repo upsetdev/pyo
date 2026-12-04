@@ -80,6 +80,7 @@ export function Dialog({
   onSubmit,
   width = "max-w-lg",
   fullOnPhone = false,
+  bare = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -92,6 +93,8 @@ export function Dialog({
   width?: string;
   /** A full-screen sheet on phones. */
   fullOnPhone?: boolean;
+  /** Content that brings its own groups (Grouped.tsx): no card around it. */
+  bare?: boolean;
 }) {
   const ref = useNativeDialog(open, onClose);
   const Body = onSubmit ? "form" : "div";
@@ -140,7 +143,13 @@ export function Dialog({
               <XIcon size={15} />
             </button>
           </div>
-          {children ? <div className={CARD}>{children}</div> : null}
+          {children ? (
+            bare ? (
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">{children}</div>
+            ) : (
+              <div className={CARD}>{children}</div>
+            )
+          ) : null}
           {footer ? (
             <div className="flex flex-wrap items-center justify-end gap-2 px-2 pb-1 pt-2.5">
               {footer}

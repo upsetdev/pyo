@@ -1,15 +1,11 @@
 import {
-  CodeIcon,
   CrownIcon,
   DotsThreeIcon,
   EnvelopeSimpleIcon,
-  EyeIcon,
-  type Icon,
   KeyIcon,
   LinkIcon,
   PaperPlaneTiltIcon,
   ShieldCheckIcon,
-  ShieldStarIcon,
   UserMinusIcon,
   UserPlusIcon,
   UsersThreeIcon,
@@ -31,15 +27,10 @@ import type { Role, TeamMember } from "~/lib/pyo/types";
 import {
   copyInviteLink,
   InviteDialog,
+  ROLE_ICONS,
   ROLES,
 } from "~/components/pyo/InviteDialog";
 
-const ROLE_ICONS: Record<Role, Icon> = {
-  owner: CrownIcon,
-  admin: ShieldStarIcon,
-  developer: CodeIcon,
-  viewer: EyeIcon,
-};
 
 export const Route = createFileRoute("/_app/$team/members")({
   head: () => ({ meta: seo({ title: "Members" }) }),

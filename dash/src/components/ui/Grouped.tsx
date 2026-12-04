@@ -1,4 +1,4 @@
-import type { Icon } from "@phosphor-icons/react";
+import { CheckCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 // Grouped lists, as in a settings app: a page is a narrow column of
@@ -130,6 +130,60 @@ export function Row({
       {line}
       {children ? <div className="mt-2.5">{children}</div> : null}
     </div>
+  );
+}
+
+/** A row to pick, one of a group's (a radio): a check marks the chosen one. */
+export function ChoiceRow({
+  name,
+  value,
+  checked,
+  onSelect,
+  icon: IconCmp,
+  title,
+  subtitle,
+  disabled,
+}: {
+  name: string;
+  value: string;
+  checked: boolean;
+  onSelect: (value: string) => void;
+  icon?: Icon;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <label
+      className={`flex min-h-9 items-center gap-3 px-3 py-2.5 transition-colors ${checked ? "bg-accent/70" : "hover:bg-accent/40"} ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} has-[:focus-visible]:bg-accent/70`}
+    >
+      <input
+        type="radio"
+        name={name}
+        value={value}
+        checked={checked}
+        disabled={disabled}
+        onChange={() => onSelect(value)}
+        className="sr-only"
+      />
+      {IconCmp ? (
+        <span
+          className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${checked ? "bg-primary/15 text-primary" : "bg-accent text-muted-foreground"}`}
+        >
+          <IconCmp size={15} />
+        </span>
+      ) : null}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium text-foreground">{title}</span>
+        {subtitle ? <span className="block truncate text-[12px] text-muted-foreground">{subtitle}</span> : null}
+      </span>
+      <CheckCircleIcon
+        size={17}
+        weight="fill"
+        aria-hidden
+        className={`shrink-0 text-primary transition-opacity ${checked ? "opacity-100" : "opacity-0"}`}
+      />
+    </label>
   );
 }
 
