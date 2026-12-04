@@ -20,7 +20,8 @@ import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
-import { SearchInput } from "~/components/ui/Table";
+import { CopyButton, SearchInput } from "~/components/ui/Table";
+import { Tooltip } from "~/components/ui/Tooltip";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
 import { compact, plural } from "~/lib/pyo/format";
@@ -97,13 +98,13 @@ function AnalyticsPage() {
   // keep the hostname, so only when one website is shown.
   const shown = site !== "all" ? sites.find((x) => x.id === site) : sites.length === 1 ? sites[0] : undefined;
   const origin = shown ? `${shown.https ? "https" : "http"}://${shown.host}` : "";
-  // A path's server errors in Logs, for the same website and range.
-  const errorLogs = (path: string) =>
+  // A path's or URL's requests in Logs, for the same website and range.
+  const logsFor = (q: string, status?: "5xx") =>
     `/observability/logs?${new URLSearchParams({
       ...(site !== "all" ? { site } : {}),
       range,
-      status: "5xx",
-      q: path,
+      ...(status ? { status } : {}),
+      q,
     })}`;
   const clusters = clustersIn(s);
   const cluster = clusters.some((c) => c.id === search.cluster)
@@ -302,7 +303,7 @@ function AnalyticsPage() {
               />
             </Group>
           ) : q.data ? (
-            <Loaded data={q.data} origin={origin} errorLogs={errorLogs} />
+            <Loaded data={q.data} origin={origin} logsFor={logsFor} />
           ) : null}
         </>
       )}
@@ -315,11 +316,11 @@ type MetricId = "visitors" | "pageviews" | "requests" | "p95";
 function Loaded({
   data,
   origin,
-  errorLogs,
+  logsFor,
 }: {
   data: AnalyticsResponse;
   origin: string;
-  errorLogs: (path: string) => string;
+  logsFor: (q: string, status?: "5xx") => string;
 }) {
   const now = data;
   const prev = { summary: data.previous };
@@ -498,19 +499,24 @@ function Loaded({
                 note: "Query strings are kept, with sensitive values redacted.",
                 rows: paths.map((p) => {
                   const urls = a.pages.filter((u) => u.path === p.key);
+                  const variants = urls.length > 1 || (urls[0] && urls[0].url !== p.key);
                   return {
                     ...p,
-                    text: origin + p.key,
+                    text: p.key,
+                    tip: origin + p.key,
                     // Its full URLs, when there's more than the path itself.
-                    children:
-                      urls.length > 1 || (urls[0] && urls[0].url !== p.key)
-                        ? urls.map((u) => ({
-                            key: u.url,
-                            label: <UrlLabel url={u.url} />,
-                            text: origin + u.url,
-                            value: u.views,
-                          }))
-                        : undefined,
+                    // Without them the path leads to its requests.
+                    href: variants ? undefined : logsFor(p.key),
+                    children: variants
+                      ? urls.map((u) => ({
+                          key: u.url,
+                          label: <UrlLabel url={u.url} />,
+                          text: u.url,
+                          tip: origin + u.url,
+                          value: u.views,
+                          href: logsFor(u.url),
+                        }))
+                      : undefined,
                   };
                 }),
               },
@@ -523,9 +529,10 @@ function Loaded({
                 rows: (a.errorPaths ?? []).map((p) => ({
                   key: p.path,
                   label: p.path,
-                  text: origin + p.path,
+                  text: p.path,
+                  tip: origin + p.path,
                   value: p.errors,
-                  href: errorLogs(p.path),
+                  href: logsFor(p.path, "5xx"),
                 })),
               },
             ]}
@@ -608,8 +615,10 @@ type Row = {
   value: number;
   /** Shown under the row when it's opened (a path's full URLs). */
   children?: Row[];
-  /** Where the row leads (a path's errors in Logs). */
+  /** Where the row leads (its requests in Logs). */
   href?: string;
+  /** Its full address, shown on hover with a copy button. */
+  tip?: string;
 };
 type Tab = {
   id: string;
@@ -767,7 +776,9 @@ function StatusBar({ codes }: { codes: AnalyticsResponse["summary"]["statusCodes
   );
 }
 
-/** A row of a top list: its label over a bar as long as its share, the number on the right. */
+/** A row of a top list: its label over a bar as long as its share, the
+ * number on the right. A row with an address shows it on hover, with a
+ * copy button at the end. */
 function BarRow({
   r,
   top,
@@ -784,6 +795,14 @@ function BarRow({
   open?: boolean;
   onToggle?: () => void;
 }) {
+  const text = (
+    <span
+      className={`block min-w-0 truncate ${mono ? (small ? "font-mono text-[11.5px]" : "font-mono text-[12px]") : ""}`}
+      title={r.tip ? undefined : (r.text ?? (typeof r.label === "string" ? r.label : undefined))}
+    >
+      {r.label}
+    </span>
+  );
   const body = (
     <>
       <span
@@ -798,29 +817,46 @@ function BarRow({
             className={`shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
           />
         ) : null}
-        <span
-          className={`min-w-0 truncate ${mono ? (small ? "font-mono text-[11.5px]" : "font-mono text-[12px]") : ""}`}
-          title={r.text ?? (typeof r.label === "string" ? r.label : undefined)}
-        >
-          {r.label}
-        </span>
+        {r.tip ? (
+          <Tooltip
+            focusable={false}
+            className="min-w-0"
+            content={<span className="block max-w-[28rem] break-all font-mono text-[11.5px]">{r.tip}</span>}
+          >
+            {text}
+          </Tooltip>
+        ) : (
+          text
+        )}
       </span>
       <span className={`relative shrink-0 tabular-nums ${small ? "text-[12px] text-muted-foreground" : ""}`}>
         {compact(r.value)}
       </span>
     </>
   );
-  const cls = `group relative flex w-full items-center justify-between gap-3 px-2.5 text-left ${small ? "h-7 text-[12px]" : "h-8 text-[13px]"}`;
-  return open !== undefined ? (
-    <button type="button" aria-expanded={open} onClick={onToggle} className={cls}>
-      {body}
-    </button>
-  ) : r.href ? (
-    <AppLink href={r.href} className={`${cls} rounded-md transition-colors hover:bg-accent/40`}>
-      {body}
-    </AppLink>
-  ) : (
-    <div className={cls}>{body}</div>
+  const cls = `group relative flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2.5 text-left ${small ? "h-7 text-[12px]" : "h-8 text-[13px]"}`;
+  const row =
+    open !== undefined ? (
+      <button type="button" aria-expanded={open} onClick={onToggle} className={cls}>
+        {body}
+      </button>
+    ) : r.href ? (
+      <AppLink href={r.href} className={`${cls} transition-colors hover:bg-accent/40`}>
+        {body}
+      </AppLink>
+    ) : (
+      <div className={cls}>{body}</div>
+    );
+  if (!r.tip) return row;
+  return (
+    <div className="group/row flex items-center gap-1">
+      {row}
+      <CopyButton
+        value={r.tip}
+        label="Copy the address"
+        className="shrink-0 opacity-0 transition-opacity focus:opacity-100 group-hover/row:opacity-100"
+      />
+    </div>
   );
 }
 
