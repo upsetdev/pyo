@@ -2,6 +2,8 @@ import {
   ArrowRightIcon,
   BrowserIcon,
   CalendarBlankIcon,
+  CaretDownIcon,
+  CheckIcon,
   CheckCircleIcon,
   DesktopIcon,
   HashIcon,
@@ -19,14 +21,13 @@ import {
   ListMagnifyingGlassIcon,
   LockSimpleIcon,
   SparkleIcon,
-  XIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { Select } from "~/components/ui/Field";
+import { Menu } from "~/components/ui/Menu";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { ErrorState } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
@@ -97,7 +98,88 @@ function byDay(events: AuditEvent[]): [string, AuditEvent[]][] {
   return [...out];
 }
 
-/** A date field inside the range pill: no box of its own. The browser's
+/** YYYY-MM-DD, `days` ago in this browser's time zone (0: today). */
+function daysAgo(days: number): string {
+  const d = new Date(Date.now() - days * 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** The When menu's ranges: each from a day until now. */
+const RANGES: { id: string; label: string; from: () => string }[] = [
+  { id: "any", label: "Any time", from: () => "" },
+  { id: "today", label: "Today", from: () => daysAgo(0) },
+  { id: "7", label: "Last 7 days", from: () => daysAgo(6) },
+  { id: "30", label: "Last 30 days", from: () => daysAgo(29) },
+  { id: "90", label: "Last 90 days", from: () => daysAgo(89) },
+];
+
+const shortDate = (s: string) =>
+  new Date(`${s}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+/** What the Person chip says. */
+function personLabel(person: string, people: { id: string; name: string; email: string }[]): string {
+  if (!person) return "Everyone";
+  if (person === "pyo") return "Pyo";
+  const p = people.find((x) => x.id === person);
+  return p ? p.name || p.email : "Someone";
+}
+
+/** What the When chip says: a range's name, or its dates. */
+function rangeLabel(from: string, to: string, custom: boolean): string {
+  if (!from && !to) return custom ? "Custom range" : "Any time";
+  const preset = !to && !custom ? RANGES.find((r) => r.from() === from) : undefined;
+  if (preset) return preset.label;
+  if (from && to) return `${shortDate(from)} – ${shortDate(to)}`;
+  return from ? `Since ${shortDate(from)}` : `Until ${shortDate(to)}`;
+}
+
+/** A filter as a small pill that opens its choices; blue while it filters. */
+function FilterChip({
+  icon: IconCmp,
+  label,
+  active,
+  menuLabel,
+  items,
+  value,
+  onChange,
+}: {
+  icon: Icon;
+  label: string;
+  active: boolean;
+  menuLabel: string;
+  items: { value: string; label: string }[];
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <Menu
+      label={menuLabel}
+      align="start"
+      width="w-60"
+      items={items.map((i) => ({
+        label: i.label,
+        current: i.value === value,
+        icon: i.value === value ? <CheckIcon size={13} weight="bold" className="text-primary" /> : <span className="w-[13px]" />,
+        onSelect: () => onChange(i.value),
+      }))}
+      trigger={(t) => (
+        <button
+          {...t}
+          type="button"
+          className={`inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors ${
+            active ? "bg-primary/15 text-primary hover:bg-primary/20" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
+          }`}
+        >
+          <IconCmp size={13} className="shrink-0" />
+          <span className="truncate">{label}</span>
+          <CaretDownIcon size={10} weight="bold" className="shrink-0 opacity-70" />
+        </button>
+      )}
+    />
+  );
+}
+
+/** A date field of the custom range: no box of its own. The browser's
  * calendar icon follows the theme (color-scheme on the root). */
 const DATE =
   "w-[118px] bg-transparent text-foreground outline-none [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-50 hover:[&::-webkit-calendar-picker-indicator]:opacity-90";
@@ -151,6 +233,8 @@ function AuditLogPage() {
   const [kind, setKind] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  // The custom range's dates are showing (picked from the When menu).
+  const [custom, setCustom] = useState(false);
   const [page, setPage] = useState<AuditPage | null>(null);
   const [error, setError] = useState("");
   const [more, setMore] = useState(false);
@@ -217,70 +301,87 @@ function AuditLogPage() {
         ) : null
       }
     >
-      <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-muted p-1.5">
-        <Select
-          className="!h-8 w-40 !text-[12.5px]"
-          value={person}
-          onChange={(e) => setPerson(e.target.value)}
-          aria-label="Person"
-          heading="Person"
-        >
-          <option value="">Everyone</option>
-          {page?.people.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name || p.email}
-            </option>
-          ))}
-          <option value="pyo">Pyo</option>
-        </Select>
-        <Select
-          className="!h-8 w-44 !text-[12.5px]"
-          value={kind}
-          onChange={(e) => setKind(e.target.value)}
-          aria-label="Action"
-          heading="Action"
-        >
-          <option value="">All actions</option>
-          {Object.entries(KINDS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </Select>
-        <div className="flex h-8 items-center gap-1 rounded-full border border-input bg-field pl-3 pr-2 text-[12.5px] shadow-field transition-colors focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/20 hover:border-input-hover">
-          <CalendarBlankIcon size={13} className="shrink-0 text-muted-foreground" aria-hidden />
-          <input
-            type="date"
-            aria-label="From"
-            value={from}
-            max={to || undefined}
-            onChange={(e) => setFrom(e.target.value)}
-            className={DATE}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <FilterChip
+            icon={UserIcon}
+            label={personLabel(person, page?.people ?? [])}
+            active={!!person}
+            menuLabel="Person"
+            items={[
+              { value: "", label: "Everyone" },
+              ...(page?.people ?? []).map((p) => ({ value: p.id, label: p.name || p.email })),
+              { value: "pyo", label: "Pyo" },
+            ]}
+            value={person}
+            onChange={setPerson}
           />
-          <ArrowRightIcon size={11} className="shrink-0 text-muted-foreground" aria-hidden />
-          <input
-            type="date"
-            aria-label="To"
-            value={to}
-            min={from || undefined}
-            onChange={(e) => setTo(e.target.value)}
-            className={DATE}
+          <FilterChip
+            icon={LightningIcon}
+            label={kind ? KINDS[kind] : "All actions"}
+            active={!!kind}
+            menuLabel="Action"
+            items={[{ value: "", label: "All actions" }, ...Object.entries(KINDS).map(([value, label]) => ({ value, label }))]}
+            value={kind}
+            onChange={setKind}
           />
-        </div>
-        {filtered ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => {
-              setPerson("");
-              setKind("");
-              setFrom("");
+          <FilterChip
+            icon={CalendarBlankIcon}
+            label={rangeLabel(from, to, custom)}
+            active={!!(from || to)}
+            menuLabel="When"
+            items={[
+              ...RANGES.map((r) => ({ value: r.id, label: r.label })),
+              { value: "custom", label: "Custom range…" },
+            ]}
+            value={custom ? "custom" : (RANGES.find((r) => r.from() === from && !to)?.id ?? (from || to ? "custom" : "any"))}
+            onChange={(id) => {
+              if (id === "custom") {
+                setCustom(true);
+                return;
+              }
+              const r = RANGES.find((x) => x.id === id);
+              setCustom(false);
+              setFrom(r ? r.from() : "");
               setTo("");
             }}
-          >
-            <XIcon size={12} /> Clear
-          </Button>
+          />
+          {filtered || custom ? (
+            <button
+              type="button"
+              onClick={() => {
+                setPerson("");
+                setKind("");
+                setFrom("");
+                setTo("");
+                setCustom(false);
+              }}
+              className="ml-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+        {custom ? (
+          <div className="inline-flex h-8 items-center gap-1.5 rounded-full bg-muted px-3 text-[12px]">
+            <input
+              type="date"
+              aria-label="From"
+              value={from}
+              max={to || undefined}
+              onChange={(e) => setFrom(e.target.value)}
+              className={DATE}
+            />
+            <ArrowRightIcon size={11} className="shrink-0 text-muted-foreground" aria-hidden />
+            <input
+              type="date"
+              aria-label="To"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.target.value)}
+              className={DATE}
+            />
+          </div>
         ) : null}
       </div>
       {error ? (
