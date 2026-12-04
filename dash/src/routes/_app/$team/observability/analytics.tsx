@@ -5,6 +5,7 @@ import {
   CpuIcon,
   GlobeSimpleIcon,
   TreeStructureIcon,
+  CaretRightIcon,
   ListBulletsIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -75,6 +76,7 @@ function AnalyticsPage() {
         app: a.name,
         projectId: a.projectId,
         primary: d.primary,
+        https: d.tls === "issued",
       })),
   );
   // Only projects that serve at least one website are worth filtering by.
@@ -90,6 +92,10 @@ function AnalyticsPage() {
       : allSites.filter((x) => x.projectId === project),
   );
   const site = sites.some((x) => x.id === search.site) ? search.site! : "all";
+  // Where the shown pages live, for full addresses on hover. Totals don't
+  // keep the hostname, so only when one website is shown.
+  const shown = site !== "all" ? sites.find((x) => x.id === site) : sites.length === 1 ? sites[0] : undefined;
+  const origin = shown ? `${shown.https ? "https" : "http"}://${shown.host}` : "";
   const clusters = clustersIn(s);
   const cluster = clusters.some((c) => c.id === search.cluster)
     ? search.cluster!
@@ -287,7 +293,7 @@ function AnalyticsPage() {
               />
             </Group>
           ) : q.data ? (
-            <Loaded data={q.data} />
+            <Loaded data={q.data} origin={origin} />
           ) : null}
         </>
       )}
@@ -297,7 +303,7 @@ function AnalyticsPage() {
 
 type MetricId = "visitors" | "pageviews" | "requests" | "errors";
 
-function Loaded({ data }: { data: AnalyticsResponse }) {
+function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
   const now = data;
   const prev = { summary: data.previous };
   if (!data.summary.requests)
@@ -460,55 +466,28 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
             label="Pages"
             tabs={[
               {
-                id: "pages",
-                label: "Pages",
-                rows: paths,
-                mono: true,
-                column: "Views",
-              },
-              {
-                id: "urls",
-                label: "Full URLs",
-                mono: true,
-                column: "Views",
-                note: "Query strings are kept, with sensitive values redacted.",
-                rows: a.pages.map((p) => ({
-                  key: p.url,
-                  label: <UrlLabel url={p.url} />,
-                  text: p.url,
-                  value: p.views,
-                })),
-              },
-              {
                 id: "paths",
                 label: "Paths",
                 mono: true,
-                column: "Requests",
-                note: "Every request, including images, files and API calls.",
-                rows: a.topPaths.map((p) => ({
-                  key: p.path,
-                  label: p.path,
-                  value: p.requests,
-                })),
-              },
-              {
-                id: "params",
-                label: "Query params",
-                mono: true,
-                column: "Requests",
-                note: "Sensitive values are never kept.",
-                rows: a.queryParams.map((p) => ({
-                  key: p.key,
-                  label: p.redacted ? (
-                    <>
-                      {p.key} <Redacted />
-                    </>
-                  ) : (
-                    p.key
-                  ),
-                  text: p.key,
-                  value: p.requests,
-                })),
+                column: "Views",
+                note: "Query strings are kept, with sensitive values redacted.",
+                rows: paths.map((p) => {
+                  const urls = a.pages.filter((u) => u.path === p.key);
+                  return {
+                    ...p,
+                    text: origin + p.key,
+                    // Its full URLs, when there's more than the path itself.
+                    children:
+                      urls.length > 1 || (urls[0] && urls[0].url !== p.key)
+                        ? urls.map((u) => ({
+                            key: u.url,
+                            label: <UrlLabel url={u.url} />,
+                            text: origin + u.url,
+                            value: u.views,
+                          }))
+                        : undefined,
+                  };
+                }),
               },
             ]}
           />
@@ -579,7 +558,15 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
 const change = (now: number, before: number) =>
   before ? (now - before) / before : Number.NaN;
 
-type Row = { key: string; label: ReactNode; text?: string; value: number };
+type Row = {
+  key: string;
+  label: ReactNode;
+  /** The label as text: for the filter, and shown on hover. */
+  text?: string;
+  value: number;
+  /** Shown under the row when it's opened (a path's full URLs). */
+  children?: Row[];
+};
 type Tab = {
   id: string;
   label: string;
@@ -596,6 +583,7 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
   const [tabId, setTabId] = useState(tabs[0].id);
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
   const tab = tabs.find((t) => t.id === tabId) ?? tabs[0];
   const sorted = [...tab.rows].sort((x, y) => y.value - x.value);
   const filtered = sorted.filter(
@@ -655,29 +643,29 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
 
       {rows.length ? (
         <ul className="flex-1 space-y-0.5 p-2">
-          {rows.map((r) => (
-            <li
-              key={r.key}
-              className="group relative flex h-8 items-center justify-between gap-3 px-2.5 text-[13px]"
-            >
-              <span
-                aria-hidden
-                className="absolute inset-y-0 left-0 rounded-md bg-primary/10 transition-colors group-hover:bg-primary/18"
-                style={{ width: `${(r.value / top) * 100}%` }}
-              />
-              <span
-                className={`relative min-w-0 truncate ${tab.mono ? "font-mono text-[12px]" : ""}`}
-                title={
-                  r.text ?? (typeof r.label === "string" ? r.label : undefined)
-                }
-              >
-                {r.label}
-              </span>
-              <span className="relative shrink-0 tabular-nums">
-                {compact(r.value)}
-              </span>
-            </li>
-          ))}
+          {rows.map((r) => {
+            const opened = open === r.key && !!r.children?.length;
+            return (
+              <li key={r.key}>
+                <BarRow
+                  r={r}
+                  top={top}
+                  mono={tab.mono}
+                  open={r.children?.length ? opened : undefined}
+                  onToggle={() => setOpen(opened ? null : r.key)}
+                />
+                {opened ? (
+                  <ul className="mb-1 ml-4 space-y-0.5 border-l border-divider pl-2">
+                    {r.children!.map((c) => (
+                      <li key={c.key}>
+                        <BarRow r={c} top={top} mono small />
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="flex-1 px-4 py-10 text-center text-[13px] text-muted-foreground">
@@ -706,6 +694,59 @@ function TopList({ label, tabs }: { label: string; tabs: Tab[] }) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** A row of a top list: its label over a bar as long as its share, the number on the right. */
+function BarRow({
+  r,
+  top,
+  mono,
+  small,
+  open,
+  onToggle,
+}: {
+  r: Row;
+  top: number;
+  mono?: boolean;
+  small?: boolean;
+  /** Whether its children show; undefined when it has none. */
+  open?: boolean;
+  onToggle?: () => void;
+}) {
+  const body = (
+    <>
+      <span
+        aria-hidden
+        className="absolute inset-y-0 left-0 rounded-md bg-primary/10 transition-colors group-hover:bg-primary/18"
+        style={{ width: `${(r.value / top) * 100}%` }}
+      />
+      <span className="relative flex min-w-0 items-center gap-1.5">
+        {open !== undefined ? (
+          <CaretRightIcon
+            size={11}
+            className={`shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+          />
+        ) : null}
+        <span
+          className={`min-w-0 truncate ${mono ? (small ? "font-mono text-[11.5px]" : "font-mono text-[12px]") : ""}`}
+          title={r.text ?? (typeof r.label === "string" ? r.label : undefined)}
+        >
+          {r.label}
+        </span>
+      </span>
+      <span className={`relative shrink-0 tabular-nums ${small ? "text-[12px] text-muted-foreground" : ""}`}>
+        {compact(r.value)}
+      </span>
+    </>
+  );
+  const cls = `group relative flex w-full items-center justify-between gap-3 px-2.5 text-left ${small ? "h-7 text-[12px]" : "h-8 text-[13px]"}`;
+  return open !== undefined ? (
+    <button type="button" aria-expanded={open} onClick={onToggle} className={cls}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
   );
 }
 
