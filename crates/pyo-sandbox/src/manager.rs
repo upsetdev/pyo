@@ -119,6 +119,8 @@ pub struct Manager {
     pub cfg: Config,
     pub layout: Layout,
     pub fc: Firecracker,
+    /// The guest kernel's id, part of every snapshot key.
+    kernel_id: String,
     /// runsc, on gVisor servers.
     pub gv: Option<Gvisor>,
     capability: StdMutex<CapabilityReport>,
@@ -141,10 +143,12 @@ impl Manager {
         fc: Firecracker,
         capability: CapabilityReport,
     ) -> Manager {
+        let kernel_id = storage::kernel_id(&fc.kernel);
         Manager {
             cfg,
             layout,
             fc,
+            kernel_id,
             gv: None,
             capability: StdMutex::new(capability),
             sandboxes: StdMutex::new(HashMap::new()),
@@ -574,12 +578,39 @@ impl Manager {
     pub fn snapshot_key(&self, network: bool, cpus: u32, memory_mib: u32, disk_mib: u32) -> String {
         snapshot_key(
             &self.capability().firecracker_version,
+            &self.kernel_id,
             self.fc.cpu_template.as_deref(),
             network,
             cpus,
             memory_mib,
             disk_mib,
         )
+    }
+
+    /// The start of this server's snapshot keys (Firecracker and kernel).
+    pub fn snapshot_prefix(&self) -> String {
+        storage::snapshot_prefix(&self.capability().firecracker_version, &self.kernel_id)
+    }
+
+    /// Removes a template's snapshots from before a Firecracker or kernel
+    /// update, beside the one just made. They can't be restored any more,
+    /// and each is as big as its machine's memory.
+    async fn prune_snapshots(&self, made: &Path) {
+        let (Some(dir), Some(name)) = (made.parent(), made.file_name().and_then(|n| n.to_str())) else {
+            return;
+        };
+        let prefix = self.snapshot_prefix();
+        if !name.starts_with(&prefix) {
+            return;
+        }
+        let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return };
+        while let Ok(Some(e)) = entries.next_entry().await {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with("fc") && !n.starts_with(&prefix) && !n.ends_with(".tmp") {
+                tracing::info!(snapshot = %n, "removing a snapshot from before an update");
+                let _ = tokio::fs::remove_dir_all(e.path()).await;
+            }
+        }
     }
 
     async fn cold_start(
@@ -714,6 +745,7 @@ impl Manager {
             storage::dig_holes(&tmp.join("vm.mem")).await?;
             let _ = tokio::fs::remove_dir_all(&final_dir).await;
             tokio::fs::rename(&tmp, &final_dir).await?;
+            self.prune_snapshots(&final_dir).await;
             anyhow::Ok(())
         }
         .await;

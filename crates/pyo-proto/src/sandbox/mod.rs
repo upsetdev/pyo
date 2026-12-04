@@ -754,7 +754,8 @@ impl TemplateReport {
 pub const SNAPSHOT_NET_TAG: &str = "-net";
 
 /// The end of a template snapshot's key: the machine size it restores.
-/// The key starts with the Firecracker version and CPU template, then
+/// The key starts with the Firecracker version, the guest kernel and the
+/// CPU template, then
 /// [`SNAPSHOT_NET_TAG`] for snapshots with a network interface.
 pub fn snapshot_size_tag(cpus: u32, memory_mib: u32, disk_mib: u32) -> String {
     format!("-{cpus}c-{memory_mib}m-{disk_mib}d")

@@ -99,29 +99,43 @@ pub fn instance_id(id: &str) -> String {
     id.replace('_', "-")
 }
 
-/// Snapshot key: snapshots only restore on the same Firecracker version and
-/// CPU template, and with the same machine size.
+/// Which guest kernel a server boots: the start of its file's SHA-256.
+/// A snapshot holds the kernel's memory, so a new kernel needs new
+/// snapshots. "unknown" when the file can't be read.
+pub fn kernel_id(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    match std::fs::read(path) {
+        Ok(b) => Sha256::digest(&b).iter().take(4).map(|x| format!("{x:02x}")).collect(),
+        Err(_) => "unknown".into(),
+    }
+}
+
+/// The start of every snapshot key on this Firecracker and kernel. Keys
+/// of a template that don't start with it are from before an update.
+pub fn snapshot_prefix(fc_version: &str, kernel: &str) -> String {
+    let v: String = fc_version
+        .trim_start_matches('v')
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
+        .collect();
+    let k: String = kernel.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    format!("fc{v}-k{k}-")
+}
+
+/// Snapshot key: snapshots only restore on the same Firecracker version,
+/// guest kernel and CPU template, and with the same machine size.
 pub fn snapshot_key(
     fc_version: &str,
+    kernel: &str,
     cpu_template: Option<&str>,
     network: bool,
     cpus: u32,
     memory_mib: u32,
     disk_mib: u32,
 ) -> String {
-    let v: String = fc_version
-        .trim_start_matches('v')
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
     format!(
-        "fc{v}-{}{}{}",
+        "{}{}{}{}",
+        snapshot_prefix(fc_version, kernel),
         cpu_template.unwrap_or("none").to_lowercase(),
         if network {
             pyo_proto::sandbox::SNAPSHOT_NET_TAG
@@ -280,16 +294,22 @@ mod tests {
     #[test]
     fn snapshot_keys() {
         assert_eq!(
-            snapshot_key("v1.18.0", None, false, 1, 512, 2048),
-            "fc1.18.0-none-1c-512m-2048d"
+            snapshot_key("v1.18.0", "1a2b3c4d", None, false, 1, 512, 2048),
+            "fc1.18.0-k1a2b3c4d-none-1c-512m-2048d"
         );
         assert_eq!(
-            snapshot_key("1.18.0", Some("T2"), true, 2, 1024, 64),
-            "fc1.18.0-t2-net-2c-1024m-64d"
+            snapshot_key("1.18.0", "1a2b3c4d", Some("T2"), true, 2, 1024, 64),
+            "fc1.18.0-k1a2b3c4d-t2-net-2c-1024m-64d"
         );
         assert_eq!(
-            snapshot_key("1.18/../x", None, false, 1, 1, 1),
-            "fc1.18_.._x-none-1c-1m-1d"
+            snapshot_key("1.18/../x", "../k", None, false, 1, 1, 1),
+            "fc1.18_.._x-kk-none-1c-1m-1d"
         );
+        // Keys from before the kernel was in them don't match the prefix.
+        let p = snapshot_prefix("v1.18.0", "1a2b3c4d");
+        assert!(snapshot_key("1.18.0", "1a2b3c4d", None, true, 1, 512, 2048).starts_with(&p));
+        assert!(!"fc1.18.0-none-net-1c-512m-2048d".starts_with(&p));
+        assert!(!"fc1.18.0-k99999999-none-1c-512m-2048d".starts_with(&p));
+        assert_eq!(kernel_id(Path::new("/nonexistent/vmlinux")), "unknown");
     }
 }
