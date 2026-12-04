@@ -48,6 +48,7 @@ pub const TOP_PAGES: usize = 50;
 pub const TOP_REFERRERS: usize = 20;
 pub const TOP_PARAMS: usize = 20;
 pub const TOP_BLOCKED_PATHS: usize = 20;
+pub const TOP_ERROR_PATHS: usize = 25;
 /// Most rows a query answers with.
 pub const MAX_ROWS: u32 = 500;
 
@@ -502,6 +503,8 @@ pub struct HostTotals {
     pub countries: BTreeMap<String, u64>,
     /// Top paths -> requests.
     pub paths: BTreeMap<String, u64>,
+    /// Top paths -> 5xx answers. Agents before 0.54 send none.
+    pub error_paths: BTreeMap<String, u64>,
     /// Top page URLs (redacted) -> page views.
     pub pages: BTreeMap<String, u64>,
     /// Top referring sites -> page views ("Direct" for none).
