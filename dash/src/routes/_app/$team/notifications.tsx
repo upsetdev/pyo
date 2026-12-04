@@ -1,12 +1,23 @@
-import { BellIcon, EnvelopeSimpleIcon } from "@phosphor-icons/react";
+import {
+  BellIcon,
+  BroadcastIcon,
+  CheckCircleIcon,
+  EnvelopeSimpleIcon,
+  GlobeSimpleIcon,
+  HardDrivesIcon,
+  type Icon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+  UsersThreeIcon,
+  XCircleIcon,
+} from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { AlertsSection } from "~/components/pyo/Alerts";
 import { Badge } from "~/components/ui/Badge";
 import { Switch } from "~/components/ui/Field";
-import { Page, PageHeader, Panel } from "~/components/ui/Panel";
+import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { seo } from "~/lib/seo";
-import { api, isMuted, NOTIFICATION_TOPICS, usePyo } from "~/lib/pyo/store";
+import { api, isMuted, NOTIFICATION_TOPICS, type NotificationTopic, usePyo } from "~/lib/pyo/store";
 
 // What reaches you, and where. Topics filter the bell in the header (this
 // browser only), and muted events still appear in the activity log. Alerts
@@ -14,73 +25,56 @@ import { api, isMuted, NOTIFICATION_TOPICS, usePyo } from "~/lib/pyo/store";
 export const Route = createFileRoute("/_app/$team/notifications")({
   head: () => ({ meta: seo({ title: "Notifications" }) }),
   component: () => (
-    <Page width="max-w-4xl">
-      <PageHeader title="Notifications" />
+    <GroupedPage title="Notifications">
       <Notifications />
-    </Page>
+    </GroupedPage>
   ),
 });
+
+const TOPIC_ICONS: Record<NotificationTopic, Icon> = {
+  deploy_failed: XCircleIcon,
+  deploy_succeeded: CheckCircleIcon,
+  servers: HardDrivesIcon,
+  domains: GlobeSimpleIcon,
+  changes: SlidersHorizontalIcon,
+  team: UsersThreeIcon,
+};
 
 function Notifications() {
   const s = usePyo();
   return (
-    <div className="space-y-4">
-      <Panel title="Notify me about">
-        <ul className="list-rows">
+    <>
+      <Section label="Notify me about" icon={BellIcon}>
+        <Group>
           {NOTIFICATION_TOPICS.map((t) => (
-            <li key={t.id} className="px-4 py-3">
-              <Switch
-                checked={!isMuted(s, t.id)}
-                onChange={(on) => api.setNotificationTopic(t.id, on)}
-                label={t.label}
-                description={t.description}
-              />
-            </li>
+            <Row
+              key={t.id}
+              icon={TOPIC_ICONS[t.id]}
+              title={t.label}
+              subtitle={t.description}
+              right={
+                <Switch
+                  ariaLabel={t.label}
+                  checked={!isMuted(s, t.id)}
+                  onChange={(on) => api.setNotificationTopic(t.id, on)}
+                />
+              }
+            />
           ))}
-        </ul>
-      </Panel>
-      <Panel title="Channels">
-        <ul className="list-rows">
-          <Channel
-            icon={<BellIcon size={15} />}
-            title="In-app"
-            body="The bell in the header."
-            right={<Badge tone="success">On</Badge>}
-          />
-          <Channel
-            icon={<EnvelopeSimpleIcon size={15} />}
-            title="Email"
-            body={`To ${s.user.email}`}
-            right={<Badge>Not yet</Badge>}
-          />
-        </ul>
-      </Panel>
+        </Group>
+        <Footnotes
+          items={[
+            { icon: InfoIcon, text: "These choose what the bell shows, in this browser. Muted events still show in Activity." },
+          ]}
+        />
+      </Section>
+      <Section label="Channels" icon={BroadcastIcon}>
+        <Group>
+          <Row icon={BellIcon} title="In-app" subtitle="The bell in the header." right={<Badge tone="success">On</Badge>} />
+          <Row icon={EnvelopeSimpleIcon} title="Email" subtitle={`To ${s.user.email}`} right={<Badge>Not yet</Badge>} />
+        </Group>
+      </Section>
       <AlertsSection />
-    </div>
-  );
-}
-
-function Channel({
-  icon,
-  title,
-  body,
-  right,
-}: {
-  icon: ReactNode;
-  title: string;
-  body: string;
-  right: ReactNode;
-}) {
-  return (
-    <li className="flex items-center gap-3 px-4 py-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        {icon}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium">{title}</p>
-        <p className="truncate text-[12px] text-muted-foreground">{body}</p>
-      </div>
-      {right}
-    </li>
+    </>
   );
 }

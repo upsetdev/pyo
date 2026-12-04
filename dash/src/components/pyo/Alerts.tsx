@@ -1,8 +1,15 @@
-import { PaperPlaneTiltIcon, PlusIcon, TrashIcon, WebhooksLogoIcon } from "@phosphor-icons/react";
+import {
+  LockSimpleIcon,
+  MegaphoneIcon,
+  PaperPlaneTiltIcon,
+  PlusIcon,
+  TrashIcon,
+  UsersThreeIcon,
+  WebhooksLogoIcon,
+} from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { siDiscord, siSlack, siTelegram } from "simple-icons";
 import { BrandMark } from "~/components/pyo/common";
-import { IntegrationCard } from "~/components/pyo/IntegrationCard";
 import {
   Busy,
   ConfirmNote,
@@ -12,7 +19,8 @@ import {
   IntegrationDialog,
 } from "~/components/pyo/IntegrationDialog";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
-import type { Tone } from "~/components/ui/Badge";
+import { Badge, type Tone } from "~/components/ui/Badge";
+import { Footnotes, Group, Row, Section } from "~/components/ui/Grouped";
 import { Button } from "~/components/ui/Button";
 import { Checkbox, Field, Input, SecretInput } from "~/components/ui/Field";
 import { timeAgo } from "~/lib/pyo/format";
@@ -85,11 +93,8 @@ export function AlertsSection() {
   const [open, setOpen] = useState<AlertKind | null>(null);
   const all = s.alertChannels.filter((c) => c.teamId === s.currentTeamId);
   return (
-    <section aria-labelledby="alerts-title" className="space-y-3">
-      <h2 id="alerts-title" className="text-[13px] font-medium">
-        Alerts
-      </h2>
-      <div className="grid gap-3 sm:grid-cols-2">
+    <Section label="Alerts" icon={MegaphoneIcon}>
+      <Group>
         {KINDS.map((k) => {
           const channels = all.filter((c) => c.kind === k.kind);
           const bad = channels.filter(failing);
@@ -106,34 +111,39 @@ export function AlertsSection() {
                 ? `${plural(bad.length, "channel")} failing`
                 : plural(channels.length, "channel");
           return (
-            <IntegrationCard
-              key={k.kind}
-              id={`alerts-${k.kind}`}
-              name={k.name}
-              icon={k.icon(18)}
-              description={k.description}
-              status={status}
-              detail={detail}
-              action={
-                admin ? (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    aria-label={`${channels.length ? "Manage" : "Set up"} ${k.name}`}
-                    onClick={() => setOpen(k.kind)}
-                  >
-                    {channels.length ? "Manage" : "Set up"}
-                  </Button>
-                ) : (
-                  <span className="shrink-0 text-[12px] text-muted-foreground">Ask an admin</span>
-                )
-              }
-            />
+            <div key={k.kind} id={`alerts-${k.kind}`}>
+              <Row
+                iconNode={k.icon(15)}
+                title={k.name}
+                subtitle={detail ?? k.description}
+                right={
+                  <>
+                    <Badge tone={status.tone}>{status.label}</Badge>
+                    {admin ? (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        aria-label={`${channels.length ? "Manage" : "Set up"} ${k.name}`}
+                        onClick={() => setOpen(k.kind)}
+                      >
+                        {channels.length ? "Manage" : "Set up"}
+                      </Button>
+                    ) : null}
+                  </>
+                }
+              />
+            </div>
           );
         })}
-      </div>
+      </Group>
+      <Footnotes
+        items={[
+          { icon: UsersThreeIcon, text: "Alerts go to the whole team, not only to you." },
+          ...(admin ? [] : [{ icon: LockSimpleIcon, text: "An owner or admin sets them up." }]),
+        ]}
+      />
       {open ? <AlertChannelsDialog kind={open} onClose={() => setOpen(null)} /> : null}
-    </section>
+    </Section>
   );
 }
 
