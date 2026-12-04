@@ -828,7 +828,7 @@ function BarRow({
             <Tooltip
               focusable={false}
               className="min-w-0"
-              content={<span className="block max-w-[28rem] break-all font-mono text-[11.5px]">{r.tip}</span>}
+              content={<span className="block max-w-[28rem] break-all font-mono text-[10.5px] leading-snug">{r.tip}</span>}
             >
               {text}
             </Tooltip>
