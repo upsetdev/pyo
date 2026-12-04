@@ -153,7 +153,7 @@ export function KeyValue({
       {items.map(([k, v], i) => (
         <div
           key={i}
-          className="flex items-start justify-between gap-4 px-4 py-2.5 text-[12.5px]"
+          className="flex min-h-10 items-center justify-between gap-4 px-3.5 py-2 text-[12.5px]"
         >
           <dt className="shrink-0 text-muted-foreground">{k}</dt>
           <dd className="min-w-0 text-right text-foreground">{v}</dd>

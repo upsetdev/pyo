@@ -107,7 +107,7 @@ function Previews({ app }: { app: Application }) {
     (g) => g.id === src.installationId,
   );
   return (
-    <div className="space-y-4">
+    <div className="space-y-7">
       {provider === "github" ? <GithubPermissionsNote installs={installs} /> : null}
       {settings.enabled || previews.length ? (
         <PreviewList

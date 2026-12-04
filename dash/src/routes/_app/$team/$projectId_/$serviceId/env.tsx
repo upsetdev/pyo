@@ -18,7 +18,7 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/env")({
     const app = usePyo().services.find((a) => a.id === serviceId);
     return app ? (
       <SettingsFrame items={serviceSettingsNav(app.id)}>
-        <div className="space-y-4">
+        <div className="space-y-7">
           <EnvTab key={app.id} app={app} />
           <SecretImports key={`imports-${app.id}`} app={app} />
         </div>
