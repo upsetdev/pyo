@@ -9,7 +9,6 @@ import {
   ArrowRightIcon,
   ChartLineUpIcon,
   CheckIcon,
-  FolderSimpleIcon,
   GlobeSimpleIcon,
   HardDrivesIcon,
   InfoIcon,
@@ -168,7 +167,7 @@ function OverviewPage() {
         <div className="min-w-0 space-y-7">
       <Section
         label={`Projects · ${projects.length}`}
-        icon={FolderSimpleIcon}
+        icon={ProjectIcon}
         actions={
           projects.length > 1 ? (
             <SearchInput
@@ -191,7 +190,7 @@ function OverviewPage() {
         ) : (
           <Group>
             <Row
-              icon={ql ? MagnifyingGlassIcon : FolderSimpleIcon}
+              icon={ql ? MagnifyingGlassIcon : ProjectIcon}
               title={ql ? `No projects match “${query.trim()}”` : "No projects yet"}
               right={
                 ql ? (

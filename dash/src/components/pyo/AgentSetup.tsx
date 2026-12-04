@@ -1,4 +1,4 @@
-import { CheckIcon } from "@phosphor-icons/react";
+import { CheckIcon, XIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { siClaude, siGithubcopilot, siGooglegemini, siOpenai } from "simple-icons";
 import { BrandMark } from "~/components/pyo/common";
@@ -29,45 +29,96 @@ Docs for agents: https://pyo.dev/docs/ai-agents`;
 
 const AGENTS = [siClaude, siOpenai, siGooglegemini, siGithubcopilot];
 
-/** A pill that copies the prompt, with the agents it suits. */
+/** Hidden in this browser once dismissed. */
+const DISMISSED = "pyo.addToAgent.dismissed";
+
+/**
+ * A pill that copies the prompt, with the agents it suits. Hovering shows
+ * what it does in a tooltip, which says so once it's copied. A small x on
+ * hover dismisses it in this browser.
+ */
 export function AddToAgent() {
   const s = usePyo();
   const meta = useQuery("meta", fetchMeta);
   const [copied, setCopied] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(DISMISSED) === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (dismissed) return null;
   const url = (
     (meta.status === "success" ? meta.data.publicUrl : null) ||
     s.email?.publicUrl ||
     (typeof window === "undefined" ? "" : window.location.origin)
   ).replace(/\/$/, "");
+  const copy = async () => {
+    try {
+      await copyText(agentPrompt(url));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast({ tone: "error", title: "Couldn't copy the prompt" });
+    }
+  };
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      localStorage.setItem(DISMISSED, "1");
+    } catch {
+      // Only for this visit then.
+    }
+  };
+  const tip = copied ? "Copied. Paste it into your agent." : "Copy a setup prompt for your AI agent";
   return (
-    <button
-      type="button"
-      onClick={async () => {
-        try {
-          await copyText(agentPrompt(url));
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 2000);
-          toast({ title: "Prompt copied", description: "Paste it into your coding agent." });
-        } catch {
-          toast({ tone: "error", title: "Couldn't copy the prompt" });
-        }
-      }}
-      className="inline-flex h-7 items-center gap-2.5 rounded-full border border-border bg-muted pl-3 pr-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
+    // As on indiwtf.com: the tooltip rises in on hover or keyboard focus,
+    // and stays up while it says the prompt is copied.
+    <span
+      className="group/pill relative inline-flex"
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
     >
-      {copied ? (
-        <>
-          <CheckIcon size={12} weight="bold" className="text-success" /> Prompt copied
-        </>
-      ) : (
-        <>
-          Add Pyo to your agent
-          <span className="flex items-center gap-1.5" aria-hidden>
-            {AGENTS.map((icon) => (
-              <BrandMark key={icon.slug} icon={icon} size={13} />
-            ))}
-          </span>
-        </>
-      )}
-    </button>
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label="Copy agent setup prompt"
+        aria-describedby="add-to-agent-tip"
+        className="inline-flex h-7 items-center gap-2.5 rounded-full border border-border/60 bg-card pl-3 pr-2.5 text-[12px] font-medium text-foreground shadow-[0_2px_3px_-1px_rgb(0_0_0/0.2)] transition-colors hover:border-primary/40 hover:bg-accent/40"
+      >
+        Add Pyo to your agent
+        <span className="flex items-center gap-1.5" aria-hidden>
+          {AGENTS.map((icon) => (
+            <BrandMark key={icon.slug} icon={icon} size={13} />
+          ))}
+        </span>
+      </button>
+      <span
+        id="add-to-agent-tip"
+        role="status"
+        className={`pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-2.5 py-1 text-[11px] font-medium text-background shadow-lg transition duration-200 ease-out motion-reduce:transition-opacity ${
+          copied
+            ? "translate-y-0 scale-100 opacity-100"
+            : "translate-y-1 scale-95 opacity-0 group-hover/pill:translate-y-0 group-hover/pill:scale-100 group-hover/pill:opacity-100 group-has-[:focus-visible]/pill:translate-y-0 group-has-[:focus-visible]/pill:scale-100 group-has-[:focus-visible]/pill:opacity-100"
+        }`}
+      >
+        {copied ? <CheckIcon size={10} weight="bold" className="-mt-px mr-1 inline" /> : null}
+        {tip}
+        <span
+          aria-hidden
+          className="absolute left-1/2 top-full h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1.5px] bg-foreground"
+        />
+      </span>
+      <button
+        type="button"
+        onClick={dismiss}
+        aria-label="Hide Add Pyo to your agent"
+        className={`absolute -right-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-sm transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 ${hover ? "opacity-100" : "pointer-events-none opacity-0"}`}
+      >
+        <XIcon size={8} weight="bold" />
+      </button>
+    </span>
   );
 }
