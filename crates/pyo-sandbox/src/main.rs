@@ -259,6 +259,7 @@ async fn serve(s: Setup) -> anyhow::Result<()> {
         tracing::info!(adopted, "took over sandboxes from before the restart");
     }
     mgr.spawn_sweeper();
+    mgr.spawn_snapshot_refresh();
     let state = Arc::new(AppState {
         mgr: mgr.clone(),
         keys,
