@@ -227,6 +227,11 @@ ones in `retention` and `totals`, `domainproof` and `sandbox::images` (the
 internet), and the WAF harness below. `mail::tests::write_previews` and
 `mcp::tests::print_tools` write files for people to look at.
 
+The end-to-end suite installs a Pyo release on throwaway machines and
+checks installs, deploys, the gateway, databases and updates. How to run
+it and add tests: [`docs/e2e.md`](docs/e2e.md). Its runner's unit tests
+run with `bun test scripts/e2e`.
+
 If you change the WAF's custom rules, also run the end-to-end harness. It
 runs the WAF behind a real Envoy in docker. See [`waf/README.md`](waf/README.md):
 
