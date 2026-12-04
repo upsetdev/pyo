@@ -177,12 +177,12 @@ impl Manager {
 
     fn template_report_with(&self, name: &str, building_bytes: bool) -> Option<TemplateReport> {
         let p = self.template_paths(name);
-        // Only those this Firecracker and kernel restore: older ones stay
-        // until the template's next snapshot removes them.
-        let current = self.snapshot_prefix();
+        // Only those that restore here: this Firecracker's. One from before
+        // a kernel update counts until it's made again (refresh_snapshots).
+        let fc = storage::firecracker_prefix(&self.capability().firecracker_version);
         let snapshots: Vec<String> = storage::dir_names(&p.dir.join("snapshots"))
             .into_iter()
-            .filter(|n| n.starts_with(&current))
+            .filter(|n| n.starts_with(&fc) && !n.ends_with(".tmp"))
             .collect();
         if let Some(b) = self.build_of(name) {
             return Some(TemplateReport {

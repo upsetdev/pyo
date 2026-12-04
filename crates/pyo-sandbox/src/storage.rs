@@ -110,16 +110,50 @@ pub fn kernel_id(path: &Path) -> String {
     }
 }
 
-/// The start of every snapshot key on this Firecracker and kernel. Keys
-/// of a template that don't start with it are from before an update.
-pub fn snapshot_prefix(fc_version: &str, kernel: &str) -> String {
+/// The start of every snapshot key on this Firecracker version: only
+/// snapshots that start with it restore here.
+pub fn firecracker_prefix(fc_version: &str) -> String {
     let v: String = fc_version
         .trim_start_matches('v')
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
         .collect();
+    format!("fc{v}-")
+}
+
+/// The start of every snapshot key on this Firecracker and kernel. Keys
+/// of a template that don't start with it are from before an update.
+pub fn snapshot_prefix(fc_version: &str, kernel: &str) -> String {
     let k: String = kernel.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    format!("fc{v}-k{k}-")
+    format!("{}k{k}-", firecracker_prefix(fc_version))
+}
+
+/// A snapshot from before a kernel update that still restores here (same
+/// Firecracker), standing in for `key` until it's made again: its key
+/// without a kernel, or with another one. `rest` is what follows the
+/// current prefix in `key` (CPU template, network and size).
+pub fn older_kernel_key<'a>(names: &'a [String], fc_prefix: &str, current: &str, rest: &str) -> Option<&'a String> {
+    names.iter().find(|n| {
+        n.as_str() != current
+            && n.strip_prefix(fc_prefix).is_some_and(|after| {
+                after == rest
+                    || after
+                        .strip_prefix('k')
+                        .and_then(|k| k.split_once('-'))
+                        .is_some_and(|(id, tail)| tail == rest && id.chars().all(|c| c.is_ascii_alphanumeric()))
+            })
+    })
+}
+
+/// What a snapshot key restores: network or not, CPUs, memory and disk.
+/// None for a key that isn't one.
+pub fn snapshot_shape(key: &str) -> Option<(bool, u32, u32, u32)> {
+    let mut parts = key.rsplitn(4, '-');
+    let disk = parts.next()?.strip_suffix('d')?.parse().ok()?;
+    let mem = parts.next()?.strip_suffix('m')?.parse().ok()?;
+    let cpus = parts.next()?.strip_suffix('c')?.parse().ok()?;
+    let head = parts.next()?;
+    Some((head.ends_with(pyo_proto::sandbox::SNAPSHOT_NET_TAG), cpus, mem, disk))
 }
 
 /// Snapshot key: snapshots only restore on the same Firecracker version,
@@ -311,5 +345,28 @@ mod tests {
         assert!(!"fc1.18.0-none-net-1c-512m-2048d".starts_with(&p));
         assert!(!"fc1.18.0-k99999999-none-1c-512m-2048d".starts_with(&p));
         assert_eq!(kernel_id(Path::new("/nonexistent/vmlinux")), "unknown");
+    }
+
+    #[test]
+    fn older_kernel_snapshots_stand_in() {
+        let fc = firecracker_prefix("v1.18.0");
+        let current = snapshot_key("1.18.0", "newk", None, true, 1, 512, 2048);
+        let rest = current.strip_prefix(&snapshot_prefix("1.18.0", "newk")).unwrap().to_owned();
+        assert_eq!(rest, "none-net-1c-512m-2048d");
+        let names: Vec<String> = [
+            "fc1.17.0-none-net-1c-512m-2048d", // another Firecracker: never
+            "fc1.18.0-none-1c-512m-2048d",     // no network: another shape
+            "fc1.18.0-none-net-1c-512m-2048d", // before kernels were in keys
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(older_kernel_key(&names, &fc, &current, &rest).unwrap(), "fc1.18.0-none-net-1c-512m-2048d");
+        let names = vec!["fc1.18.0-koldk-none-net-1c-512m-2048d".to_owned(), current.clone()];
+        assert_eq!(older_kernel_key(&names, &fc, &current, &rest).unwrap(), "fc1.18.0-koldk-none-net-1c-512m-2048d");
+        assert!(older_kernel_key(&[current.clone()], &fc, &current, &rest).is_none());
+        assert_eq!(snapshot_shape("fc1.18.0-none-net-2c-1024m-4096d"), Some((true, 2, 1024, 4096)));
+        assert_eq!(snapshot_shape("fc1.18.0-kab12-t2-1c-512m-2048d"), Some((false, 1, 512, 2048)));
+        assert_eq!(snapshot_shape("fc1.18.0-none-net-1c-512m-2048d.tmp"), None);
+        assert_eq!(snapshot_shape("junk"), None);
     }
 }
