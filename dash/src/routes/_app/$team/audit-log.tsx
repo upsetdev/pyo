@@ -30,6 +30,7 @@ import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Gro
 import { ErrorState } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import { audit, type AuditFilter, type AuditPage } from "~/lib/pyo/backend";
+import { byDay, clockTime } from "~/lib/pyo/days";
 import { dateTime } from "~/lib/pyo/format";
 import { usePyo } from "~/lib/pyo/store";
 import type { AuditEvent } from "~/lib/pyo/types";
@@ -73,29 +74,6 @@ const VIA_ICONS: Record<AuditEvent["via"], Icon> = {
   system: GearSixIcon,
 };
 
-/** Entries by the day they happened, newest first, each with its label. */
-function byDay(events: AuditEvent[]): [string, AuditEvent[]][] {
-  const out = new Map<string, AuditEvent[]>();
-  const today = new Date();
-  const yesterday = new Date(Date.now() - 86_400_000);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  for (const e of events) {
-    const d = new Date(e.at);
-    const label = same(d, today)
-      ? "Today"
-      : same(d, yesterday)
-        ? "Yesterday"
-        : d.toLocaleDateString(undefined, {
-            weekday: "short",
-            day: "numeric",
-            month: "short",
-            ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
-          });
-    out.set(label, [...(out.get(label) ?? []), e]);
-  }
-  return [...out];
-}
-
 /** YYYY-MM-DD, `days` ago in this browser's time zone (0: today). */
 function daysAgo(days: number): string {
   const d = new Date(Date.now() - days * 86_400_000);
@@ -136,8 +114,6 @@ function rangeLabel(from: string, to: string, custom: boolean): string {
 const DATE =
   "w-[118px] bg-transparent text-foreground outline-none [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-50 hover:[&::-webkit-calendar-picker-indicator]:opacity-90";
 
-/** "14:05", in the visitor's own clock. */
-const clockTime = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** "Firefox on macOS", from a User-Agent. */
 function browserOf(ua: string): string {
