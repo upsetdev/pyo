@@ -52,7 +52,14 @@ function itemsFor(s: PyoState, sw: Switcher): MenuItem[] {
         label: a.name,
         icon: <Dot tone={serviceTone[a.status]} className="h-2 w-2" />,
         hint: check(a.id),
-        href: servicePath(a.id, tabPaths(serviceTabs(a)).includes(sw.tab) ? sw.tab : "", s),
+        // Terminal has no tab (it's a header button), but switching keeps it.
+        href: servicePath(
+          a.id,
+          [...tabPaths(serviceTabs(a)), ...(a.workloadKind === "CronJob" ? [] : ["terminal"])].includes(sw.tab)
+            ? sw.tab
+            : "",
+          s,
+        ),
       })),
     ];
   }

@@ -18,12 +18,12 @@ export function serviceTabs(app: App): PageTab[] {
   return [
     { label: "Overview", tab: "" },
     { label: "Deployments", tab: "deployments" },
-    ...(!cron && app.domains.length ? [{ label: "Analytics", tab: "analytics" }] : []),
+    // Analytics (in the ⋯ menu, it opens Observability) and Terminal (a
+    // header button) have their pages but no tab.
     { label: "Logs", tab: "logs" },
     ...(cron
       ? []
       : [
-          { label: "Terminal", tab: "terminal" },
           { label: "Domains", tab: "domains" },
           { label: "Firewall", tab: "firewall" },
         ]),

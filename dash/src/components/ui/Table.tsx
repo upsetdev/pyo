@@ -188,10 +188,13 @@ export function RouteTabs({
     if (opened) lastRouteTab.set(label, opened);
   }, [label, opened]);
   return (
+    // A small pill bar, as tall as the chips and switches on the pages.
     <Tabs
       label={label}
       value={active}
       from={from}
+      pill
+      size="sm"
       items={tabs.map((t) => ({ value: t.to, href: t.to, exact: t.exact, label: t.label, count: t.count }))}
     />
   );
