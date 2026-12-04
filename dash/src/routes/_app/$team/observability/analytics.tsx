@@ -748,20 +748,13 @@ const STATUS_TONE: Record<string, string> = {
   "5xx": "bg-destructive",
 };
 
-/** Requests by status class for the range: one thin stacked bar and the counts. */
+/** Requests by status class for the range: a dot and a count each. */
 function StatusBar({ codes }: { codes: AnalyticsResponse["summary"]["statusCodes"] }) {
   const total = codes.reduce((n, c) => n + c.count, 0);
   if (!total) return null;
   return (
     <div className="border-t border-divider px-4 py-3 sm:px-6">
-      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-        {codes
-          .filter((c) => c.count)
-          .map((c) => (
-            <span key={c.code} className={STATUS_TONE[c.code]} style={{ width: `${(c.count / total) * 100}%` }} />
-          ))}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
         {codes.map((c) => (
           <span key={c.code} className="inline-flex items-center gap-1.5">
             <span className={`size-1.5 rounded-full ${STATUS_TONE[c.code]}`} aria-hidden />
