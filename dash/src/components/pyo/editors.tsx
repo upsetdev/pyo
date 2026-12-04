@@ -1096,18 +1096,21 @@ export function BuildArgsEditor({
   onChange,
   errors = {},
   note,
+  heading = true,
 }: {
   value: BuildArg[];
   onChange: (args: BuildArg[]) => void;
   /** By `buildArg.<id>`. */
   errors?: Record<string, string>;
   note?: string;
+  /** Off when a row around it already says what it is. */
+  heading?: boolean;
 }) {
   const change = (id: string, patch: Partial<BuildArg>) =>
     onChange(value.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   return (
     <div>
-      <p className="mb-1.5 text-[12px] font-medium">Build arguments</p>
+      {heading ? <p className="mb-1.5 text-[12px] font-medium">Build arguments</p> : null}
       <div className="space-y-2">
         {value.map((a) => (
           <div key={a.id}>

@@ -1,5 +1,6 @@
 import { CheckCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
+import { Button } from "./Button";
 
 // Grouped lists, as in a settings app: a page is a narrow column of
 // sections, each a small label over one rounded group of rows. A row is an
@@ -244,6 +245,31 @@ export function ChoiceRow({
         className={`shrink-0 text-primary transition-opacity ${checked ? "opacity-100" : "opacity-0"}`}
       />
     </label>
+  );
+}
+
+/** Under a group of fields while it has unsaved changes: Discard and Save. */
+export function SaveBar({
+  onDiscard,
+  onSave,
+  disabled,
+  label = "Save",
+}: {
+  onDiscard: () => void;
+  onSave: () => void;
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <div className="flex items-center justify-end gap-2 px-1 pt-1">
+      <span className="mr-auto text-[12px] text-muted-foreground">Unsaved changes</span>
+      <Button size="sm" variant="ghost" onClick={onDiscard}>
+        Discard
+      </Button>
+      <Button size="sm" disabled={disabled} onClick={onSave}>
+        {label}
+      </Button>
+    </div>
   );
 }
 

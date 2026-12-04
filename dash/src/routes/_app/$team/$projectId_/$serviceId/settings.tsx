@@ -1,14 +1,35 @@
+import {
+  ArrowClockwiseIcon,
+  ArrowCounterClockwiseIcon,
+  CalendarIcon,
+  CubeIcon,
+  FileCodeIcon,
+  FileIcon,
+  GitBranchIcon,
+  GitCommitIcon,
+  HashIcon,
+  LightningIcon,
+  PackageIcon,
+  StopIcon,
+  TagIcon,
+  TerminalIcon,
+  TextAaIcon,
+  TrashIcon,
+  WarningIcon,
+  WrenchIcon,
+} from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DeleteServiceDialog } from "~/components/pyo/VolumeDialogs";
 import { servicePath } from "~/lib/pyo/store";
 import { RESERVED_SERVICE_NAMES } from "~/lib/pyo/paths";
 import { DeployHooksPanel } from "~/components/pyo/DeployHooks";
 import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Switch } from "~/components/ui/Field";
-import { Panel } from "~/components/ui/Panel";
+import { Input, Switch } from "~/components/ui/Field";
+import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
+import { CopyButton } from "~/components/ui/Table";
 import { BuildArgsEditor, type BuildArg } from "~/components/pyo/editors";
 import { draftId } from "~/lib/pyo/draft";
 import { DNS_LABEL, ENV_KEY } from "~/lib/pyo/format";
@@ -31,6 +52,13 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/setting
   },
 );
 
+/** A short field on the right of a row. */
+const FIELD = "!h-8 w-56 !text-[12px]";
+
+/** An error under a row's title, or its hint. */
+const sub = (error: string | undefined, hint?: ReactNode) =>
+  error ? <span className="text-destructive">{error}</span> : hint;
+
 /** When a cron job runs, and what. Applied by the next deploy. */
 function CronSettings({ app }: { app: Application }) {
   const [schedule, setSchedule] = useState(app.schedule ?? "");
@@ -39,13 +67,46 @@ function CronSettings({ app }: { app: Application }) {
     schedule !== (app.schedule ?? "") || command !== (app.command ?? "");
   const valid = schedule.trim().split(/\s+/).length === 5;
   return (
-    <Panel
-      title="Schedule"
-      actions={
-        <Button
-          size="xs"
-          disabled={!dirty || !valid}
-          onClick={() => {
+    <Section label="Schedule" icon={CalendarIcon}>
+      <Group>
+        <Row
+          icon={CalendarIcon}
+          title="Schedule"
+          subtitle={sub(dirty && !valid ? "Use five fields, like 0 3 * * *." : undefined, "Cron syntax, in UTC.")}
+          right={
+            <Input
+              aria-label="Schedule"
+              mono
+              className={FIELD}
+              value={schedule}
+              onChange={(e) => setSchedule(e.target.value)}
+            />
+          }
+        />
+        <Row
+          icon={TerminalIcon}
+          title="Command"
+          subtitle="Runs the image's default if empty."
+          right={
+            <Input
+              aria-label="Command"
+              mono
+              className={FIELD}
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              placeholder="npm run cleanup"
+            />
+          }
+        />
+      </Group>
+      {dirty ? (
+        <SaveBar
+          disabled={!valid}
+          onDiscard={() => {
+            setSchedule(app.schedule ?? "");
+            setCommand(app.command ?? "");
+          }}
+          onSave={() => {
             api.updateService(
               app.id,
               { schedule: schedule.trim(), command: command.trim() },
@@ -53,39 +114,9 @@ function CronSettings({ app }: { app: Application }) {
             );
             toast({ title: "Saved", description: "Redeploy to roll it out." });
           }}
-        >
-          Save
-        </Button>
-      }
-    >
-      <div className="grid gap-4 p-4 sm:grid-cols-2">
-        <Field
-          label="Schedule"
-          hint="Cron syntax, in UTC."
-          error={dirty && !valid ? "Use five fields, like 0 3 * * *." : undefined}
-        >
-          {(p) => (
-            <Input
-              {...p}
-              mono
-              value={schedule}
-              onChange={(e) => setSchedule(e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Command" optional hint="Runs the image's default if empty.">
-          {(p) => (
-            <Input
-              {...p}
-              mono
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              placeholder="npm run cleanup"
-            />
-          )}
-        </Field>
-      </div>
-    </Panel>
+        />
+      ) : null}
+    </Section>
   );
 }
 
@@ -98,9 +129,8 @@ function AppSettings({ app }: { app: Application }) {
     app.source.type === "git" || app.source.type === "upload"
       ? app.source.buildArgs
       : [];
-  const [buildArgs, setBuildArgs] = useState<BuildArg[]>(() =>
-    (savedArgs ?? []).map((a) => ({ id: draftId(), ...a })),
-  );
+  const initialArgs = () => (savedArgs ?? []).map((a) => ({ id: draftId(), ...a }));
+  const [buildArgs, setBuildArgs] = useState<BuildArg[]>(initialArgs);
   const argList = buildArgs
     .filter((a) => a.key.trim())
     .map(({ key, value }) => ({ key: key.trim(), value }));
@@ -126,31 +156,45 @@ function AppSettings({ app }: { app: Application }) {
   const sourceDirty =
     JSON.stringify(source) !== JSON.stringify(app.source) ||
     JSON.stringify(argList) !== JSON.stringify(savedArgs ?? []);
+  const cron = app.workloadKind === "CronJob";
+  const connected =
+    app.source.type === "git" && !!(app.source.installationId || app.source.gitConnectionId);
+  const buildArgsRow = (
+    <Row icon={WrenchIcon} title="Build arguments" subtitle="Used on the next deploy.">
+      <BuildArgsEditor heading={false} value={buildArgs} onChange={setBuildArgs} errors={argErrors} />
+    </Row>
+  );
 
   return (
-    <div className="space-y-4">
-      <Panel title="General">
-        <div className="grid items-start gap-4 p-4 sm:grid-cols-2">
-          <Field
-            label="Name"
-            error={nameError || undefined}
-            hint="Also changes its internal hostname on the next deploy."
-          >
-            {(p) => (
+    <>
+      <Section label="General" icon={CubeIcon}>
+        <Group>
+          <Row
+            icon={TextAaIcon}
+            title="Name"
+            subtitle={sub(nameError, "Also its internal hostname, from the next deploy.")}
+            right={
               <Input
-                {...p}
+                aria-label="Name"
                 mono
+                className={FIELD}
                 value={name}
                 onChange={(e) => setName(e.target.value.toLowerCase())}
               />
-            )}
-          </Field>
-        </div>
-        <div className="flex justify-end border-t border-border px-4 py-3">
-          <Button
-            size="sm"
-            disabled={!generalDirty || !!nameError}
-            onClick={() => {
+            }
+          />
+          <Row
+            icon={HashIcon}
+            title="Service ID"
+            subtitle={<code className="font-mono text-[11.5px]">{app.id}</code>}
+            right={<CopyButton value={app.id} label="Copy service ID" />}
+          />
+        </Group>
+        {generalDirty ? (
+          <SaveBar
+            disabled={!!nameError}
+            onDiscard={() => setName(app.name)}
+            onSave={() => {
               api.updateService(
                 app.id,
                 { name },
@@ -158,148 +202,125 @@ function AppSettings({ app }: { app: Application }) {
               );
               toast({ title: "Settings saved" });
               // Its address follows its name.
-              if (name !== app.name)
-                void navigate({
-                  href: `/${currentSlug()}${servicePath(app.id, "settings")}`,
-                  replace: true,
-                });
+              void navigate({
+                href: `/${currentSlug()}${servicePath(app.id, "settings")}`,
+                replace: true,
+              });
             }}
-          >
-            Save
-          </Button>
-        </div>
-      </Panel>
+          />
+        ) : null}
+      </Section>
 
-      <Panel title="Deployment source">
-        <div className="grid gap-4 p-4 sm:grid-cols-2">
+      <Section label="Source" icon={PackageIcon}>
+        <Group>
           {source.type === "upload" ? (
             <>
-              <Field label="Source" hint="Deploy again with pyo deploy in the folder.">
-                {(p) => <Input {...p} value="A folder" disabled />}
-              </Field>
-              <Field label="Dockerfile">
-                {(p) => (
+              <Row icon={FileIcon} title="A folder" subtitle="Deploy again with pyo deploy in the folder." />
+              <Row
+                icon={FileCodeIcon}
+                title="Dockerfile"
+                right={
                   <Input
-                    {...p}
+                    aria-label="Dockerfile"
                     mono
+                    className={FIELD}
                     value={source.dockerfilePath ?? "Dockerfile"}
-                    onChange={(e) =>
-                      setSource({ ...source, dockerfilePath: e.target.value })
-                    }
+                    onChange={(e) => setSource({ ...source, dockerfilePath: e.target.value })}
                   />
-                )}
-              </Field>
-              <div className="sm:col-span-2">
-                <BuildArgsEditor
-                  value={buildArgs}
-                  onChange={setBuildArgs}
-                  errors={argErrors}
-                  note="Used on the next deploy."
-                />
-              </div>
+                }
+              />
+              {buildArgsRow}
             </>
           ) : source.type === "git" ? (
             <>
-              <Field label="Repository" className="sm:col-span-2">
-                {(p) => (
-                  <Input
-                    {...p}
-                    mono
-                    value={source.repoUrl}
-                    onChange={(e) =>
-                      setSource({ ...source, repoUrl: e.target.value })
-                    }
-                  />
-                )}
-              </Field>
-              <Field label="Branch">
-                {(p) => (
-                  <Input
-                    {...p}
-                    mono
-                    value={source.branch}
-                    onChange={(e) =>
-                      setSource({ ...source, branch: e.target.value })
-                    }
-                  />
-                )}
-              </Field>
-              {source.builder === "buildpacks" ? (
-                <Field label="Build">
-                  {(p) => (
-                    <Input
-                      {...p}
-                      value={`Buildpacks${source.buildpackLanguage ? ` · ${source.buildpackLanguage}` : ""}`}
-                      disabled
-                    />
-                  )}
-                </Field>
-              ) : (
-                <Field label="Dockerfile">
-                  {(p) => (
-                    <Input
-                      {...p}
-                      mono
-                      value={source.dockerfilePath}
-                      onChange={(e) =>
-                        setSource({ ...source, dockerfilePath: e.target.value })
-                      }
-                    />
-                  )}
-                </Field>
-              )}
-              <div className="sm:col-span-2">
-                <BuildArgsEditor
-                  value={buildArgs}
-                  onChange={setBuildArgs}
-                  errors={argErrors}
-                  note="Used on the next deploy."
+              <Row icon={GitBranchIcon} title="Repository">
+                <Input
+                  aria-label="Repository"
+                  mono
+                  className="!h-8 !text-[12px]"
+                  value={source.repoUrl}
+                  onChange={(e) => setSource({ ...source, repoUrl: e.target.value })}
                 />
-              </div>
+              </Row>
+              <Row
+                icon={GitCommitIcon}
+                title="Branch"
+                right={
+                  <Input
+                    aria-label="Branch"
+                    mono
+                    className={FIELD}
+                    value={source.branch}
+                    onChange={(e) => setSource({ ...source, branch: e.target.value })}
+                  />
+                }
+              />
+              {source.builder === "buildpacks" ? (
+                <Row
+                  icon={FileCodeIcon}
+                  title="Build"
+                  subtitle={`Buildpacks${source.buildpackLanguage ? ` · ${source.buildpackLanguage}` : ""}`}
+                />
+              ) : (
+                <Row
+                  icon={FileCodeIcon}
+                  title="Dockerfile"
+                  right={
+                    <Input
+                      aria-label="Dockerfile"
+                      mono
+                      className={FIELD}
+                      value={source.dockerfilePath}
+                      onChange={(e) => setSource({ ...source, dockerfilePath: e.target.value })}
+                    />
+                  }
+                />
+              )}
+              {buildArgsRow}
             </>
           ) : (
             <>
-              <Field label="Image" className="sm:col-span-2">
-                {(p) => (
-                  <Input
-                    {...p}
-                    mono
-                    value={source.image}
-                    disabled={source.type === "template"}
-                    onChange={(e) =>
-                      source.type === "image" &&
-                      setSource({ ...source, image: e.target.value })
-                    }
-                  />
-                )}
-              </Field>
-              <Field
-                label="Tag or digest"
-                hint={
+              <Row icon={PackageIcon} title="Image">
+                <Input
+                  aria-label="Image"
+                  mono
+                  className="!h-8 !text-[12px]"
+                  value={source.image}
+                  disabled={source.type === "template"}
+                  onChange={(e) =>
+                    source.type === "image" && setSource({ ...source, image: e.target.value })
+                  }
+                />
+              </Row>
+              <Row
+                icon={TagIcon}
+                title="Tag or digest"
+                subtitle={
                   source.type === "template"
-                    ? "Upgrading a stateful service can require a data migration."
+                    ? "Upgrading a stateful service can need a data migration."
                     : undefined
                 }
-              >
-                {(p) => (
+                right={
                   <Input
-                    {...p}
+                    aria-label="Tag or digest"
                     mono
+                    className={FIELD}
                     value={source.reference}
-                    onChange={(e) =>
-                      setSource({ ...source, reference: e.target.value.trim() })
-                    }
+                    onChange={(e) => setSource({ ...source, reference: e.target.value.trim() })}
                   />
-                )}
-              </Field>
+                }
+              />
             </>
           )}
-        </div>
-        <div className="flex justify-end border-t border-border px-4 py-3">
-          <Button
-            size="sm"
-            disabled={!sourceDirty || Object.keys(argErrors).length > 0}
-            onClick={() => {
+        </Group>
+        {sourceDirty ? (
+          <SaveBar
+            disabled={Object.keys(argErrors).length > 0}
+            onDiscard={() => {
+              setSource(app.source);
+              setBuildArgs(initialArgs());
+            }}
+            onSave={() => {
               api.updateService(
                 app.id,
                 {
@@ -310,128 +331,125 @@ function AppSettings({ app }: { app: Application }) {
                 },
                 { requiresRedeploy: true, label: "deployment source" },
               );
-              toast({
-                title: "Source saved",
-                description: "Redeploy to use it.",
-              });
+              toast({ title: "Source saved", description: "Redeploy to use it." });
             }}
-          >
-            Save
-          </Button>
-        </div>
-      </Panel>
+          />
+        ) : null}
+      </Section>
 
-      {app.source.type === "git" &&
-      (app.source.installationId || app.source.gitConnectionId) ? (
-        <Panel title="Git">
-          <div className="p-4">
-            <Switch
-              checked={app.source.autoDeploy !== false}
-              onChange={(on) => {
-                if (app.source.type !== "git") return;
-                api.updateService(app.id, {
-                  source: { ...app.source, autoDeploy: on },
-                });
-                toast({
-                  title: on ? "Deploying on push" : "Not deploying on push",
-                });
-              }}
-              label={`Deploy every push to ${app.source.branch}`}
-              description="Paused while rolled back or pinned to a commit."
+      {cron ? <CronSettings app={app} /> : null}
+
+      <Section label="Deploys" icon={LightningIcon}>
+        <Group>
+          {connected && app.source.type === "git" ? (
+            <Row
+              icon={GitBranchIcon}
+              title={`Deploy every push to ${app.source.branch}`}
+              subtitle="Paused while rolled back or pinned to a commit."
+              right={
+                <Switch
+                  ariaLabel={`Deploy every push to ${app.source.branch}`}
+                  checked={app.source.autoDeploy !== false}
+                  onChange={(on) => {
+                    if (app.source.type !== "git") return;
+                    api.updateService(app.id, { source: { ...app.source, autoDeploy: on } });
+                    toast({ title: on ? "Deploying on push" : "Not deploying on push" });
+                  }}
+                />
+              }
             />
-          </div>
-        </Panel>
-      ) : null}
+          ) : null}
+          <Row
+            icon={ArrowCounterClockwiseIcon}
+            title="Roll back when a deploy fails"
+            subtitle="Restores the live version."
+            right={
+              <Switch
+                ariaLabel="Roll back when a deploy fails"
+                checked={app.autoRollback !== false}
+                onChange={(on) => {
+                  api.updateService(app.id, { autoRollback: on });
+                  toast({ title: on ? "Automatic rollback on" : "Automatic rollback off" });
+                }}
+              />
+            }
+          />
+          {app.source.type === "git" && !cron ? (
+            <Row
+              icon={FileIcon}
+              title="Serve as static files"
+              subtitle="For static site builds. Off runs it as a service."
+              right={
+                <Switch
+                  ariaLabel="Serve as static files"
+                  checked={app.serveAs !== "service"}
+                  onChange={(on) => {
+                    api.updateService(
+                      app.id,
+                      { serveAs: on ? "static" : "service" },
+                      { requiresRedeploy: true, label: "static files" },
+                    );
+                    toast({
+                      title: on ? "Serve as static files" : "Run as a service",
+                      description: "Redeploy to use it.",
+                    });
+                  }}
+                />
+              }
+            />
+          ) : null}
+        </Group>
+      </Section>
 
       <DeployHooksPanel projectId={app.projectId} serviceId={app.id} />
 
-      {app.workloadKind === "CronJob" ? <CronSettings app={app} /> : null}
-      {app.source.type === "git" && app.workloadKind !== "CronJob" ? (
-        <Panel title="Static files">
-          <div className="p-4">
-            <Switch
-              checked={app.serveAs !== "service"}
-              onChange={(on) => {
-                api.updateService(
-                  app.id,
-                  { serveAs: on ? "static" : "service" },
-                  { requiresRedeploy: true, label: "static files" },
-                );
-                toast({
-                  title: on ? "Serve as static files" : "Run as a service",
-                  description: "Redeploy to use it.",
-                });
-              }}
-              label="Serve as static files"
-              description="For static site builds. Off runs it as a service."
-            />
-          </div>
-        </Panel>
-      ) : null}
-      <Panel title="Rollbacks">
-        <div className="p-4">
-          <Switch
-            checked={app.autoRollback !== false}
-            onChange={(on) => {
-              api.updateService(app.id, { autoRollback: on });
-              toast({
-                title: on ? "Automatic rollback on" : "Automatic rollback off",
-              });
-            }}
-            label="Roll back automatically when a deploy fails"
-            description="Restores the live version if a deploy fails."
-          />
-        </div>
-      </Panel>
-
-      <Panel title="Danger zone" tone="danger">
-        <ul className="list-rows">
+      <Section label="Danger zone" icon={WarningIcon} tone="danger">
+        <Group>
           {[
             {
               k: "restart" as const,
-              title: app.workloadKind === "CronJob" ? "Run now" : "Restart",
-              body:
-                app.workloadKind === "CronJob"
-                  ? "Start a run now, outside its schedule."
-                  : "One replica at a time.",
+              icon: ArrowClockwiseIcon,
+              title: cron ? "Run now" : "Restart",
+              body: cron ? "Start a run now, outside its schedule." : "One replica at a time.",
               disabled: app.status === "stopped",
             },
             {
               k: "stop" as const,
-              title: app.workloadKind === "CronJob" ? "Pause" : "Stop",
-              body:
-                app.workloadKind === "CronJob"
-                  ? "Stop its scheduled runs. Settings are kept."
-                  : "Scale to zero replicas. Data and settings are kept.",
+              icon: StopIcon,
+              title: cron ? "Pause" : "Stop",
+              body: cron
+                ? "Stop its scheduled runs. Settings are kept."
+                : "Scale to zero replicas. Data and settings are kept.",
               disabled: app.status === "stopped",
             },
             {
               k: "delete" as const,
+              icon: TrashIcon,
               title: "Delete",
               body: "Remove the service and its history from Pyo.",
+              disabled: false,
             },
           ].map((a) => (
-            <li
+            <Row
               key={a.k}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-            >
-              <div>
-                <p className="text-[13px] font-medium">{a.title}</p>
-                <p className="text-[12px] text-muted-foreground">{a.body}</p>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={a.disabled}
-                className={a.k === "delete" ? "text-destructive" : ""}
-                onClick={() => setConfirm(a.k)}
-              >
-                {a.title}
-              </Button>
-            </li>
+              icon={a.icon}
+              title={a.title}
+              subtitle={a.body}
+              right={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={a.disabled}
+                  className={a.k === "delete" ? "text-destructive" : ""}
+                  onClick={() => setConfirm(a.k)}
+                >
+                  {a.title}
+                </Button>
+              }
+            />
           ))}
-        </ul>
-      </Panel>
+        </Group>
+      </Section>
       <ConfirmDialog
         open={confirm === "restart"}
         onClose={() => setConfirm(null)}
@@ -463,6 +481,6 @@ function AppSettings({ app }: { app: Application }) {
           })
         }
       />
-    </div>
+    </>
   );
 }

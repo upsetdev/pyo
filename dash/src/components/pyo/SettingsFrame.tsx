@@ -23,7 +23,7 @@ export function SettingsFrame({
                 <AppLink
                   href={it.to}
                   aria-current={active ? "page" : undefined}
-                  className={`block rounded-md px-2.5 py-1.5 text-[13.5px] transition-colors ${active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`block rounded-md px-2.5 py-1.5 text-[13px] transition-colors ${active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   {it.label}
                 </AppLink>
@@ -32,7 +32,7 @@ export function SettingsFrame({
           })}
         </ul>
       </nav>
-      <div className="min-w-0 space-y-6">{children}</div>
+      <div className="min-w-0 max-w-[680px] space-y-7">{children}</div>
     </div>
   );
 }
