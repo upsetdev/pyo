@@ -5,12 +5,13 @@ import {
   type Icon,
   type IconProps,
 } from "@phosphor-icons/react";
-import { forwardRef, useId, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useState, type ReactNode } from "react";
 import { siMysql } from "simple-icons";
 import type { Tone } from "~/components/ui/Badge";
 import { PostgresLogo } from "~/components/ui/EngineLogo";
 import { Field, Input, optionClass, Select, Stepper } from "~/components/ui/Field";
 import { largestFreeMemory } from "~/lib/pyo/capacity";
+import { duration } from "~/lib/pyo/format";
 import type { ClusterServer, Database } from "~/lib/pyo/types";
 
 // Shared by the Databases pages: labels for engines, sizes and states.
@@ -60,6 +61,20 @@ export function dbState(d: Database): { tone: Tone; label: string } {
     default:
       return { tone: "progress", label: "Creating" };
   }
+}
+
+/** How long a new database has been setting up (" · 20s"), every second
+ * while it does. Nothing once it runs, failed, or for one being deleted. */
+export function SetupTime({ d }: { d: Database }) {
+  const creating = d.state === "active" && (!d.status?.phase || d.status.phase === "Creating");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!creating) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [creating]);
+  if (!creating || !d.createdAt) return null;
+  return <span className="tabular-nums text-muted-foreground"> · {duration(Math.max(0, now - d.createdAt))}</span>;
 }
 
 export const MIN_REPLICAS = 2;

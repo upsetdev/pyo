@@ -346,6 +346,12 @@ async fn metrics(pod_ip: &str) -> Option<String> {
         .ok()?
 }
 
+/// CloudNativePG's startup and readiness checks every 2 seconds (its
+/// default is 10): a new instance counts as ready up to 8s sooner.
+pub(crate) fn fast_probes() -> Value {
+    json!({ "startup": { "periodSeconds": 2 }, "readiness": { "periodSeconds": 2 } })
+}
+
 /// When the instance's Postgres started (ms), from its metrics.
 async fn started_ms(pod_ip: &str) -> Option<i64> {
     metric(&metrics(pod_ip).await?, "cnpg_pg_postmaster_start_time").map(|s| (s * 1000.0) as i64)
@@ -967,7 +973,18 @@ impl Kube<'_> {
         // With high availability CloudNativePG refuses a new image and new
         // settings at once (a switchover in between): the image first, the
         // settings at the next pass.
-        if let Some(have) = self.get(CNPG, "Cluster", &name).await? {
+        let have = self.get(CNPG, "Cluster", &name).await?;
+        // Its checks every 2s rather than CloudNativePG's 10s, so it's
+        // ready sooner: for a new Cluster only. One made without them keeps
+        // the default, since a change would restart it.
+        match &have {
+            None => cluster["spec"]["probes"] = fast_probes(),
+            Some(h) if !h.data["spec"]["probes"].is_null() => {
+                cluster["spec"]["probes"] = h.data["spec"]["probes"].clone();
+            }
+            Some(_) => {}
+        }
+        if let Some(have) = have {
             self.hold_image(&have.data, &mut cluster).await?;
             let spec = &have.data["spec"];
             if spec["imageName"] != cluster["spec"]["imageName"]

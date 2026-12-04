@@ -33,6 +33,8 @@ use futures::StreamExt;
 use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
 use kube::{
     Api, Client, CustomResourceExt,
+    api::{DynamicObject, GroupVersionKind},
+    core::ApiResource,
     runtime::{
         Controller, Predicate, WatchStreamExt,
         events::{Recorder, Reporter},
@@ -143,9 +145,15 @@ async fn main() -> anyhow::Result<()> {
             .combine(predicates::annotations),
         Default::default(),
     );
+    let cnpg = ApiResource::from_gvk(&GroupVersionKind::gvk("postgresql.cnpg.io", "v1", "Cluster"));
+    let moco = ApiResource::from_gvk(&GroupVersionKind::gvk("moco.cybozu.com", "v1beta2", "MySQLCluster"));
     let run = Controller::for_stream(databases, reader)
         .owns(Api::<StatefulSet>::all(client.clone()), ours.clone())
-        .owns(Api::<Deployment>::all(client), ours)
+        .owns(Api::<Deployment>::all(client.clone()), ours.clone())
+        // The operators' clusters: a pass as soon as one is ready, fails or
+        // changes primary, instead of at the next requeue (up to 10s).
+        .owns_stream_with(operator_clusters(&client, &cnpg, ours.clone()), cnpg)
+        .owns_stream_with(operator_clusters(&client, &moco, ours), moco)
         .shutdown_on_signal()
         .run(controller::reconcile, controller::error_policy, ctx)
         .for_each(|r| async move {
@@ -177,5 +185,70 @@ async fn probes(addr: String) {
                 .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
                 .await;
         });
+    }
+}
+
+/// An operator's clusters (CloudNativePG's or MOCO's) this controller made,
+/// as a trigger: only when what a pass acts on changes ([`cluster_state`]),
+/// not at every status write of theirs.
+fn operator_clusters(
+    client: &Client,
+    ar: &ApiResource,
+    wc: watcher::Config,
+) -> impl futures::Stream<Item = Result<DynamicObject, watcher::Error>> + Send + 'static {
+    // kube's predicate_filter needs a type known at compile time: the same
+    // by hand, each cluster's last state by its uid.
+    let mut seen: std::collections::HashMap<String, u64> = Default::default();
+    watcher(Api::<DynamicObject>::all_with(client.clone(), ar), wc)
+        .default_backoff()
+        .applied_objects()
+        .filter(move |r| {
+            let pass = match r {
+                Ok(o) => {
+                    let state = cluster_state(o);
+                    seen.insert(o.metadata.uid.clone().unwrap_or_default(), state) != Some(state)
+                }
+                Err(_) => true,
+            };
+            futures::future::ready(pass)
+        })
+}
+
+/// What a pass acts on in an operator's cluster, hashed: its generation,
+/// phase, ready instances, primary and the conditions' states.
+fn cluster_state(o: &DynamicObject) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let s = &o.data["status"];
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    o.metadata.generation.hash(&mut h);
+    for k in ["phase", "readyInstances", "currentPrimary", "currentPrimaryIndex", "syncedReplicas"] {
+        s[k].to_string().hash(&mut h);
+    }
+    for c in s["conditions"].as_array().into_iter().flatten() {
+        c["type"].to_string().hash(&mut h);
+        c["status"].to_string().hash(&mut h);
+    }
+    h.finish()
+}
+
+#[cfg(test)]
+mod operator_tests {
+    use super::*;
+
+    fn cluster(status: serde_json::Value) -> DynamicObject {
+        let ar = ApiResource::from_gvk(&GroupVersionKind::gvk("postgresql.cnpg.io", "v1", "Cluster"));
+        let mut o = DynamicObject::new("main", &ar);
+        o.data = serde_json::json!({ "status": status });
+        o
+    }
+
+    #[test]
+    fn a_pass_follows_what_it_acts_on_and_nothing_else() {
+        let setting_up = cluster(serde_json::json!({ "phase": "Setting up primary", "readyInstances": 0 }));
+        let ready = cluster(serde_json::json!({ "phase": "Cluster in healthy state", "readyInstances": 1, "currentPrimary": "main-1" }));
+        assert_ne!(cluster_state(&setting_up), cluster_state(&ready));
+        // A status write that changes nothing a pass reads: no pass.
+        let noisy = cluster(serde_json::json!({ "phase": "Cluster in healthy state", "readyInstances": 1, "currentPrimary": "main-1", "lastUpdate": "now" }));
+        assert_eq!(cluster_state(&ready), cluster_state(&noisy));
     }
 }
