@@ -115,7 +115,7 @@ where
     let name = pod.name_any();
 
     if !what.command.is_empty() {
-        return command(&pods, &name, what, ws).await;
+        return command(&pods, pod, what, ws).await;
     }
 
     // A named shell must exist in the image: say so rather than a bare exit.
@@ -127,7 +127,7 @@ where
                 &AttachParams::default().stdout(true).stderr(false),
             )
             .await
-            .map_err(|e| no_sh(&name, e))?;
+            .map_err(|e| no_sh(pod, e))?;
         let found = match probe.take_status() {
             Some(s) => s
                 .await
@@ -146,7 +146,7 @@ where
             &AttachParams::interactive_tty(),
         )
         .await
-        .map_err(|e| no_sh(&name, e))?;
+        .map_err(|e| no_sh(pod, e))?;
     let mut stdin = proc.stdin().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     let mut stdout = proc.stdout().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
     let mut size = proc
@@ -201,12 +201,13 @@ where
 
 /// One command, as it is (no shell), until it exits: stdin from the
 /// socket until `StdinEnd`, its output back, then its exit code.
-async fn command<S>(pods: &Api<Pod>, name: &str, what: &Run, ws: &mut S) -> anyhow::Result<()>
+async fn command<S>(pods: &Api<Pod>, pod: &Pod, what: &Run, ws: &mut S) -> anyhow::Result<()>
 where
     S: futures::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
         + Unpin,
 {
+    let name = pod.name_any();
     let params = if what.tty {
         AttachParams::interactive_tty()
     } else {
@@ -216,18 +217,26 @@ where
             .stderr(true)
     };
     let mut proc = pods
-        .exec(name, what.command.clone(), &params)
+        .exec(&name, what.command.clone(), &params)
         .await
-        .map_err(|e| anyhow::anyhow!("Couldn't run the command in {name}: {e}"))?;
+        .map_err(|e| {
+            warn_exec(pod, &e);
+            if crate::pods::unreachable(&e.to_string()) {
+                anyhow::anyhow!(
+                    "Couldn't run the command in {name}: {}",
+                    crate::pods::unreachable_server(crate::pods::node_of(pod))
+                )
+            } else {
+                anyhow::anyhow!("Couldn't run the command in {name}.")
+            }
+        })?;
     let mut stdin = proc.stdin();
     let mut stdout = proc.stdout().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
     let mut stderr = proc.stderr();
     let mut size = proc.terminal_size();
     let status = proc.take_status();
-    ws.send(frame(&TerminalFrame::Ready {
-        pod: name.to_owned(),
-    }))
-    .await?;
+    ws.send(frame(&TerminalFrame::Ready { pod: name.clone() }))
+        .await?;
     // Output frames carry their stream without a TTY.
     let tag = |stream: u8, b: &[u8]| {
         if what.tty {
@@ -291,10 +300,29 @@ where
     Ok(())
 }
 
-fn no_sh(pod: &str, e: kube::Error) -> anyhow::Error {
+/// Why a shell couldn't start in `pod`, in plain words: its server out of
+/// reach, or no sh in the image. The raw error goes to the agent's log.
+fn no_sh(pod: &Pod, e: kube::Error) -> anyhow::Error {
+    warn_exec(pod, &e);
+    let name = pod.name_any();
+    if crate::pods::unreachable(&e.to_string()) {
+        return anyhow::anyhow!(
+            "Couldn't start a shell in {name}: {}",
+            crate::pods::unreachable_server(crate::pods::node_of(pod))
+        );
+    }
     anyhow::anyhow!(
-        "Couldn't start a shell in {pod}: {e}. Images without sh (distroless, scratch) have no shell to open."
+        "Couldn't start a shell in {name}. Images without sh (distroless, scratch) have no shell to open."
     )
+}
+
+fn warn_exec(pod: &Pod, e: &kube::Error) {
+    tracing::warn!(
+        pod = %pod.name_any(),
+        namespace = %pod.namespace().unwrap_or_default(),
+        error = %e,
+        "couldn't exec in a pod"
+    );
 }
 
 #[cfg(test)]
