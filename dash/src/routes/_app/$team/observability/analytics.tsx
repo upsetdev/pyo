@@ -295,7 +295,7 @@ function AnalyticsPage() {
   );
 }
 
-type MetricId = "visitors" | "pageviews" | "errors";
+type MetricId = "visitors" | "pageviews" | "requests" | "errors";
 
 function Loaded({ data }: { data: AnalyticsResponse }) {
   const now = data;
@@ -342,6 +342,14 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
       format: compact,
     },
     {
+      id: "requests",
+      label: "Requests",
+      value: compact(a.requests),
+      change: change(a.requests, prev.summary.requests),
+      values: now.series.map((p) => p.requests),
+      format: compact,
+    },
+    {
       id: "errors",
       label: "Server errors",
       value: pct(a.errorRate, 2),
@@ -370,12 +378,12 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
 
   return (
     <>
-      <Section label="Traffic" icon={ChartLineUpIcon}>
+      <Section>
         <section aria-label="Traffic" className="overflow-hidden rounded-xl bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
-            className="grid grid-cols-3 border-b border-divider"
+            className="grid grid-cols-2 border-b border-divider sm:grid-cols-4"
           >
             {metrics.map((m) => {
               const on = m.id === metric;
@@ -387,7 +395,7 @@ function Loaded({ data }: { data: AnalyticsResponse }) {
                   role="tab"
                   aria-selected={on}
                   onClick={() => setMetric(m.id)}
-                  className={`relative border-r border-divider px-4 py-4 text-left transition-colors last:border-r-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
+                  className={`relative border-divider px-4 py-4 text-left transition-colors odd:border-r max-sm:[&:nth-child(-n+2)]:border-b sm:border-r sm:last:border-r-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
                 >
                   <span className="block text-[12.5px] font-medium text-muted-foreground">
                     {m.label}

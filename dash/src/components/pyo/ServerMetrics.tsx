@@ -1,5 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
-import { ArrowsInSimpleIcon, ChartLineUpIcon, CpuIcon, HardDrivesIcon, StackIcon } from "@phosphor-icons/react";
+import { ArrowsInSimpleIcon, CpuIcon, HardDrivesIcon, StackIcon } from "@phosphor-icons/react";
 import { Group, Section } from "~/components/ui/Grouped";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -228,7 +228,7 @@ function Loaded({
 
   return (
     <>
-      <Section label="Usage" icon={ChartLineUpIcon}>
+      <Section>
         <section aria-label="Server usage" className="overflow-hidden rounded-xl bg-muted">
           <div
             role="tablist"
