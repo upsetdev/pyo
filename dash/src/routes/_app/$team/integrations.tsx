@@ -1,11 +1,18 @@
+import {
+  GitBranchIcon,
+  GlobeSimpleIcon,
+  HardDrivesIcon,
+  type Icon,
+  LockKeyIcon,
+  NetworkIcon,
+  PackageIcon,
+  PlugsConnectedIcon,
+} from "@phosphor-icons/react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { siGitlab, siHetzner, siTailscale, siVault } from "simple-icons";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { z } from "zod";
-import {
-  IntegrationCard,
-  type IntegrationCardProps,
-} from "~/components/pyo/IntegrationCard";
+import type { IntegrationCardProps } from "~/components/pyo/IntegrationCard";
 import { RegistriesDialog } from "~/components/pyo/RegistryLogins";
 import { SecretStoresDialog } from "~/components/pyo/SecretStores";
 import { CloudflareDialog } from "~/components/pyo/Cloudflare";
@@ -18,11 +25,11 @@ import {
 import { HetznerDialog, hetznerOf } from "~/components/pyo/Hetzner";
 import { useHosted } from "~/components/pyo/Managed";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
-import type { Tone } from "~/components/ui/Badge";
+import { Badge, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
-import { Page, PageHeader, NoMatches } from "~/components/ui/Panel";
+import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
+import { NoMatches } from "~/components/ui/Panel";
 import { SearchInput } from "~/components/ui/Table";
-import { Tabs } from "~/components/ui/Tabs";
 import { seo } from "~/lib/seo";
 import {
   cloudflareIn,
@@ -245,7 +252,6 @@ function Integrations() {
   // Connected first, each group in the order above.
   const cards = [...all.filter((x) => x.connected), ...all.filter((x) => !x.connected)];
   const connectedN = all.filter((x) => x.connected).length;
-  const used = CATEGORIES.filter((c) => all.some((x) => x.category === c));
   const needle = q.trim().toLowerCase();
   const shown = cards.filter(
     (x) =>
@@ -309,57 +315,80 @@ function Integrations() {
     };
   };
 
+  const sections = CATEGORIES.map((c) => [c, shown.filter((x) => x.category === c)] as const).filter(
+    ([, xs]) => xs.length,
+  );
   return (
-    <Page width="max-w-7xl">
-      <PageHeader title="Integrations" />
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 max-w-full">
-            <Tabs
-              label="Show"
-              value={filter}
-              onChange={setFilter}
-              items={[
-                { value: "all", label: "All", count: all.length },
-                { value: "connected", label: "Connected", count: connectedN },
-                ...used.map((c) => ({ value: c, label: c })),
-              ]}
-            />
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
-            <p className="whitespace-nowrap text-[12.5px] text-muted-foreground">
-              {connectedN} connected · {all.length - connectedN} available
-            </p>
-            <SearchInput
-              value={q}
-              onChange={setQ}
-              placeholder="Search integrations"
-              label="Search integrations"
-              className="min-w-0 flex-1 sm:w-60 sm:flex-none"
-            />
-          </div>
-        </div>
-        {shown.length ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {shown.map((x) => (
-              <IntegrationCard key={x.id} {...card(x)} />
-            ))}
-          </div>
-        ) : (
-          <NoMatches
-            query={q}
-            what="integrations"
-            onClear={() => {
-              setQ("");
-              setFilter("all");
-            }}
-          />
-        )}
-      </div>
+    <GroupedPage
+      title="Integrations"
+      actions={
+        <SearchInput
+          value={q}
+          onChange={(v) => {
+            setQ(v);
+            setFilter("all");
+          }}
+          placeholder="Search"
+          label="Search integrations"
+          className="w-44"
+        />
+      }
+    >
+      {sections.length ? (
+        sections.map(([category, xs]) => (
+          <Section key={category} label={category} icon={CATEGORY_ICONS[category]}>
+            <Group>
+              {xs.map((x) => {
+                const c = card(x);
+                return (
+                  <div
+                    key={x.id}
+                    id={x.id}
+                    className={`scroll-mt-24 transition-colors duration-700 ${c.highlight ? "bg-primary/10" : ""}`}
+                  >
+                    <Row
+                      iconNode={x.icon}
+                      title={x.name}
+                      subtitle={x.connected && c.detail ? c.detail : x.description}
+                      right={
+                        <>
+                          {x.connected ? <Badge tone={c.status.tone}>{c.status.label}</Badge> : null}
+                          {c.action}
+                        </>
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </Group>
+          </Section>
+        ))
+      ) : (
+        <NoMatches
+          query={q}
+          what="integrations"
+          onClear={() => {
+            setQ("");
+            setFilter("all");
+          }}
+        />
+      )}
+      <Footnotes
+        items={[{ icon: PlugsConnectedIcon, text: `${connectedN} connected, ${all.length - connectedN} more available.` }]}
+      />
       {current ? current.dialog(close) : null}
-    </Page>
+    </GroupedPage>
   );
 }
+
+const CATEGORY_ICONS: Record<Category, Icon> = {
+  Git: GitBranchIcon,
+  DNS: GlobeSimpleIcon,
+  Networking: NetworkIcon,
+  Servers: HardDrivesIcon,
+  Registries: PackageIcon,
+  Secrets: LockKeyIcon,
+};
 
 const GITHUB_ERRORS: Record<string, string> = {
   taken: "Another team has connected this GitHub account.",
