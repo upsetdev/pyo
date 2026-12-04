@@ -26,6 +26,7 @@ const KEY_CHARS: usize = 300;
 struct HostAgg {
     t: HostTotals,
     paths: TopK,
+    error_paths: TopK,
     pages: TopK,
     referrers: TopK,
     params: TopK,
@@ -38,6 +39,7 @@ impl HostAgg {
         HostAgg {
             t: HostTotals { minute, host: host.to_owned(), service_id: service_id.to_owned(), ..Default::default() },
             paths: TopK::new(t::TOP_PATHS * TRACK),
+            error_paths: TopK::new(t::TOP_ERROR_PATHS * TRACK),
             pages: TopK::new(t::TOP_PAGES * TRACK),
             referrers: TopK::new(t::TOP_REFERRERS * TRACK),
             params: TopK::new(t::TOP_PARAMS * TRACK),
@@ -48,6 +50,7 @@ impl HostAgg {
 
     fn finish(mut self) -> HostTotals {
         self.t.paths = self.paths.top(t::TOP_PATHS);
+        self.t.error_paths = self.error_paths.top(t::TOP_ERROR_PATHS);
         self.t.pages = self.pages.top(t::TOP_PAGES);
         self.t.referrers = self.referrers.top(t::TOP_REFERRERS);
         self.t.params = self.params.top(t::TOP_PARAMS);
@@ -85,6 +88,7 @@ impl Aggregator {
                 h.duration_ms += row.duration_ms.max(0.0);
                 if row.status >= 500 {
                     h.errors += 1;
+                    a.error_paths.add(&cut(&row.path), 1);
                 }
                 bump(&mut h.statuses, &format!("{}xx", row.status / 100));
                 bump(&mut h.methods, &row.method);

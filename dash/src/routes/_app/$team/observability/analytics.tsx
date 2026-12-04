@@ -22,7 +22,7 @@ import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { SearchInput } from "~/components/ui/Table";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
-import { compact, pct, plural } from "~/lib/pyo/format";
+import { compact, plural } from "~/lib/pyo/format";
 import { countryName } from "~/lib/pyo/location";
 import { useQuery } from "~/lib/pyo/query";
 import { oneByHostname } from "~/lib/pyo/hosts";
@@ -301,7 +301,7 @@ function AnalyticsPage() {
   );
 }
 
-type MetricId = "visitors" | "pageviews" | "requests" | "errors";
+type MetricId = "visitors" | "pageviews" | "requests" | "p95";
 
 function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
   const now = data;
@@ -320,6 +320,8 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
   const a = now.summary;
   const metrics: {
     id: MetricId;
+    /** Its name in words, for the chart. */
+    name: string;
     label: ReactNode;
     value: string;
     change: number;
@@ -329,6 +331,7 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
   }[] = [
     {
       id: "visitors",
+      name: "Visitors",
       label: (
         <span title="Estimated from IP and browser per day, not exact people.">
           Visitors
@@ -341,6 +344,7 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
     },
     {
       id: "pageviews",
+      name: "Page views",
       label: "Page views",
       value: compact(a.pageviews),
       change: change(a.pageviews, prev.summary.pageviews),
@@ -349,6 +353,7 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
     },
     {
       id: "requests",
+      name: "Requests",
       label: "Requests",
       value: compact(a.requests),
       change: change(a.requests, prev.summary.requests),
@@ -356,13 +361,18 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
       format: compact,
     },
     {
-      id: "errors",
-      label: "Server errors",
-      value: pct(a.errorRate, 2),
-      change: change(a.errorRate, prev.summary.errorRate),
+      id: "p95",
+      name: "p95 response time",
+      label: (
+        <span title="95 of 100 requests were answered within this time.">
+          p95 response time
+        </span>
+      ),
+      value: ms(a.latency.p95),
+      change: change(a.latency.p95, prev.summary.latency?.p95 ?? 0),
       lowerIsBetter: true,
-      values: now.series.map((p) => (p.requests ? p.errors / p.requests : 0)),
-      format: (v) => pct(v, 1),
+      values: now.series.map((p) => p.p95),
+      format: ms,
     },
   ];
   const current = metrics.find((m) => m.id === metric)!;
@@ -439,16 +449,13 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
           </div>
           <div className="px-3 pb-3 pt-5 sm:px-5">
             <TimeSeriesChart
-              label={`${typeof current.label === "string" ? current.label : "Visitors"} over time`}
+              label={`${current.name} over time`}
               area
               times={now.series.map((p) => p.at)}
               series={[
                 {
                   key: current.id,
-                  label:
-                    typeof current.label === "string"
-                      ? current.label
-                      : "Visitors",
+                  label: current.name,
                   color: "var(--series-1)",
                   values: current.values,
                 },
@@ -488,6 +495,19 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
                         : undefined,
                   };
                 }),
+              },
+              {
+                id: "errors",
+                label: "Errors",
+                mono: true,
+                column: "5xx",
+                note: "Requests answered with a server error.",
+                rows: (a.errorPaths ?? []).map((p) => ({
+                  key: p.path,
+                  label: p.path,
+                  text: origin + p.path,
+                  value: p.errors,
+                })),
               },
             ]}
           />
@@ -553,6 +573,9 @@ function Loaded({ data, origin }: { data: AnalyticsResponse; origin: string }) {
     </>
   );
 }
+
+/** A response time: milliseconds, or seconds from one second up. */
+const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`);
 
 /** Relative change against the previous period; NaN when there's nothing to compare. */
 const change = (now: number, before: number) =>
