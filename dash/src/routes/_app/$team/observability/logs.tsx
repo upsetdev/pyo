@@ -282,7 +282,7 @@ function Summary({ s }: { s: AccessLogSummary | null }) {
   const errors = s.serverErrors + s.clientErrors;
   const rate = s.requests ? s.serverErrors / s.requests : 0;
   return (
-    <MetricStrip flat cols="grid-cols-2 lg:grid-cols-4">
+    <MetricStrip cols="grid-cols-2 lg:grid-cols-4">
       <Metric
         label="Requests"
         value={compact(s.requests)}

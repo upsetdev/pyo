@@ -557,7 +557,7 @@ function Logs({ d }: { d: Deployment }) {
     <Layered bare>
       <section
         aria-label="Logs"
-        className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+        className="overflow-hidden rounded-xl bg-muted"
       >
         <Zoomable
           zoomed={zoomed}
@@ -612,7 +612,7 @@ function MoreDetails({ d }: { d: Deployment }) {
   return (
     <Layered bare>
       {" "}
-      <section className="rounded-[14px] border border-card-border bg-card">
+      <section className="rounded-xl bg-muted">
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}

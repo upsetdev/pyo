@@ -343,7 +343,7 @@ function Preview({
         </Callout>
       ) : null}
       <Layered title="Services" bare>
-        <ul className="list-rows overflow-hidden rounded-[14px] border border-card-border bg-card">
+        <ul className="list-rows overflow-hidden rounded-xl bg-muted">
           {plan.services.map((svc, i) => {
             const warnings = plan.warnings.filter((w) => w.service === svc.composeName);
             return (

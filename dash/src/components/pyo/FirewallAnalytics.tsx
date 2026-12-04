@@ -63,7 +63,7 @@ export function FirewallAnalytics({ app }: { app: Application }) {
     <Analytics app={app} />
   ) : (
     <Layered bare>
-      <section aria-label="Analytics" className="overflow-hidden rounded-[14px] border border-card-border bg-card">
+      <section aria-label="Analytics" className="overflow-hidden rounded-xl bg-muted">
         <ObservabilityOff compact />
       </section>
     </Layered>
@@ -204,7 +204,7 @@ function Analytics({ app }: { app: Application }) {
       <section
         id="analytics"
         aria-labelledby="analytics-title"
-        className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+        className="overflow-hidden rounded-xl bg-muted"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <h2 id="analytics-title" className="text-[14px] font-medium tracking-tight">

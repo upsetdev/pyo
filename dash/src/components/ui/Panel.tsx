@@ -8,8 +8,8 @@ import type { ReactNode } from "react";
 import { Button } from "./Button";
 import { Layered, useInLayer } from "./Layered";
 
-// Layout primitives. Panels are layered: a tinted surround holding the title,
-// a card with the content; content inside uses dividers, not more cards.
+// Layout primitives. Panels are grouped sections: a small label over one
+// flat surface; content inside uses dividers, not more cards.
 
 export function PageHeader({
   title,
@@ -69,7 +69,7 @@ export function Page({
   );
 }
 
-/** A titled section: the layered card (see Layered), with the old Panel API. */
+/** A titled section: a label over a flat surface (see Layered), with the old Panel API. */
 export function Panel({
   title,
   description,
@@ -93,17 +93,17 @@ export function Panel({
 }) {
   const nested = useInLayer();
   if (nested)
-    // Already in a layer: one card, its title in a divided header.
+    // Already in a section: one flat surface, its title in a divided header.
     return (
       <section
         id={id}
-        className={`min-w-0 overflow-hidden rounded-[14px] border bg-card ${tone === "danger" ? "border-destructive/25" : "border-card-border"} ${className}`}
+        className={`min-w-0 overflow-hidden rounded-xl ${tone === "danger" ? "bg-destructive/[0.07]" : "bg-muted"} ${className}`}
       >
         {title || actions ? (
-          <header className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-3">
+          <header className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-divider px-4 py-2.5">
             <div className="min-w-0">
               {title ? (
-                <h2 className="text-[13.5px] font-semibold">{title}</h2>
+                <h2 className="text-[13px] font-medium">{title}</h2>
               ) : null}
               {description ? (
                 <p className="text-[12px] text-muted-foreground">
@@ -118,7 +118,7 @@ export function Panel({
         ) : null}
         <div className={bodyClassName}>{children}</div>
         {footer ? (
-          <div className="border-t border-border px-4 py-2.5 text-[12.5px] text-muted-foreground">
+          <div className="border-t border-divider px-4 py-2.5 text-[12px] text-muted-foreground">
             {footer}
           </div>
         ) : null}
@@ -282,25 +282,15 @@ export function Metric({
 export function MetricStrip({
   children,
   cols = "grid-cols-2 sm:grid-cols-4",
-  flat = false,
 }: {
   children: ReactNode;
   cols?: string;
-  /** As a group of the grouped pages (Grouped.tsx): no frame around it. */
-  flat?: boolean;
 }) {
-  if (flat)
-    return (
-      <div className={`grid ${cols} gap-px overflow-hidden rounded-xl bg-divider [&>*]:bg-muted`}>{children}</div>
-    );
-  const strip = (
-    <div
-      className={`grid ${cols} gap-px overflow-hidden rounded-[14px] border border-card-border bg-border [&>*]:bg-card`}
-    >
+  return (
+    <div className={`grid ${cols} gap-px overflow-hidden rounded-xl bg-divider [&>*]:bg-muted`}>
       {children}
     </div>
   );
-  return useInLayer() ? strip : <Layered bare>{strip}</Layered>;
 }
 
 /** Utilization bar: used / capacity, turning amber then red. */
@@ -450,7 +440,7 @@ export function NoMatches({
 }) {
   const q = query?.trim();
   return (
-    <div className="flex flex-col items-center rounded-[14px] border border-card-border bg-card px-6 py-12 text-center">
+    <div className="flex flex-col items-center rounded-xl bg-muted px-6 py-12 text-center">
       <span className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground">
         <MagnifyingGlassIcon size={16} />
       </span>

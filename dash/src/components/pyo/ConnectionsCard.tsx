@@ -83,7 +83,7 @@ export function ConnectionsCard({ app }: { app: Application }) {
     <Layered bare>
       <section
         aria-label="Connections"
-        className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+        className="overflow-hidden rounded-xl bg-muted"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">

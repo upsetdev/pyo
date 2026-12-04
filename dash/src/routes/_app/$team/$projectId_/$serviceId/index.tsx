@@ -168,7 +168,7 @@ function Production({
     <Layered bare>
       <section
         aria-label="Production"
-        className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+        className="overflow-hidden rounded-xl bg-muted"
       >
         <div
           className={`grid ${cron ? "" : "md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"}`}
@@ -555,7 +555,7 @@ function AnalyticsCard({ app }: { app: Application }) {
     <Layered bare>
       <section
         aria-label="Analytics"
-        className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+        className="overflow-hidden rounded-xl bg-muted"
       >
         <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div className="flex items-center gap-3">

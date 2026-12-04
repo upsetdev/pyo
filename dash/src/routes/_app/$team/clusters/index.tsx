@@ -249,7 +249,7 @@ function ServersPage() {
                   <section
                     key={c.id}
                     aria-labelledby={`cl-${c.id}`}
-                    className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+                    className="overflow-hidden rounded-xl bg-muted"
                   >
                     <Link
                       to="/$team/clusters/$clusterId"
