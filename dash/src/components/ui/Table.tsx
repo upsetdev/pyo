@@ -159,7 +159,7 @@ export function sortBy<T, K extends string>(
 }
 
 /**
- * Route-backed tabs: a pill bar, or `underline` (a service's pages).
+ * Route-backed tabs: a pill bar, or `underline` (a project's and a service's pages).
  * `exact` marks tabs that match only their own path.
  */
 export function RouteTabs({
