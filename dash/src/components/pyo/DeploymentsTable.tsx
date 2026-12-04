@@ -9,6 +9,7 @@ import {
   MinusIcon,
   RocketLaunchIcon,
   StopIcon,
+  CircleHalfIcon,
 } from "@phosphor-icons/react";
 import { copyIdItem } from "~/components/pyo/copyId";
 import { useNavigate } from "@tanstack/react-router";
@@ -16,9 +17,9 @@ import { useState, type ReactNode } from "react";
 import { Dot } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
-import { Select } from "~/components/ui/Field";
+import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
-import { ListSection } from "~/components/ui/Layered";
+import { Layered } from "~/components/ui/Layered";
 import { EmptyState, NoMatches, Panel } from "~/components/ui/Panel";
 import { SearchInput } from "~/components/ui/Table";
 import { duration, timeAgo } from "~/lib/pyo/format";
@@ -80,6 +81,13 @@ export function DeployActor({
 }
 
 type StatusFilter = "all" | "active" | "succeeded" | "failed" | "cancelled";
+const STATUS_LABELS: Record<StatusFilter, string> = {
+  all: "All statuses",
+  succeeded: "Ready",
+  active: "In progress",
+  failed: "Error",
+  cancelled: "Canceled",
+};
 
 /**
  * The version a one-click rollback goes back to: the newest successful
@@ -371,40 +379,27 @@ export function DeploymentsTable({
   });
 
   return (
-    <ListSection
-      title={title}
-      action={action}
-      toolbar={
-        filters ? (
-          <>
-            <SearchInput
-              value={q}
-              onChange={setQ}
-              placeholder={
-                showService
-                  ? "Search by service, branch or ID…"
-                  : "Search by branch or ID…"
-              }
-              className="min-w-0 flex-1 basis-full sm:basis-0"
-            />
-            <div className="w-40">
-              <Select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as StatusFilter)}
-                aria-label="Status"
-                heading="Status"
-              >
-                <option value="all">All statuses</option>
-                <option value="succeeded">Ready</option>
-                <option value="active">In progress</option>
-                <option value="failed">Error</option>
-                <option value="cancelled">Canceled</option>
-              </Select>
-            </div>
-          </>
-        ) : undefined
-      }
-    >
+    <Layered bare title={title} action={action}>
+      {filters ? (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          <SearchInput
+            value={q}
+            onChange={setQ}
+            placeholder={showService ? "Search by service, branch or ID" : "Search by branch or ID"}
+            label="Search deployments"
+            className="w-full sm:w-64"
+          />
+          <FilterChip
+            icon={CircleHalfIcon}
+            label={STATUS_LABELS[status]}
+            active={status !== "all"}
+            menuLabel="Status"
+            items={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
+            value={status}
+            onChange={(v) => setStatus(v as StatusFilter)}
+          />
+        </div>
+      ) : null}
       {rows.length ? (
         <ul className="list-rows overflow-hidden rounded-xl bg-muted">
           {rows.map((d) => {
@@ -549,6 +544,6 @@ export function DeploymentsTable({
         </Panel>
       )}
       {dialogs}
-    </ListSection>
+    </Layered>
   );
 }

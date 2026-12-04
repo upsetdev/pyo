@@ -2,6 +2,15 @@ import { Layered } from "~/components/ui/Layered";
 import {
   AppWindowIcon,
   ArrowClockwiseIcon,
+  BracketsCurlyIcon,
+  ClockIcon,
+  CpuIcon,
+  GitCommitIcon,
+  HashIcon,
+  InfoIcon,
+  ListBulletsIcon,
+  ScrollIcon,
+  StackIcon,
   ArrowCounterClockwiseIcon,
   ArrowUpRightIcon,
   CaretRightIcon,
@@ -38,6 +47,7 @@ import { ZoomButton, Zoomable } from "~/components/ui/Zoom";
 import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { Menu } from "~/components/ui/Menu";
 import { EmptyState, Page } from "~/components/ui/Panel";
+import { DetailRow, Group, GroupedPage } from "~/components/ui/Grouped";
 import { StatusNote, type NoteTone } from "~/components/ui/StatusNote";
 import { CopyButton, SearchInput } from "~/components/ui/Table";
 import {
@@ -194,96 +204,87 @@ export function DeploymentDetails({
     </ButtonLink>
   ) : null;
 
+  // Where it came from, and who started it. One row from sm up, where a
+  // long source truncates. Phones put the trigger on its own line.
+  const line = (
+    <span className="flex flex-col items-start gap-y-0.5 text-[12.5px] text-muted-foreground sm:flex-row sm:items-center sm:gap-x-2">
+      <Source d={d} />
+      <span aria-hidden className="hidden shrink-0 sm:inline">
+        ·
+      </span>
+      <span className="inline-flex shrink-0 items-center gap-1.5">
+        {TRIGGER_LABEL[d.trigger]} by <DeployActor name={d.actor} size={16} />{" "}
+        {timeAgo(d.createdAt)}
+      </span>
+    </span>
+  );
+  const actionsBar = (
+    <>
+      {primary}
+      <Menu
+        label="More actions"
+        items={[
+          ...(app && !active && !failed && d.status !== "cancelled"
+            ? [
+                {
+                  label: "Redeploy",
+                  icon: <ArrowClockwiseIcon size={14} />,
+                  disabled: busy,
+                  onSelect: redeploy,
+                },
+              ]
+            : []),
+          ...(d.status === "succeeded" && !current && app
+            ? [
+                {
+                  label: "Roll back to this version",
+                  icon: <ArrowCounterClockwiseIcon size={14} />,
+                  disabled: busy,
+                  onSelect: () => actions.rollback(d),
+                },
+              ]
+            : []),
+          ...(app && !inService
+            ? [
+                {
+                  label: "Open service",
+                  icon: <AppWindowIcon size={14} />,
+                  href: servicePath(app.id),
+                },
+              ]
+            : []),
+          {
+            label: "Copy logs",
+            icon: <CopyIcon size={14} />,
+            disabled: !d.logs.length,
+            onSelect: () => copyLines(d.logs),
+          },
+          copyIdItem("Deployment", d.id),
+          ...(app ? [copyIdItem("Service", app.id)] : []),
+        ]}
+        trigger={(t) => (
+          <Button
+            {...t}
+            variant="secondary"
+            size="icon"
+            aria-label="More actions"
+          >
+            <DotsThreeIcon size={16} weight="bold" />
+          </Button>
+        )}
+      />
+    </>
+  );
+
   const body = (
     <>
-      {/* Header: what, whether it worked, what next. In the service, its own header names it. */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          {inService ? null : (
-            <h1 className="truncate text-[24px] font-semibold tracking-tight">
-              {app ? (
-                <Link
-                  to="/$team/$projectId/$serviceId"
-                  params={{ team: currentSlug(), ...serviceParams(app.id) }}
-                  className="hover:text-primary"
-                >
-                  {app.name}
-                </Link>
-              ) : (
-                "Deleted service"
-              )}
-            </h1>
-          )}
-          {/* One row from sm up, where a long source truncates. Phones put the trigger on its own line. */}
-          <p
-            className={`${inService ? "pt-1.5" : "mt-1"} flex flex-col items-start gap-y-0.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:gap-x-2`}
-          >
-            <Source d={d} />
-            <span aria-hidden className="hidden shrink-0 sm:inline">
-              ·
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1.5">
-              {TRIGGER_LABEL[d.trigger]} by{" "}
-              <DeployActor name={d.actor} size={18} /> {timeAgo(d.createdAt)}
-            </span>
-          </p>
+      {/* In the service, its own header names it: just the line and the actions. */}
+      {inService ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">{line}</div>
+          <div className="flex items-center gap-2">{actionsBar}</div>
         </div>
-        <div className="flex items-center gap-2">
-          {primary}
-          <Menu
-            label="More actions"
-            items={[
-              ...(app && !active && !failed && d.status !== "cancelled"
-                ? [
-                    {
-                      label: "Redeploy",
-                      icon: <ArrowClockwiseIcon size={14} />,
-                      disabled: busy,
-                      onSelect: redeploy,
-                    },
-                  ]
-                : []),
-              ...(d.status === "succeeded" && !current && app
-                ? [
-                    {
-                      label: "Roll back to this version",
-                      icon: <ArrowCounterClockwiseIcon size={14} />,
-                      disabled: busy,
-                      onSelect: () => actions.rollback(d),
-                    },
-                  ]
-                : []),
-              ...(app && !inService
-                ? [
-                    {
-                      label: "Open service",
-                      icon: <AppWindowIcon size={14} />,
-                      href: servicePath(app.id),
-                    },
-                  ]
-                : []),
-              {
-                label: "Copy logs",
-                icon: <CopyIcon size={14} />,
-                disabled: !d.logs.length,
-                onSelect: () => copyLines(d.logs),
-              },
-              copyIdItem("Deployment", d.id),
-              ...(app ? [copyIdItem("Service", app.id)] : []),
-            ]}
-            trigger={(t) => (
-              <Button
-                {...t}
-                variant="secondary"
-                size="icon"
-                aria-label="More actions"
-              >
-                <DotsThreeIcon size={16} weight="bold" />
-              </Button>
-            )}
-          />
-        </div>
-      </div>
+      ) : null}
 
       {app &&
       current &&
@@ -334,9 +335,28 @@ export function DeploymentDetails({
     </>
   );
   return inService ? (
-    <div className="space-y-6">{body}</div>
+    <div className="space-y-7">{body}</div>
   ) : (
-    <Page width="max-w-5xl">{body}</Page>
+    <GroupedPage
+      wide
+      title={
+        app ? (
+          <Link
+            to="/$team/$projectId/$serviceId"
+            params={{ team: currentSlug(), ...serviceParams(app.id) }}
+            className="hover:text-primary"
+          >
+            {app.name}
+          </Link>
+        ) : (
+          "Deleted service"
+        )
+      }
+      subtitle={line}
+      actions={actionsBar}
+    >
+      {body}
+    </GroupedPage>
   );
 }
 
@@ -554,7 +574,7 @@ function Logs({ d }: { d: Deployment }) {
       : d.logs;
   }, [d.logs, query]);
   return (
-    <Layered bare>
+    <Layered bare title={<><ScrollIcon size={14} weight="fill" /> Logs</>}>
       <section
         aria-label="Logs"
         className="overflow-hidden rounded-xl bg-muted"
@@ -565,8 +585,8 @@ function Logs({ d }: { d: Deployment }) {
           label="Deployment logs"
         >
           <div className={zoomed ? "flex min-h-0 flex-1 flex-col" : ""}>
-            <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
-              <h2 className="text-[14px] font-medium">Logs</h2>
+            <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-2.5">
+              {zoomed ? <h2 className="text-[14px] font-medium">Logs</h2> : null}
               <SearchInput
                 value={query}
                 onChange={setQuery}
@@ -595,7 +615,7 @@ function Logs({ d }: { d: Deployment }) {
                 query ? "No lines match." : "Waiting for the first log line…"
               }
             />
-            <div className="hidden justify-end border-t border-border px-4 py-1.5 sm:flex">
+            <div className="hidden justify-end border-t border-divider px-4 py-1.5 sm:flex">
               <WrapSwitch wrap={wrap} onChange={setWrap} />
             </div>
           </div>
@@ -610,106 +630,93 @@ function MoreDetails({ d }: { d: Deployment }) {
   const [open, setOpen] = useState(false);
   const warnings = d.events.filter((e) => e.type === "Warning").length;
   return (
-    <Layered bare>
-      {" "}
-      <section className="rounded-xl bg-muted">
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          className="flex w-full items-center gap-2 px-4 py-3 text-left text-[13.5px] font-medium"
-        >
-          <CaretRightIcon
-            size={12}
-            className={`text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
-          />
-          More details
-          {warnings ? (
-            <span className="ml-auto text-[12px] font-normal text-warning">
-              {warnings} warning{warnings === 1 ? "" : "s"}
-            </span>
-          ) : null}
-        </button>
-        {open ? (
-          <div className="space-y-5 border-t border-border px-4 py-4 text-[13px]">
-            <dl className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
-              <Row k="Deployment ID">
-                <span className="inline-flex items-center gap-1 font-mono text-[12px]">
-                  {d.id} <CopyButton value={d.id} label="Copy ID" />
-                </span>
-              </Row>
-              <Row k="Started">{clock(d.createdAt)}</Row>
-              <Row k="Replicas">{d.config.replicas}</Row>
-              <Row k="Resources">
-                {cpu(d.config.resources.cpuRequest)} CPU ·{" "}
-                {mem(d.config.resources.memoryRequest)}
-              </Row>
-              <Row k="Environment">
+    <Layered bare title={<><InfoIcon size={14} weight="fill" /> Details</>}>
+      <div className="space-y-2">
+        <Group>
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="flex min-h-10 w-full items-center gap-2.5 px-3.5 py-2 text-left text-[13px] font-medium transition-colors hover:bg-accent/60"
+          >
+            <CaretRightIcon
+              size={12}
+              className={`text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+            />
+            {open ? "Hide details" : "Show details"}
+            {warnings ? (
+              <span className="ml-auto text-[12px] font-normal text-warning">
+                {warnings} warning{warnings === 1 ? "" : "s"}
+              </span>
+            ) : null}
+          </button>
+          {open ? (
+            <>
+              <DetailRow icon={HashIcon} label="Deployment ID">
+                <span className="truncate font-mono text-[12px]">{d.id}</span>
+                <CopyButton value={d.id} label="Copy ID" className="-my-1" />
+              </DetailRow>
+              <DetailRow icon={ClockIcon} label="Started">
+                {clock(d.createdAt)}
+              </DetailRow>
+              <DetailRow icon={StackIcon} label="Replicas">
+                {d.config.replicas}
+              </DetailRow>
+              <DetailRow icon={CpuIcon} label="Resources">
+                {cpu(d.config.resources.cpuRequest)} CPU · {mem(d.config.resources.memoryRequest)}
+              </DetailRow>
+              <DetailRow icon={BracketsCurlyIcon} label="Environment">
                 {d.config.envKeys.length ? (
-                  <span className="font-mono text-[12px]">
+                  <span className="truncate font-mono text-[12px]" title={d.config.envKeys.join(", ")}>
                     {d.config.envKeys.join(", ")}
                   </span>
                 ) : (
-                  "No variables"
+                  <span className="text-muted-foreground">No variables</span>
                 )}
-              </Row>
+              </DetailRow>
               {d.revision && d.source.type === "git" ? (
-                <Row k="Commit">
-                  <span className="font-mono text-[12px]">{d.revision}</span>
-                </Row>
+                <DetailRow icon={GitCommitIcon} label="Commit">
+                  <span className="truncate font-mono text-[12px]">{d.revision}</span>
+                </DetailRow>
               ) : null}
               {d.rollbackOf ? (
-                <Row k="Rolled back to">
+                <DetailRow icon={ArrowCounterClockwiseIcon} label="Rolled back to">
                   <DeploymentLink id={d.rollbackOf} />
-                </Row>
+                </DetailRow>
               ) : null}
               {d.retryOf ? (
-                <Row k="Retry of">
+                <DetailRow icon={ArrowClockwiseIcon} label="Retry of">
                   <DeploymentLink id={d.retryOf} />
-                </Row>
+                </DetailRow>
               ) : null}
-            </dl>
-            <div>
-              <p className="mb-2 text-[12px] font-medium text-muted-foreground">
-                Events
-              </p>
-              {d.events.length ? (
-                <ul className="space-y-1.5">
-                  {d.events.map((e, i) => (
-                    <li key={i} className="flex gap-3 text-[12.5px]">
-                      <span className="w-16 shrink-0 font-mono text-[11.5px] text-muted-foreground">
-                        {clock(e.at)}
-                      </span>
-                      <span className="min-w-0">
-                        <span
-                          className={`font-medium ${e.type === "Warning" ? "text-warning" : ""}`}
-                        >
-                          {e.reason}
-                        </span>{" "}
-                        <span className="text-muted-foreground">
-                          {e.message}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-muted-foreground">None yet.</p>
-              )}
-            </div>
-          </div>
+            </>
+          ) : null}
+        </Group>
+        {open ? (
+          <Group>
+            {d.events.length ? (
+              d.events.map((e, i) => (
+                <div key={i} className="flex gap-3 px-3.5 py-2 text-[12.5px]">
+                  <span className="w-16 shrink-0 pt-px font-mono text-[11.5px] text-muted-foreground">
+                    {clock(e.at)}
+                  </span>
+                  <span className="min-w-0">
+                    <span className={`font-medium ${e.type === "Warning" ? "text-warning" : ""}`}>
+                      {e.reason}
+                    </span>{" "}
+                    <span className="text-muted-foreground">{e.message}</span>
+                  </span>
+                </div>
+              ))
+            ) : (
+              <DetailRow icon={ListBulletsIcon} label="Events">
+                <span className="text-muted-foreground">None yet</span>
+              </DetailRow>
+            )}
+          </Group>
         ) : null}
-      </section>
+      </div>
     </Layered>
-  );
-}
-
-function Row({ k, children }: { k: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 gap-3">
-      <dt className="w-28 shrink-0 text-muted-foreground">{k}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
   );
 }
 
