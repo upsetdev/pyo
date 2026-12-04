@@ -1,7 +1,6 @@
 import { AppLink } from "~/components/ui/AppLink";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { Segmented } from "~/components/ui/Field";
-import { fetchPreview } from "~/lib/pyo/backend";
 import { Layered } from "~/components/ui/Layered";
 import {
   ArrowClockwiseIcon,
@@ -78,9 +77,9 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/")({
   component: AppOverview,
 });
 
-// Like a project page on Vercel: the live version with a preview (and a
-// one-click rollback), then its traffic, how hard it's working, and the
-// latest deployments.
+// Like a project page on Vercel: the live version (with a one-click
+// rollback) beside how hard it's working, then its traffic and the latest
+// deployments.
 
 function AppOverview() {
   const serviceId = serviceIdOf(Route.useParams());
@@ -89,20 +88,17 @@ function AppOverview() {
   const [rollbackTo, setRollbackTo] = useState<Deployment | null>(null);
   const app = s.services.find((a) => a.id === serviceId);
   if (!app) return null;
-  const project = s.projects.find((p) => p.id === app.projectId);
   const current = s.deployments.find((d) => d.id === app.currentDeploymentId);
   const active = activeDeploymentFor(s, app.id);
   const deployments = s.deployments
     .filter((d) => d.serviceId === app.id)
     .sort((a, b) => b.createdAt - a.createdAt);
-  const port = app.ports[0]?.containerPort;
-  const host = `${app.name}.${project?.namespace ?? "default"}.svc.cluster.local${port ? `:${port}` : ""}`;
 
   const previous = previousVersion(s, app.id);
   const latest = deployments[0];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <Attention
         app={app}
         activeId={active?.id}
@@ -111,17 +107,16 @@ function AppOverview() {
         s={s}
         onRollback={setRollbackTo}
       />
-      <Production
-        app={app}
-        current={current}
-        host={host}
-        previous={active ? undefined : previous}
-        onRollback={setRollbackTo}
-      />
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
-        {app.workloadKind === "CronJob" ? null : <AnalyticsCard app={app} />}
+      <div className="grid items-start gap-7 lg:grid-cols-2">
+        <Production
+          app={app}
+          current={current}
+          previous={active ? undefined : previous}
+          onRollback={setRollbackTo}
+        />
         <Resources app={app} s={s} />
       </div>
+      {app.workloadKind === "CronJob" ? null : <AnalyticsCard app={app} />}
       {app.workloadKind !== "CronJob" && hasPublicPorts(app) ? (
         <ConnectionsCard app={app} />
       ) : null}
@@ -159,13 +154,11 @@ function AppOverview() {
 function Production({
   app,
   current,
-  host,
   previous,
   onRollback,
 }: {
   app: Application;
   current?: Deployment;
-  host: string;
   previous?: Deployment;
   onRollback: (d: Deployment) => void;
 }) {
@@ -176,8 +169,6 @@ function Production({
   const want = stopped ? 0 : desiredReplicas(app);
   const ready = app.runtime.readyReplicas;
   const domains = app.domains;
-  const live = domains.find((d) => d.status === "active");
-  const up = app.status === "running" || app.status === "degraded";
   const src = current?.source ?? app.source;
 
   const places = servicePlaces(s, app);
@@ -221,20 +212,7 @@ function Production({
         ) : null
       }
     >
-      <div
-        aria-label="Production"
-        className={`grid gap-2 ${cron ? "" : "md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"}`}
-      >
-        {cron ? null : (
-          <div className="rounded-xl bg-muted p-2">
-            <Preview
-              serviceId={app.id}
-              url={live && up ? domainUrl(live) : undefined}
-              name={app.name}
-            />
-          </div>
-        )}
-        <Group>
+      <Group>
           <DetailRow icon={StatusIcon} label="Status">
             {current ? (
               <>
@@ -359,75 +337,8 @@ function Production({
               </>
             )}
           </DetailRow>
-        </Group>
-      </div>
+      </Group>
     </Layered>
-  );
-}
-
-/** The preview's frame when there's nothing to show yet: theme surfaces only. */
-function PreviewBlank({ children, pulse = false }: { children: ReactNode; pulse?: boolean }) {
-  return (
-    <div className={`absolute inset-0 flex flex-col items-center justify-center gap-2 bg-accent/60 text-center ${pulse ? "motion-safe:animate-pulse" : ""}`}>
-      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <GlobeSimpleIcon size={18} />
-      </span>
-      {children}
-    </div>
-  );
-}
-
-/** The live site, shrunk into a card; a placeholder when there's nothing public. */
-function Preview({ serviceId, url, name }: { serviceId: string; url?: string; name: string }) {
-  const [loaded, setLoaded] = useState(false);
-  // Many sites refuse to be framed; then the browser would show its own grey error page.
-  const check = useQuery(`preview:${serviceId}:${url ?? ""}`, () =>
-    url ? fetchPreview(serviceId) : Promise.resolve({ frameable: false, reason: "none" }),
-  );
-  const frameable = check.status === "success" && check.data.frameable;
-  const host = url?.replace(/^https?:\/\//, "") ?? "";
-  if (!url)
-    return (
-      <div className="relative aspect-[16/10] overflow-hidden rounded-lg">
-        <PreviewBlank>
-          <p className="px-6 text-[12.5px] text-muted-foreground">No public preview of {name}. Add a domain to see the site here.</p>
-        </PreviewBlank>
-      </div>
-    );
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={`Open ${url}`}
-      className="group relative block aspect-[16/10] overflow-hidden rounded-lg bg-accent"
-    >
-      {!frameable || !loaded ? (
-        <PreviewBlank pulse={check.status === "loading" || (frameable && !loaded)}>
-          <p className="px-6 font-mono text-[12px] text-foreground/80">{host}</p>
-          {check.status !== "loading" && !frameable ? (
-            <p className="px-6 text-[12px] text-muted-foreground">
-              {check.status === "success" && check.data.reason === "refused"
-                ? "This site doesn't allow previews. Open it to see it."
-                : "No preview right now. Open the site to see it."}
-            </p>
-          ) : null}
-        </PreviewBlank>
-      ) : null}
-      {/* Rendered at 3x and scaled down, so it reads like a desktop screenshot. */}
-      {frameable ? (
-      <iframe
-        src={url}
-        title={`Preview of ${name}`}
-        sandbox="allow-scripts"
-        loading="lazy"
-        tabIndex={-1}
-        onLoad={() => setLoaded(true)}
-        className={`pointer-events-none absolute left-0 top-0 h-[300%] w-[300%] origin-top-left scale-[0.3333] border-0 bg-white transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
-      />
-      ) : null}
-      <span className="absolute inset-0 transition-colors group-hover:bg-black/5" />
-    </a>
   );
 }
 
