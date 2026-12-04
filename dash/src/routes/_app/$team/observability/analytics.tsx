@@ -33,7 +33,7 @@ import { compact, plural } from "~/lib/pyo/format";
 import { countryName } from "~/lib/pyo/location";
 import { useQuery } from "~/lib/pyo/query";
 import { oneByHostname } from "~/lib/pyo/hosts";
-import { servicesIn, clustersIn, projectsIn, usePyo } from "~/lib/pyo/store";
+import { servicesIn, clustersIn, currentTeam, projectsIn, usePyo } from "~/lib/pyo/store";
 import type { TimeRange } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
 
@@ -314,7 +314,13 @@ function AnalyticsPage() {
               />
             </Group>
           ) : q.data ? (
-            <Loaded data={q.data} origin={origin} originFor={originFor} logsFor={logsFor} />
+            <Loaded
+              data={q.data}
+              origin={origin}
+              originFor={originFor}
+              logsFor={logsFor}
+              ipMode={currentTeam(s)?.observability?.ipMode ?? q.data.summary.ipMode}
+            />
           ) : null}
         </>
       )}
@@ -329,11 +335,14 @@ function Loaded({
   origin,
   originFor,
   logsFor,
+  ipMode,
 }: {
   data: AnalyticsResponse;
   origin: string;
   originFor: (host?: string) => string;
   logsFor: (q: string, status?: "5xx") => string;
+  /** What the team keeps of IP addresses, as its settings say now. */
+  ipMode?: "none" | "anonymized" | "full";
 }) {
   const now = data;
   const prev = { summary: data.previous };
@@ -592,19 +601,20 @@ function Loaded({
         <Card
           title="IPs"
           summary={
-            a.ipMode === "anonymized"
+            ipMode === "anonymized"
               ? "Addresses with the last part removed"
-              : a.ipMode === "full"
+              : ipMode === "full"
                 ? `Requests from ${plural(a.ips?.length ?? 0, "address", "addresses")}`
-                : "Addresses aren't kept"
+                : "IP addresses aren't stored"
           }
           column="Requests"
           mono
           empty={
-            a.ipMode === "none" || !a.ipMode ? (
-              <>
-                Turn them on in <MenuPath steps={["Settings", "Observability"]} />.
-              </>
+            ipMode === "none" ? (
+              <span>
+                Choose to store them in{" "}
+                <MenuPath steps={["Settings", "Observability", "IP addresses"]} />.
+              </span>
             ) : undefined
           }
           rows={(a.ips ?? []).map((p) => ({ key: p.ip, label: p.ip, text: p.ip, tip: p.ip, value: p.requests }))}
