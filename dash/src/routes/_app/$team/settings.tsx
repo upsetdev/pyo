@@ -40,11 +40,11 @@ function SettingsLayout() {
       ]}
     />
   );
-  // General: the grouped column (Grouped.tsx). The other tabs keep the
-  // panels until they're redone the same way.
-  if (pathname === "/settings")
+  // General and Observability: the grouped column (Grouped.tsx). Billing
+  // keeps the panels until it's redone the same way.
+  if (pathname === "/settings" || pathname === "/settings/observability")
     return (
-      <GroupedPage title="Settings" actions={tabs}>
+      <GroupedPage title={TITLES[pathname] ?? "Settings"} actions={tabs}>
         <Outlet />
       </GroupedPage>
     );
