@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(older_kernel_key(&names, &fc, &current, &rest).unwrap(), "fc1.18.0-none-net-1c-512m-2048d");
         let names = vec!["fc1.18.0-koldk-none-net-1c-512m-2048d".to_owned(), current.clone()];
         assert_eq!(older_kernel_key(&names, &fc, &current, &rest).unwrap(), "fc1.18.0-koldk-none-net-1c-512m-2048d");
-        assert!(older_kernel_key(&[current.clone()], &fc, &current, &rest).is_none());
+        assert!(older_kernel_key(std::slice::from_ref(&current), &fc, &current, &rest).is_none());
         assert_eq!(snapshot_shape("fc1.18.0-none-net-2c-1024m-4096d"), Some((true, 2, 1024, 4096)));
         assert_eq!(snapshot_shape("fc1.18.0-kab12-t2-1c-512m-2048d"), Some((false, 1, 512, 2048)));
         assert_eq!(snapshot_shape("fc1.18.0-none-net-1c-512m-2048d.tmp"), None);
