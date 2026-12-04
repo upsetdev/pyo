@@ -27,7 +27,8 @@ import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Select } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
-import { EmptyState, Meter, PageHeader, Panel } from "~/components/ui/Panel";
+import { EmptyState, Meter, Panel } from "~/components/ui/Panel";
+import { GroupedPage } from "~/components/ui/Grouped";
 import {
   RouteTabs,
   SearchInput,
@@ -51,20 +52,17 @@ import type { ClusterServer, Workload, WorkloadStatus } from "~/lib/pyo/types";
 import { EntityLink } from "./common";
 import { currentSlug } from "~/lib/pyo/paths";
 
-export function InfraHeader({
+export function InfraPage({
   actions,
   description,
+  children,
 }: {
   actions?: ReactNode;
   description?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Clusters"
-        description={description}
-        actions={actions}
-      />
+    <GroupedPage wide title="Clusters" subtitle={description} actions={actions}>
       <RouteTabs
         label="Infrastructure sections"
         tabs={[
@@ -74,7 +72,8 @@ export function InfraHeader({
           { label: "Volumes", to: "/clusters/storage" },
         ]}
       />
-    </div>
+      {children}
+    </GroupedPage>
   );
 }
 

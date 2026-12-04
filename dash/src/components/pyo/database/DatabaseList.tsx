@@ -13,14 +13,8 @@ import { CARD_HOVER } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
 import { Badge, Dot } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
-import { ListSection } from "~/components/ui/Layered";
-import {
-  EmptyState,
-  NoMatches,
-  Page,
-  PageHeader,
-  Panel,
-} from "~/components/ui/Panel";
+import { Group, GroupedPage } from "~/components/ui/Grouped";
+import { EmptyState, NoMatches } from "~/components/ui/Panel";
 import { SearchInput } from "~/components/ui/Table";
 import { plural } from "~/lib/pyo/format";
 import { DB_SECTION, databaseHref, usePyo } from "~/lib/pyo/store";
@@ -57,29 +51,31 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
   }, [all, query, s.clusters]);
 
   return (
-    <Page>
-      <PageHeader
-        title={title}
-        actions={
-          <ButtonLink href={newHref} size="sm" variant="secondary">
-            <PlusIcon size={13} weight="bold" /> New database
-          </ButtonLink>
-        }
-      />
-      {all.length ? (
-        <ListSection
-          toolbar={
+    <GroupedPage
+      wide
+      title={all.length ? `${title} · ${all.length}` : title}
+      actions={
+        <>
+          {all.length > 1 ? (
             <SearchInput
               value={query}
               onChange={setQuery}
               shortcut="/"
-              placeholder={`Search ${plural(all.length, "database")}…`}
-              className="min-w-0 flex-1 basis-full sm:basis-0"
+              placeholder="Search"
+              label="Search databases"
+              className="w-48"
             />
-          }
-        >
+          ) : null}
+          <ButtonLink href={newHref} size="sm" variant="secondary">
+            <PlusIcon size={13} weight="bold" /> New database
+          </ButtonLink>
+        </>
+      }
+    >
+      {all.length ? (
+        <>
           {rows.length ? (
-            <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {rows.map((d) => (
                 <DatabaseCard key={d.id} d={d} cluster={cluster(d.clusterId)} />
               ))}
@@ -91,9 +87,9 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
               onClear={() => setQuery("")}
             />
           )}
-        </ListSection>
+        </>
       ) : (
-        <Panel>
+        <Group>
           <EmptyState
             icon={DatabaseIcon}
             title={`No ${title} databases yet`}
@@ -108,9 +104,9 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
               </ButtonLink>
             }
           />
-        </Panel>
+        </Group>
       )}
-    </Page>
+    </GroupedPage>
   );
 }
 

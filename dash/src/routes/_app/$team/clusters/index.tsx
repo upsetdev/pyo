@@ -1,4 +1,3 @@
-import { ListSection } from "~/components/ui/Layered";
 import {
   CaretRightIcon,
   DotsThreeIcon,
@@ -7,6 +6,7 @@ import {
   HardDrivesIcon,
   PlusIcon,
   GraphicsCardIcon,
+  SortAscendingIcon,
 } from "@phosphor-icons/react";
 import { Tags } from "~/components/ui/TagInput";
 import { copyIdItem } from "~/components/pyo/copyId";
@@ -19,7 +19,7 @@ import { SandboxServers } from "~/components/pyo/sandbox/SandboxServers";
 import { CARD_HOVER, useStoredView, ViewToggle } from "~/components/pyo/ProjectCard";
 import { useState } from "react";
 import {
-  InfraHeader,
+  InfraPage,
   ServerRole,
   serverRole,
   serverState,
@@ -32,8 +32,8 @@ import {
 } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Menu } from "~/components/ui/Menu";
-import { Select } from "~/components/ui/Field";
-import { EmptyState, NoMatches, Page, Panel } from "~/components/ui/Panel";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { EmptyState, NoMatches, Panel } from "~/components/ui/Panel";
 import { SearchInput } from "~/components/ui/Table";
 import { gpuCell, gpuText, plural } from "~/lib/pyo/format";
 import { clustersIn, clusterSummary, serversOf, usePyo } from "~/lib/pyo/store";
@@ -57,6 +57,7 @@ const COLS_GPU =
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 md:grid-cols-[minmax(0,1fr)_128px_128px_150px_32px]";
 
 type Filter = "all" | "attention" | "gpu";
+const SORTS = { name: "Name", servers: "Most servers", workloads: "Most workloads" } as const;
 
 /** A cluster's GPUs for its header: "2 GPUs · 1 free". */
 function clusterGpus(servers: ClusterServer[]) {
@@ -159,74 +160,68 @@ function ServersPage() {
   );
 
   return (
-    <Page>
-      <InfraHeader
-        actions={add()}
-        description={
-          clusters.length
-            ? `${plural(allServers.length, "server")} in ${plural(clusters.length, "cluster")} · ${
-                !allServers.length
-                  ? clusters.some((c) => c.status === "pending")
-                    ? "connecting"
-                    : "no servers yet"
-                  : offline
-                    ? `${offline} offline`
-                    : "all online"
-              }`
-            : undefined
-        }
-      />
-
+    <InfraPage
+      actions={add()}
+      description={
+        clusters.length
+          ? `${plural(allServers.length, "server")} in ${plural(clusters.length, "cluster")} · ${
+              !allServers.length
+                ? clusters.some((c) => c.status === "pending")
+                  ? "connecting"
+                  : "no servers yet"
+                : offline
+                  ? `${offline} offline`
+                  : "all online"
+            }`
+          : undefined
+      }
+    >
       {clusters.length ? (
-        <ListSection
-          toolbar={
-            <>
-              <SearchInput
-                value={q}
-                onChange={setQ}
-                placeholder="Search clusters, servers, regions, IPs, tags or GPUs…"
-                className="min-w-0 flex-1 basis-full sm:basis-0"
-              />
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as typeof sort)}
-                  aria-label="Sort clusters"
-                  heading="Sort by"
-                >
-                  <option value="name">Name</option>
-                  <option value="servers">Most servers</option>
-                  <option value="workloads">Most workloads</option>
-                </Select>
-              </div>
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value as Filter)}
-                  aria-label="Show servers"
-                  heading="Show"
-                >
-                  <option value="all">All servers ({allServers.length})</option>
-                  <option
-                    value="attention"
-                    disabled={!attention && filter !== "attention"}
-                  >
-                    Needs attention ({attention})
-                  </option>
-                  <option
-                    value="gpu"
-                    disabled={!gpuServers && filter !== "gpu"}
-                  >
-                    GPU servers ({gpuServers})
-                  </option>
-                </Select>
-              </div>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <SearchInput
+              value={q}
+              onChange={setQ}
+              placeholder="Search clusters, servers, regions, IPs, tags or GPUs"
+              label="Search clusters and servers"
+              className="w-full sm:w-80"
+            />
+            <FilterChip
+              icon={SortAscendingIcon}
+              label={SORTS[sort]}
+              active={false}
+              menuLabel="Sort by"
+              items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
+              value={sort}
+              onChange={(v) => setSort(v as typeof sort)}
+            />
+            <FilterChip
+              icon={HardDrivesIcon}
+              label={
+                filter === "attention"
+                  ? `Needs attention (${attention})`
+                  : filter === "gpu"
+                    ? `GPU servers (${gpuServers})`
+                    : `All servers (${allServers.length})`
+              }
+              active={filter !== "all"}
+              menuLabel="Show"
+              items={[
+                { value: "all", label: `All servers (${allServers.length})` },
+                ...(attention || filter === "attention"
+                  ? [{ value: "attention", label: `Needs attention (${attention})` }]
+                  : []),
+                ...(gpuServers || filter === "gpu" ? [{ value: "gpu", label: `GPU servers (${gpuServers})` }] : []),
+              ]}
+              value={filter}
+              onChange={(v) => setFilter(v as Filter)}
+            />
+            <span className="ml-auto">
               <ViewToggle value={view} onChange={setView} />
-            </>
-          }
-        >
+            </span>
+          </div>
           {groups.length && view === "grid" ? (
-            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {groups.map(({ c }) => (
                 <ClusterCard
                   key={c.id}
@@ -249,7 +244,7 @@ function ServersPage() {
                   <section
                     key={c.id}
                     aria-labelledby={`cl-${c.id}`}
-                    className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+                    className="overflow-hidden rounded-xl bg-muted"
                   >
                     <Link
                       to="/$team/clusters/$clusterId"
@@ -427,7 +422,7 @@ function ServersPage() {
               }}
             />
           )}
-        </ListSection>
+        </div>
       ) : (
         <Panel>
           <EmptyState
@@ -447,7 +442,7 @@ function ServersPage() {
           onClose={() => setCommandFor(null)}
         />
       ) : null}
-    </Page>
+    </InfraPage>
   );
 }
 

@@ -348,7 +348,7 @@ function Versions({
   serviceById: Map<string, Application>;
 }) {
   return (
-    <ul className="list-rows overflow-hidden rounded-lg border border-card-border bg-card text-[12.5px]">
+    <ul className="list-rows overflow-hidden rounded-xl bg-muted text-[12.5px]">
       {r.i.versions.map((v) => (
         <li
           key={v.digest ?? v.image}

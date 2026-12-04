@@ -61,7 +61,7 @@ export function IconTile({
   return (
     <span
       aria-hidden
-      className={`flex ${dims} shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-foreground/85`}
+      className={`flex ${dims} shrink-0 items-center justify-center rounded-lg bg-accent text-foreground/80`}
     >
       <IconCmp size={px} />
     </span>
@@ -127,7 +127,7 @@ export function TemplateLogo({
   return (
     <span
       aria-hidden
-      className={`flex ${dims} shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-foreground/85`}
+      className={`flex ${dims} shrink-0 items-center justify-center rounded-lg bg-accent text-foreground/85`}
     >
       <BrandMark icon={t.logo} size={px} />
     </span>

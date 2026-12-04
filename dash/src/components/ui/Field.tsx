@@ -238,21 +238,21 @@ export function Switch({
       aria-label={label ? undefined : ariaLabel}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`group relative inline-flex h-7 w-[46px] shrink-0 items-center rounded-full p-0.5 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.04)] transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.04)] ${
+      className={`group relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full p-0.5 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.04)] transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.04)] ${
         checked ? "bg-switch-on" : "bg-switch-off"
       }`}
     >
       {/* On/off labels, as iOS draws them: a bar on the green, a ring on the grey. */}
       <span
         aria-hidden
-        className={`absolute left-[11px] top-1/2 h-2.5 w-[1.5px] -translate-y-1/2 rounded-full bg-white transition-opacity duration-200 ${checked ? "opacity-100" : "opacity-0"}`}
+        className={`absolute left-[8px] top-1/2 h-2 w-[1.5px] -translate-y-1/2 rounded-full bg-white transition-opacity duration-200 ${checked ? "opacity-100" : "opacity-0"}`}
       />
       <span
         aria-hidden
-        className={`absolute right-[7px] top-1/2 size-2.5 -translate-y-1/2 rounded-full border-[1.5px] border-muted-foreground/70 transition-opacity duration-200 ${checked ? "opacity-0" : "opacity-100"}`}
+        className={`absolute right-[5px] top-1/2 size-2 -translate-y-1/2 rounded-full border-[1.5px] border-muted-foreground/70 transition-opacity duration-200 ${checked ? "opacity-0" : "opacity-100"}`}
       />
       <span
-        className={`relative inline-block size-6 rounded-full shadow-[0_2px_4px_rgb(0_0_0/0.2),0_0_0_0.5px_rgb(0_0_0/0.06)] transition-[translate,background-color] duration-200 ease-out motion-reduce:transition-none ${checked ? "translate-x-[18px] bg-white" : "translate-x-0 bg-switch-knob"}`}
+        className={`relative inline-block size-[18px] rounded-full shadow-[0_1px_3px_rgb(0_0_0/0.2),0_0_0_0.5px_rgb(0_0_0/0.06)] transition-[translate,background-color] duration-200 ease-out motion-reduce:transition-none ${checked ? "translate-x-4 bg-white" : "translate-x-0 bg-switch-knob"}`}
       />
     </button>
   );

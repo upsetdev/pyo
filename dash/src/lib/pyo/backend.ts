@@ -787,12 +787,6 @@ export const fetchGitBuildFile = (q: {
     `/api/v1/git/build-file?${new URLSearchParams(q)}`,
   );
 
-/** Whether the app's site can be shown in a frame (the API asks the site). */
-export const fetchPreview = (serviceId: string) =>
-  request<{ frameable: boolean; reason?: string }>(
-    `/api/v1/services/${encodeURIComponent(serviceId)}/preview`,
-  );
-
 /** A database's part, as its logs tell it. */
 export type DbRole = "primary" | "replica" | "read" | "pooler" | "read-pooler" | "sentinel" | "proxy" | "backup" | "import" | "other";
 export type DbLogLine = {

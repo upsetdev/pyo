@@ -846,7 +846,7 @@ export function WafSection({ app }: { app: Application }) {
       >
         {/* Off, only the header shows; on, the settings open below it. */}
         <Reveal open={on} id={bodyId}>
-          <div className="min-w-0 overflow-hidden rounded-[14px] border border-card-border bg-card shadow-card">
+          <div className="min-w-0 overflow-hidden rounded-xl bg-muted">
             {on && app.wafState?.state === "failed" ? (
               <div className="px-4 pt-3">
                 <Callout tone="warning">{app.wafState.message || "The WAF couldn't start on this cluster."}</Callout>

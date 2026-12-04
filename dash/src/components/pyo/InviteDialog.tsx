@@ -1,7 +1,17 @@
+import {
+  CodeIcon,
+  CrownIcon,
+  EnvelopeSimpleIcon,
+  EyeIcon,
+  type Icon,
+  LinkSimpleIcon,
+  ShieldStarIcon,
+  UserCheckIcon,
+} from "@phosphor-icons/react";
 import { useState } from "react";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
-import { Field, Input, Select } from "~/components/ui/Field";
+import { ChoiceRow, Footnotes, Group, Section } from "~/components/ui/Grouped";
 import { copyText } from "~/lib/pyo/clipboard";
 import { api, membersIn, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
@@ -26,6 +36,14 @@ export const ROLES: { value: Role; label: string; body: string }[] = [
   },
   { value: "viewer", label: "Viewer", body: "Read-only access." },
 ];
+
+/** Each role's icon, wherever roles are listed. */
+export const ROLE_ICONS: Record<Role, Icon> = {
+  owner: CrownIcon,
+  admin: ShieldStarIcon,
+  developer: CodeIcon,
+  viewer: EyeIcon,
+};
 
 /** The sign-up link for an invited address, on this dashboard. */
 export async function copyInviteLink(link: string) {
@@ -76,11 +94,8 @@ export function InviteDialog({
       open={open}
       onClose={close}
       title="Invite member"
-      description={
-        s.email
-          ? "Existing users are added right away."
-          : "Email isn't set up, so share the sign-up link with them."
-      }
+      width="max-w-md"
+      bare
       onSubmit={async () => {
         setTouched(true);
         if (error || sending) return;
@@ -112,37 +127,53 @@ export function InviteDialog({
         </>
       }
     >
-      <div className="space-y-4">
-        <Field label="Email" error={touched ? error || undefined : undefined}>
-          {(p) => (
-            <Input
-              {...p}
-              type="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                setSent(false);
-              }}
-              placeholder="teammate@company.com"
-            />
-          )}
-        </Field>
-        <Field label="Role" hint={ROLES.find((r) => r.value === role)?.body}>
-          {(p) => (
-            <Select
-              {...p}
-              value={role}
-              onChange={(e) => setRole(e.target.value as Role)}
-            >
-              {ROLES.filter((r) => r.value !== "owner").map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      </div>
+      <Section label="Email">
+        <label
+          className={`flex h-11 items-center gap-2.5 rounded-xl bg-card px-3 ring-1 transition-shadow focus-within:ring-2 focus-within:ring-primary/60 ${touched && error ? "ring-destructive/70" : "ring-card-border"}`}
+        >
+          <EnvelopeSimpleIcon size={16} className="shrink-0 text-muted-foreground" aria-hidden />
+          <input
+            type="email"
+            aria-label="Email"
+            aria-invalid={touched && !!error}
+            autoFocus
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setSent(false);
+            }}
+            placeholder="teammate@company.com"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/70"
+          />
+        </label>
+        {touched && error ? <p className="px-1 text-[12px] text-destructive">{error}</p> : null}
+      </Section>
+      <Section label="Role">
+        <Group>
+          <div role="radiogroup" aria-label="Role" className="[&>*+*]:border-t [&>*+*]:border-divider">
+            {ROLES.filter((r) => r.value !== "owner").map((r) => (
+              <ChoiceRow
+                key={r.value}
+                name="invite-role"
+                value={r.value}
+                checked={role === r.value}
+                onSelect={(v) => setRole(v as Role)}
+                icon={ROLE_ICONS[r.value]}
+                title={r.label}
+                subtitle={r.body}
+              />
+            ))}
+          </div>
+        </Group>
+        <Footnotes
+          items={[
+            s.email
+              ? { icon: EnvelopeSimpleIcon, text: "They get an email with a link to join." }
+              : { icon: LinkSimpleIcon, text: "Email isn't set up, so you get a sign-up link to send them." },
+            { icon: UserCheckIcon, text: "Someone who already has an account here is added right away." },
+          ]}
+        />
+      </Section>
     </Dialog>
   );
 }

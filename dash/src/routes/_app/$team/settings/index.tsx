@@ -2,8 +2,21 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Select, Switch } from "~/components/ui/Field";
-import { Panel } from "~/components/ui/Panel";
+import {
+  CubeIcon,
+  DownloadSimpleIcon,
+  GearSixIcon,
+  HashIcon,
+  InfoIcon,
+  LinkSimpleIcon,
+  LockSimpleIcon,
+  RobotIcon,
+  TrashIcon,
+  UsersThreeIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
+import { Input, Select, Switch } from "~/components/ui/Field";
+import { Footnotes, Group, Row, Section } from "~/components/ui/Grouped";
 import {
   api,
   clustersIn,
@@ -20,21 +33,6 @@ import { useHosted } from "~/components/pyo/Managed";
 import { toast } from "~/lib/pyo/toast";
 import type { Team } from "~/lib/pyo/types";
 import { CopyButton } from "~/components/ui/Table";
-
-/** A read-only id for the API and MCP tools (their `team` takes either). */
-function IdField({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="mb-1.5 text-[13px] font-medium">{label}</p>
-      <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-muted/40 px-3">
-        <code className="min-w-0 flex-1 truncate font-mono text-[12.5px]">
-          {value}
-        </code>
-        <CopyButton value={value} label={`Copy ${label.toLowerCase()}`} />
-      </div>
-    </div>
-  );
-}
 
 export const Route = createFileRoute("/_app/$team/settings/")({
   component: () => {
@@ -64,31 +62,63 @@ function TeamSettings({ ws }: { ws: Team }) {
     defaultClusterId !== (ws.defaultClusterId ?? "");
   const nameError = !name.trim() ? "Name is required." : "";
 
+  const save = async () => {
+    const res = await api.updateTeam(ws.id, {
+      name: name.trim(),
+      description,
+      defaultClusterId: defaultClusterId || undefined,
+    });
+    if (!res) return;
+    toast({ title: "Team saved" });
+    // A new name can mean a new slug; keep the URL in step.
+    const slug = res.slug ?? getState().teams.find((t) => t.id === ws.id)?.slug;
+    if (slug && slug !== ws.slug)
+      void navigate({ to: "/$team/settings", params: { team: slug }, replace: true });
+  };
+  const discard = () => {
+    setName(ws.name);
+    setDescription(ws.description);
+    setDefaultCluster(ws.defaultClusterId ?? "");
+  };
+
   return (
-    <div className="space-y-4">
-      <Panel title="General" description={admin ? undefined : READ_ONLY}>
-        <div className="space-y-4 p-4">
-          <Field label="Team name" error={nameError || undefined}>
-            {(p) => (
+    <>
+      <Section label="General" icon={GearSixIcon}>
+        <Group>
+          <Row
+            icon={UsersThreeIcon}
+            title="Team name"
+            subtitle={nameError ? <span className="text-destructive">{nameError}</span> : undefined}
+            right={
               <Input
-                {...p}
+                aria-label="Team name"
+                className="!h-8 w-56 !text-[12.5px]"
                 value={name}
                 disabled={!admin}
                 onChange={(e) => setName(e.target.value)}
               />
-            )}
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <IdField label="Team ID" value={ws.id} />
-            <IdField label="Slug" value={ws.slug} />
-          </div>
-          <Field
-            label="Default target cluster"
-            hint="Preselected when deploying."
-          >
-            {(p) => (
+            }
+          />
+          <Row
+            icon={HashIcon}
+            title="Team ID"
+            subtitle={<code className="font-mono text-[11.5px]">{ws.id}</code>}
+            right={<CopyButton value={ws.id} label="Copy team ID" />}
+          />
+          <Row
+            icon={LinkSimpleIcon}
+            title="Slug"
+            subtitle={<code className="font-mono text-[11.5px]">{ws.slug}</code>}
+            right={<CopyButton value={ws.slug} label="Copy slug" />}
+          />
+          <Row
+            icon={CubeIcon}
+            title="Default cluster"
+            subtitle="Preselected when deploying"
+            right={
               <Select
-                {...p}
+                aria-label="Default cluster"
+                className="w-48"
                 value={defaultClusterId}
                 disabled={!admin}
                 onChange={(e) => setDefaultCluster(e.target.value)}
@@ -100,95 +130,79 @@ function TeamSettings({ ws }: { ws: Team }) {
                   </option>
                 ))}
               </Select>
-            )}
-          </Field>
-        </div>
-        {admin ? (
-          <div className="flex justify-end border-t border-border px-4 py-3">
-            <Button
-              size="sm"
-              disabled={!dirty || !!nameError}
-              onClick={async () => {
-                const res = await api.updateTeam(ws.id, {
-                  name: name.trim(),
-                  description,
-                  defaultClusterId: defaultClusterId || undefined,
-                });
-                if (!res) return;
-                toast({ title: "Team saved" });
-                // A new name can mean a new slug; keep the URL in step.
-                const slug =
-                  res.slug ?? getState().teams.find((t) => t.id === ws.id)?.slug;
-                if (slug && slug !== ws.slug)
-                  void navigate({
-                    to: "/$team/settings",
-                    params: { team: slug },
-                    replace: true,
-                  });
-              }}
-            >
-              Save changes
+            }
+          />
+        </Group>
+        {admin && dirty ? (
+          <div className="flex items-center justify-end gap-2 px-1 pt-1">
+            <span className="mr-auto text-[12px] text-muted-foreground">Unsaved changes</span>
+            <Button size="sm" variant="ghost" onClick={discard}>
+              Discard
+            </Button>
+            <Button size="sm" disabled={!!nameError} onClick={() => void save()}>
+              Save
             </Button>
           </div>
         ) : null}
-      </Panel>
+        <Footnotes
+          items={[
+            { icon: InfoIcon, text: "The team ID and slug work wherever the API and MCP tools take a team." },
+            ...(admin ? [] : [{ icon: LockSimpleIcon, text: READ_ONLY }]),
+          ]}
+        />
+      </Section>
       {hosted ? (
-        <Panel title="Agents" description={admin ? undefined : READ_ONLY}>
-          <div className="p-4">
-            <Switch
-              checked={(ws.agentUpdates ?? "auto") === "auto"}
-              disabled={!admin}
-              onChange={(v) => {
-                void api
-                  .updateTeam(ws.id, { agentUpdates: v ? "auto" : "manual" })
-                  .then((r) => {
-                    if (r)
-                      toast({
-                        title: v
-                          ? "Agents update automatically"
-                          : "You choose when agents update",
-                      });
-                  });
-              }}
-              label="Update agents automatically"
-              description="When off, you update each cluster from its settings."
+        <Section label="Agents" icon={RobotIcon}>
+          <Group>
+            <Row
+              icon={DownloadSimpleIcon}
+              title="Update agents automatically"
+              subtitle="When off, you update each cluster from its settings."
+              right={
+                <Switch
+                  ariaLabel="Update agents automatically"
+                  checked={(ws.agentUpdates ?? "auto") === "auto"}
+                  disabled={!admin}
+                  onChange={(v) => {
+                    void api.updateTeam(ws.id, { agentUpdates: v ? "auto" : "manual" }).then((r) => {
+                      if (r)
+                        toast({
+                          title: v ? "Agents update automatically" : "You choose when agents update",
+                        });
+                    });
+                  }}
+                />
+              }
             />
-          </div>
-        </Panel>
+          </Group>
+        </Section>
       ) : null}
       {sandboxServersIn(s, ws.id).length &&
-      (s.user.isAdmin ||
-        (admin && sandboxServersIn(s, ws.id).every((x) => x.teamId))) ? (
+      (s.user.isAdmin || (admin && sandboxServersIn(s, ws.id).every((x) => x.teamId))) ? (
         <SandboxLimitsPanel teamId={ws.id} />
       ) : null}
       {owner ? (
         <>
-          <Panel title="Danger zone" tone="danger">
-            <ul className="list-rows">
-              <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                <div>
-                  <p className="text-[13px] font-medium">Delete team</p>
-                  <p className="text-[12px] text-muted-foreground">
-                    Delete its services first.
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="text-destructive"
-                  disabled={s.teams.length < 2}
-                  title={
-                    s.teams.length < 2
-                      ? "You need at least one team"
-                      : undefined
-                  }
-                  onClick={() => setDeleting(true)}
-                >
-                  Delete team
-                </Button>
-              </li>
-            </ul>
-          </Panel>
+          <Section label="Danger zone" icon={WarningIcon} tone="danger">
+            <Group>
+              <Row
+                icon={TrashIcon}
+                title="Delete team"
+                subtitle={s.teams.length < 2 ? "You need at least one team." : "Delete its services first."}
+                right={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="text-destructive"
+                    disabled={s.teams.length < 2}
+                    onClick={() => setDeleting(true)}
+                  >
+                    Delete
+                  </Button>
+                }
+              />
+            </Group>
+          </Section>
           <ConfirmDialog
             open={deleting}
             onClose={() => setDeleting(false)}
@@ -203,7 +217,7 @@ function TeamSettings({ ws }: { ws: Team }) {
           />
         </>
       ) : null}
-    </div>
+    </>
   );
 }
 

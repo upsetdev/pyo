@@ -5,7 +5,9 @@ import {
   ArrowClockwiseIcon,
   ArrowUpRightIcon,
   ArrowsOutLineHorizontalIcon,
+  ArrowsOutSimpleIcon,
   ChartLineUpIcon,
+  CloudArrowUpIcon,
   DotsThreeIcon,
   MinusIcon,
   PlusIcon,
@@ -32,6 +34,8 @@ import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
 import { EmptyState, Page } from "~/components/ui/Panel";
+import { ServiceIcon } from "~/components/pyo/common";
+import { Dot, serviceLabel, serviceTone } from "~/components/ui/Badge";
 import { StatusNote } from "~/components/ui/StatusNote";
 import {
   deploymentPath,
@@ -45,7 +49,7 @@ import {
 } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { Application } from "~/lib/pyo/types";
-import { cpu, domainUrl, mem } from "~/lib/pyo/format";
+import { cpu, domainUrl, mem, timeAgo } from "~/lib/pyo/format";
 import { seo } from "~/lib/seo";
 import { teamPath, currentSlug } from "~/lib/pyo/paths";
 
@@ -105,145 +109,159 @@ function AppLayout() {
   };
 
   const domain = app.domains.find((d) => d.status === "active");
+  const cron = app.workloadKind === "CronJob";
+  const stopped = app.status === "stopped";
+  const live = s.deployments.find((d) => d.id === app.currentDeploymentId);
+  const deployments = s.deployments.filter((d) => d.serviceId === app.id).length;
+  const tabs = routeTabs(serviceTabs(app), base).map((tab) =>
+    tab.to === `${base}/deployments` && deployments ? { ...tab, count: deployments } : tab,
+  );
 
   return (
-    <Page>
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="truncate text-[24px] font-semibold tracking-tight">
-              {app.name}
-            </h1>
-            <p className="mt-1 text-[13px] text-muted-foreground">
+    <div className="mx-auto w-full max-w-[1120px] px-4 pb-16 pt-8 md:px-6 md:pt-12">
+      {/* Who it is and how it's doing on the left, what to do with it on the right
+          (under it on a phone). */}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="min-w-0 space-y-3">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <ServiceIcon app={app} size="lg" />
+            <div className="min-w-0">
+              <h1 className="truncate text-[24px] font-semibold leading-tight tracking-tight">{app.name}</h1>
+              {domain ? (
+                <a
+                  href={domainUrl(domain)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex max-w-full items-center gap-1 font-mono text-[12.5px] text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <span className="truncate">{domain.hostname}</span>
+                  <ArrowUpRightIcon size={11} className="shrink-0" />
+                </a>
+              ) : (
+                <p className="truncate font-mono text-[12.5px] text-muted-foreground">
+                  {cron ? `${app.schedule} UTC` : `${app.name}.${project?.namespace ?? "default"}`}
+                </p>
+              )}
+            </div>
+          </div>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+            <span className="inline-flex items-center gap-2 text-foreground">
+              <Dot tone={serviceTone[app.status]} /> {serviceLabel[app.status]}
+            </span>
+            <span className="min-w-0">
               {parent ? (
                 <>
                   Preview of{" "}
-                  <AppLink
-                    href={servicePath(parent.id, "previews")}
-                    className="text-foreground hover:text-primary"
-                  >
+                  <AppLink href={servicePath(parent.id, "previews")} className="hover:text-foreground">
                     {parent.name}
                   </AppLink>{" "}
-                  in{" "}
+                  ·{" "}
                 </>
-              ) : (
-                <>Service in </>
-              )}
+              ) : null}
               {project ? (
                 <Link
                   to="/$team/$projectId"
                   params={{ team: currentSlug(), ...projectParams(project.id) }}
-                  className="text-foreground hover:text-primary"
+                  className="hover:text-foreground"
                 >
                   {project.name}
                 </Link>
               ) : (
-                "a deleted project"
+                "Deleted project"
               )}
               {cluster ? (
                 <>
-                  {" "}
-                  on{" "}
+                  {" · "}
                   <Link
                     to="/$team/clusters/$clusterId"
                     params={{ team: currentSlug(), clusterId: cluster.name }}
-                    className="text-foreground hover:text-primary"
+                    className="hover:text-foreground"
                   >
                     {cluster.name}
                   </Link>
                 </>
               ) : null}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {domain && app.status !== "stopped" ? (
-              <a
-                href={domainUrl(domain)}
-                target="_blank"
-                rel="noreferrer"
-                className={buttonClass("secondary", "sm")}
-              >
-                Visit <ArrowUpRightIcon size={12} weight="bold" />
-              </a>
-            ) : null}
-            {current &&
-            app.status !== "stopped" &&
-            app.workloadKind !== "CronJob" ? (
-              <ButtonLink
-                href={`${base}/terminal`}
-                size="sm"
-                variant="secondary"
-                title="Open a shell in a running replica"
-              >
-                <TerminalWindowIcon size={13} /> Terminal
-              </ButtonLink>
-            ) : null}
-            {current && app.workloadKind !== "CronJob" ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!!active}
-                title={
-                  active
-                    ? "A deploy is running"
-                    : "Change how many replicas run"
-                }
-                onClick={() => setScaling(true)}
-              >
-                <ArrowsOutLineHorizontalIcon size={13} /> Scale
-              </Button>
-            ) : null}
-            {active ? (
-              <ButtonLink
-                href={deploymentPath(active.id)}
-                size="sm"
-                variant="secondary"
-              >
-                View rollout
-              </ButtonLink>
-            ) : (
-              <Button size="sm" onClick={deploy}>
-                {app.status === "stopped" ? "Start" : "Deploy"}
+            </span>
+            {live ? <span>Deployed {timeAgo(live.finishedAt ?? live.createdAt)}</span> : null}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {active ? (
+            <ButtonLink href={deploymentPath(active.id)} size="sm" variant="secondary">
+              View rollout
+            </ButtonLink>
+          ) : (
+            <Button size="sm" onClick={deploy}>
+              <CloudArrowUpIcon size={14} /> {stopped ? "Start" : "Deploy"}
+            </Button>
+          )}
+          {current ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={stopped || !!active}
+              onClick={() => setConfirm("restart")}
+            >
+              <ArrowClockwiseIcon size={13} /> {cron ? "Run now" : "Restart"}
+            </Button>
+          ) : null}
+          {current && !cron ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!!active}
+              title={active ? "A deploy is running" : "Change how many replicas run"}
+              onClick={() => setScaling(true)}
+            >
+              <ArrowsOutSimpleIcon size={13} /> Scale
+            </Button>
+          ) : null}
+          <Menu
+            label="More actions"
+            items={[
+              ...(current && !stopped && !cron
+                ? [
+                    {
+                      label: "Terminal",
+                      icon: <TerminalWindowIcon size={14} />,
+                      href: `${base}/terminal`,
+                    },
+                  ]
+                : []),
+              {
+                label: cron ? "Pause" : "Stop",
+                icon: <StopIcon size={14} />,
+                disabled: stopped || !!active,
+                onSelect: () => setConfirm("stop"),
+              },
+              ...(!cron && app.domains.length
+                ? [
+                    {
+                      label: "View analytics",
+                      icon: <ChartLineUpIcon size={14} />,
+                      href: `${base}/analytics`,
+                    },
+                  ]
+                : []),
+              copyIdItem("Service", app.id),
+              copyIdItem("Project", app.projectId),
+              { type: "separator" as const },
+              {
+                label: "Delete",
+                icon: <TrashIcon size={14} />,
+                danger: true,
+                onSelect: () => setConfirm("delete"),
+              },
+            ]}
+            trigger={(t) => (
+              <Button {...t} variant="secondary" size="icon">
+                <DotsThreeIcon size={16} weight="bold" />
               </Button>
             )}
-            <Menu
-              label="More actions"
-              items={[
-                {
-                  label: app.workloadKind === "CronJob" ? "Run now" : "Restart",
-                  icon: <ArrowClockwiseIcon size={14} />,
-                  disabled: app.status === "stopped" || !!active,
-                  onSelect: () => setConfirm("restart"),
-                },
-                {
-                  label: app.workloadKind === "CronJob" ? "Pause" : "Stop",
-                  icon: <StopIcon size={14} />,
-                  disabled: app.status === "stopped" || !!active,
-                  onSelect: () => setConfirm("stop"),
-                },
-                {
-                  label: "View analytics",
-                  icon: <ChartLineUpIcon size={14} />,
-                  href: `${base}/analytics`,
-                },
-                copyIdItem("Service", app.id),
-                copyIdItem("Project", app.projectId),
-                { type: "separator" },
-                {
-                  label: "Delete",
-                  icon: <TrashIcon size={14} />,
-                  danger: true,
-                  onSelect: () => setConfirm("delete"),
-                },
-              ]}
-              trigger={(t) => (
-                <Button {...t} variant="secondary" size="icon">
-                  <DotsThreeIcon size={16} weight="bold" />
-                </Button>
-              )}
-            />
-          </div>
+          />
         </div>
+      </div>
+      <div className="mt-6 space-y-4 empty:hidden">
         {app.pendingChanges && !active ? (
           <StatusNote
             label="Unapplied changes"
@@ -272,12 +290,13 @@ function AppLayout() {
             }
           />
         ) : null}
-        <RouteTabs
-          label="Service sections"
-          tabs={routeTabs(serviceTabs(app), base)}
-        />
       </div>
-      <Outlet />
+      <div className="mt-6">
+        <RouteTabs label="Service sections" tabs={tabs} />
+      </div>
+      <div className="mt-7">
+        <Outlet />
+      </div>
       <ScaleDialog
         key={String(scaling)}
         app={app}
@@ -319,7 +338,7 @@ function AppLayout() {
           })
         }
       />
-    </Page>
+    </div>
   );
 }
 

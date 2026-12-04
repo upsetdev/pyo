@@ -60,7 +60,7 @@ function BuildersPage() {
 
       {builders.length ? (
         <Layered bare>
-          <ul className="list-rows overflow-hidden rounded-[14px] border border-card-border bg-card">
+          <ul className="list-rows overflow-hidden rounded-xl bg-muted">
             {builders.map((b) => (
               <BuilderRow
                 key={b.id}

@@ -114,7 +114,7 @@ function Domains({ app }: { app: Application }) {
     (!!removing?.dnsRecord?.mine || !!removing?.dnsRecord?.previous?.length);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-7">
       <Panel
         title="Domains"
 

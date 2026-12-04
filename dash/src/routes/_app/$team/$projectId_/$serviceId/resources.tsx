@@ -185,7 +185,7 @@ function Resources({ app }: { app: Application }) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-7">
       <Panel title="Servers">
         <ServersPicker
           only={only}

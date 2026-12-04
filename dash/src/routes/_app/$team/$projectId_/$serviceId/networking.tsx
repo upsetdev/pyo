@@ -3,7 +3,9 @@ import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFram
 import { useState } from "react";
 import { PortEditor, publicPortError } from "~/components/pyo/editors";
 import { Button } from "~/components/ui/Button";
-import { Field, Input } from "~/components/ui/Field";
+import { TimerIcon } from "@phosphor-icons/react";
+import { Input } from "~/components/ui/Field";
+import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
 import { KeyValue, Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import type { DraftPort } from "~/lib/pyo/draft";
@@ -92,7 +94,7 @@ function Networking({ app }: { app: Application }) {
   const exposed = off ? [] : rows.filter((p) => p.exposure !== "internal");
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-7">
       <Panel title="Internal address">
         <KeyValue
           items={[
@@ -185,38 +187,40 @@ function RequestTimeout({ app }: { app: Application }) {
   const valid = /^\d+$/.test(v) && Number(v) <= MAX_TIMEOUT;
   const dirty = v !== saved;
   return (
-    <Panel
-      title="Request timeout"
-      actions={
-        <Button
-          size="xs"
-          disabled={!dirty || !valid}
-          onClick={() => {
-            api.updateService(app.id, { requestTimeout: Number(v) });
-            toast({ title: "Request timeout saved" });
-          }}
-        >
-          Save
-        </Button>
-      }
-    >
-      <div className="grid gap-4 p-4 sm:grid-cols-2">
-        <Field
-          label="Seconds"
-          hint={`Default ${DEFAULT_TIMEOUT}. 0 means no limit.`}
-          error={valid ? undefined : `Use 0 to ${MAX_TIMEOUT}.`}
-        >
-          {(p) => (
+    <Section label="Request timeout" icon={TimerIcon}>
+      <Group>
+        <Row
+          icon={TimerIcon}
+          title="Seconds"
+          subtitle={
+            valid ? (
+              `Default ${DEFAULT_TIMEOUT}. 0 means no limit.`
+            ) : (
+              <span className="text-destructive">Use 0 to {MAX_TIMEOUT}.</span>
+            )
+          }
+          right={
             <Input
-              {...p}
+              aria-label="Request timeout in seconds"
               mono
               inputMode="numeric"
+              className="!h-8 w-24 !text-[12px]"
               value={value}
               onChange={(e) => setValue(e.target.value)}
             />
-          )}
-        </Field>
-      </div>
-    </Panel>
+          }
+        />
+      </Group>
+      {dirty ? (
+        <SaveBar
+          disabled={!valid}
+          onDiscard={() => setValue(saved)}
+          onSave={() => {
+            api.updateService(app.id, { requestTimeout: Number(v) });
+            toast({ title: "Request timeout saved" });
+          }}
+        />
+      ) : null}
+    </Section>
   );
 }

@@ -1,23 +1,25 @@
 import {
+  CrownIcon,
   DotsThreeIcon,
+  EnvelopeSimpleIcon,
   KeyIcon,
   LinkIcon,
   PaperPlaneTiltIcon,
+  ShieldCheckIcon,
   UserMinusIcon,
   UserPlusIcon,
+  UsersThreeIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { UserAvatar } from "~/components/ui/UserAvatar";
 import { useState } from "react";
 import { TimeAgo } from "~/components/pyo/common";
-import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Select } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
-import { Page, PageHeader, Panel } from "~/components/ui/Panel";
+import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { seo } from "~/lib/seo";
-import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { copyText } from "~/lib/pyo/clipboard";
 import { api, membersIn, roleIn, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
@@ -25,17 +27,14 @@ import type { Role, TeamMember } from "~/lib/pyo/types";
 import {
   copyInviteLink,
   InviteDialog,
+  ROLE_ICONS,
   ROLES,
 } from "~/components/pyo/InviteDialog";
 
+
 export const Route = createFileRoute("/_app/$team/members")({
   head: () => ({ meta: seo({ title: "Members" }) }),
-  component: () => (
-    <Page width="max-w-4xl">
-      <PageHeader title="Members" />
-      <Members />
-    </Page>
-  ),
+  component: Members,
 });
 
 function Members() {
@@ -64,167 +63,123 @@ function Members() {
       toast({ tone: "error", title: "Couldn't copy", description: url });
     }
   };
-  return (
-    <div className="space-y-4">
-      <Panel
-        title="Members"
-
-        actions={
-          <Button
-            size="xs"
-            variant="secondary"
-            onClick={() => setInviting(true)}
-          >
-            <UserPlusIcon size={12} /> Invite
-          </Button>
+  const memberRow = (m: TeamMember) => {
+    const lastOwner = m.role === "owner" && owners === 1;
+    return (
+      <Row
+        key={m.id}
+        iconNode={<UserAvatar name={m.name} email={m.email} gravatar={m.gravatar} size={32} />}
+        bareIcon
+        title={m.name || m.email}
+        subtitle={
+          <>
+            {m.name ? `${m.email} · ` : ""}
+            {m.status === "invited" ? "Invited " : "Joined "}
+            <TimeAgo at={m.joinedAt} />
+          </>
         }
-      >
-        <Table>
-          <thead>
-            <tr>
-              <Th>Member</Th>
-              <Th>Role</Th>
-              <Th>Status</Th>
-              <Th>Joined</Th>
-              <Th className="w-10">
-                <span className="sr-only">Actions</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((m) => {
-              const lastOwner = m.role === "owner" && owners === 1;
-              return (
-                <Tr key={m.id}>
-                  <Td>
-                    <div className="flex items-center gap-3">
-                      <UserAvatar
-                        name={m.name}
-                        email={m.email}
-                        gravatar={m.gravatar}
-                        size={28}
-                      />
-                      <div className="min-w-0">
-                        <p className="font-medium">{m.name || m.email}</p>
-                        {m.name ? (
-                          <p className="text-[11.5px] text-muted-foreground">
-                            {m.email}
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-                  </Td>
-                  <Td>
-                    <Select
-                      className="w-auto"
-                      value={m.role}
-                      disabled={lastOwner}
-                      aria-label={`Role of ${m.email}`}
-                      onChange={(e) => {
-                        api.updateMemberRole(m.id, e.target.value as Role);
-                        toast({
-                          title: `${m.name || m.email} is now ${e.target.value}`,
-                        });
-                      }}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r.value} value={r.value}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Td>
-                  <Td>
-                    {m.status === "invited" ? (
-                      <Badge tone="warning">Invited</Badge>
-                    ) : (
-                      <Badge tone="success">Active</Badge>
-                    )}
-                  </Td>
-                  <Td className="text-muted-foreground">
-                    <TimeAgo at={m.joinedAt} />
-                  </Td>
-                  <Td>
-                    <Menu
-                      label={`Actions for ${m.email}`}
-                      items={[
-                        ...(m.status === "invited"
-                          ? [
-                              {
-                                label: "Resend invite",
-                                icon: <PaperPlaneTiltIcon size={14} />,
-                                disabled: !s.email,
-                                hint: s.email
-                                  ? undefined
-                                  : "Email isn't set up",
-                                onSelect: async () => {
-                                  const r = await api.resendInvite(m.id);
-                                  if (r)
-                                    toast({
-                                      title: `Invite sent to ${m.email}`,
-                                    });
-                                },
-                              },
-                              {
-                                label: "Copy invite link",
-                                icon: <LinkIcon size={14} />,
-                                onSelect: async () => {
-                                  const r = await api.resendInvite(m.id, false);
-                                  if (r) await copyInviteLink(r.link);
-                                },
-                              },
-                              { type: "separator" as const },
-                            ]
-                          : owner && m.email !== s.user.email
-                            ? [
-                                {
-                                  label: "Reset sign-in",
-                                  icon: <KeyIcon size={14} />,
-                                  onSelect: () => void resetSignIn(m),
-                                },
-                                { type: "separator" as const },
-                              ]
-                            : []),
-                        {
-                          label:
-                            m.status === "invited"
-                              ? "Revoke invite"
-                              : "Remove member",
-                          icon: <UserMinusIcon size={14} />,
-                          danger: true,
-                          disabled: lastOwner,
-                          hint: lastOwner ? "Last owner" : undefined,
-                          onSelect: () => setRemoving(m),
+        right={
+          <>
+            <Select
+              className="w-32"
+              value={m.role}
+              disabled={lastOwner}
+              aria-label={`Role of ${m.email}`}
+              onChange={(e) => {
+                api.updateMemberRole(m.id, e.target.value as Role);
+                toast({ title: `${m.name || m.email} is now ${e.target.value}` });
+              }}
+            >
+              {ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </Select>
+            <Menu
+              label={`Actions for ${m.email}`}
+              items={[
+                ...(m.status === "invited"
+                  ? [
+                      {
+                        label: "Resend invite",
+                        icon: <PaperPlaneTiltIcon size={14} />,
+                        disabled: !s.email,
+                        hint: s.email ? undefined : "Email isn't set up",
+                        onSelect: async () => {
+                          const r = await api.resendInvite(m.id);
+                          if (r) toast({ title: `Invite sent to ${m.email}` });
                         },
-                      ]}
-                      trigger={(t) => (
-                        <Button
-                          {...t}
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                        >
-                          <DotsThreeIcon size={16} weight="bold" />
-                        </Button>
-                      )}
-                    />
-                  </Td>
-                </Tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      </Panel>
-      <Panel title="Roles">
-        <ul className="list-rows">
+                      },
+                      {
+                        label: "Copy invite link",
+                        icon: <LinkIcon size={14} />,
+                        onSelect: async () => {
+                          const r = await api.resendInvite(m.id, false);
+                          if (r) await copyInviteLink(r.link);
+                        },
+                      },
+                      { type: "separator" as const },
+                    ]
+                  : owner && m.email !== s.user.email
+                    ? [
+                        {
+                          label: "Reset sign-in",
+                          icon: <KeyIcon size={14} />,
+                          onSelect: () => void resetSignIn(m),
+                        },
+                        { type: "separator" as const },
+                      ]
+                    : []),
+                {
+                  label: m.status === "invited" ? "Revoke invite" : "Remove member",
+                  icon: <UserMinusIcon size={14} />,
+                  danger: true,
+                  disabled: lastOwner,
+                  hint: lastOwner ? "Last owner" : undefined,
+                  onSelect: () => setRemoving(m),
+                },
+              ]}
+              trigger={(t) => (
+                <Button {...t} variant="ghost" size="icon" className="h-7 w-7">
+                  <DotsThreeIcon size={16} weight="bold" />
+                </Button>
+              )}
+            />
+          </>
+        }
+      />
+    );
+  };
+  const active = members.filter((m) => m.status !== "invited");
+  const invited = members.filter((m) => m.status === "invited");
+  return (
+    <GroupedPage
+      title="Members"
+      actions={
+        <Button size="xs" variant="secondary" onClick={() => setInviting(true)}>
+          <UserPlusIcon size={12} /> Invite
+        </Button>
+      }
+    >
+      <Section label={`Active · ${active.length}`} icon={UsersThreeIcon}>
+        <Group>{active.map(memberRow)}</Group>
+        {owners === 1 ? (
+          <Footnotes items={[{ icon: CrownIcon, text: "A team always keeps one owner, so the last owner's role can't change." }]} />
+        ) : null}
+      </Section>
+      {invited.length ? (
+        <Section label={`Invited · ${invited.length}`} icon={EnvelopeSimpleIcon}>
+          <Group>{invited.map(memberRow)}</Group>
+        </Section>
+      ) : null}
+      <Section label="Roles" icon={ShieldCheckIcon}>
+        <Group>
           {ROLES.map((r) => (
-            <li key={r.value} className="flex gap-4 px-4 py-2.5 text-[13px]">
-              <span className="w-24 shrink-0 font-medium">{r.label}</span>
-              <span className="text-muted-foreground">{r.body}</span>
-            </li>
+            <Row key={r.value} icon={ROLE_ICONS[r.value]} title={r.label} subtitle={r.body} />
           ))}
-        </ul>
-      </Panel>
+        </Group>
+      </Section>
       <InviteDialog open={inviting} onClose={() => setInviting(false)} />
       <ConfirmDialog
         open={!!removing}
@@ -238,6 +193,6 @@ function Members() {
           toast({ title: `Removed ${removing.email}` });
         }}
       />
-    </div>
+    </GroupedPage>
   );
 }

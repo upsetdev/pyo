@@ -39,7 +39,7 @@ const LIST: Record<Variant, Record<Size, string>> = {
     // equal segments (see WIDE), so its height is a minimum.
     md: "min-h-9 rounded-[18px] p-0.5 max-sm:grid max-sm:w-full",
     base: "h-9 rounded-lg px-0.5",
-    sm: "h-[26px] rounded-md px-0.5",
+    sm: "h-7 rounded-md px-0.5",
   },
   underline: {
     md: "gap-4 border-b border-divider",
