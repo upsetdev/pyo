@@ -577,9 +577,23 @@ tailnet_signed() { tailscale lock status --json 2>/dev/null | grep -Eq '"NodeKey
 # Tailscale's, in their own drop-in. With names, the Kubernetes API's
 # certificate names them too. Succeeds when it wrote something new.
 K3S_TAILNET_CONFIG=${K3S_TAILNET_CONFIG:-/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml}
+# tailscaled's drop-in, written each time: a tailscaled restart (an
+# update) makes tailscale0 anew, and flannel, which runs over it, loses
+# its routes to the other servers until k3s restarts. So k3s restarts
+# after tailscaled starts, when k3s runs. tailscaled keeps /run/tailscale
+# while it restarts, so the tailnet pods' mount of it keeps the socket.
+TAILSCALED_DROP_IN=${TAILSCALED_DROP_IN:-/etc/systemd/system/tailscaled.service.d/pyo-k3s.conf}
 k3s_tailnet_config() { # IP [NAME...]
-  local ip=$1 new n
+  local ip=$1 new n unit
   shift
+  unit=$(printf '%s\n' '# Managed by Pyo: k3s restarts with tailscaled, which keeps its socket folder.' '[Service]' \
+    'RuntimeDirectoryPreserve=yes' \
+    "ExecStartPost=-/bin/sh -c 'systemctl try-restart --no-block k3s.service k3s-agent.service'")
+  if [ "$(cat "$TAILSCALED_DROP_IN" 2>/dev/null)" != "$unit" ]; then
+    mkdir -p "$(dirname "$TAILSCALED_DROP_IN")"
+    printf '%s\n' "$unit" > "$TAILSCALED_DROP_IN"
+    ${SYSTEMCTL:-systemctl} daemon-reload 2>/dev/null || true
+  fi
   new=$(
     printf 'node-ip: "%s"\nflannel-iface: tailscale0\n' "$ip"
     if [ $# -gt 0 ]; then

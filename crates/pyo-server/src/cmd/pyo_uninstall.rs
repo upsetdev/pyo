@@ -346,9 +346,11 @@ pub fn run(ctx: &Ctx, ask: Ask, confirm: &dyn Fn() -> Option<String>) -> Result<
             "/run/pyo-k3s.env",
             "/etc/rancher/k3s/config.yaml.d/50-pyo-memory.yaml",
             "/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml",
+            pyo_proto::system::TAILSCALED_DROP_IN,
         ] {
             rm(f);
         }
+        act(&["systemctl", "daemon-reload"]);
         if ctx.path("/etc/systemd/system/pyo-zram.service").exists() {
             act(&["systemctl", "disable", "--now", "pyo-zram.service"]);
             rm("/etc/systemd/system/pyo-zram.service");

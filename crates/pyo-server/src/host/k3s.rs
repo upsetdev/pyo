@@ -199,6 +199,12 @@ pub fn install(
 pub const TAILNET_CONFIG: &str = "/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml";
 
 pub fn tailnet_config(ctx: &Ctx, ip: &str, names: &[&str]) -> Result<bool, Problem> {
+    // tailscaled's drop-in, written each time: no k3s restart for it.
+    use pyo_proto::system::{TAILSCALED_DROP_IN, TAILSCALED_DROP_IN_TEXT};
+    if ctx.read(TAILSCALED_DROP_IN).as_deref() != Some(TAILSCALED_DROP_IN_TEXT) {
+        ctx.write(TAILSCALED_DROP_IN, TAILSCALED_DROP_IN_TEXT.as_bytes(), 0o644)?;
+        ctx.run(&["systemctl", "daemon-reload"]);
+    }
     let mut new = format!("node-ip: \"{ip}\"\nflannel-iface: tailscale0\n");
     if !names.is_empty() {
         new.push_str("tls-san+:\n");
@@ -427,6 +433,10 @@ mod tests {
         let ctx = k.ctx();
         assert!(tailnet_config(&ctx, "100.64.0.2", &[]).unwrap());
         assert_eq!(k.read(TAILNET_CONFIG), "node-ip: \"100.64.0.2\"\nflannel-iface: tailscale0\n");
+        // k3s restarts after tailscaled starts (flannel's routes come back).
+        let drop_in = k.read(pyo_proto::system::TAILSCALED_DROP_IN);
+        assert!(drop_in.contains("RuntimeDirectoryPreserve=yes\n"), "{drop_in}");
+        assert!(drop_in.contains("systemctl try-restart --no-block k3s.service k3s-agent.service"), "{drop_in}");
         assert!(!tailnet_config(&ctx, "100.64.0.2", &[]).unwrap(), "the same again changes nothing");
         assert!(tailnet_config(&ctx, "100.64.0.2", &["cp.tail1234.ts.net"]).unwrap());
         assert!(k.read(TAILNET_CONFIG).ends_with("tls-san+:\n  - \"cp.tail1234.ts.net\"\n"));

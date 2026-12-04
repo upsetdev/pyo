@@ -1041,15 +1041,24 @@ mod tests {
         let block = &CONNECT_SCRIPT[start..end];
         let dir = std::env::temp_dir().join(format!("pyo-k3s-tailnet-{}", std::process::id()));
         let file = dir.join("config.yaml.d/40-pyo-tailnet.yaml");
+        let drop_in = dir.join("tailscaled.service.d/pyo-k3s.conf");
         let run = |args: &str| {
             std::process::Command::new("bash")
                 .args(["-c", &format!("{block}\nk3s_tailnet_config {args}")])
                 .env("K3S_TAILNET_CONFIG", &file)
+                .env("TAILSCALED_DROP_IN", &drop_in)
+                .env("SYSTEMCTL", "true")
                 .status()
                 .unwrap()
                 .success()
         };
         assert!(run("100.64.0.7 100.64.0.7 pyo-1.tail1234.ts.net"));
+        // k3s restarts after tailscaled starts, and tailscaled keeps its
+        // socket's folder: the same as pyo-server's k3s.rs writes.
+        assert_eq!(
+            std::fs::read_to_string(&drop_in).unwrap(),
+            pyo_proto::system::TAILSCALED_DROP_IN_TEXT
+        );
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             "node-ip: \"100.64.0.7\"\nflannel-iface: tailscale0\ntls-san+:\n  - \"100.64.0.7\"\n  - \"pyo-1.tail1234.ts.net\"\n"

@@ -1391,6 +1391,19 @@ pub fn tailnet_objects_with(servers: &[String], certs: &[String], own: &TailnetO
 pub const TAILNET_DAEMONSET: &str = "pyo-tailnet";
 /// tailscaled's socket directory on the servers.
 pub const TAILSCALE_SOCKET_DIR: &str = "/var/run/tailscale";
+/// tailscaled's drop-in on servers whose k3s runs over the tailnet. A
+/// tailscaled restart (an update) makes tailscale0 anew, and flannel, which
+/// runs over it, loses its routes to the other servers until k3s restarts.
+/// So k3s restarts after tailscaled starts, when k3s runs. tailscaled keeps
+/// [`TAILSCALE_SOCKET_DIR`] while it restarts, so the tailnet pods' mount
+/// of it keeps the socket. The scripts' `pyo:k3s-tailnet` block writes the
+/// same.
+pub const TAILSCALED_DROP_IN: &str = "/etc/systemd/system/tailscaled.service.d/pyo-k3s.conf";
+pub const TAILSCALED_DROP_IN_TEXT: &str = "# Managed by Pyo: k3s restarts with tailscaled, which keeps its socket folder.
+[Service]
+RuntimeDirectoryPreserve=yes
+ExecStartPost=-/bin/sh -c 'systemctl try-restart --no-block k3s.service k3s-agent.service'
+";
 
 pub fn tailnet_daemonset(image: &str) -> Value {
     let labels = json!({ "app.kubernetes.io/name": TAILNET_DAEMONSET, "app.kubernetes.io/managed-by": "pyo" });
