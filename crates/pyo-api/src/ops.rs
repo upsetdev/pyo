@@ -2221,6 +2221,8 @@ pub(crate) enum Op {
     },
     /// Turn a Postgres database's extensions or a KV database's modules on and off. `extensions` is the full list to have on, from `listDatabaseExtensions` with `section` "pyo" for its engine. The database's owner adds Postgres's "additional" ones with CREATE EXTENSION. Some load a library, which restarts the database (`restart`). With high availability, it restarts one instance at a time and the primary hands over last. Every KV module restarts the database and needs KV 8.1. Turning a Postgres extension off drops it (DROP EXTENSION, without CASCADE). Postgres refuses while other objects depend on it, and the database's `extensions` shows this. Developers and up.
     SetDatabaseExtensions { id: String, extensions: Vec<String> },
+    /// Start a Postgres database's failed setup over. Only while its status has `reason` "SetupFailed": setup failed before it held any data. It's made again with the same name, login and settings. Developers and up.
+    RetryDatabaseSetup { id: String },
     /// Change a database's size, instances, storage, version, pooler, REST API, read replicas or deletion protection. Instances are 1 for a single server, or for high availability 2 to 8 replicas for Postgres, 2 to 4 for KV, or 2 or 4 for MySQL. MySQL instances only grow. Storage only grows and the version only goes up. Only owners and admins can turn deletion protection off. Connected services get changed variables on their next deploy.
     UpdateDatabase {
         id: String,
@@ -3747,6 +3749,7 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         Op::CreateDatabase { .. }
         | Op::UpdateDatabase { .. }
         | Op::SetDatabaseExtensions { .. }
+        | Op::RetryDatabaseSetup { .. }
         | Op::DeleteDatabase { .. }
         | Op::ConnectDatabase { .. }
         | Op::DisconnectDatabase { .. }
@@ -7557,6 +7560,11 @@ async fn apply(
         }
         Op::SetDatabaseExtensions { id, extensions } => {
             let r = crate::databases::set_extensions(s, tx, user, &id, extensions).await?;
+            wake.extend(r["clusterId"].as_str().map(str::to_owned));
+            Ok(r)
+        }
+        Op::RetryDatabaseSetup { id } => {
+            let r = crate::databases::retry_setup(s, tx, user, &id).await?;
             wake.extend(r["clusterId"].as_str().map(str::to_owned));
             Ok(r)
         }

@@ -4,8 +4,9 @@ import {
   CopySimpleIcon,
   GlobeSimpleIcon,
   type Icon,
+  WarningIcon,
 } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ENGINE_ICON,
   SIZES,
@@ -31,10 +32,12 @@ import {
   railTB,
 } from "~/components/pyo/canvas/Graph";
 import { Badge, Status } from "~/components/ui/Badge";
-import { KeyValue, Panel } from "~/components/ui/Panel";
+import { Button } from "~/components/ui/Button";
+import { Callout, KeyValue, Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import { dateTime } from "~/lib/pyo/format";
-import { databaseHref, usePyo } from "~/lib/pyo/store";
+import { api, databaseHref, usePyo } from "~/lib/pyo/store";
+import { toast } from "~/lib/pyo/toast";
 import type { Database } from "~/lib/pyo/types";
 import { useDatabase } from "./DatabaseLayout";
 import { ImportPanel } from "./Import";
@@ -60,6 +63,7 @@ export function DatabaseOverview() {
   return (
     <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_19rem]">
       <div className="min-w-0 space-y-7">
+        <SetupFailed d={d} />
         <ImportPanel d={d} />
         <Panel
           title={
@@ -150,6 +154,30 @@ export function DatabaseOverview() {
       </Panel>
       </div>
     </div>
+  );
+}
+
+/** Setup failed before the database held any data: start it over. */
+function SetupFailed({ d }: { d: Database }) {
+  const [busy, setBusy] = useState(false);
+  if (d.status?.reason !== "SetupFailed" || d.state !== "active") return null;
+  const retry = async () => {
+    setBusy(true);
+    const r = await api.retryDatabaseSetup(d.id);
+    setBusy(false);
+    if ("error" in r) toast({ tone: "error", title: "Setup didn't start again", description: r.error });
+    else toast({ title: "Starting setup again" });
+  };
+  return (
+    <Callout tone="danger" icon={WarningIcon} title="Setup failed">
+      <p>{d.status.message || "Postgres couldn't set up its first instance."}</p>
+      <p className="mt-1 text-muted-foreground">
+        It holds no data yet. Retry setup makes it again with the same name, login and settings.
+      </p>
+      <Button size="sm" className="mt-2" disabled={busy} onClick={() => void retry()}>
+        {busy ? "Starting…" : "Retry setup"}
+      </Button>
+    </Callout>
   );
 }
 

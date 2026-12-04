@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use k8s_openapi::{ByteString, api::core::v1::Secret};
-use kube::{Api, api::PostParams};
+use kube::{Api, ResourceExt, api::PostParams};
 
 use crate::{
     controller::{Kube, LABEL_COMPONENT, LABEL_DATABASE, phase_for, resources, secret_name},
@@ -21,6 +21,35 @@ use crate::{
 };
 
 const CNPG: &str = "postgresql.cnpg.io/v1";
+
+/// CloudNativePG's phase once it has given up on a Cluster: it won't try
+/// again by itself (for example after its first instance's setup failed).
+const UNRECOVERABLE: &str = "Cluster is unrecoverable and needs manual intervention";
+/// CloudNativePG's mark on an instance's disk: "initializing" until its
+/// data is set up, then "ready".
+const DISK_STATUS: &str = "cnpg.io/pvcStatus";
+
+/// Whether a Cluster's disks (each one's [`DISK_STATUS`]) hold no data
+/// yet: every one is still being set up, or there's none. Only then may
+/// it be made again without losing anything.
+pub(crate) fn no_data(disks: &[Option<&str>]) -> bool {
+    disks.iter().all(|d| *d == Some("initializing"))
+}
+
+/// The status for a Cluster CloudNativePG gave up on: a setup that failed
+/// before any data can start over ([`crd::SETUP_FAILED`]), one with data
+/// can't.
+pub(crate) fn gave_up(st: &mut DatabaseStatus, blank: bool) {
+    st.phase = crd::FAILED.into();
+    if blank {
+        st.reason = crd::SETUP_FAILED.into();
+        st.message =
+            "Setup failed: Postgres couldn't set up its first instance. Retry setup to start over."
+                .into();
+    } else {
+        st.message = "Postgres stopped and can't recover by itself.".into();
+    }
+}
 
 pub fn owner(db: &Database) -> String {
     db.spec
@@ -780,6 +809,50 @@ impl Kube<'_> {
         ))
     }
 
+    /// Each of the Cluster's disks' [`DISK_STATUS`].
+    async fn disk_states(&self, name: &str) -> anyhow::Result<Vec<Option<String>>> {
+        Ok(self
+            .list("v1", "PersistentVolumeClaim")
+            .await?
+            .into_iter()
+            .filter(|c| c.labels().get("cnpg.io/cluster").map(String::as_str) == Some(name))
+            .map(|c| c.annotations().get(DISK_STATUS).cloned())
+            .collect())
+    }
+
+    /// A failed setup started over (a new spec.setupRetry): the Cluster
+    /// CloudNativePG gave up on goes with its disks, and once they're gone
+    /// the pass makes it again. Only when the disks hold no data; anything
+    /// else is left as it is. True while it's on its way out.
+    async fn retry_setup(&self, st: &mut DatabaseStatus) -> anyhow::Result<bool> {
+        let want = &self.db.spec.setup_retry;
+        if want.is_empty() || *want == st.setup_retried {
+            return Ok(false);
+        }
+        let name = self.name();
+        let cluster = self.get(CNPG, "Cluster", &name).await?;
+        let disks = self.disk_states(&name).await?;
+        let blank = no_data(&disks.iter().map(Option::as_deref).collect::<Vec<_>>());
+        let failed = cluster
+            .as_ref()
+            .is_some_and(|c| c.data["status"]["phase"] == UNRECOVERABLE);
+        let going = cluster
+            .as_ref()
+            .is_some_and(|c| c.metadata.deletion_timestamp.is_some());
+        if failed && blank && !going {
+            self.remove(CNPG, "Cluster", &name).await?;
+            self.event(false, "SetupRetried", "Starting setup again".into())
+                .await;
+        }
+        if (failed || cluster.is_none()) && blank && !disks.is_empty() {
+            st.phase = crd::CREATING.into();
+            st.message = "Starting setup again".into();
+            return Ok(true);
+        }
+        st.setup_retried = want.clone();
+        Ok(false)
+    }
+
     pub async fn postgres(
         &self,
         mut st: DatabaseStatus,
@@ -790,6 +863,10 @@ impl Kube<'_> {
             st.phase = crd::CREATING.into();
             st.message = "Starting the import again".into();
             return Ok((st, Duration::from_secs(5)));
+        }
+        // A failed setup started again: the same.
+        if self.retry_setup(&mut st).await? {
+            return Ok((st, Duration::from_secs(3)));
         }
         let mut cm = self.object("v1", "ConfigMap", &monitoring(&name), INSTANCE);
         // CloudNativePG reloads the queries when they change.
@@ -913,7 +990,13 @@ impl Kube<'_> {
         st.ready_instances = ready;
         let want = st.instances;
         phase_for(&mut st, ready, want, !primary.is_empty() && ready > 0);
-        if st.phase != crate::crd::READY && !cnpg_phase.is_empty() {
+        if cnpg_phase == UNRECOVERABLE {
+            let disks = self.disk_states(&name).await?;
+            gave_up(
+                &mut st,
+                no_data(&disks.iter().map(Option::as_deref).collect::<Vec<_>>()),
+            );
+        } else if st.phase != crate::crd::READY && !cnpg_phase.is_empty() {
             st.message = cnpg_phase;
         }
         let pods = self
@@ -1127,5 +1210,41 @@ mod tests {
         assert!(backup_status(&bad, None).message.starts_with(
             "WAL archiving fails: the storage refused it. Check the bucket and the access keys ("
         ));
+    }
+
+    #[test]
+    fn only_disks_still_being_set_up_hold_no_data() {
+        assert!(no_data(&[]));
+        assert!(no_data(&[Some("initializing")]));
+        assert!(no_data(&[Some("initializing"), Some("initializing")]));
+        assert!(!no_data(&[Some("ready")]));
+        assert!(!no_data(&[Some("initializing"), Some("ready")]));
+        // Unmarked or detached: it may hold data.
+        assert!(!no_data(&[None]));
+        assert!(!no_data(&[Some("detached")]));
+    }
+
+    #[test]
+    fn a_failed_setup_can_start_over_and_a_failed_database_with_data_cannot() {
+        let mut st = DatabaseStatus {
+            phase: crd::CREATING.into(),
+            message: "Setting up primary".into(),
+            ..Default::default()
+        };
+        gave_up(&mut st, true);
+        assert_eq!(
+            (st.phase.as_str(), st.reason.as_str()),
+            (crd::FAILED, crd::SETUP_FAILED)
+        );
+        assert!(st.message.starts_with("Setup failed: "));
+        assert!(st.message.ends_with("Retry setup to start over."));
+
+        let mut st = DatabaseStatus {
+            phase: crd::DEGRADED.into(),
+            ..Default::default()
+        };
+        gave_up(&mut st, false);
+        assert_eq!((st.phase.as_str(), st.reason.as_str()), (crd::FAILED, ""));
+        assert_eq!(st.message, "Postgres stopped and can't recover by itself.");
     }
 }

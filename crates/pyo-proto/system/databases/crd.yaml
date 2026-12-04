@@ -166,6 +166,9 @@ spec:
                         tls: {type: string, enum: ['', disable, prefer, require, verify-ca, verify-full]}
                     format: {type: string}
                     size: {type: integer, format: int64, minimum: 0}
+                # A new value starts a failed setup over (Postgres), when the
+                # database holds no data yet.
+                setupRetry: {type: string, maxLength: 63}
             status:
               type: object
               properties:
@@ -246,3 +249,5 @@ spec:
                     message: {type: string}
                     startedAt: {type: string}
                     finishedAt: {type: string}
+                # The last spec.setupRetry done.
+                setupRetried: {type: string}
