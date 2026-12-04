@@ -128,10 +128,8 @@ prefix.
 
 ### Pyo sandboxes
 
-`--machines sandbox` is a placeholder. Sandboxes as test machines are
-planned in `docs/sandbox-machine-mode.md` (on another branch). Until
-they're built, every test that needs a machine is skipped with that
-reason.
+`--machines sandbox` isn't available yet: every test that needs a
+machine is skipped with that reason.
 
 ## Environment
 

@@ -1,7 +1,6 @@
 // Pyo sandboxes as test machines: not built yet.
 //
-// TODO: machine-mode sandboxes are planned in docs/sandbox-machine-mode.md
-// (on another branch). Once a sandbox can run k3s and take traffic on
+// Once a sandbox can run k3s and take traffic on
 // ports 80 and 443, this source creates machines with `pyo sandbox create`
 // on a sandbox server, runs scripts with `pyo sandbox exec`, copies with
 // `pyo sandbox cp`, and lists and removes sandboxes named with the run
@@ -18,7 +17,7 @@ export function sandbox(): MachineSource {
     kind: "sandbox",
     public: false,
     async unavailable() {
-      return "Pyo sandboxes as machines aren't built yet (docs/sandbox-machine-mode.md)";
+      return "Pyo sandboxes as machines aren't built yet.";
     },
     create: no,
     destroy: no,
