@@ -5,6 +5,7 @@ import {
   ArchiveIcon,
   DeviceMobileIcon,
   ListMagnifyingGlassIcon,
+  CaretRightIcon,
   CubeIcon,
   DatabaseIcon,
   KeyIcon,
@@ -18,11 +19,13 @@ import {
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { Badge, type Tone } from "~/components/ui/Badge";
-import { Button, ButtonLink } from "~/components/ui/Button";
+import { Status, type Tone } from "~/components/ui/Badge";
+import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Select, Switch } from "~/components/ui/Field";
-import { Page, PageHeader, Panel } from "~/components/ui/Panel";
+import { GroupedPage, Group, Row, Section } from "~/components/ui/Grouped";
+import { ProjectIcon } from "~/components/ui/ProjectIcon";
+import { AppLink } from "~/components/ui/AppLink";
 import { seo } from "~/lib/seo";
 import { dateTime, plural, timeAgo } from "~/lib/pyo/format";
 import { api, usePyo } from "~/lib/pyo/store";
@@ -43,12 +46,7 @@ const AUDIT_IPS: { value: AuditIps; label: string }[] = [
 // and what to do when it isn't. Clusters report theirs through the agent.
 export const Route = createFileRoute("/_app/$team/security")({
   head: () => ({ meta: seo({ title: "Security" }) }),
-  component: () => (
-    <Page width="max-w-4xl">
-      <PageHeader title="Security" />
-      <Security />
-    </Page>
-  ),
+  component: Security,
 });
 
 type Check = {
@@ -56,44 +54,27 @@ type Check = {
   title: string;
   tone: Tone;
   status: string;
+  /** One short line under the title. */
   detail: ReactNode;
+  /** A control on the right, in place of the status. */
   action?: ReactNode;
+  /** Under the row, full width: one line per cluster. */
+  below?: ReactNode;
 };
 
-function Row({ c }: { c: Check }) {
-  const Ico = c.icon;
+/** A check: what it is, one line about it, and its state or control on the right. */
+function CheckRow({ c }: { c: Check }) {
   return (
-    <li className="flex items-start gap-3.5 px-5 py-4">
-      <span
-        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border ${TILE[c.tone]}`}
-      >
-        <Ico size={15} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-3">
-          <p className="pt-1 text-[13.5px] font-medium">{c.title}</p>
-          <Badge tone={c.tone} className="mt-0.5 shrink-0">
-            {c.status}
-          </Badge>
-        </div>
-        <div className="mt-1 max-w-[60ch] text-[12.5px] leading-5 text-muted-foreground">
-          {c.detail}
-        </div>
-        {c.action ? <div className="mt-2.5">{c.action}</div> : null}
-      </div>
-    </li>
+    <Row
+      icon={c.icon}
+      title={c.title}
+      subtitle={c.detail}
+      right={c.action ?? <Status tone={c.tone} label={c.status} className="text-[12.5px] text-muted-foreground" />}
+    >
+      {c.below}
+    </Row>
   );
 }
-
-/** The icon tile takes the check's state, quietly. */
-const TILE: Record<Tone, string> = {
-  success: "bg-success/10 text-success",
-  warning: "bg-warning/10 text-warning",
-  danger: "bg-destructive/10 text-destructive",
-  neutral: "bg-muted/60 text-muted-foreground",
-  info: "bg-muted/60 text-muted-foreground",
-  progress: "bg-muted/60 text-muted-foreground",
-};
 
 const Code = ({ children }: { children: ReactNode }) => (
   <code className="rounded bg-muted px-1 py-px font-mono text-[11.5px] text-foreground/85">
@@ -156,9 +137,9 @@ function Security() {
     render: (c: Cluster, sec?: ClusterSecurity) => ReactNode,
   ) =>
     reports.length ? (
-      <ul className="mt-1.5 space-y-1">
+      <ul className="space-y-1.5 pl-11 text-[12px] text-muted-foreground">
         {reports.map(({ c, sec }) => (
-          <li key={c.id} className="flex items-center gap-2">
+          <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <TreeStructureIcon size={12} className="shrink-0" />
             <span className="font-medium text-foreground/85">{c.name}</span>
             {render(c, sec)}
@@ -180,6 +161,11 @@ function Security() {
   const required = !!team?.requireTwoFactor;
   const mine = !!s.user.twoFactor?.enabled;
 
+  /** A cluster's state on its line: a dot and a word. */
+  const state = (tone: Tone, label: string) => (
+    <Status tone={tone} label={label} className="text-[12px] text-muted-foreground" />
+  );
+
   const checks: Check[] = [
     {
       icon: DeviceMobileIcon,
@@ -190,25 +176,18 @@ function Security() {
           ? "success"
           : "warning",
       status: required ? "Required" : "Not required",
-      detail: (
-        <>
-          {withTwoFactor} of {plural(people.length, "member")} use it.
-          {required ? " Members without it can't open this team." : ""}
-        </>
-      ),
+      detail:
+        admin && !required && !mine
+          ? "Turn it on for your own account first, in your profile."
+          : `${withTwoFactor} of ${plural(people.length, "member")} use it.${required ? " Required to open this team." : ""}`,
       action: admin ? (
         <Switch
+          ariaLabel="Require two-factor authentication for members"
           checked={required}
           disabled={!required && !mine}
           onChange={(on) => {
             if (team) void api.setTeamSecurity(team.id, { requireTwoFactor: on });
           }}
-          label="Require for members"
-          description={
-            !required && !mine
-              ? "Turn it on for your own account first, in your profile."
-              : undefined
-          }
         />
       ) : undefined,
     },
@@ -221,28 +200,23 @@ function Security() {
         "Full addresses",
       detail: "Who did what and from where, sign-ins included.",
       action: admin ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            aria-label="Addresses in the audit log"
-            value={team?.auditIps ?? "full"}
-            onChange={(e) => {
-              if (team)
-                void api.setTeamSecurity(team.id, {
-                  auditIps: e.target.value as AuditIps,
-                });
-            }}
-            className="!h-7 !w-auto text-[12px]"
-          >
-            {AUDIT_IPS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </Select>
-          <ButtonLink href="/audit-log" variant="secondary" size="xs">
-            Open audit log
-          </ButtonLink>
-        </div>
+        <Select
+          aria-label="Addresses in the audit log"
+          value={team?.auditIps ?? "full"}
+          onChange={(e) => {
+            if (team)
+              void api.setTeamSecurity(team.id, {
+                auditIps: e.target.value as AuditIps,
+              });
+          }}
+          className="!h-7 !w-auto text-[12px]"
+        >
+          {AUDIT_IPS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
       ) : undefined,
     },
     {
@@ -260,29 +234,25 @@ function Security() {
         : allSecretbox
           ? "Enabled"
           : anyOff
-            ? "Off on some clusters"
+            ? "Off on some"
             : "Check clusters",
-      detail: (
-        <>
-          Secrets encrypted on disk.
-          {perCluster((_, sec) => {
-            const d = datastore(sec);
-            return (
-              <>
-                <Badge tone={d.tone}>{d.label}</Badge>
-                {d.label === "Off" ? (
-                  <span>
-                    On the server: <Code>k3s secrets-encrypt enable</Code>,
-                    restart k3s, then <Code>k3s secrets-encrypt reencrypt</Code>
-                  </span>
-                ) : d.label === "Unknown" ? (
-                  <span>Not reported yet.</span>
-                ) : null}
-              </>
-            );
-          })}
-        </>
-      ),
+      detail: "Secrets encrypted on disk.",
+      below: perCluster((_, sec) => {
+        const d = datastore(sec);
+        return (
+          <>
+            {state(d.tone, d.label)}
+            {d.label === "Off" ? (
+              <span>
+                On the server: <Code>k3s secrets-encrypt enable</Code>, restart k3s, then{" "}
+                <Code>k3s secrets-encrypt reencrypt</Code>
+              </span>
+            ) : d.label === "Unknown" ? (
+              <span>Not reported yet.</span>
+            ) : null}
+          </>
+        );
+      }),
     },
     {
       icon: LockKeyIcon,
@@ -290,9 +260,7 @@ function Security() {
       tone: enc?.enabled ? "success" : "danger",
       status: enc?.enabled ? "Encrypted" : "Not encrypted",
       detail: enc?.enabled ? (
-        <>
-          Sealed with {enc.cipher} and this team's key.
-        </>
+        `Sealed with ${enc.cipher} and this team's key.`
       ) : hosted ? (
         "Not turned on for this Pyo yet."
       ) : (
@@ -305,25 +273,14 @@ function Security() {
       icon: KeyIcon,
       title: "Team key",
       tone: key ? "success" : "neutral",
-      status: key
-        ? timeAgo(Math.max(key.keyCreatedAt, key.keyRewrappedAt ?? 0))
-        : "No key yet",
-      detail: key ? (
-        <>
-          Made {dateTime(key.keyCreatedAt)}
-          {key.keyRewrappedAt ? `, re-wrapped ${dateTime(key.keyRewrappedAt)}` : ""}.
-        </>
-      ) : (
-        "Made on the first saved variable."
-      ),
+      status: key ? "In use" : "No key yet",
+      detail: key
+        ? `Made ${dateTime(key.keyCreatedAt)}${key.keyRewrappedAt ? `, re-wrapped ${timeAgo(key.keyRewrappedAt)}` : ""}.`
+        : "Made on the first saved variable.",
       action:
         admin && key ? (
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => setRotating(true)}
-          >
-            Rotate key
+          <Button variant="secondary" size="xs" onClick={() => setRotating(true)}>
+            Rotate
           </Button>
         ) : undefined,
     },
@@ -332,21 +289,21 @@ function Security() {
       title: "Key storage",
       tone: hosted || enc?.provider === "openbao" ? "success" : "neutral",
       status: hosted
-        ? "Managed for you"
+        ? "Managed"
         : enc?.provider === "openbao"
           ? "OpenBao"
           : "On this server",
-      detail: hosted
-        ? "Team keys are wrapped with Pyo Cloud's master key, kept outside its database."
-        : enc?.provider === "openbao" ? (
-          <>
-            Wrapped by <Code>{enc.kekId}</Code>.
-          </>
-        ) : (
-          <>
-            Local master key. <LearnMore page="encryption" />
-          </>
-        ),
+      detail: hosted ? (
+        "Wrapped with Pyo Cloud's master key, kept outside its database."
+      ) : enc?.provider === "openbao" ? (
+        <>
+          Wrapped by <Code>{enc.kekId}</Code>.
+        </>
+      ) : (
+        <>
+          Local master key. <LearnMore page="encryption" />
+        </>
+      ),
     },
     {
       icon: CubeIcon,
@@ -357,22 +314,13 @@ function Security() {
           ? "success"
           : "warning",
       status: namespaces
-        ? `${sum((x) => x.podSecurityEnforced)} of ${plural(namespaces, "project")}`
-        : "No projects deployed",
-      detail: (
-        <>
-          No privileged services.
-          {namespaces ? (
-            <>
-              {" "}
-              {plural(
-                sum((x) => x.podSecurityRestricted),
-                "project",
-              )}{" "}
-              also meet the strictest level.
-            </>
-          ) : null}
-          {perCluster((_, sec) =>
+        ? `${sum((x) => x.podSecurityEnforced)} of ${namespaces}`
+        : "Nothing deployed",
+      detail: namespaces
+        ? `No privileged services. ${plural(sum((x) => x.podSecurityRestricted), "project")} meet the strictest level.`
+        : "No privileged services.",
+      below: namespaces
+        ? perCluster((_, sec) =>
             sec ? (
               <span>
                 {sec.podSecurityEnforced} of {sec.namespaces} sandboxed
@@ -380,9 +328,8 @@ function Security() {
             ) : (
               <span>Not reported yet.</span>
             ),
-          )}
-        </>
-      ),
+          )
+        : undefined,
     },
     {
       icon: TreeStructureIcon,
@@ -392,11 +339,8 @@ function Security() {
         : isolated === projects.length
           ? "success"
           : "warning",
-      status: projects.length
-        ? `${isolated} of ${plural(projects.length, "project")}`
-        : "No projects",
-      detail:
-        "Projects start isolated.",
+      status: projects.length ? `${isolated} of ${projects.length}` : "No projects",
+      detail: projects.length ? "Projects start isolated. Change it per project below." : "Projects start isolated.",
     },
     {
       icon: ArchiveIcon,
@@ -412,19 +356,19 @@ function Security() {
       status: s.controlBackup?.settings
         ? "Enabled"
         : hosted
-          ? "Managed for you"
+          ? "Managed"
           : s.user.isAdmin
             ? "Not set up"
             : "Admin's setting",
-      detail: s.controlBackup?.settings
-        ? "Backed up, encrypted."
-        : hosted
-          ? "The Pyo team runs them."
-          : (
-            <>
-              Set up in <MenuPath steps={["Settings", "Backups"]} />.
-            </>
-          ),
+      detail: s.controlBackup?.settings ? (
+        "Backed up, encrypted."
+      ) : hosted ? (
+        "The Pyo team runs them."
+      ) : (
+        <>
+          Set up in <MenuPath steps={["Settings", "Backups"]} />.
+        </>
+      ),
     },
     (() => {
       const states = clusters.map((c) => agentAccess(c.capabilities.agentScope));
@@ -444,7 +388,7 @@ function Security() {
         status: !clusters.length
           ? "No clusters"
           : !known.length
-            ? "Not reported yet"
+            ? "Not reported"
             : full
               ? "Full access"
               : loose
@@ -452,33 +396,29 @@ function Security() {
                 : known.length === states.length
                   ? "Limited"
                   : "Check clusters",
-        detail: (
-          <>
-            {full
-              ? "Full access: the agent can change anything on the cluster."
-              : "Limited: the agent changes only what Pyo manages."}
-            {perCluster((c) => {
-              const sc = c.capabilities.agentScope;
-              const a = agentAccess(sc);
-              const on = sc ? agentSwitches(sc) : [];
-              return (
-                <>
-                  <Badge tone={a.tone}>{a.label}</Badge>
-                  {!sc ? (
-                    <span>Not reported yet.</span>
-                  ) : sc.access === "full" ? (
-                    <span>It can change anything on this cluster.</span>
-                  ) : sc.admission === "unsupported" ? (
-                    <span>This cluster can't hold it to its limits.</span>
-                  ) : sc.admission === "missing" ? (
-                    <span>Its limits aren't enforced. Run the update command in its settings.</span>
-                  ) : null}
-                  {on.length ? <span>Your policy: {on.join(", ")}.</span> : null}
-                </>
-              );
-            })}
-          </>
-        ),
+        detail: full
+          ? "The agent can change anything on the cluster."
+          : "The agent changes only what Pyo manages.",
+        below: perCluster((c) => {
+          const sc = c.capabilities.agentScope;
+          const a = agentAccess(sc);
+          const on = sc ? agentSwitches(sc) : [];
+          return (
+            <>
+              {state(a.tone, a.label)}
+              {!sc ? (
+                <span>Not reported yet.</span>
+              ) : sc.access === "full" ? (
+                <span>It can change anything on this cluster.</span>
+              ) : sc.admission === "unsupported" ? (
+                <span>This cluster can't hold it to its limits.</span>
+              ) : sc.admission === "missing" ? (
+                <span>Its limits aren't enforced. Run the update command in its settings.</span>
+              ) : null}
+              {on.length ? <span>Your policy: {on.join(", ")}.</span> : null}
+            </>
+          );
+        }),
       } satisfies Check;
     })(),
     (() => {
@@ -498,34 +438,29 @@ function Security() {
         status: !clusters.length
           ? "No clusters"
           : !known.length
-            ? "Not reported yet"
+            ? "Not reported"
             : exposed
               ? "Check clusters"
               : known.length === states.length
                 ? "Isolated"
                 : "Check clusters",
-        detail: (
-          <>
-            It holds no credentials.
-            {perCluster((c) => {
-              const p = c.capabilities.agentScope?.proxy;
-              const i = clusters.indexOf(c);
-              const st = states[i];
-              return (
-                <>
-                  <Badge tone={st.tone}>{st.label}</Badge>
-                  {!p ? (
-                    <span>Not reported yet.</span>
-                  ) : p.controllerReadsOtherSecrets ? (
-                    <span>Can read other secrets.</span>
-                  ) : p.proxiesHaveCredentials ? (
-                    <span>Carries credentials.</span>
-                  ) : null}
-                </>
-              );
-            })}
-          </>
-        ),
+        detail: "It holds no credentials.",
+        below: perCluster((c) => {
+          const p = c.capabilities.agentScope?.proxy;
+          const st = states[clusters.indexOf(c)];
+          return (
+            <>
+              {state(st.tone, st.label)}
+              {!p ? (
+                <span>Not reported yet.</span>
+              ) : p.controllerReadsOtherSecrets ? (
+                <span>Can read other secrets.</span>
+              ) : p.proxiesHaveCredentials ? (
+                <span>Carries credentials.</span>
+              ) : null}
+            </>
+          );
+        }),
       } satisfies Check;
     })(),
   ];
@@ -537,96 +472,86 @@ function Security() {
     ["success", "warning", "danger"].includes(c.tone),
   );
   const good = counted.filter((c) => c.tone === "success").length;
+  const issues = counted.length - good;
   const byTitle = (t: string) => checks.find((c) => c.title === t)!;
-  const groups: { title: string; description: string; items: string[] }[] = [
-    {
-      title: "Access",
-      description: "How members sign in, and what they did.",
-      items: ["Two-factor authentication", "Audit log"],
-    },
+  const groups: { title: string; items: string[] }[] = [
+    { title: "Access", items: ["Two-factor authentication", "Audit log"] },
     {
       title: "Encryption",
-      description: "How secrets and variables are kept.",
       items: ["Secrets on your servers", "Environment variables", "Team key", "Key storage"],
     },
-    {
-      title: "Services",
-      description: "What running services can reach.",
-      items: ["Service sandboxing", "Network isolation"],
-    },
-    {
-      title: "Pyo",
-      description: "Pyo's own data and access.",
-      items: ["Backups of Pyo", "Agent access", "Gateway can't read your secrets"],
-    },
+    { title: "Services", items: ["Service sandboxing", "Network isolation"] },
+    { title: "Pyo", items: ["Backups of Pyo", "Agent access", "Gateway can't read your secrets"] },
   ];
-  const issues = counted.length - good;
 
   return (
-    <div className="space-y-5">
-      <Panel>
-        <div className="flex items-center gap-4 px-5 py-4">
-          <span
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border ${issues ? TILE.warning : TILE.success}`}
-          >
-            <ShieldCheckIcon size={18} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[14px] font-semibold">
-              {good} of {counted.length} protections in place
-            </p>
-            <p className="text-[12.5px] text-muted-foreground">
-              {issues
-                ? `${plural(issues, "item")} to look at below.`
-                : "Everything Pyo checks is in place."}
-            </p>
-          </div>
-          <div className="hidden w-40 shrink-0 sm:block" aria-hidden>
-            <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-              {counted.map((c) => (
-                <span
-                  key={c.title}
-                  className={`flex-1 ${c.tone === "success" ? "bg-success" : c.tone === "danger" ? "bg-destructive" : "bg-warning"}`}
-                />
-              ))}
+    <GroupedPage title="Security">
+      <Group>
+        <Row
+          icon={ShieldCheckIcon}
+          title={`${good} of ${counted.length} protections in place`}
+          subtitle={issues ? `${plural(issues, "item")} to look at below.` : "Everything Pyo checks is in place."}
+          right={
+            <div className="hidden w-28 sm:block" aria-hidden>
+              <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+                {counted.map((c) => (
+                  <span
+                    key={c.title}
+                    className={`flex-1 ${c.tone === "success" ? "bg-success" : c.tone === "danger" ? "bg-destructive" : "bg-warning"}`}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
-        </div>
-      </Panel>
+          }
+        />
+      </Group>
 
       {groups.map((g) => (
-        <Panel key={g.title} title={g.title} description={g.description}>
-          <ul className="list-rows">
+        <Section key={g.title} label={g.title}>
+          <Group>
             {g.items.map((t) => (
-              <Row key={t} c={byTitle(t)} />
+              <CheckRow key={t} c={byTitle(t)} />
             ))}
-          </ul>
-          {g.title === "Services" && projects.length ? (
-            <div className="border-t border-border px-5 py-4">
-              <p className="mb-2.5 text-[12px] font-medium text-muted-foreground">
-                Isolation per project
-              </p>
-              <ul className="space-y-3">
-                {projects.map((p) => (
-                  <li key={p.id}>
-                    <Switch
-                      checked={!!p.networkIsolation}
-                      disabled={!admin}
-                      onChange={(on) => void api.setProjectIsolation(p.id, on)}
-                      label={p.name}
-                      description={
-                        p.networkIsolation
-                          ? "Only its own services and public ports reach it."
-                          : "Any service on the cluster can reach it."
-                      }
-                    />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </Panel>
+            {g.title === "Access" ? (
+              <AppLink
+                href="/audit-log"
+                className="flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium transition-colors hover:bg-accent/60"
+              >
+                <span className="size-8 shrink-0" aria-hidden />
+                <span className="flex-1">Open the audit log</span>
+                <CaretRightIcon size={14} className="text-muted-foreground" />
+              </AppLink>
+            ) : null}
+          </Group>
+        </Section>
       ))}
+
+      {projects.length ? (
+        <Section label="Isolation per project">
+          <Group>
+            {projects.map((p) => (
+              <Row
+                key={p.id}
+                icon={ProjectIcon}
+                title={p.name}
+                subtitle={
+                  p.networkIsolation
+                    ? "Only its own services and public ports reach it."
+                    : "Any service on the cluster can reach it."
+                }
+                right={
+                  <Switch
+                    ariaLabel={`Isolate ${p.name}`}
+                    checked={!!p.networkIsolation}
+                    disabled={!admin}
+                    onChange={(on) => void api.setProjectIsolation(p.id, on)}
+                  />
+                }
+              />
+            ))}
+          </Group>
+        </Section>
+      ) : null}
 
       <ConfirmDialog
         open={rotating}
@@ -637,6 +562,6 @@ function Security() {
         confirmLabel="Rotate key"
         onConfirm={() => void api.rotateDataKey(teamId)}
       />
-    </div>
+    </GroupedPage>
   );
 }
