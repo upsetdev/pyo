@@ -99,7 +99,13 @@ function AnalyticsPage() {
   // Where the shown pages live, for full addresses on hover. Totals don't
   // keep the hostname, so only when one website is shown.
   const shown = site !== "all" ? sites.find((x) => x.id === site) : sites.length === 1 ? sites[0] : undefined;
-  const origin = shown ? `${shown.https ? "https" : "http"}://${shown.host}` : "";
+  const origin = shown ? `${(shown.https ?? true) ? "https" : "http"}://${shown.host}` : "";
+  // A full address: rows carry the site they came from, so one filter isn't
+  // needed. Sites without a certificate answer on https too.
+  const originFor = (host?: string) =>
+    host
+      ? `${(sites.find((x) => x.host === host)?.https ?? true) ? "https" : "http"}://${host}`
+      : origin;
   // A path's or URL's requests in Logs, for the same website and range.
   const logsFor = (q: string, status?: "5xx") =>
     `/observability/logs?${new URLSearchParams({
@@ -305,7 +311,7 @@ function AnalyticsPage() {
               />
             </Group>
           ) : q.data ? (
-            <Loaded data={q.data} origin={origin} logsFor={logsFor} />
+            <Loaded data={q.data} origin={origin} originFor={originFor} logsFor={logsFor} />
           ) : null}
         </>
       )}
@@ -318,10 +324,12 @@ type MetricId = "visitors" | "pageviews" | "requests" | "p95";
 function Loaded({
   data,
   origin,
+  originFor,
   logsFor,
 }: {
   data: AnalyticsResponse;
   origin: string;
+  originFor: (host?: string) => string;
   logsFor: (q: string, status?: "5xx") => string;
 }) {
   const now = data;
@@ -401,12 +409,13 @@ function Loaded({
   // count views: visitors can't be summed across URLs without double counting.
   const paths = Object.values(
     a.pages.reduce<
-      Record<string, { key: string; label: string; value: number }>
+      Record<string, { key: string; label: string; value: number; host: string }>
     >((acc, p) => {
       acc[p.path] = {
         key: p.path,
         label: p.path,
         value: (acc[p.path]?.value ?? 0) + p.views,
+        host: acc[p.path]?.host || p.host,
       };
       return acc;
     }, {}),
@@ -488,7 +497,7 @@ function Loaded({
         </section>
       </Section>
 
-      <div className="grid items-start gap-2 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
         <Card
           title="Paths"
           summary={`${compact(a.pageviews)} views across ${plural(paths.length, "path")}`}
@@ -501,7 +510,7 @@ function Loaded({
             return {
               ...p,
               text: p.key,
-              tip: origin + p.key,
+              tip: originFor(p.host) + p.key,
               // Its full URLs, when there's more than the path itself.
               // Without them the path leads to its requests.
               href: variants ? undefined : logsFor(p.key),
@@ -510,7 +519,7 @@ function Loaded({
                     key: u.url,
                     label: <UrlLabel url={u.url} />,
                     text: u.url,
-                    tip: origin + u.url,
+                    tip: originFor(u.host) + u.url,
                     value: u.views,
                     href: logsFor(u.url),
                   }))
@@ -532,7 +541,7 @@ function Loaded({
             key: p.path,
             label: p.path,
             text: p.path,
-            tip: origin + p.path,
+            tip: originFor(p.host) + p.path,
             value: p.errors,
             href: logsFor(p.path, "5xx"),
           }))}
@@ -650,7 +659,7 @@ function Card({
   const [all, setAll] = useState(false);
   const sorted = [...rows].sort((x, y) => y.value - x.value);
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col rounded-xl bg-muted">
+    <section aria-label={title} className="flex h-full min-w-0 flex-col rounded-xl bg-muted">
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
