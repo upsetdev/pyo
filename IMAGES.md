@@ -48,7 +48,7 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | [`docker.io/dxflrs/garage`](https://hub.docker.com/r/dxflrs/garage) | `v2.5.0` | `sha256:677e5b758e44…` | The backup store, and the store for static sites' files on clusters of a Pyo without one |
 | [`docker.io/timberio/vector`](https://hub.docker.com/r/timberio/vector) | `0.60.0-debian` | `sha256:3ccb4bbd36e3…` | Logs and figures |
 | [`docker.io/curlimages/curl`](https://hub.docker.com/r/curlimages/curl) | `8.23.0` | `sha256:3fb7e13e5d17…` | A server's public address check |
-| [`docker.io/cloudflare/cloudflared`](https://hub.docker.com/r/cloudflare/cloudflared) | `2026.10.7` | `sha256:4955524aeaa3…` | The Cloudflare Tunnel connector |
+| [`docker.io/cloudflare/cloudflared`](https://hub.docker.com/r/cloudflare/cloudflared) | `2026.12.0` | `sha256:cfe98613e211…` | The Cloudflare Tunnel connector |
 | [`docker.io/restic/restic`](https://hub.docker.com/r/restic/restic) | `0.17.3` | `sha256:8f5a62b422a2…` | Volume backups |
 | [`docker.io/library/mysql`](https://hub.docker.com/_/mysql) | `8.4` | `sha256:8c233bad33d5…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
 | [`docker.io/library/mariadb`](https://hub.docker.com/_/mariadb) | `11.8` | `sha256:e1d5495f4456…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |

@@ -2135,9 +2135,9 @@ pub fn cel_literal(v: &Value) -> String {
 // HTTPS listener. Tunnel domains' listeners trust X-Forwarded-For only from
 // the connector's pods (a client policy labelled [`TUNNEL_CDN`]).
 
-/// cloudflared 2026.10.7, as Pyo Cloud runs it, from Docker Hub by digest
+/// cloudflared 2026.12.0, as Pyo Cloud runs it, from Docker Hub by digest
 /// (deploy/mirrors.txt). Renovate keeps it current.
-pub const CLOUDFLARED_IMAGE: &str = "docker.io/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba";
+pub const CLOUDFLARED_IMAGE: &str = "docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254";
 /// The connector's Deployment, Secret and disruption budget in pyo-system.
 pub const TUNNEL_NAME: &str = "pyo-tunnel";
 /// The label on its pods (and the selector).
