@@ -170,6 +170,7 @@ Copied without markers:
 | `/etc/rancher/k3s/config.yaml` | | `install_k3s` |
 | `/etc/rancher/k3s/registries.yaml` | 0600 | `registries_merge` |
 | `/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml` | | `k3s_tailnet_config` |
+| `/etc/systemd/system/tailscaled.service.d/pyo-k3s.conf` | | `k3s_tailnet_config`, then `systemctl daemon-reload`. `RuntimeDirectoryPreserve=yes` and `ExecStartPost=` `systemctl try-restart --no-block k3s.service k3s-agent.service`. A Tailscale update restarts tailscaled, which makes `tailscale0` anew. Flannel runs over it and loses its routes to the other servers until k3s restarts. The tailnet pods mount `/var/run/tailscale`, which tailscaled keeps across the restart |
 | `/etc/rancher/k3s/config.yaml.d/50-pyo-memory.yaml` | | `pyo-memory.sh k3s-config`, at each k3s start |
 | `/usr/local/lib/pyo-memory.sh` | 0755 | `small_machine` |
 | `/etc/systemd/system/k3s.service.d/pyo-memory.conf` | | `small_machine` |

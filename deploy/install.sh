@@ -257,7 +257,7 @@ version_ge() {
 # the script travels as its functions plus the settings it sets outside them
 # (SETTINGS, which CI checks against the script). sudo clears the
 # environment, so every PYO_* variable goes along too.
-SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG REGISTRIES_FILE REGISTRIES_CHANGED REGISTRY_DOWN COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
+SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG TAILSCALED_DROP_IN REGISTRIES_FILE REGISTRIES_CHANGED REGISTRY_DOWN COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
 become_root() {
   [ "$(id -u)" = 0 ] && return 0
   command -v sudo >/dev/null || fail "Run this as root (there's no sudo)."
@@ -696,9 +696,23 @@ k3s_pin() { sed -n "/^  \"k3s\": {/,/^  }/s/^    \"$1\": \"\([^\"]*\)\",*\$/\1/p
 # Tailscale's, in their own drop-in. With names, the Kubernetes API's
 # certificate names them too. Succeeds when it wrote something new.
 K3S_TAILNET_CONFIG=${K3S_TAILNET_CONFIG:-/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml}
+# tailscaled's drop-in, written each time: a tailscaled restart (an
+# update) makes tailscale0 anew, and flannel, which runs over it, loses
+# its routes to the other servers until k3s restarts. So k3s restarts
+# after tailscaled starts, when k3s runs. tailscaled keeps /run/tailscale
+# while it restarts, so the tailnet pods' mount of it keeps the socket.
+TAILSCALED_DROP_IN=${TAILSCALED_DROP_IN:-/etc/systemd/system/tailscaled.service.d/pyo-k3s.conf}
 k3s_tailnet_config() { # IP [NAME...]
-  local ip=$1 new n
+  local ip=$1 new n unit
   shift
+  unit=$(printf '%s\n' '# Managed by Pyo: k3s restarts with tailscaled, which keeps its socket folder.' '[Service]' \
+    'RuntimeDirectoryPreserve=yes' \
+    "ExecStartPost=-/bin/sh -c 'systemctl try-restart --no-block k3s.service k3s-agent.service'")
+  if [ "$(cat "$TAILSCALED_DROP_IN" 2>/dev/null)" != "$unit" ]; then
+    mkdir -p "$(dirname "$TAILSCALED_DROP_IN")"
+    printf '%s\n' "$unit" > "$TAILSCALED_DROP_IN"
+    ${SYSTEMCTL:-systemctl} daemon-reload 2>/dev/null || true
+  fi
   new=$(
     printf 'node-ip: "%s"\nflannel-iface: tailscale0\n' "$ip"
     if [ $# -gt 0 ]; then
@@ -2360,7 +2374,7 @@ uninstall_pyo() {
     say "Uninstalling k3s"
     act /usr/local/bin/k3s-uninstall.sh >/dev/null 2>&1
     # What small_machine set up for it.
-    act rm -f /etc/systemd/system/k3s.service.d/pyo-memory.conf /run/pyo-k3s.env /etc/rancher/k3s/config.yaml.d/50-pyo-memory.yaml /etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml
+    act rm -f /etc/systemd/system/k3s.service.d/pyo-memory.conf /run/pyo-k3s.env /etc/rancher/k3s/config.yaml.d/50-pyo-memory.yaml /etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml /etc/systemd/system/tailscaled.service.d/pyo-k3s.conf
     if [ -e /etc/systemd/system/pyo-zram.service ]; then
       act systemctl disable --now pyo-zram.service >/dev/null 2>&1 || true
       act rm -f /etc/systemd/system/pyo-zram.service

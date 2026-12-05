@@ -249,7 +249,8 @@ mod tests {
         );
         assert_eq!(run(&k.ctx(), tailnet()).unwrap(), Moved::PutBack);
         assert_eq!(k.read(k3s::SERVER_UNIT), PINNED);
-        assert_eq!(k.tools.calls.borrow().iter().filter(|c| *c == "systemctl daemon-reload").count(), 2);
+        // tailscaled's new drop-in, the unit without its flags, then put back.
+        assert_eq!(k.tools.calls.borrow().iter().filter(|c| *c == "systemctl daemon-reload").count(), 3);
     }
 
     #[test]
