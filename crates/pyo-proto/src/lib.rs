@@ -2074,6 +2074,11 @@ pub struct BuildJob {
     /// it knows (`BuildProgress::static_site`), so the store is started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub site_on_cluster: bool,
+    /// With `site_on_cluster`: into Pyo Storage (system.rs `STORAGE_*`),
+    /// not the old store beside `pyo-static`. Set only once Pyo Storage
+    /// takes files and the cluster's `pyo-static` reads it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_storage: bool,
     /// A folder sent with `pyo deploy` to build instead of a Git checkout:
     /// the builder fetches it from Pyo, which deletes it once it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]

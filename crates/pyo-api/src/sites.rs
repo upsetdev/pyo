@@ -15,12 +15,14 @@
 //!   ones, and those of deleted services, are removed by [`sweeper`].
 //! - A Pyo with no store of its own (Pyo Cloud, [`store_on_cluster`])
 //!   keeps the files in each cluster's own store instead, which only the
-//!   cluster reaches (pyo-proto system.rs `STATIC_STORE_*`, set up by the
-//!   agent): a builder in that cluster puts them there itself
-//!   (`siteOnCluster` jobs), the manifest says so (`onCluster`) and
-//!   `pyo-static` reads them there. Pyo keeps only the manifest. Its
-//!   removed folders are the agent's to delete: it asks for them in a
-//!   signed answer ([`removed_on_cluster`]) and says when they're gone.
+//!   cluster reaches: Pyo Storage (storage.rs, pyo-proto system.rs
+//!   `STORAGE_*`), or the old store beside `pyo-static` on a cluster whose
+//!   files haven't moved yet (`STATIC_STORE_*`). A builder in that cluster
+//!   puts them there itself (`siteOnCluster` jobs, `siteStorage` for Pyo
+//!   Storage), the manifest says so (`onCluster`) and `pyo-static` reads
+//!   them there. Pyo keeps only the manifest. Its removed folders are the
+//!   agent's to delete, from both stores: it asks for them in a signed
+//!   answer ([`removed_on_cluster`]) and says when they're gone.
 
 use crate::error::Json;
 use std::time::Duration;
@@ -437,9 +439,14 @@ pub async fn wanted(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> Api
     .await?)
 }
 
-/// `pyo-static` on the cluster as its sites need it (bundles.rs).
+/// `pyo-static` on the cluster as its sites need it (bundles.rs), and
+/// Pyo Storage for their files where Pyo has no store of its own
+/// (storage.rs): installed with the first site, and kept.
 pub async fn sync(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<()> {
     let on = wanted(tx, cluster_id).await?;
+    if on && store_on_cluster() {
+        crate::storage::ensure(tx, cluster_id).await?;
+    }
     crate::bundles::sync_static(tx, cluster_id, on).await
 }
 

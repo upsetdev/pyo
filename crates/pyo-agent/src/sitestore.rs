@@ -13,7 +13,9 @@
 //!   keys and makes the bucket: the builders' key reads and writes it,
 //!   `pyo-static`'s only reads. Each step only when needed.
 //! - [`keeper`] deletes the folders Pyo no longer keeps, from a list Pyo
-//!   signs for this cluster (api.rs `static_removed`), then says so.
+//!   signs for this cluster (api.rs `static_removed`), then says so. From
+//!   this store and from Pyo Storage (storage.rs), which takes this one's
+//!   place: a folder may be in both while the files move.
 
 use std::time::Duration;
 
@@ -134,14 +136,16 @@ fn bundle_secret(name: &str, keys: &Map<String, Value>) -> Option<Value> {
     }
 }
 
-/// Fills in the bundle's store Secrets from the kept secrets. Without them
-/// (pyo-system unreadable) they stay empty, and Garage waits for them.
+/// Fills in the bundle's store Secrets from the kept secrets: the old
+/// store's two, or only `pyo-static`'s read key where the files are in
+/// Pyo Storage (storage.rs). Without them (pyo-system unreadable) they
+/// stay empty, and Garage and `pyo-static` wait for them.
 pub async fn fill(agent: &Agent, bundle: &mut SystemBundle) {
-    if !bundle
-        .objects
-        .iter()
-        .any(|o| o["kind"] == "Secret" && o["metadata"]["name"] == STATIC_STORE_ADMIN)
-    {
+    if !bundle.objects.iter().any(|o| {
+        o["kind"] == "Secret"
+            && (o["metadata"]["name"] == STATIC_STORE_ADMIN
+                || o["metadata"]["name"] == STATIC_STORE_READ)
+    }) {
         return;
     }
     let keys = match store_keys(&agent.kube).await {
@@ -447,10 +451,12 @@ pub async fn setup_when_ready(kube: kube::Client) {
     tracing::warn!(error = %last, "couldn't set up the static sites' store");
 }
 
-/// Deletes a folder's files from the store; one already gone is fine.
+/// Deletes a folder's files from the store at `base`; one already gone
+/// is fine.
 async fn delete_folder(
     http: &reqwest::Client,
     key: &Key,
+    base: &str,
     deploy: &str,
     files: &[String],
 ) -> anyhow::Result<()> {
@@ -458,7 +464,7 @@ async fn delete_folder(
         let object = pyo_proto::system::static_store_object(deploy, f);
         let (url, headers) = s3::signed(
             "DELETE",
-            &pyo_proto::system::static_store_url(),
+            base,
             STATIC_STORE_BUCKET,
             &object,
             s3::EMPTY_SHA256,
@@ -478,28 +484,44 @@ async fn delete_folder(
     Ok(())
 }
 
-/// The folders Pyo no longer keeps, deleted from the store; without a
-/// store here (its bundle removed, and its files with it) they're only
-/// confirmed.
-async fn clean(agent: &Agent, store: bool) -> anyhow::Result<()> {
+/// The stores a removed folder's files may be in: the old one while it's
+/// here, Pyo Storage once it's set up. Its files may be in both while
+/// they move.
+pub(crate) fn stores(old: bool, storage: bool) -> Vec<String> {
+    let mut out = vec![];
+    if old {
+        out.push(pyo_proto::system::static_store_url());
+    }
+    if storage {
+        out.push(pyo_proto::system::storage_url());
+    }
+    out
+}
+
+/// The folders Pyo no longer keeps, deleted from the stores; without
+/// either here (removed, and their files with them) they're only
+/// confirmed. Never while files move between them (storage.rs).
+async fn clean(agent: &Agent, bases: &[String]) -> anyhow::Result<()> {
+    let _moving = crate::storage::moving().lock().await;
     let removed = agent.api.static_removed().await?;
     if removed.is_empty() {
         return Ok(());
     }
     let mut done = vec![];
-    if store {
+    if bases.is_empty() {
+        done = removed.into_iter().map(|(d, _)| d).collect();
+    } else {
         let key = write_key(&agent.kube).await?;
         let http = reqwest::Client::new();
-        for (deploy, files) in &removed {
-            match delete_folder(&http, &key, deploy, files).await {
-                Ok(()) => done.push(deploy.clone()),
-                Err(e) => {
-                    tracing::warn!(deploy = %deploy, error = %format!("{e:#}"), "couldn't delete a static site's folder")
+        'folders: for (deploy, files) in &removed {
+            for base in bases {
+                if let Err(e) = delete_folder(&http, &key, base, deploy, files).await {
+                    tracing::warn!(deploy = %deploy, error = %format!("{e:#}"), "couldn't delete a static site's folder");
+                    continue 'folders;
                 }
             }
+            done.push(deploy.clone());
         }
-    } else {
-        done = removed.into_iter().map(|(d, _)| d).collect();
     }
     if !done.is_empty() {
         agent.api.static_removed_done(&done).await?;
@@ -511,24 +533,30 @@ async fn clean(agent: &Agent, store: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Every 10 minutes: the store set up (again, if it's here and something
-/// was missed), then the folders Pyo no longer keeps deleted.
+/// Every 10 minutes: the old store set up (again, if it's here and
+/// something was missed), then the folders Pyo no longer keeps deleted.
 pub async fn keeper(agent: Agent) {
     let mut tick = tokio::time::interval(Duration::from_secs(600));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        let store = match installed(&agent.kube).await {
+        let old = match installed(&agent.kube).await {
             Ok(s) => s,
             // Not known: nothing deleted, nothing confirmed.
             Err(_) => continue,
         };
-        if store && let Err(e) = setup(&agent.kube).await {
+        if old && let Err(e) = setup(&agent.kube).await {
             tracing::warn!(error = %format!("{e:#}"), "the static sites' store isn't set up");
             continue;
         }
+        let storage = match crate::storage::installed(&agent.kube).await {
+            // Installed but not set up yet: its folders wait for it.
+            Ok(true) if !crate::storage::report().ready => continue,
+            Ok(s) => s,
+            Err(_) => continue,
+        };
         // An older Pyo has no such list: quietly nothing to do.
-        if let Err(e) = clean(&agent, store).await {
+        if let Err(e) = clean(&agent, &stores(old, storage)).await {
             tracing::debug!(error = %format!("{e:#}"), "couldn't clean the static sites' store");
         }
     }
@@ -559,5 +587,15 @@ mod tests {
         assert!(bundle_secret("pyo-static-login", &keys).is_none());
         let layout = json!({ "roles": [{ "id": "n1" }] });
         assert!(in_layout(&layout, "n1") && !in_layout(&layout, "n2"));
+        // A removed folder goes from every store it may be in.
+        assert!(stores(false, false).is_empty());
+        assert_eq!(
+            stores(true, true),
+            [
+                pyo_proto::system::static_store_url(),
+                pyo_proto::system::storage_url()
+            ]
+        );
+        assert_eq!(stores(false, true), [pyo_proto::system::storage_url()]);
     }
 }

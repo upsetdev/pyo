@@ -8,7 +8,8 @@
 //!   (`sync_waf`, from firewall.rs's `sync`), with the installation's
 //!   images, and updated when they change.
 //! - Pyo Static: the same, while the cluster has a static site
-//!   (`sync_static`, from sites.rs's `sync`).
+//!   (`sync_static`, from sites.rs's `sync`). Its sites' files are in Pyo
+//!   Storage, or the old store in its own bundle (storage.rs).
 //! - Databases: set up on a cluster when a team makes its first database
 //!   there, and updated with Pyo (`sync_databases`, every heartbeat). Never
 //!   removed.
@@ -38,14 +39,10 @@ fn waf_bundle() -> SystemBundle {
     )
 }
 
-/// Pyo Static's bundle, with this installation's image.
-/// With the cluster's own store for the sites' files when this Pyo has no
-/// store of its own (Pyo Cloud): sites.rs.
+/// Pyo Static's bundle, with this installation's image, as a cluster
+/// without its own store gets it (for its name).
 fn static_bundle() -> SystemBundle {
-    pyo_proto::bundles::static_bundle(
-        &pyo_proto::system::static_image_from_env(),
-        crate::sites::store_on_cluster(),
-    )
+    crate::storage::static_bundle(crate::storage::StaticStore::Storage)
 }
 
 /// The databases system's bundle, with this installation's images.
@@ -441,13 +438,16 @@ pub async fn sync_waf(
 }
 
 /// Pyo Static's bundle as the cluster's sites need it (sites.rs): there
-/// while the cluster has a static site, like the WAF.
+/// while the cluster has a static site, like the WAF. Where Pyo has no
+/// store of its own, the sites' files are in Pyo Storage, or still in the
+/// old store that comes with this bundle (storage.rs `static_store`).
 pub async fn sync_static(
     tx: &mut Transaction<'_, Postgres>,
     cluster_id: &str,
     on: bool,
 ) -> ApiResult<()> {
-    sync_on_demand(tx, cluster_id, static_bundle(), on).await
+    let kind = crate::storage::static_store_of(tx, cluster_id).await?;
+    sync_on_demand(tx, cluster_id, crate::storage::static_bundle(kind), on).await
 }
 
 /// Whether a static deploy can't go to the cluster until its connect

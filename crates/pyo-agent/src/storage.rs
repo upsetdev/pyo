@@ -36,6 +36,14 @@ use crate::{Agent, sitestore};
 /// What the keeper found last.
 static LAST: Mutex<Option<StorageReport>> = Mutex::new(None);
 
+/// Held while static sites' files move into Pyo Storage, and while removed
+/// folders are deleted (sitestore.rs): never both at once, so a folder
+/// deleted from the old store isn't copied back.
+pub(crate) fn moving() -> &'static tokio::sync::Mutex<()> {
+    static M: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    M.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 /// Pyo Storage as the heartbeat reports it.
 pub fn report() -> StorageReport {
     LAST.lock()

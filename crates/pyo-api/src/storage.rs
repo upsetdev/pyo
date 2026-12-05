@@ -12,6 +12,12 @@
 //!   gets a plain "starting" answer ([`Ready::error`]).
 //! - The agent reports the free disk under it each heartbeat. Local-path
 //!   volumes don't hold to their size, so that's the server's free disk.
+//!
+//! Static sites on a Pyo with no store of its own (sites.rs) keep their
+//! files here. Pyo Static's bundle then comes without a store
+//! ([`static_store`]), and builders put new folders here
+//! ([`site_storage`]). A cluster whose agent is older than Pyo Storage, or
+//! that still has the old store beside `pyo-static`, keeps that store.
 
 use axum::http::StatusCode;
 use sqlx::{Postgres, Transaction};
@@ -159,6 +165,110 @@ pub async fn ensure(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> Api
     Ok(readiness(&facts(tx, cluster_id).await?))
 }
 
+/// Which of Pyo Static's bundles a cluster gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticStore {
+    /// Files read through Pyo, from its own store: no store on the cluster.
+    Pyo,
+    /// The old store beside `pyo-static` (Garage in its bundle).
+    Old,
+    /// Pyo Storage: no store in Pyo Static's bundle.
+    Storage,
+}
+
+/// Which one: Pyo's own store where it has one; else the old store while
+/// the agent is older than Pyo Storage or the cluster still has it and its
+/// files haven't moved (`moved`), else Pyo Storage.
+pub fn static_store(pyo_has_store: bool, agent: u32, old_here: bool, moved: bool) -> StaticStore {
+    if pyo_has_store {
+        StaticStore::Pyo
+    } else if agent < pyo_proto::STORAGE_VERSION || (old_here && !moved) {
+        StaticStore::Old
+    } else {
+        StaticStore::Storage
+    }
+}
+
+/// Pyo Static's bundle of that kind, with this installation's image.
+pub fn static_bundle(kind: StaticStore) -> pyo_proto::bundles::SystemBundle {
+    let image = pyo_proto::system::static_image_from_env();
+    match kind {
+        StaticStore::Pyo => pyo_proto::bundles::static_bundle(&image, false),
+        StaticStore::Old => pyo_proto::bundles::static_bundle(&image, true),
+        StaticStore::Storage => pyo_proto::bundles::static_bundle_on_storage(&image),
+    }
+}
+
+/// What a cluster's row and Pyo Static's bundle say: the agent's
+/// `storage.version`, whether the old store is there (in the bundle's
+/// objects, not being removed), and the bundle's version and state.
+async fn static_facts(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+) -> ApiResult<(u32, bool, Option<(String, String)>)> {
+    let row: Option<(Option<i32>, Option<String>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT (c.capabilities->'storage'->>'version')::int, b.version, b.state,
+                coalesce(b.state <> 'removing' AND EXISTS (SELECT 1 FROM jsonb_array_elements(b.objects) o
+                  WHERE o->>'kind' = 'StatefulSet' AND o->>'name' = $3), false)
+           FROM pyo.clusters c LEFT JOIN pyo.cluster_bundles b ON b.cluster_id = c.id AND b.bundle = $2
+          WHERE c.id = $1",
+    )
+    .bind(cluster_id)
+    .bind(pyo_proto::bundles::STATIC_ID)
+    .bind(pyo_proto::system::STATIC_STORE_NAME)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((agent, version, state, old_here)) = row else {
+        return Err(ApiError::not_found("Cluster"));
+    };
+    Ok((
+        agent.unwrap_or(0).max(0) as u32,
+        old_here,
+        version.zip(state),
+    ))
+}
+
+/// Which of Pyo Static's bundles the cluster gets now.
+pub async fn static_store_of(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+) -> ApiResult<StaticStore> {
+    let (agent, old_here, _) = static_facts(tx, cluster_id).await?;
+    let moved = false;
+    Ok(static_store(
+        !crate::sites::store_on_cluster(),
+        agent,
+        old_here,
+        moved,
+    ))
+}
+
+/// Whether a static build's files go to Pyo Storage: where Pyo Static runs
+/// on it, or, on a cluster that still has the old store, once Pyo Storage
+/// takes files and `pyo-static` there is this Pyo's (it reads Pyo Storage
+/// first, then the old store). From then on nothing new goes to the old
+/// store, so its files can move.
+pub fn sites_to_storage(kind: StaticStore, storage_ready: bool, static_current: bool) -> bool {
+    match kind {
+        StaticStore::Pyo => false,
+        StaticStore::Storage => true,
+        StaticStore::Old => storage_ready && static_current,
+    }
+}
+
+/// [`sites_to_storage`] for a build of a static site on this cluster.
+pub async fn site_storage(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<bool> {
+    let kind = static_store_of(tx, cluster_id).await?;
+    if kind != StaticStore::Old {
+        return Ok(sites_to_storage(kind, false, false));
+    }
+    let (_, _, bundle) = static_facts(tx, cluster_id).await?;
+    let current = bundle
+        .is_some_and(|(v, st)| v == static_bundle(StaticStore::Old).version && st == "applied");
+    let ready = matches!(readiness(&facts(tx, cluster_id).await?), Ready::Ready { .. });
+    Ok(sites_to_storage(kind, ready, current))
+}
+
 /// Each heartbeat: Pyo Storage kept current where it's installed.
 pub async fn heartbeat(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<()> {
     crate::bundles::sync_storage(tx, cluster_id, false).await
@@ -199,6 +309,27 @@ mod tests {
         let mut f = facts(1, Some("failed"));
         f.message = "Couldn't pull the image.".into();
         assert_eq!(readiness(&f), Ready::Failed("Couldn't pull the image.".into()));
+    }
+
+    #[test]
+    fn pyo_static_moves_to_pyo_storage_only_when_it_may() {
+        use StaticStore::*;
+        // Pyo's own store: always that.
+        assert_eq!(static_store(true, 1, false, false), Pyo);
+        // An agent older than Pyo Storage keeps the old store.
+        assert_eq!(static_store(false, 0, false, false), Old);
+        assert_eq!(static_store(false, 0, true, true), Old);
+        // A new cluster: Pyo Storage straight away.
+        assert_eq!(static_store(false, 1, false, false), Storage);
+        // One with the old store: kept until its files moved.
+        assert_eq!(static_store(false, 1, true, false), Old);
+        assert_eq!(static_store(false, 1, true, true), Storage);
+
+        assert!(!sites_to_storage(Pyo, true, true));
+        assert!(sites_to_storage(Storage, false, false));
+        assert!(!sites_to_storage(Old, false, true), "Pyo Storage not ready");
+        assert!(!sites_to_storage(Old, true, false), "an older pyo-static");
+        assert!(sites_to_storage(Old, true, true));
     }
 
     #[test]
