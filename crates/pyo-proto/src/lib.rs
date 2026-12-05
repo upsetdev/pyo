@@ -2970,7 +2970,7 @@ pub fn db_tools_image(engine: &str) -> &'static str {
 }
 
 /// restic, pinned, from Docker Hub by digest (deploy/mirrors.txt).
-pub const RESTIC_IMAGE: &str = "docker.io/restic/restic:0.17.3@sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a";
+pub const RESTIC_IMAGE: &str = "docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a";
 
 /// One step of a rollout, posted as it happens.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
