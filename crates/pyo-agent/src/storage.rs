@@ -400,12 +400,15 @@ async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
     for _ in 0..PASSES {
         let from = list(&http, &old, STORAGE_SITES_BUCKET, &write).await?;
         let to = list(&http, &new, STORAGE_SITES_BUCKET, &write).await?;
-        let todo = missing(&from, &to);
+        // Owned, so each copy's future borrows nothing of the stream's
+        // items (rustc can't prove that Send for every lifetime).
+        let todo: Vec<s3::Listed> = missing(&from, &to).into_iter().cloned().collect();
         if todo.is_empty() {
             break;
         }
+        let (h, from_url, to_url, w) = (&http, &old, &new, &write);
         let results: Vec<anyhow::Result<bool>> = futures::stream::iter(todo)
-            .map(|o| copy(&http, &old, &new, o, &write))
+            .map(move |o| async move { copy(h, from_url, to_url, &o, w).await })
             .buffer_unordered(PARALLEL)
             .collect()
             .await;
