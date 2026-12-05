@@ -894,6 +894,11 @@ impl Builder {
         }
         let status = child.wait().await?;
         if !status.success() {
+            // Killed for memory: a step, or BuildKit itself (the build's
+            // connection to it drops). BuildKit's own words don't say so.
+            if let Some(why) = out_of_memory(&tail, &std::env::var("PYO_BUILDKIT_MEMORY_LIMIT").unwrap_or_default()) {
+                return Ok(BuildResult { ok: false, commit, message: Some(why), ..Default::default() });
+            }
             // BuildKit's last error line says why (missing Dockerfile, failed RUN, …).
             let why = tail
                 .iter()
@@ -1158,6 +1163,95 @@ mod login_tests {
             v["auths"]["100.64.0.1:5005"]["auth"],
             "cHlvLWJ1aWxkZXI6YWJj"
         );
+    }
+}
+
+/// Why a build stopped, when it ran out of memory: a step killed (exit
+/// code 137), or BuildKit itself killed, which drops the build's
+/// connection to it. `limit` is BuildKit's memory limit ("1843Mi"), when
+/// it has one.
+fn out_of_memory(tail: &[String], limit: &str) -> Option<String> {
+    const KILLED: &[&str] = &["exit code: 137", "signal: killed", "OOMKilled"];
+    const BUILDKIT_GONE: &[&str] = &[
+        "error reading from server: EOF",
+        "transport is closing",
+        "closing transport",
+        "connection reset by peer",
+        "buildkitd.sock: connect: connection refused",
+    ];
+    let has = |words: &[&str]| tail.iter().any(|l| words.iter().any(|w| l.contains(w)));
+    if !has(KILLED) && !has(BUILDKIT_GONE) {
+        return None;
+    }
+    let at = match memory(limit) {
+        Some(m) => format!(" BuildKit can use up to {m} on this server."),
+        None => String::new(),
+    };
+    Some(format!(
+        "The build ran out of memory.{at} Build on a server with more memory, or make the build use less (for Rust, fewer jobs: cargo build -j 1)."
+    ))
+}
+
+/// A Kubernetes memory quantity in words: "1843Mi" is "1.8 GiB".
+fn memory(q: &str) -> Option<String> {
+    let q = q.trim();
+    let (n, unit) = q.find(|c: char| !c.is_ascii_digit()).map_or((q, ""), |i| q.split_at(i));
+    let n: f64 = n.parse().ok()?;
+    let mib = match unit {
+        "Mi" => n,
+        "Gi" => n * 1024.0,
+        "Ki" => n / 1024.0,
+        "" => n / 1_048_576.0,
+        _ => return None,
+    };
+    (mib >= 1.0).then(|| {
+        if mib >= 1024.0 {
+            let g = format!("{:.1}", mib / 1024.0);
+            format!("{} GiB", g.trim_end_matches(".0"))
+        } else {
+            format!("{} MiB", mib.round())
+        }
+    })
+}
+
+#[cfg(test)]
+mod out_of_memory_tests {
+    use super::*;
+
+    fn lines(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_step_killed_for_memory_says_so_with_the_limit() {
+        let t = lines(&[
+            "#27 55.15    Compiling tokio v1.54.1",
+            "ERROR: process \"/bin/sh -c cargo build --release\" did not complete successfully: exit code: 137",
+        ]);
+        let why = out_of_memory(&t, "1843Mi").unwrap();
+        assert!(why.starts_with("The build ran out of memory. BuildKit can use up to 1.8 GiB on this server."), "{why}");
+        // No limit known: still says what happened.
+        assert!(out_of_memory(&t, "").unwrap().starts_with("The build ran out of memory. Build on"));
+    }
+
+    #[test]
+    fn buildkit_killed_mid_build_says_so() {
+        let t = lines(&["error: failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF"]);
+        assert!(out_of_memory(&t, "2Gi").unwrap().contains("up to 2 GiB"));
+    }
+
+    #[test]
+    fn other_failures_keep_buildkits_reason() {
+        let t = lines(&["ERROR: process \"/bin/sh -c npm ci\" did not complete successfully: exit code: 1"]);
+        assert_eq!(out_of_memory(&t, "2Gi"), None);
+    }
+
+    #[test]
+    fn memory_in_words() {
+        assert_eq!(memory("1843Mi").as_deref(), Some("1.8 GiB"));
+        assert_eq!(memory("512Mi").as_deref(), Some("512 MiB"));
+        assert_eq!(memory("4Gi").as_deref(), Some("4 GiB"));
+        assert_eq!(memory(""), None);
     }
 }
 
