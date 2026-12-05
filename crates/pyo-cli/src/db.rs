@@ -157,7 +157,7 @@ async fn upload(
                 }
                 Err(e) => {
                     progress.done();
-                    return Err(e.context("The upload broke off. Try again."));
+                    return Err(crate::api::broke_off(e));
                 }
             }
         }
