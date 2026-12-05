@@ -2811,6 +2811,9 @@ mod tests {
     /// The gateway hardening changes no role, but Envoy Gateway's chart
     /// moves to v1.9.4: as above, a cluster gets it with its connect
     /// command, and runs on the chart it has until then.
+    /// Pyo Storage: the agent manages a fourth bundle namespace,
+    /// `pyo-storage`. A cluster with the self-update role gets it with a
+    /// refresh, any other with its connect command.
     #[test]
     fn the_roles_are_as_0_52_1s() {
         assert_eq!(
@@ -2819,7 +2822,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "5a6c591c4b0cc968"
+            "c183e710ab6ba033"
         );
     }
 
