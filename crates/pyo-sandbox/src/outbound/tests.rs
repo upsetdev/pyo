@@ -1531,8 +1531,10 @@ async fn a_call_is_dialed_with_the_renewed_key() {
     let s = signer();
     let tokens = SigningKey::generate("k1");
     let url = serve(fake.clone()).await;
-    // A key at half its life at once: it renews right away.
-    let (store, mut cfg) = joined("relay-renew", &fake, url, &s, 400);
+    // A short-lived key: it renews at half its life, a second in. Not
+    // shorter: on a busy machine the answer could come after the old key
+    // ran out, and the client stops with no key that works.
+    let (store, mut cfg) = joined("relay-renew", &fake, url, &s, 2000);
     cfg.relay = true;
     let work = handlers(&store.dir, &tokens).await;
     let c = Client::load(work, store.clone(), &cfg, SERVER, timing()).unwrap();
@@ -1541,7 +1543,7 @@ async fn a_call_is_dialed_with_the_renewed_key() {
     until("a renewal", || fake.renewals.load(Ordering::SeqCst) == 1).await;
     until("the new key in use", || c.key_id() == "sbsk_new1").await;
     // Past the first key's life.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
     let before = fake.seen.lock().unwrap().len();
     let ws = calls.open().await;
     assert_eq!(calls.answer("sbc_1").await, DaemonResult::Relaying);
