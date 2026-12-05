@@ -2,3 +2,33 @@
 # Pyo. One ID per line, each with a comment saying why, and an expiry
 # when it's waiting for an upstream fix (exp:2027-01-31 after the ID).
 # The release, CI and the daily scan all read this file.
+
+# busybox (Alpine): the flaw is in busybox-extras-openrc's httpd service.
+# No image Pyo runs boots OpenRC or runs busybox httpd.
+CVE-2026-140044 exp:2027-01-31
+
+# OpenSSL's QUIC stack: a QUIC peer can exhaust memory. Nothing Pyo runs
+# speaks QUIC through OpenSSL (Envoy's HTTP/3 uses BoringSSL, cloudflared
+# quic-go, and curl runs without --http3).
+CVE-2026-107494 exp:2027-01-31
+CVE-2026-124709 exp:2027-01-31
+
+# MIT krb5 (curl, postgres Alpine): flaws in the KDC, kadmind and the
+# NegoEx acceptor. No image Pyo runs is a Kerberos server, and none has a
+# NegoEx mechanism in /etc/gss/mech.
+CVE-2026-107364 exp:2027-01-31
+CVE-2026-112315 exp:2027-01-31
+CVE-2026-112316 exp:2027-01-31
+CVE-2026-112317 exp:2027-01-31
+CVE-2026-112318 exp:2027-01-31
+CVE-2026-112319 exp:2027-01-31
+CVE-2026-112320 exp:2027-01-31
+CVE-2026-112321 exp:2027-01-31
+CVE-2026-112322 exp:2027-01-31
+CVE-2026-112323 exp:2027-01-31
+CVE-2026-118380 exp:2027-01-31
+CVE-2026-119079 exp:2027-01-31
+CVE-2026-40355 exp:2027-01-31
+CVE-2026-40356 exp:2027-01-31
+CVE-2026-71199 exp:2027-01-31
+CVE-2026-71200 exp:2027-01-31
