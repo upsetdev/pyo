@@ -187,6 +187,7 @@ pub async fn ensure(agent: &Agent, spec: &BuilderSpec) -> anyhow::Result<String>
         &spec.buildkit_memory_request,
         &spec.buildkit_memory_limit,
     );
+    let buildkit_limit = buildkit["limits"]["memory"].as_str().unwrap_or("").to_owned();
     Api::<Deployment>::namespaced(c, NS)
         .patch(
             &name,
@@ -235,6 +236,8 @@ pub async fn ensure(agent: &Agent, spec: &BuilderSpec) -> anyhow::Result<String>
                                         // git and railpack keep their state under $HOME.
                                         { "name": "HOME", "value": "/tmp" },
                                         { "name": "TMPDIR", "value": "/tmp" },
+                                        // BuildKit's memory limit, to say it when a build runs out.
+                                        { "name": "PYO_BUILDKIT_MEMORY_LIMIT", "value": buildkit_limit },
                                     ],
                                     "securityContext": {
                                         "runAsUser": 65532, "runAsGroup": 65532, "runAsNonRoot": true,

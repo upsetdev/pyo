@@ -7073,6 +7073,17 @@ async fn apply(
                 return Err(ApiError::conflict("This deployment already finished."));
             }
             deploy::cancel(tx, &deployment_id).await?;
+            // Who stopped it, in its logs: a cancelled build says nothing else.
+            let by = if user.key.is_some() {
+                format!("Cancelled by {} with an API key.", user.name)
+            } else {
+                format!("Cancelled by {}.", user.name)
+            };
+            sqlx::query("INSERT INTO pyo.deployment_logs (deployment_id, at, level, source, message) VALUES ($1, now(), 'warn', 'pyo', $2)")
+                .bind(&deployment_id)
+                .bind(by)
+                .execute(&mut **tx)
+                .await?;
             wake.push(cluster_id);
             Ok(ok)
         }

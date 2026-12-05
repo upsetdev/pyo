@@ -29,8 +29,9 @@ use crate::{
 /// EnsureBuilder); builders on an older one get it re-sent. 2: unprivileged,
 /// read-only pyo-builder. 3: BuildKit started on demand. 4: a key of its
 /// own from the agent (agent_auth.rs), a token only to push to Pyo's door.
-/// 5: BuildKit's memory limit.
-pub const CLUSTER_BUILDER_SPEC: i32 = 5;
+/// 5: BuildKit's memory limit. 6: pyo-builder told that limit, to say it
+/// when a build runs out of memory.
+pub const CLUSTER_BUILDER_SPEC: i32 = 6;
 
 /// BuildKit's memory request and limit for every cluster builder
 /// (`PYO_BUILDKIT_MEMORY_REQUEST`, `PYO_BUILDKIT_MEMORY_LIMIT`, like
