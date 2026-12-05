@@ -1,0 +1,18 @@
+# docker.io/valkey/valkey-bundle:8.1.12: Valkey 8.1 with modules, for KV databases (pyo-db-controller). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: "OpenSSL's QUIC stack. Valkey uses TLS over TCP only, and Pyo runs it without TLS."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: "OpenSSL's QUIC stack. Valkey uses TLS over TCP only, and Pyo runs it without TLS."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124851
+    purls: ["pkg:deb/debian/libzstd1"]
+    statement: "In libzstd1's decompression, which Valkey reaches only through OpenSSL's TLS certificate compression. Pyo runs Valkey without TLS."
+    expired_at: 2027-01-31
+  - id: CVE-2026-85091
+    purls: ["pkg:deb/debian/zlib1g"]
+    statement: "In zlib's gz* file functions. Only libcrypto loads zlib here, and it uses compress, uncompress, deflate and inflate."
+    expired_at: 2027-01-31

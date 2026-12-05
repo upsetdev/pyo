@@ -1,0 +1,122 @@
+# docker.io/library/mongo:8.0: MongoDB's tools, to back up services' own MongoDB (pyo-proto db_tools_image). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2025-61726
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2025-61729
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2025-68121
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-111943
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-25679
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-27145
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32280
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32281
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32283
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33811
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33814
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33818
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39820
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39821
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39822
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39836
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-42499
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-42504
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56853
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56858
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56859
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56860
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56862
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78667
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-97031
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's jobs replace the image's entrypoint with their own command, so docker-entrypoint.sh and gosu don't start."
+    expired_at: 2027-01-31
+  - id: CVE-2026-59869
+    paths: ["opt/js-yaml/package.json"]
+    statement: "In the js-yaml that the image's entrypoint uses to read mongod's config. Pyo's jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-84375
+    paths: ["opt/js-yaml/package.json"]
+    statement: "In the js-yaml that the image's entrypoint uses to read mongod's config. Pyo's jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: GHSA-5p4m-2wfm-xmqj
+    paths: ["opt/js-yaml/package.json"]
+    statement: "In the js-yaml that the image's entrypoint uses to read mongod's config. Pyo's jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78661
+    paths: ["usr/bin/mongo*", "usr/bin/bsondump"]
+    statement: "In golang.org/x/net/html, which none of the MongoDB tools link."
+    expired_at: 2027-01-31
