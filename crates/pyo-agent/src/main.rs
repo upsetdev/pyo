@@ -625,7 +625,7 @@ async fn run_command(agent: Agent, envelope: CommandEnvelope) {
             namespace,
             admin,
             password,
-        } => backup::setup(&agent, &namespace, &admin, &password).await,
+        } => boxed(backup::setup(&agent, &namespace, &admin, &password)).await,
         Command::UpgradePyo(spec) => upgrade::start(&agent, *spec).await,
         Command::TailscaleSetup {
             token,
@@ -704,6 +704,15 @@ async fn run_command(agent: Agent, envelope: CommandEnvelope) {
     if let Err(e) = agent.api.command_result(&id, &result).await {
         tracing::warn!(%id, error = %e, "couldn't report command result");
     }
+}
+
+/// A command's work, boxed as `Send` where it's called: rustc can't always
+/// prove the big match of commands `Send` for every lifetime on its own
+/// ("implementation of `Send` is not general enough").
+pub fn boxed<'a>(
+    f: impl std::future::Future<Output = CommandResult> + Send + 'a,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = CommandResult> + Send + 'a>> {
+    Box::pin(f)
 }
 
 pub fn ok(message: &str) -> CommandResult {

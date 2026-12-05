@@ -60,7 +60,7 @@ pub enum Ready {
     /// It couldn't be installed (tried again by itself).
     Failed(String),
     /// It takes files: the free and total bytes of its disk.
-    Ready { free: u64, total: u64 },
+    Up { free: u64, total: u64 },
 }
 
 /// What a cluster's row, bundle and last heartbeat say about Pyo Storage.
@@ -93,7 +93,7 @@ pub fn readiness(f: &Facts) -> Ready {
         None if !f.install_ok => Ready::WaitingForInstall,
         None => Ready::Starting,
         Some("failed") => Ready::Failed(f.message.clone()),
-        Some(_) if f.running && f.set_up => Ready::Ready {
+        Some(_) if f.running && f.set_up => Ready::Up {
             free: f.free,
             total: f.total,
         },
@@ -107,7 +107,7 @@ impl Ready {
     pub fn error(&self) -> Option<ApiError> {
         let unavailable = |m: &str| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, m);
         match self {
-            Ready::Ready { .. } => None,
+            Ready::Up { .. } => None,
             Ready::OldAgent => Some(ApiError::conflict(
                 "This cluster's agent is too old for Pyo Storage. Update the agent first, then try again.",
             )),
@@ -119,6 +119,8 @@ impl Ready {
             )),
             Ready::Starting => Some(unavailable(STARTING)),
             Ready::Failed(why) => {
+                // Kubernetes' own words stay out of it.
+                let why = from_agent(Some(why), "");
                 let m = if why.is_empty() {
                     "Pyo Storage couldn't start on this cluster. Pyo tries again by itself. Try again in a few minutes.".to_owned()
                 } else {
@@ -222,13 +224,17 @@ pub fn static_bundle(kind: StaticStore) -> pyo_proto::bundles::SystemBundle {
 }
 
 /// What a cluster's row and Pyo Static's bundle say: the agent's
+/// The agent's storage version, the static bundle's version and state, and
+/// whether its old store is there.
+type StaticRow = (Option<i32>, Option<String>, Option<String>, bool);
+
 /// `storage.version`, whether the old store is there (in the bundle's
 /// objects, not being removed), and the bundle's version and state.
 async fn static_facts(
     tx: &mut Transaction<'_, Postgres>,
     cluster_id: &str,
 ) -> ApiResult<(u32, bool, Option<(String, String)>)> {
-    let row: Option<(Option<i32>, Option<String>, Option<String>, bool)> = sqlx::query_as(
+    let row: Option<StaticRow> = sqlx::query_as(
         "SELECT (c.capabilities->'storage'->>'version')::int, b.version, b.state,
                 coalesce(b.state <> 'removing' AND EXISTS (SELECT 1 FROM jsonb_array_elements(b.objects) o
                   WHERE o->>'kind' = 'StatefulSet' AND o->>'name' = $3), false)
@@ -292,7 +298,7 @@ pub async fn site_storage(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) 
     let (_, _, bundle) = static_facts(tx, cluster_id).await?;
     let current = bundle
         .is_some_and(|(v, st)| v == static_bundle(StaticStore::Old).version && st == "applied");
-    let ready = matches!(readiness(&facts(tx, cluster_id).await?), Ready::Ready { .. });
+    let ready = matches!(readiness(&facts(tx, cluster_id).await?), Ready::Up { .. });
     Ok(sites_to_storage(kind, ready, current))
 }
 
@@ -451,7 +457,7 @@ async fn move_tick(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiR
     }
     // Pyo Storage, installed for the move; pyo-static brought to this
     // Pyo's (an update that waits for a site's change otherwise).
-    let ready = matches!(ensure(tx, cluster_id).await?, Ready::Ready { .. });
+    let ready = matches!(ensure(tx, cluster_id).await?, Ready::Up { .. });
     let old_version = static_bundle(StaticStore::Old).version;
     let static_current = bundle
         .as_ref()
@@ -643,7 +649,7 @@ mod tests {
         f.set_up = true;
         f.free = 5;
         f.total = 9;
-        assert_eq!(readiness(&f), Ready::Ready { free: 5, total: 9 });
+        assert_eq!(readiness(&f), Ready::Up { free: 5, total: 9 });
         let mut f = facts(1, Some("failed"));
         f.message = "Couldn't pull the image.".into();
         assert_eq!(readiness(&f), Ready::Failed("Couldn't pull the image.".into()));
@@ -762,7 +768,7 @@ mod tests {
 
     #[test]
     fn what_a_request_gets_meanwhile_is_plain() {
-        assert!(Ready::Ready { free: 1, total: 1 }.error().is_none());
+        assert!(Ready::Up { free: 1, total: 1 }.error().is_none());
         assert_eq!(
             Ready::Starting.error().unwrap().status,
             StatusCode::SERVICE_UNAVAILABLE

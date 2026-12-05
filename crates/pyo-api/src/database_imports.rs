@@ -1968,7 +1968,7 @@ async fn on_cluster(
     if let Some(e) = ready.error() {
         return Err(e);
     }
-    if let crate::storage::Ready::Ready { free, total } = ready
+    if let crate::storage::Ready::Up { free, total } = ready
         && !fits(size, free, total)
     {
         return Err(ApiError::new(

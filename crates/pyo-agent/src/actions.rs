@@ -112,8 +112,8 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
         Command::CheckDatabaseImport(spec) => {
             return crate::dbimport::check(&agent.kube, *spec).await;
         }
-        Command::MoveSiteFiles {} => return crate::storage::move_site_files(agent).await,
-        Command::ImportFile(step) => return crate::storage::import_file(agent, *step).await,
+        Command::MoveSiteFiles {} => return crate::boxed(crate::storage::move_site_files(agent)).await,
+        Command::ImportFile(step) => return crate::boxed(crate::storage::import_file(agent, *step)).await,
         Command::DeleteImportFile {
             upload_id,
             multipart,
