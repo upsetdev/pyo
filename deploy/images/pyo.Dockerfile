@@ -84,7 +84,7 @@ FROM scratch AS server
 COPY --from=rust /out/pyo-server /pyo-server
 
 # apt-get upgrade takes Debian's security fixes newer than the base image.
-FROM debian:trixie-20261104-slim AS runtime
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 
 FROM runtime AS agent
@@ -132,12 +132,12 @@ FROM moby/buildkit:v0.35.1 AS buildkit
 
 # Railpack's CLI; its BuildKit frontend image must be the same version
 # (RAILPACK_FRONTEND in pyo-builder).
-FROM debian:trixie-20261104-slim AS railpack
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS railpack
 ADD --checksum=sha256:7a3849a68b2f142dcd9cfae68c91c5d5cb3bab4b1e749fc796cd9190a3811ea0 \
     https://github.com/railwayapp/railpack/releases/download/v0.43.1/railpack-v0.43.1-x86_64-unknown-linux-musl.tar.gz /tmp/railpack.tgz
 RUN mkdir /tmp/rp && tar -xzf /tmp/railpack.tgz -C /tmp/rp && install -m 0755 "$(find /tmp/rp -type f -name railpack | head -n1)" /railpack
 
-FROM debian:trixie-20261104-slim AS builder
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS builder
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
 COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 COPY --from=railpack /railpack /usr/local/bin/railpack
