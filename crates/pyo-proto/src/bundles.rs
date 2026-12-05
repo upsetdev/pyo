@@ -1,9 +1,10 @@
 //! System bundles: Pyo's own parts that run per cluster, installed by the
-//! agent from a bundle. There are three, built in: the WAF ([`waf_bundle`],
+//! agent from a bundle. There are four, built in: the WAF ([`waf_bundle`],
 //! there while a service on the cluster has its WAF on), Pyo Static
-//! ([`static_bundle`], there while the cluster has a static site) and the
-//! databases system ([`databases_bundle`],
-//! set up with a cluster's first database and updated with Pyo).
+//! ([`static_bundle`], there while the cluster has a static site), the
+//! databases system ([`databases_bundle`], set up with a cluster's first
+//! database and updated with Pyo) and Pyo Storage ([`storage_bundle`],
+//! installed the first time a cluster needs it and kept).
 //!
 //! A bundle is its namespace, its Kubernetes objects (CRDs, cluster roles
 //! and bindings, webhooks, its namespace's workloads and services), the
@@ -65,6 +66,8 @@ const SYSTEM_NAMESPACES: [&str; 7] = [
 pub const WAF_ID: &str = "waf";
 /// What Pyo Static's bundle is called ([`static_bundle`]).
 pub const STATIC_ID: &str = "static";
+/// What Pyo Storage's bundle is called ([`storage_bundle`]).
+pub const STORAGE_ID: &str = "storage";
 /// Workload kinds whose pods the admission policy holds to the bundle.
 pub const WORKLOAD_KINDS: [&str; 3] = ["Deployment", "StatefulSet", "DaemonSet"];
 /// Namespaced kinds a bundle may have in its namespace (the write role's).
@@ -461,9 +464,11 @@ pub fn policy_bundles_with(
 ) -> Vec<SystemBundle> {
     vec![
         waf_bundle(waf_image, geoip_image),
-        // With its store: the policy allows its objects either way.
+        // With its old store: the policy allows its objects either way,
+        // so a cluster that still has it keeps it until its files moved.
         static_bundle(static_image, true),
         databases_bundle(db),
+        storage_bundle(),
     ]
 }
 
@@ -516,6 +521,55 @@ pub fn static_bundle(image: &str, store: bool) -> SystemBundle {
         objects,
     }
 }
+
+/// Pyo Static where the sites' files are in Pyo Storage
+/// ([`storage_bundle`]): `pyo-static` and its read key's Secret, without a
+/// store of its own. The Secret is the one [`static_bundle`] with its store
+/// has, so moving from that one to this keeps it, and drops only Garage.
+pub fn static_bundle_on_storage(image: &str) -> SystemBundle {
+    use crate::system;
+    let mut b = static_bundle(image, false);
+    let named = format!("{image}\nstorage");
+    let hash = named.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    b.version = format!("{:08x}", hash >> 32);
+    b.objects.push(system::static_store_read_secret());
+    b
+}
+
+/// Pyo Storage: the cluster's own object store (system.rs `STORAGE_*`), one
+/// Garage in `pyo-storage`. The API installs it the first time the cluster
+/// needs it (a static site's files on a Pyo with no store of its own, a
+/// file import) and never removes it (pyo-api's storage.rs). Its version
+/// follows its image and objects' shape ([`STORAGE_SPEC`]).
+pub fn storage_bundle() -> SystemBundle {
+    use crate::system;
+    let named = format!("{}\n{STORAGE_SPEC}", system::STATIC_STORE_IMAGE);
+    let hash = named.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    SystemBundle {
+        id: STORAGE_ID.into(),
+        version: format!("{:08x}", hash >> 32),
+        name: "Pyo Storage".into(),
+        description: "Keeps static sites' files and file imports on the cluster.".into(),
+        namespace: system::STORAGE_NS.into(),
+        images: vec![system::STATIC_STORE_IMAGE.to_owned()],
+        ready: vec![ReadyCheck {
+            kind: "StatefulSet".into(),
+            name: system::STORAGE_NAME.into(),
+            namespace: None,
+        }],
+        in_use: vec![],
+        managed_namespace_bindings: vec![],
+        objects: system::storage_objects(),
+    }
+}
+
+/// Raised when Pyo Storage's objects change without a new image, so the
+/// bundle goes out again.
+pub const STORAGE_SPEC: u32 = 1;
 
 /// What the databases system is called: its id (the `pyo.dev/bundle` label on
 /// its objects) and the row the API keeps of it per cluster.
@@ -1766,7 +1820,7 @@ mod tests {
             .into_iter()
             .map(|b| b.id)
             .collect();
-        assert_eq!(ids, ["waf", "static", "databases"]);
+        assert_eq!(ids, ["waf", "static", "databases", "storage"]);
         let apply = serde_json::to_value(crate::Command::ApplyBundle {
             bundle: Box::new(waf()),
             prune: vec![],
@@ -1820,6 +1874,53 @@ mod tests {
         // The admission policy holds its pod to the bundle's.
         let allowed = allowed_cel(&[b]);
         assert!(allowed.contains("'registry.example.com/pyo/static:1'"));
+    }
+
+    /// Pyo Storage is a bundle of its own in `pyo-storage`, and Pyo Static
+    /// on it keeps its read key's Secret and drops only the old Garage.
+    #[test]
+    fn pyo_storage_is_a_bundle_of_its_own() {
+        let st = storage_bundle();
+        assert!(st.check().is_ok(), "{:?}", st.check());
+        assert_eq!(st.namespace, crate::system::STORAGE_NS);
+        assert_eq!(st.ready[0].name, crate::system::STORAGE_NAME);
+        assert_eq!(st.version, storage_bundle().version);
+        let admin = st
+            .objects
+            .iter()
+            .find(|o| o["metadata"]["name"] == crate::system::STORAGE_ADMIN)
+            .unwrap();
+        assert!(admin.get("stringData").is_none());
+        assert!(
+            st.objects
+                .iter()
+                .all(|o| o["metadata"]["namespace"] == crate::system::STORAGE_NS)
+        );
+
+        let image = "registry.example.com/pyo/static:1";
+        let old = static_bundle(image, true);
+        let on = static_bundle_on_storage(image);
+        assert!(on.check().is_ok(), "{:?}", on.check());
+        assert_ne!(on.version, old.version);
+        assert_ne!(on.version, static_bundle(image, false).version);
+        assert_eq!(on.images, [image]);
+        // What moving from the old store to Pyo Storage drops: Garage's
+        // objects, never pyo-static's or its read key.
+        let keep: std::collections::HashSet<ObjectRef> = on.refs().into_iter().collect();
+        let dropped: Vec<ObjectRef> = old.refs().into_iter().filter(|r| !keep.contains(r)).collect();
+        let names: Vec<&str> = dropped.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                crate::system::STATIC_STORE_ADMIN,
+                crate::system::STATIC_STORE_NAME,
+                crate::system::STATIC_STORE_NAME,
+                crate::system::STATIC_STORE_NAME
+            ]
+        );
+        assert!(on.refs().iter().any(|r| r.name == crate::system::STATIC_STORE_READ));
+        // Its pod is the same as with the old store.
+        assert_eq!(on.objects[1], old.objects[1]);
     }
 
     #[test]

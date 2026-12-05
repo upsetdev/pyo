@@ -76,6 +76,10 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
                 crate::sites::fill_login(agent, &mut bundle).await;
                 crate::sitestore::fill(agent, &mut bundle).await;
             }
+            // Pyo Storage's admin Secret; the keeper sets it up once it runs.
+            if bundle.id == pyo_proto::bundles::STORAGE_ID {
+                crate::storage::fill(agent, &mut bundle).await;
+            }
             let applied = crate::bundles::apply(&agent.kube, &bundle, &prune).await;
             // Its store, set up once Garage runs.
             if store && applied.is_ok() {

@@ -53,7 +53,7 @@ pub(crate) async fn read(kube: &kube::Client, ns: &str, name: &str) -> anyhow::R
 /// A Secret of the agent's in pyo-system with these `fields`: what it
 /// holds, else made with `fresh` (the first made wins when two are made at
 /// once).
-async fn kept(
+pub(crate) async fn kept(
     kube: &kube::Client,
     name: &str,
     fields: &[&str],
@@ -101,7 +101,7 @@ fn fresh_keys() -> Map<String, Value> {
 }
 
 /// The store's secrets, kept in pyo-system ([`STATIC_STORE_KEYS`]).
-async fn store_keys(kube: &kube::Client) -> anyhow::Result<Map<String, Value>> {
+pub(crate) async fn store_keys(kube: &kube::Client) -> anyhow::Result<Map<String, Value>> {
     kept(
         kube,
         STATIC_STORE_KEYS,
@@ -185,15 +185,15 @@ async fn installed(kube: &kube::Client) -> anyhow::Result<bool> {
         .is_some())
 }
 
-/// The store's admin API (v2), with its token.
-struct Admin {
-    http: reqwest::Client,
-    base: String,
-    token: String,
+/// A store's admin API (v2), with its token.
+pub(crate) struct Admin {
+    pub http: reqwest::Client,
+    pub base: String,
+    pub token: String,
 }
 
 impl Admin {
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: reqwest::Method,
         endpoint: &str,
@@ -225,7 +225,7 @@ impl Admin {
         Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
     }
 
-    async fn ok(
+    pub(crate) async fn ok(
         &self,
         method: reqwest::Method,
         endpoint: &str,
@@ -254,19 +254,40 @@ fn in_layout(layout: &Value, node: &str) -> bool {
 /// bucket made, each key allowed what it may do. Each step only when
 /// needed, so it's safe to run again.
 pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
-    use reqwest::Method;
     let keys = store_keys(kube).await?;
     let token = keys["admin-token"].as_str().unwrap_or("").to_owned();
-    let read_key = Key {
-        id: keys["read-key-id"].as_str().unwrap_or("").to_owned(),
-        secret: keys["read-secret"].as_str().unwrap_or("").to_owned(),
-    };
     let write = write_key(kube).await?;
     let a = Admin {
         http: reqwest::Client::new(),
         base: pyo_proto::system::static_store_admin_url(),
         token,
     };
+    let read_key = read_key(&keys);
+    set_up(
+        &a,
+        &[(&write, "pyo-builders"), (&read_key, "pyo-static")],
+        &[(STATIC_STORE_BUCKET, vec![(&write, true), (&read_key, false)])],
+    )
+    .await
+}
+
+/// `pyo-static`'s read key, from the kept secrets.
+pub(crate) fn read_key(keys: &Map<String, Value>) -> Key {
+    Key {
+        id: keys["read-key-id"].as_str().unwrap_or("").to_owned(),
+        secret: keys["read-secret"].as_str().unwrap_or("").to_owned(),
+    }
+}
+
+/// A one-node Garage set up over its admin API: its node in the layout,
+/// `keys` imported (with their names), and each of `buckets` made with
+/// the keys it allows (true: read and write, false: read only).
+pub(crate) async fn set_up(
+    a: &Admin,
+    keys: &[(&Key, &str)],
+    buckets: &[(&str, Vec<(&Key, bool)>)],
+) -> anyhow::Result<()> {
+    use reqwest::Method;
     let node = a
         .ok(Method::GET, "GetNodeInfo", &[("node", "self")], None)
         .await?;
@@ -307,9 +328,9 @@ pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
                 v["message"].as_str().unwrap_or("")
             );
         }
-        tracing::info!("static sites' store: node added to the layout");
+        tracing::info!(store = %a.base, "store: node added to the layout");
     }
-    for (k, name) in [(&write, "pyo-builders"), (&read_key, "pyo-static")] {
+    for (k, name) in keys {
         match a
             .call(Method::GET, "GetKeyInfo", &[("id", k.id.as_str())], None)
             .await?
@@ -330,58 +351,76 @@ pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
             ),
         }
     }
-    let bucket = match a
-        .call(
-            Method::GET,
-            "GetBucketInfo",
-            &[("globalAlias", STATIC_STORE_BUCKET)],
-            None,
-        )
-        .await?
-    {
-        (200, v) => v,
-        (404, _) => match a
+    for (bucket_name, allowed) in buckets {
+        let bucket_name: &str = bucket_name;
+        let bucket = match a
             .call(
-                Method::POST,
-                "CreateBucket",
-                &[],
-                Some(json!({ "globalAlias": STATIC_STORE_BUCKET })),
+                Method::GET,
+                "GetBucketInfo",
+                &[("globalAlias", bucket_name)],
+                None,
             )
             .await?
         {
             (200, v) => v,
-            (409, _) => {
-                a.ok(
-                    Method::GET,
-                    "GetBucketInfo",
-                    &[("globalAlias", STATIC_STORE_BUCKET)],
-                    None,
+            (404, _) => match a
+                .call(
+                    Method::POST,
+                    "CreateBucket",
+                    &[],
+                    Some(json!({ "globalAlias": bucket_name })),
                 )
                 .await?
-            }
+            {
+                (200, v) => v,
+                (409, _) => {
+                    a.ok(
+                        Method::GET,
+                        "GetBucketInfo",
+                        &[("globalAlias", bucket_name)],
+                        None,
+                    )
+                    .await?
+                }
+                (s, v) => bail!(
+                    "couldn't make the store's bucket {bucket_name} ({s}: {})",
+                    v["message"].as_str().unwrap_or("")
+                ),
+            },
             (s, v) => bail!(
-                "couldn't make the store's bucket ({s}: {})",
+                "couldn't read the store's bucket {bucket_name} ({s}: {})",
                 v["message"].as_str().unwrap_or("")
             ),
-        },
-        (s, v) => bail!(
-            "couldn't read the store's bucket ({s}: {})",
-            v["message"].as_str().unwrap_or("")
-        ),
-    };
-    let bucket_id = bucket["id"]
-        .as_str()
-        .context("the store's bucket has no id")?;
-    for (k, write) in [(&write, true), (&read_key, false)] {
-        a.ok(
-            Method::POST,
-            "AllowBucketKey",
-            &[],
-            Some(json!({ "bucketId": bucket_id, "accessKeyId": k.id, "permissions": { "read": true, "write": write, "owner": false } })),
-        )
-        .await?;
+        };
+        let bucket_id = bucket["id"]
+            .as_str()
+            .with_context(|| format!("the store's bucket {bucket_name} has no id"))?;
+        for (k, write) in allowed.iter() {
+            a.ok(
+                Method::POST,
+                "AllowBucketKey",
+                &[],
+                Some(json!({ "bucketId": bucket_id, "accessKeyId": k.id, "permissions": { "read": true, "write": write, "owner": false } })),
+            )
+            .await?;
+        }
     }
     Ok(())
+}
+
+/// The free and total bytes of the disk a store keeps its files on.
+pub(crate) async fn disk(a: &Admin) -> anyhow::Result<(u64, u64)> {
+    let node = a
+        .ok(reqwest::Method::GET, "GetNodeInfo", &[("node", "self")], None)
+        .await?;
+    let (_, info) = node["success"]
+        .as_object()
+        .and_then(|m| m.iter().next())
+        .context("the store didn't say which node it is")?;
+    Ok((
+        info["dataPartition"]["available"].as_u64().unwrap_or(0),
+        info["dataPartition"]["total"].as_u64().unwrap_or(0),
+    ))
 }
 
 /// [`setup`] once the store answers: tried every 10 seconds for up to 15

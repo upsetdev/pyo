@@ -12,14 +12,17 @@
 //! - Databases: set up on a cluster when a team makes its first database
 //!   there, and updated with Pyo (`sync_databases`, every heartbeat). Never
 //!   removed.
+//! - Pyo Storage: installed the first time the cluster needs it (a static
+//!   site's files, a file import), kept current each heartbeat, and never
+//!   removed (`sync_storage`, from storage.rs).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pyo_proto::{
     Command,
     bundles::{
-        BundleReport, DATABASES_ID, ObjectRef, POLICY_REFUSED, ReadyCheck, STATIC_ID, SystemBundle,
-        WAF_ID, never_pruned,
+        BundleReport, DATABASES_ID, ObjectRef, POLICY_REFUSED, ReadyCheck, STATIC_ID, STORAGE_ID,
+        SystemBundle, WAF_ID, never_pruned,
     },
 };
 use serde_json::{Value, json};
@@ -211,6 +214,7 @@ fn known(id: &str) -> Option<SystemBundle> {
         WAF_ID => Some(waf_bundle()),
         STATIC_ID => Some(static_bundle()),
         DATABASES_ID => Some(databases_bundle()),
+        STORAGE_ID => Some(pyo_proto::bundles::storage_bundle()),
         _ => None,
     }
 }
@@ -515,6 +519,34 @@ async fn sync_on_demand(
         sqlx::query("UPDATE pyo.cluster_bundles SET state = 'removing', message = '', command_id = $3, updated_at = now() WHERE cluster_id = $1 AND bundle = $2").bind(cluster_id).bind(&id).bind(command).execute(&mut **tx).await?;
     }
     Ok(())
+}
+
+/// Pyo Storage on a cluster (storage.rs): installed when `install` (the
+/// first thing there that needs it) once the cluster's install lets it in
+/// (an older admission policy refuses its namespace), and kept current
+/// after: an update, or a failed install again after two minutes. Never
+/// removed.
+pub async fn sync_storage(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    install: bool,
+) -> ApiResult<()> {
+    let b = pyo_proto::bundles::storage_bundle();
+    let row = installed(tx, cluster_id, STORAGE_ID).await?;
+    if (row.is_none() && !install) || !install_current(tx, cluster_id).await? {
+        return Ok(());
+    }
+    match row {
+        None => send(tx, cluster_id, &b, vec![]).await,
+        Some((version, state, objects, _, stale)) => {
+            let current = version == b.version && state != "failed";
+            let retry: bool = sqlx::query_scalar("SELECT updated_at < now() - interval '2 minutes' FROM pyo.cluster_bundles WHERE cluster_id = $1 AND bundle = $2").bind(cluster_id).bind(STORAGE_ID).fetch_one(&mut **tx).await?;
+            if !current && !busy(&state, stale) && (state != "failed" || retry) {
+                send(tx, cluster_id, &b, dropped(&b, objects)).await?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// The databases system on a cluster, as this Pyo has it: updated when it's
@@ -1043,11 +1075,13 @@ mod tests {
         assert_eq!(plain(ours), ours);
     }
 
-    /// Only the WAF and databases, in their own namespaces.
+    /// Only Pyo's own, in their own namespaces.
     #[test]
     fn only_pyos_own_bundles() {
         assert_eq!(known("waf").unwrap().namespace, "pyo-waf");
         assert_eq!(known("databases").unwrap().namespace, "pyo-databases");
-        assert!(known("storage").is_none());
+        assert_eq!(known("storage").unwrap().namespace, "pyo-storage");
+        assert_eq!(known("storage").unwrap().name, "Pyo Storage");
+        assert!(known("minio").is_none());
     }
 }

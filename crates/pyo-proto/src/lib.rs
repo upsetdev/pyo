@@ -612,6 +612,35 @@ pub struct Capabilities {
     /// from older agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<GatewayReport>,
+    /// Pyo Storage on this cluster (system.rs `STORAGE_*`), as the agent
+    /// sees it. None from agents older than it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageReport>,
+}
+
+/// What this agent does with Pyo Storage: 1 sets it up, moves static sites'
+/// files into it from the old store (`MoveSiteFiles`), and takes file
+/// imports' dumps into it (`ImportFile`, `DeleteImportFile`).
+pub const STORAGE_VERSION: u32 = 1;
+
+/// Pyo Storage, as the agent reports it each heartbeat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageReport {
+    /// [`STORAGE_VERSION`] of this agent, whether or not it's installed.
+    pub version: u32,
+    /// Its buckets and keys are set up: it takes files.
+    #[serde(default)]
+    pub ready: bool,
+    /// Free and total bytes of the disk its files are on (its server's
+    /// disk with local-path volumes), from its last check. 0 before one.
+    #[serde(default)]
+    pub free_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    /// Why it isn't set up, while it isn't, in plain words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// The gateway's parts as the agent sees them (the Gateway section's
