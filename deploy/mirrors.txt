@@ -21,7 +21,7 @@ docker.io/alpine/socat:1.8.1.3@sha256:5aa280c6fc5bee94dbd2bbdf2a58d30f50396eaa11
 # Builds (platform.yaml, pyo-agent builder.rs).
 docker.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 # Pyo's database, and pg_dump for backups (platform.yaml, pyo-proto db_tools_image).
-docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+docker.io/library/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 # Analytics (platform.yaml).
 docker.io/clickhouse/clickhouse-server:26.8.36.3@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7
 # The backup store (platform.yaml), and the store for static sites' files on clusters of a Pyo without one (pyo-proto system.rs).
@@ -35,12 +35,12 @@ docker.io/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c25
 # Volume backups (pyo-agent backup.rs).
 docker.io/restic/restic:0.17.3@sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a
 # Client tools to back up services' own MySQL, MariaDB and MongoDB (pyo-proto db_tools_image).
-docker.io/library/mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+docker.io/library/mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
 docker.io/library/mariadb:11.8@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
 docker.io/library/mongo:8.0@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
 # KV databases, by Valkey version (system/databases/controller.yaml, pyo-db-controller).
-docker.io/valkey/valkey:8.0@sha256:fcb69dfef81599baefeee6cdd0b8339b61b7983a8ee08d307e44844db5bd7047
-docker.io/valkey/valkey:8.1@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7
+docker.io/valkey/valkey:8.0@sha256:3a1994e6054d97ec975adfaf05eea3c9be77aef47e61696030491a515b44f9fc
+docker.io/valkey/valkey:8.1@sha256:834e588e42f3fbed0a43899ce655e5426b5315752170c8f9d80056ec6b3f0c5f
 # KV databases with modules: Valkey 8.1 (pyo-db-controller).
 docker.io/valkey/valkey-bundle:8.1.12@sha256:ca9d1c30a6b3c30de34691ff5ddff6fb77f5c8c727a63723c62d8ebd280e7921
 # Pyo Gateway: Envoy Gateway's Helm chart (pyo-proto system.rs).
