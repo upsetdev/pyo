@@ -22,6 +22,13 @@
 //!   with `pyo-static`'s key. Nothing is deleted: Pyo drops the old store
 //!   later, only after a second run checked out (pyo-api's storage.rs).
 //!   Removed folders aren't deleted meanwhile ([`moving`]).
+//! - File imports ([`import_file`]): a dump goes into `pyo-imports` as a
+//!   multipart upload, a part at a time, each over a socket the agent
+//!   dials back to Pyo (as a terminal does), checked against its size and
+//!   SHA-256 here and again by the store. Pyo keeps no copy. The import's
+//!   Job reads it with a presigned URL the agent puts in the import's
+//!   Secret ([`presigned_dump`]), and Pyo has it deleted afterwards
+//!   ([`delete_import`]).
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -424,6 +431,223 @@ async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
         copied,
         verified: true,
     })
+}
+
+// ── File imports ───────────────────────────────────────────────────────────
+
+/// The imports bucket's address and the agent's key to it.
+async fn imports(kube: &kube::Client) -> anyhow::Result<(reqwest::Client, String, Key)> {
+    if !installed(kube).await? || !report().ready {
+        anyhow::bail!("Pyo Storage isn't set up on this cluster yet. Try again in a minute.");
+    }
+    let key = imports_key(&keys(kube).await?);
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .build()?;
+    Ok((http, pyo_proto::system::storage_url(), key))
+}
+
+/// A request to an upload's object in the imports bucket.
+fn import_request(
+    http: &reqwest::Client,
+    method: reqwest::Method,
+    base: &str,
+    upload_id: &str,
+    query: &[(&str, &str)],
+    payload_sha256: &str,
+    key: &Key,
+) -> reqwest::RequestBuilder {
+    let (url, headers) = s3::signed_query(
+        method.as_str(),
+        base,
+        STORAGE_IMPORTS_BUCKET,
+        &pyo_proto::system::storage_import_object(upload_id),
+        query,
+        payload_sha256,
+        REGION,
+        key,
+    );
+    headers
+        .into_iter()
+        .fold(http.request(method, url), |r, (k, v)| r.header(k, v))
+}
+
+/// The store's answer, or why it refused.
+async fn checked(res: reqwest::Response, what: &str) -> anyhow::Result<reqwest::Response> {
+    if res.status().is_success() {
+        return Ok(res);
+    }
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    anyhow::bail!(
+        "Pyo Storage answered {status} to {what}: {}",
+        text.chars().take(200).collect::<String>()
+    )
+}
+
+/// A step of an import's upload (the `ImportFile` command).
+pub async fn import_file(agent: &Agent, step: pyo_proto::ImportFileStep) -> pyo_proto::CommandResult {
+    match import_step(agent, &step).await {
+        Ok(data) => pyo_proto::CommandResult {
+            ok: true,
+            message: None,
+            logs: vec![],
+            data: Some(data),
+        },
+        Err(e) => {
+            tracing::info!(upload = %step.upload_id, error = %format!("{e:#}"), "an import's upload step failed");
+            crate::failed(format!("{e:#}"))
+        }
+    }
+}
+
+async fn import_step(agent: &Agent, step: &pyo_proto::ImportFileStep) -> anyhow::Result<Value> {
+    use pyo_proto::ImportFilePart;
+    use sha2::Digest;
+    let (http, base, key) = imports(&agent.kube).await?;
+    let id = step.upload_id.as_str();
+    match &step.step {
+        ImportFilePart::Start => {
+            let res = import_request(&http, reqwest::Method::POST, &base, id, &[("uploads", "")], s3::EMPTY_SHA256, &key)
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await?;
+            let xml = checked(res, "starting the upload").await?.text().await?;
+            let multipart = s3::upload_id_of(&xml)
+                .ok_or_else(|| anyhow::anyhow!("Pyo Storage gave no upload id"))?;
+            Ok(json!({ "multipart": multipart }))
+        }
+        ImportFilePart::Part {
+            session_id,
+            multipart,
+            number,
+            size,
+            sha256,
+        } => {
+            let body = receive(agent, session_id, *size).await?;
+            let got = hex::encode(sha2::Sha256::digest(&body));
+            if body.len() as u64 != *size || !got.eq_ignore_ascii_case(sha256) {
+                anyhow::bail!("Part {} arrived damaged. Send it again.", number.saturating_sub(1));
+            }
+            let n = number.to_string();
+            let res = import_request(
+                &http,
+                reqwest::Method::PUT,
+                &base,
+                id,
+                &[("partNumber", n.as_str()), ("uploadId", multipart.as_str())],
+                &got,
+                &key,
+            )
+            .header("content-length", body.len())
+            .body(body)
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await?;
+            let res = checked(res, "a part").await?;
+            let etag = res
+                .headers()
+                .get("etag")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            Ok(json!({ "etag": etag }))
+        }
+        ImportFilePart::Complete { multipart, etags } => {
+            let body = s3::complete_body(etags);
+            let sha = hex::encode(sha2::Sha256::digest(body.as_bytes()));
+            let res = import_request(&http, reqwest::Method::POST, &base, id, &[("uploadId", multipart.as_str())], &sha, &key)
+                .body(body)
+                .timeout(Duration::from_secs(600))
+                .send()
+                .await?;
+            checked(res, "joining the parts").await?;
+            Ok(json!({}))
+        }
+    }
+}
+
+/// The most a part may be: Pyo's parts are smaller.
+const MAX_PART: u64 = 64 << 20;
+
+/// A part's bytes, from the socket Pyo sends them on: binary frames, then
+/// a text frame "end".
+async fn receive(agent: &Agent, session_id: &str, size: u64) -> anyhow::Result<Vec<u8>> {
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    anyhow::ensure!(size <= MAX_PART, "a part of {size} bytes is too big");
+    let mut ws = agent
+        .api
+        .socket(&format!("/database-imports/transfers/{session_id}"))
+        .await?;
+    let mut body: Vec<u8> = Vec::with_capacity(size as usize);
+    let read = async {
+        while let Some(m) = ws.next().await {
+            match m? {
+                Message::Binary(b) => {
+                    if (body.len() + b.len()) as u64 > size {
+                        anyhow::bail!("the part is bigger than it should be");
+                    }
+                    body.extend_from_slice(&b);
+                }
+                Message::Text(t) if t.as_str() == "end" => return Ok(()),
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        anyhow::bail!("the upload broke off")
+    };
+    tokio::time::timeout(Duration::from_secs(300), read)
+        .await
+        .map_err(|_| anyhow::anyhow!("the upload stalled"))??;
+    let _ = ws.close(None).await;
+    Ok(body)
+}
+
+/// An import's dump goes: its unfinished upload's parts, and its file
+/// (the `DeleteImportFile` command).
+pub async fn delete_import(agent: &Agent, upload_id: &str, multipart: &str) -> anyhow::Result<String> {
+    // Without Pyo Storage there's nothing to delete.
+    if !installed(&agent.kube).await? {
+        return Ok("Nothing to delete.".into());
+    }
+    let (http, base, key) = imports(&agent.kube).await?;
+    let gone = |r: &reqwest::Response| r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND;
+    if !multipart.is_empty() {
+        let r = import_request(&http, reqwest::Method::DELETE, &base, upload_id, &[("uploadId", multipart)], s3::EMPTY_SHA256, &key)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await?;
+        anyhow::ensure!(gone(&r), "Pyo Storage answered {} to dropping the upload", r.status());
+    }
+    let r = import_request(&http, reqwest::Method::DELETE, &base, upload_id, &[], s3::EMPTY_SHA256, &key)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await?;
+    anyhow::ensure!(gone(&r), "Pyo Storage answered {} to deleting the file", r.status());
+    Ok(format!("Deleted the import's file {upload_id}."))
+}
+
+/// How long the import's Job may read its dump with the presigned URL.
+const DUMP_URL_SECS: u64 = 24 * 3600;
+
+/// An import's Secret value naming a dump in Pyo Storage
+/// (`$PYO_STORAGE/<object>`, from Pyo's database_imports.rs): a presigned
+/// URL to read it, from inside the cluster. Any other value as it is.
+pub async fn presigned_dump(kube: &kube::Client, v: &str) -> anyhow::Result<String> {
+    let Some(object) = v.strip_prefix(pyo_proto::system::STORAGE_DUMP_PREFIX) else {
+        return Ok(v.to_owned());
+    };
+    let key = imports_key(&keys(kube).await?);
+    Ok(s3::presigned_get(
+        &pyo_proto::system::storage_url(),
+        STORAGE_IMPORTS_BUCKET,
+        object,
+        REGION,
+        &key,
+        pyo_proto::now_ms(),
+        DUMP_URL_SECS,
+    ))
 }
 
 #[cfg(test)]

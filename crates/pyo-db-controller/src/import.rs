@@ -22,9 +22,10 @@
 //!     with DEFINER clauses removed (the app's login becomes the definer) and
 //!     the statements that need SUPER (GTID_PURGED, SQL_LOG_BIN) dropped. A
 //!     failure empties the database again.
-//!   - A file is fetched from Pyo (`url`, with the bearer `token`), through
-//!     curl in the MySQL image: streamed for MySQL, to a scratch volume
-//!     the size of the file for Postgres.
+//!   - A file is fetched from Pyo (`url`, with the bearer `token`), or
+//!     from the cluster's Pyo Storage (`url` presigned by the agent, no
+//!     `token`), through curl in the MySQL image: streamed for MySQL, to a
+//!     scratch volume the size of the file for Postgres.
 //!
 //! `status.import` says how the last one went; its Job's pod is
 //! `pyo.dev/component=import`, so its output is in the database's logs.
@@ -139,6 +140,14 @@ d
 /^USE `/d
 "#;
 
+/// The Postgres Job's first step: the dump fetched to its scratch volume,
+/// from Pyo with the import's token, or from Pyo Storage with a presigned
+/// URL and no token (it takes no other login).
+const FETCH: &str = r#"set -o pipefail; echo 'pyo-import: Downloading the dump'
+AUTH=(); [ -n "$DUMP_TOKEN" ] && AUTH=(-H "Authorization: Bearer $DUMP_TOKEN")
+curl -fsS --retry 5 --retry-delay 3 "${AUTH[@]}" -o /work/dump "$DUMP_URL" 2>/tmp/err || { e=$(tail -n 2 /tmp/err | tr '\n' ' '); echo "Couldn't download the dump: $e" | tee /dev/termination-log >&2; exit 1; }
+"#;
+
 const COMMON: &str = r#"set -o pipefail
 step() { echo "pyo-import: $*"; }
 fail() { printf '%s' "$*" | tail -c 1800 > /dev/termination-log; echo "pyo-import: failed: $*" >&2; exit 1; }
@@ -194,10 +203,12 @@ step "Done"
         _ => {
             let read = if file {
                 r#"step "Loading the dump"
-curl -fsS --retry 5 --retry-delay 3 -H "Authorization: Bearer $DUMP_TOKEN" "$DUMP_URL" 2>/tmp/read.err | { if [ "$FORMAT" = sql.gz ]; then gunzip -c; else cat; fi; } | sed -E -f /tmp/strip.sed | mysqlt --default-character-set=utf8mb4 app 2>/tmp/load.err
+# No token: a presigned URL to Pyo Storage, which takes no other login.
+AUTH=(); [ -n "$DUMP_TOKEN" ] && AUTH=(-H "Authorization: Bearer $DUMP_TOKEN")
+curl -fsS --retry 5 --retry-delay 3 "${AUTH[@]}" "$DUMP_URL" 2>/tmp/read.err | { if [ "$FORMAT" = sql.gz ]; then gunzip -c; else cat; fi; } | sed -E -f /tmp/strip.sed | mysqlt --default-character-set=utf8mb4 app 2>/tmp/load.err
 rc=("${PIPESTATUS[@]}")
 cat /tmp/read.err /tmp/load.err >&2
-[ "${rc[0]}" = 0 ] || undo "Couldn't download the dump from Pyo: $(lasterr /tmp/read.err)"
+[ "${rc[0]}" = 0 ] || undo "Couldn't download the dump: $(lasterr /tmp/read.err)"
 [ "${rc[1]}" = 0 ] || undo "The file isn't gzip-compressed SQL: $(lasterr /tmp/load.err)"
 "#
             } else {
@@ -673,7 +684,7 @@ impl Kube<'_> {
             pod["initContainers"] = json!([{
                 "name": "fetch",
                 "image": self.ctx.images.mysql_84,
-                "command": ["bash", "-c", "set -o pipefail; echo 'pyo-import: Downloading the dump'; curl -fsS --retry 5 --retry-delay 3 -H \"Authorization: Bearer $DUMP_TOKEN\" -o /work/dump \"$DUMP_URL\" 2>/tmp/err || { e=$(tail -n 2 /tmp/err | tr '\\n' ' '); echo \"Couldn't download the dump from Pyo: $e\" | tee /dev/termination-log >&2; exit 1; }"],
+                "command": ["bash", "-c", FETCH],
                 "env": [
                     { "name": "DUMP_URL", "valueFrom": key(&imp.secret, "url") },
                     { "name": "DUMP_TOKEN", "valueFrom": key(&imp.secret, "token") },
@@ -826,6 +837,10 @@ mod tests {
             },
         );
         assert!(mf.contains("curl -fsS") && mf.contains("gunzip -c"));
+        // A presigned URL gets no Authorization header: only a token does.
+        assert!(mf.contains(r#"[ -n "$DUMP_TOKEN" ] && AUTH=(-H "Authorization: Bearer $DUMP_TOKEN")"#));
+        assert!(mf.contains(r#""${AUTH[@]}" "$DUMP_URL""#));
+        assert!(FETCH.contains(r#""${AUTH[@]}" -o /work/dump"#) && !FETCH.contains("-H \"Authorization: Bearer $DUMP_TOKEN\" -o"));
         // Each pipeline's last stage is the one whose status is checked.
         assert!(my.contains("2>/tmp/read.err | cat | sed") && my.contains("${rc[3]}"));
         assert!(mf.contains("2>/tmp/read.err | { if"));

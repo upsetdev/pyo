@@ -497,6 +497,11 @@ pub fn storage_import_object(upload_id: &str) -> String {
     format!("imports/{upload_id}")
 }
 
+/// An import Secret's value that names a dump in Pyo Storage:
+/// `$PYO_STORAGE/` and its object. The agent puts a presigned URL to it
+/// in its place, and the import's Job reads it without a token.
+pub const STORAGE_DUMP_PREFIX: &str = "$PYO_STORAGE/";
+
 pub fn storage_labels() -> Value {
     json!({ "app.kubernetes.io/name": STORAGE_NAME, "app.kubernetes.io/managed-by": "pyo" })
 }

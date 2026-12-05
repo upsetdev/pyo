@@ -583,6 +583,23 @@ pub async fn sync_databases(
     }
 }
 
+/// Whether a cluster's databases system is this Pyo's, or not set up yet
+/// (then it will be, with this Pyo's): its import Jobs read dumps from Pyo
+/// Storage (storage.rs) only from this Pyo on.
+pub async fn databases_current(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+) -> ApiResult<bool> {
+    let version: Option<String> = sqlx::query_scalar(
+        "SELECT version FROM pyo.cluster_bundles WHERE cluster_id = $1 AND bundle = $2",
+    )
+    .bind(cluster_id)
+    .bind(DATABASES_ID)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(version.is_none_or(|v| v == databases_now().0))
+}
+
 /// Where the databases system is on each of these clusters, for the
 /// dashboard: "ready", "installing" (being set up) or "failed" (with a
 /// message). Ready once it runs a database there, so an update with Pyo

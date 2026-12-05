@@ -113,6 +113,11 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
             return crate::dbimport::check(&agent.kube, *spec).await;
         }
         Command::MoveSiteFiles {} => return crate::storage::move_site_files(agent).await,
+        Command::ImportFile(step) => return crate::storage::import_file(agent, *step).await,
+        Command::DeleteImportFile {
+            upload_id,
+            multipart,
+        } => crate::storage::delete_import(agent, &upload_id, &multipart).await,
         Command::QueryTraffic(q) => {
             return match crate::traffic::link::query(&q).await {
                 Ok(a) => CommandResult {

@@ -1482,6 +1482,18 @@ pub enum Command {
     /// to move a cluster's files, and again right before the old store
     /// goes. `data` is a [`SitesMoved`]. Nothing is deleted.
     MoveSiteFiles {},
+    /// A step of a file import's upload into Pyo Storage's `pyo-imports`
+    /// (pyo-agent's storage.rs): start its multipart upload (`data`:
+    /// `{"multipart"}`), take a part over a socket the agent dials back to
+    /// Pyo and store it (`data`: `{"etag"}`), or join the parts.
+    ImportFile(Box<ImportFileStep>),
+    /// An import's dump goes from Pyo Storage: its unfinished multipart
+    /// upload, if any, and the file. One already gone is fine.
+    DeleteImportFile {
+        upload_id: String,
+        #[serde(default)]
+        multipart: String,
+    },
     /// Kept requests, connections or WAF findings from the cluster's
     /// traffic store, newest first (traffic.rs). `data` is a
     /// [`traffic::TrafficAnswer`].
@@ -2856,6 +2868,38 @@ pub struct VolumeSpec {
 }
 
 // ── Replies ────────────────────────────────────────────────────────────────
+
+/// A step of an import's upload into Pyo Storage ([`Command::ImportFile`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFileStep {
+    /// The upload's id: its file is `system::storage_import_object` of it.
+    pub upload_id: String,
+    pub step: ImportFilePart,
+}
+
+/// Which step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImportFilePart {
+    /// Start the multipart upload.
+    Start,
+    /// Part `number` (from 1): dial `/api/agent/v1/database-imports/transfers/<session_id>`,
+    /// take binary frames until a text frame "end", and store them if they
+    /// are `size` bytes with this SHA-256 (hex).
+    Part {
+        session_id: String,
+        multipart: String,
+        number: u32,
+        size: u64,
+        sha256: String,
+    },
+    /// Join the parts (their ETags, in order).
+    Complete {
+        multipart: String,
+        etags: Vec<String>,
+    },
+}
 
 /// What `MoveSiteFiles` did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
