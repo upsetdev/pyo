@@ -394,7 +394,7 @@ mod tests {
     /// An isolated project's database copied by its team's import check;
     /// the team's database pods, and another team's imports, still can't
     /// reach it. PYO_TEST_KUBECONFIG=<throwaway k3s> cargo test -p pyo-agent
-    /// -- --ignored imports_reach --nocapture (with postgres:18.6-alpine on
+    /// -- --ignored imports_reach --nocapture (with postgres:18.7-alpine on
     /// the cluster; the check pulls its own image).
     #[tokio::test]
     #[ignore = "needs a throwaway Kubernetes cluster that enforces network policies"]
@@ -442,7 +442,7 @@ mod tests {
             .patch("srcpg", &pp, &Patch::Apply(json!({
                 "apiVersion": "apps/v1", "kind": "Deployment", "metadata": { "name": "srcpg" },
                 "spec": { "selector": { "matchLabels": labels }, "template": { "metadata": { "labels": labels }, "spec": { "containers": [{
-                    "name": "pg", "image": "postgres:18.6-alpine", "env": [{ "name": "POSTGRES_PASSWORD", "value": "pw" }],
+                    "name": "pg", "image": "postgres:18.7-alpine", "env": [{ "name": "POSTGRES_PASSWORD", "value": "pw" }],
                     "readinessProbe": { "exec": { "command": ["pg_isready", "-U", "postgres"] }, "periodSeconds": 2 },
                 }] } } },
             })))
@@ -502,7 +502,7 @@ mod tests {
         let pods = Api::<Pod>::namespaced(client.clone(), &db);
         let probe: Pod = serde_json::from_value(json!({
             "metadata": { "name": "not-an-import", "labels": { "pyo.dev/component": "postgres" } },
-            "spec": { "restartPolicy": "Never", "containers": [{ "name": "c", "image": "postgres:18.6-alpine", "command": ["sh", "-c", format!("sleep 5; pg_isready -h {host} -t 10")] }] },
+            "spec": { "restartPolicy": "Never", "containers": [{ "name": "c", "image": "postgres:18.7-alpine", "command": ["sh", "-c", format!("sleep 5; pg_isready -h {host} -t 10")] }] },
         }))
         .unwrap();
         let _ = pods.delete("not-an-import", &DeleteParams::default()).await;
