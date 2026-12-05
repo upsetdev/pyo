@@ -31,7 +31,7 @@ const NS: &str = "pyo-system";
 /// policy lets these in).
 const VECTOR: &str = pyo_proto::traffic::VECTOR;
 /// Vector, from Docker Hub by digest (deploy/mirrors.txt).
-const VECTOR_IMAGE: &str = "docker.io/timberio/vector:0.60.0-debian@sha256:3ccb4bbd36e38734394e158db1411e91a69d076ed25013f8de385046a382d36a";
+const VECTOR_IMAGE: &str = "docker.io/timberio/vector:0.62.0-debian@sha256:6266b1d35c844918ff1c48ea2ec4f57c2b0664c46f3e17fc2418d5dda1692068";
 
 /// Reads the proxy's container log files directly (CRI format: "<time>
 /// <stream> <F|P> <line>"), so Vector needs no Kubernetes API access.

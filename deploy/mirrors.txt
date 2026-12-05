@@ -27,7 +27,7 @@ docker.io/clickhouse/clickhouse-server:26.8.41.14@sha256:4fcc05a5642c52250ab57a1
 # The backup store (platform.yaml), and the store for static sites' files on clusters of a Pyo without one (pyo-proto system.rs).
 docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
 # Logs and figures (pyo-agent observability.rs).
-docker.io/timberio/vector:0.60.0-debian@sha256:3ccb4bbd36e38734394e158db1411e91a69d076ed25013f8de385046a382d36a
+docker.io/timberio/vector:0.62.0-debian@sha256:6266b1d35c844918ff1c48ea2ec4f57c2b0664c46f3e17fc2418d5dda1692068
 # A server's public address check (pyo-agent locate.rs).
 docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 # The Cloudflare Tunnel connector (pyo-proto system.rs).

@@ -46,7 +46,7 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | [`docker.io/library/postgres`](https://hub.docker.com/_/postgres) | `18.6-alpine` | `sha256:9ba53c7d41ea…` | Pyo's database, and pg_dump for backups |
 | [`docker.io/clickhouse/clickhouse-server`](https://hub.docker.com/r/clickhouse/clickhouse-server) | `26.8.41.14` | `sha256:4fcc05a5642c…` | Analytics |
 | [`docker.io/dxflrs/garage`](https://hub.docker.com/r/dxflrs/garage) | `v2.5.0` | `sha256:677e5b758e44…` | The backup store, and the store for static sites' files on clusters of a Pyo without one |
-| [`docker.io/timberio/vector`](https://hub.docker.com/r/timberio/vector) | `0.60.0-debian` | `sha256:3ccb4bbd36e3…` | Logs and figures |
+| [`docker.io/timberio/vector`](https://hub.docker.com/r/timberio/vector) | `0.62.0-debian` | `sha256:6266b1d35c84…` | Logs and figures |
 | [`docker.io/curlimages/curl`](https://hub.docker.com/r/curlimages/curl) | `8.23.0` | `sha256:3fb7e13e5d17…` | A server's public address check |
 | [`docker.io/cloudflare/cloudflared`](https://hub.docker.com/r/cloudflare/cloudflared) | `2026.12.0` | `sha256:cfe98613e211…` | The Cloudflare Tunnel connector |
 | [`docker.io/restic/restic`](https://hub.docker.com/r/restic/restic) | `0.20.0` | `sha256:93999df80d4a…` | Volume backups |
