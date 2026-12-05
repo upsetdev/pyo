@@ -41,7 +41,7 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | Image | Version | Digest | Used for |
 |---|---|---|---|
 | [`docker.io/library/registry`](https://hub.docker.com/_/registry) | `3.1.3` | `sha256:29172d09b5bc…` | Pyo's own registry |
-| [`docker.io/alpine/socat`](https://hub.docker.com/r/alpine/socat) | `1.8.1.3` | `sha256:5aa280c6fc5b…` | The port forward to Pyo's registry |
+| [`docker.io/alpine/socat`](https://hub.docker.com/r/alpine/socat) | `1.8.1.3` | `sha256:0e7fa20211db…` | The port forward to Pyo's registry |
 | [`docker.io/moby/buildkit`](https://hub.docker.com/r/moby/buildkit) | `v0.35.1` | `sha256:baf6138eb8c3…` | Builds |
 | [`docker.io/library/postgres`](https://hub.docker.com/_/postgres) | `18.6-alpine` | `sha256:9ba53c7d41ea…` | Pyo's database, and pg_dump for backups |
 | [`docker.io/clickhouse/clickhouse-server`](https://hub.docker.com/r/clickhouse/clickhouse-server) | `26.8.36.3` | `sha256:d426d2f612e1…` | Analytics |
