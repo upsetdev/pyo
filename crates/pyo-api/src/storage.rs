@@ -524,10 +524,10 @@ pub async fn finished(
         return Ok(());
     }
     let why = if next == Move::Failed {
-        r.message
-            .clone()
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| "The agent couldn't copy the files.".into())
+        from_agent(
+            r.message.as_deref(),
+            "Couldn't copy the static sites' files to Pyo Storage. The old store stays in use, and Pyo tries again in 6 hours.",
+        )
     } else {
         String::new()
     };
@@ -580,9 +580,41 @@ pub async fn finished(
     Ok(())
 }
 
+/// An agent's message about Pyo Storage, as people see it. Agents send
+/// plain sentences, but one that looks like a store's own words (XML, a
+/// status line, a connection error) is replaced by `fallback`.
+pub fn from_agent(message: Option<&str>, fallback: &str) -> String {
+    let m = message.unwrap_or("").trim();
+    let raw = m.is_empty()
+        || m.contains('<')
+        || m.contains(" answered ")
+        || m.contains("error sending request")
+        || m.contains("connection")
+        || m.len() > 300;
+    if raw { fallback.to_owned() } else { m.to_owned() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_raw_words_never_reach_people() {
+        let f = "Couldn't store the file on the cluster. Try again.";
+        for raw in [
+            "Pyo Storage answered 500 Internal Server Error to starting the upload: <?xml version=\"1.0\"?><Error/>",
+            "<Error><Code>NoSuchBucket</Code></Error>",
+            "error sending request for url (http://pyo-storage:3900/)",
+            "",
+        ] {
+            assert_eq!(from_agent(Some(raw), f), f, "{raw}");
+        }
+        assert_eq!(from_agent(None, f), f);
+        assert_eq!(
+            from_agent(Some("Part 3 arrived damaged. Send it again."), f),
+            "Part 3 arrived damaged. Send it again."
+        );
+    }
 
     fn facts(agent: u32, bundle: Option<&str>) -> Facts {
         Facts {

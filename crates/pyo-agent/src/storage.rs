@@ -364,7 +364,10 @@ pub async fn move_site_files(agent: &Agent) -> pyo_proto::CommandResult {
         }
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "couldn't move static sites' files to Pyo Storage");
-            crate::failed(format!("{e:#}"))
+            crate::failed(plain(
+                &e,
+                "Couldn't copy the static sites' files to Pyo Storage. The old store stays in use, and Pyo tries again in 6 hours.",
+            ))
         }
     }
 }
@@ -373,7 +376,7 @@ async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
     use futures::StreamExt;
     let _moving = moving().lock().await;
     if !installed(&agent.kube).await? || !report().ready {
-        anyhow::bail!("Pyo Storage isn't set up on this cluster yet.");
+        return Err(Plain("Pyo Storage isn't set up on this cluster yet.".into()).into());
     }
     // Nothing to move.
     if !sitestore::installed(&agent.kube).await? {
@@ -417,12 +420,13 @@ async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
     let to = list(&http, &new, STORAGE_SITES_BUCKET, &read).await?;
     let left = missing(&from, &to);
     if let Some(first) = left.first() {
-        anyhow::bail!(
-            "{} of {} files aren't in Pyo Storage as they are in the old store (the first: {}). The old store stays in use.",
+        tracing::warn!(missing = left.len(), files = from.len(), first = %first.key, "files differ after the copy");
+        return Err(Plain(format!(
+            "{} of {} files didn't copy to Pyo Storage as they are. The old store stays in use, and Pyo tries again in 6 hours.",
             left.len(),
-            from.len(),
-            first.key
-        );
+            from.len()
+        ))
+        .into());
     }
     Ok(pyo_proto::SitesMoved {
         version: STORAGE_VERSION,
@@ -438,7 +442,7 @@ async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
 /// The imports bucket's address and the agent's key to it.
 async fn imports(kube: &kube::Client) -> anyhow::Result<(reqwest::Client, String, Key)> {
     if !installed(kube).await? || !report().ready {
-        anyhow::bail!("Pyo Storage isn't set up on this cluster yet. Try again in a minute.");
+        return Err(Plain("Pyo Storage isn't set up on this cluster yet. Try again in a minute.".into()).into());
     }
     let key = imports_key(&keys(kube).await?);
     let http = reqwest::Client::builder()
@@ -485,6 +489,27 @@ async fn checked(res: reqwest::Response, what: &str) -> anyhow::Result<reqwest::
     )
 }
 
+/// A message meant for people, shown as it is. Any other error (the
+/// store's status, its XML, a connection's) goes only to this agent's log,
+/// and people get a plain message instead.
+#[derive(Debug)]
+struct Plain(String);
+
+impl std::fmt::Display for Plain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Plain {}
+
+/// What people see of an error: its plain message, else `fallback`.
+fn plain(e: &anyhow::Error, fallback: &str) -> String {
+    e.chain()
+        .find_map(|c| c.downcast_ref::<Plain>())
+        .map_or_else(|| fallback.to_owned(), |p| p.0.clone())
+}
+
 /// A step of an import's upload (the `ImportFile` command).
 pub async fn import_file(agent: &Agent, step: pyo_proto::ImportFileStep) -> pyo_proto::CommandResult {
     match import_step(agent, &step).await {
@@ -496,7 +521,7 @@ pub async fn import_file(agent: &Agent, step: pyo_proto::ImportFileStep) -> pyo_
         },
         Err(e) => {
             tracing::info!(upload = %step.upload_id, error = %format!("{e:#}"), "an import's upload step failed");
-            crate::failed(format!("{e:#}"))
+            crate::failed(plain(&e, "Pyo Storage couldn't store the file. Try again."))
         }
     }
 }
@@ -527,7 +552,7 @@ async fn import_step(agent: &Agent, step: &pyo_proto::ImportFileStep) -> anyhow:
             let body = receive(agent, session_id, *size).await?;
             let got = hex::encode(sha2::Sha256::digest(&body));
             if body.len() as u64 != *size || !got.eq_ignore_ascii_case(sha256) {
-                anyhow::bail!("Part {} arrived damaged. Send it again.", number.saturating_sub(1));
+                return Err(Plain(format!("Part {} arrived damaged. Send it again.", number.saturating_sub(1))).into());
             }
             let n = number.to_string();
             let res = import_request(
@@ -653,6 +678,20 @@ pub async fn presigned_dump(kube: &kube::Client, v: &str) -> anyhow::Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_never_see_the_stores_own_words() {
+        // The store's status and XML stay in the log.
+        let raw = anyhow::anyhow!(
+            "Pyo Storage answered 500 Internal Server Error to starting the upload: <?xml version=\"1.0\"?><Error><Code>InternalError</Code></Error>"
+        );
+        let m = plain(&raw, "Pyo Storage couldn't store the file. Try again.");
+        assert_eq!(m, "Pyo Storage couldn't store the file. Try again.");
+        assert!(!m.contains('<') && !m.contains("500"));
+        // A plain message is shown as it is, also with context around it.
+        let ours = anyhow::Error::from(Plain("Part 3 arrived damaged. Send it again.".into())).context("a step");
+        assert_eq!(plain(&ours, "x"), "Part 3 arrived damaged. Send it again.");
+    }
 
     fn o(key: &str, size: u64, etag: &str) -> s3::Listed {
         s3::Listed {

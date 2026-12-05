@@ -1705,9 +1705,9 @@ impl ClusterStore {
                     tracing::info!(upload = %self.upload_id, error = r.message.as_deref().unwrap_or(""), "the cluster couldn't store an import's file");
                     return Err(ApiError::new(
                         StatusCode::BAD_GATEWAY,
-                        format!(
-                            "Couldn't store the file on the cluster: {}",
-                            r.message.as_deref().unwrap_or("its agent failed. Try again.")
+                        crate::storage::from_agent(
+                            r.message.as_deref(),
+                            "Couldn't store the file on the cluster. Try again.",
                         ),
                     ));
                 }
@@ -2732,12 +2732,10 @@ async fn dump(
             )
         })?;
     if !res.status().is_success() {
+        tracing::warn!(status = %res.status(), "couldn't read an import's file from the store");
         return Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
-            format!(
-                "Couldn't read the file: the store answered {}",
-                res.status()
-            ),
+            "Couldn't read the file. Try again.",
         ));
     }
     let len = res.content_length();
