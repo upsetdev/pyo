@@ -158,17 +158,19 @@ export function useUploadSignal() {
   };
 }
 
-/** Upload the file if there is one: the source an import takes. */
+/** Upload the file if there is one, to the cluster's Pyo Storage: the source an import takes. */
 export async function resolveSource(
   teamId: string,
+  clusterId: string,
   engine: SqlEngine,
   v: SourceInput,
   onProgress: (p: number) => void,
   signal?: AbortSignal,
+  onWaiting?: (message: string) => void,
 ): Promise<ImportSource> {
   if (v.mode === "url") return { url: v.url.trim() };
   if (!v.file) throw new Error("Choose a file.");
-  const r = await uploadDump(teamId, engine, v.file, onProgress, signal);
+  const r = await uploadDump(teamId, clusterId, engine, v.file, onProgress, signal, onWaiting);
   return { uploadId: r.uploadId };
 }
 
