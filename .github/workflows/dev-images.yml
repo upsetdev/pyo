@@ -147,13 +147,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: waf, name: pyo-waf }
-          - { image: geoip, name: pyo-geoip }
-          - { image: postgres-16, name: pyo-postgres, repo: postgres, tag: "16-", file: postgres, context: deploy/images, args: PG_MAJOR=16 }
-          - { image: postgres-17, name: pyo-postgres, repo: postgres, tag: "17-", file: postgres, context: deploy/images, args: PG_MAJOR=17 }
-          - { image: postgres-18, name: pyo-postgres, repo: postgres, tag: "18-", file: postgres, context: deploy/images, args: PG_MAJOR=18 }
-          - { image: mysql-operator, name: pyo-mysql-operator, file: moco/moco, context: deploy/images/moco, target: operator }
-          - { image: mysql-backup, name: pyo-mysql-backup, file: moco/moco, context: deploy/images/moco, target: backup }
+          - { image: waf, key: waf, name: pyo-waf }
+          - { image: geoip, key: geoip, name: pyo-geoip }
+          - { image: postgres-16, key: postgres16, name: pyo-postgres, repo: postgres, tag: "16-", file: postgres, context: deploy/images, args: PG_MAJOR=16 }
+          - { image: postgres-17, key: postgres17, name: pyo-postgres, repo: postgres, tag: "17-", file: postgres, context: deploy/images, args: PG_MAJOR=17 }
+          - { image: postgres-18, key: postgres18, name: pyo-postgres, repo: postgres, tag: "18-", file: postgres, context: deploy/images, args: PG_MAJOR=18 }
+          - { image: mysql-operator, key: mysqlOperator, name: pyo-mysql-operator, file: moco/moco, context: deploy/images/moco, target: operator }
+          - { image: mysql-backup, key: mysqlBackup, name: pyo-mysql-backup, file: moco/moco, context: deploy/images/moco, target: backup }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
