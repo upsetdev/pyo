@@ -23,7 +23,7 @@ docker.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba
 # Pyo's database, and pg_dump for backups (platform.yaml, pyo-proto db_tools_image).
 docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
 # Analytics (platform.yaml).
-docker.io/clickhouse/clickhouse-server:26.8.36.3@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7
+docker.io/clickhouse/clickhouse-server:26.8.41.14@sha256:4fcc05a5642c52250ab57a184bc0523a00ba5dcd4e8b43a918e7477b844f1048
 # The backup store (platform.yaml), and the store for static sites' files on clusters of a Pyo without one (pyo-proto system.rs).
 docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
 # Logs and figures (pyo-agent observability.rs).

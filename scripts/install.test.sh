@@ -724,7 +724,7 @@ cat >"$WORK/release.json" <<JSON
                 },
                 {
                   "name": "b",
-                  "image": "docker.io/clickhouse/clickhouse-server:26.8.36.3@sha256:$ch_digest"
+                  "image": "docker.io/clickhouse/clickhouse-server:26.8.41.14@sha256:$ch_digest"
                 }
               ]
             }
