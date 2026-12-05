@@ -1,0 +1,126 @@
+# docker.io/moby/buildkit:v0.35.1: BuildKit, for builds (platform.yaml, pyo-agent builder.rs). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:apk/alpine/openssl"]
+    statement: "OpenSSL's QUIC stack. BuildKit is Go and doesn't load OpenSSL. Only the openssl CLI in the image does, and nothing runs it."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3", "pkg:apk/alpine/openssl"]
+    statement: "OpenSSL's QUIC stack. BuildKit is Go and doesn't load OpenSSL. Only the openssl CLI in the image does, and nothing runs it."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140044
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: "In busybox-extras-openrc's httpd service. The image doesn't boot OpenRC or run busybox httpd."
+    expired_at: 2027-01-31
+  - id: CVE-2026-111943
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-25679
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-27145
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32280
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32281
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32283
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33811
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33814
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33818
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39820
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39821
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39822
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39836
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-42499
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-42504
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56853
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56858
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56859
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56860
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56862
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78667
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-97031
+    paths: ["usr/bin/buildkit-cni-*"]
+    statement: "In the Go 1.25.7 standard library of BuildKit's CNI plugins, which never run: Pyo's buildkitd has no cni.json, no --oci-worker-net and no BUILDKIT_NETWORK_BRIDGE_AUTO, so it uses host networking."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39821
+    paths: ["usr/bin/buildkit-runc"]
+    statement: "In golang.org/x/net 0.55.0's idna, dns/dnsmessage, html and http2, none of which buildkit-runc links (only the Go 1.27.4 standard library's own fixed copies)."
+    expired_at: 2027-01-31
+  - id: CVE-2026-46600
+    paths: ["usr/bin/buildkit-runc"]
+    statement: "In golang.org/x/net 0.55.0's idna, dns/dnsmessage, html and http2, none of which buildkit-runc links (only the Go 1.27.4 standard library's own fixed copies)."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78661
+    paths: ["usr/bin/buildkit-runc"]
+    statement: "In golang.org/x/net 0.55.0's idna, dns/dnsmessage, html and http2, none of which buildkit-runc links (only the Go 1.27.4 standard library's own fixed copies)."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["usr/bin/buildkit-runc"]
+    statement: "In golang.org/x/net 0.55.0's idna, dns/dnsmessage, html and http2, none of which buildkit-runc links (only the Go 1.27.4 standard library's own fixed copies)."
+    expired_at: 2027-01-31
+  - id: CVE-2026-17106
+    paths: ["usr/bin/buildkitd"]
+    statement: "moby/go-archive's tar extraction. buildkitd uses it only for ADD of a local archive, through chrootarchive.Untar, which extracts inside a chroot of the destination, so an entry can't land outside it. The archive comes from the build's own context."
+    expired_at: 2027-01-31

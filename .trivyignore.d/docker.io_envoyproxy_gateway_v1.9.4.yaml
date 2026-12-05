@@ -1,0 +1,6 @@
+# docker.io/envoyproxy/gateway:v1.9.4: Envoy Gateway's controller (pyo-proto system.rs). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-78661
+    paths: ["usr/local/bin/envoy-gateway"]
+    statement: "In golang.org/x/net/html, which envoy-gateway doesn't link."
+    expired_at: 2027-01-31

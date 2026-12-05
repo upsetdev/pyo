@@ -1,0 +1,22 @@
+# docker.io/library/registry:3.1.3: Pyo's registry (platform.yaml, connect.sh). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Nothing in the image speaks QUIC: the registry is a Go binary that doesn't load OpenSSL."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Nothing in the image speaks QUIC: the registry is a Go binary that doesn't load OpenSSL."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140044
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: "In busybox-extras-openrc's httpd service. The image doesn't boot OpenRC or run busybox httpd."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78661
+    paths: ["bin/registry"]
+    statement: "In golang.org/x/net/html, which bin/registry doesn't link."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["bin/registry"]
+    statement: "In golang.org/x/net/http2. bin/registry links only its client, and serves HTTP through Go 1.26.11's own HTTP/2, which has the fix. Its client talks only to the peers in Pyo's config: local storage, no proxy, notifications or token server."
+    expired_at: 2027-01-31
