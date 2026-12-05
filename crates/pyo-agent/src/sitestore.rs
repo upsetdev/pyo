@@ -182,7 +182,7 @@ pub async fn write_key(kube: &kube::Client) -> anyhow::Result<Key> {
 }
 
 /// Whether this cluster has the store: its StatefulSet is there.
-async fn installed(kube: &kube::Client) -> anyhow::Result<bool> {
+pub(crate) async fn installed(kube: &kube::Client) -> anyhow::Result<bool> {
     Ok(Api::<StatefulSet>::namespaced(kube.clone(), STATIC_NS)
         .get_opt(STATIC_STORE_NAME)
         .await?

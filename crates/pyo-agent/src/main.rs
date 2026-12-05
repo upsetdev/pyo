@@ -783,6 +783,7 @@ fn command_kind(c: &Command) -> &'static str {
         Command::TunnelSet { .. } => "tunnel_set",
         Command::TunnelRemove {} => "tunnel_remove",
         Command::CheckDatabaseImport(_) => "check_database_import",
+        Command::MoveSiteFiles {} => "move_site_files",
         Command::ListSnapshots(_) => "list_snapshots",
         Command::ForgetSnapshot(_) => "forget_snapshot",
         Command::RestoreVolume(_) => "restore_volume",

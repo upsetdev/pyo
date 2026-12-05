@@ -18,6 +18,28 @@
 //! ([`static_store`]), and builders put new folders here
 //! ([`site_storage`]). A cluster whose agent is older than Pyo Storage, or
 //! that still has the old store beside `pyo-static`, keeps that store.
+//!
+//! A cluster with the old store moves its files here once
+//! (`pyo.cluster_storage`, [`next_step`] each heartbeat):
+//!
+//! 1. Pyo Storage is installed (once the cluster's install lets it in)
+//!    and set up, and `pyo-static` there is this Pyo's, which reads Pyo
+//!    Storage first and the old store after.
+//! 2. From then on builders put new folders into Pyo Storage, and the
+//!    agent copies every file of the old store over and checks each one
+//!    (`MoveSiteFiles`): same name, size and ETag, read with `pyo-static`'s
+//!    key. A failed check stops here, and the old store stays in use.
+//! 3. An hour later, once no build that started before step 2 still runs
+//!    (it may write to the old store), the agent runs the same copy and
+//!    check again.
+//! 4. Only when that one checks out too does Pyo Static's bundle go out
+//!    without the old store, which the agent then deletes. Its volume
+//!    stays until Pyo Static is removed.
+//!
+//! Only an agent that knows Pyo Storage answers `MoveSiteFiles`, and Pyo
+//! takes only its answer for the command it waits for ([`finished`]). An
+//! older agent keeps the old store whatever the move's state
+//! ([`static_store`]).
 
 use axum::http::StatusCode;
 use sqlx::{Postgres, Transaction};
@@ -234,7 +256,7 @@ pub async fn static_store_of(
     cluster_id: &str,
 ) -> ApiResult<StaticStore> {
     let (agent, old_here, _) = static_facts(tx, cluster_id).await?;
-    let moved = false;
+    let moved = move_state(tx, cluster_id).await? == Move::Moved;
     Ok(static_store(
         !crate::sites::store_on_cluster(),
         agent,
@@ -257,10 +279,15 @@ pub fn sites_to_storage(kind: StaticStore, storage_ready: bool, static_current: 
 }
 
 /// [`sites_to_storage`] for a build of a static site on this cluster.
+/// Once the move started, always Pyo Storage: nothing new may go to the
+/// old store after its files are copied.
 pub async fn site_storage(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<bool> {
     let kind = static_store_of(tx, cluster_id).await?;
     if kind != StaticStore::Old {
         return Ok(sites_to_storage(kind, false, false));
+    }
+    if move_state(tx, cluster_id).await? != Move::NotStarted {
+        return Ok(true);
     }
     let (_, _, bundle) = static_facts(tx, cluster_id).await?;
     let current = bundle
@@ -269,9 +296,288 @@ pub async fn site_storage(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) 
     Ok(sites_to_storage(kind, ready, current))
 }
 
-/// Each heartbeat: Pyo Storage kept current where it's installed.
+/// Each heartbeat: Pyo Storage kept current where it's installed, and the
+/// cluster's static sites' files moved into it where they aren't yet.
 pub async fn heartbeat(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<()> {
-    crate::bundles::sync_storage(tx, cluster_id, false).await
+    crate::bundles::sync_storage(tx, cluster_id, false).await?;
+    move_tick(tx, cluster_id).await
+}
+
+// ── Moving a cluster's static sites' files ─────────────────────────────────
+
+/// Where a cluster's move is (`pyo.cluster_storage.sites_move`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    NotStarted,
+    /// The first copy and check runs.
+    Copying,
+    /// It checked out: new folders go to Pyo Storage, the old store stays.
+    Copied,
+    /// The last copy and check before the old store goes.
+    Finishing,
+    /// The files are in Pyo Storage; the old store goes.
+    Moved,
+    /// A copy or check failed: the old store stays in use.
+    Failed,
+}
+
+impl Move {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "copying" => Move::Copying,
+            "copied" => Move::Copied,
+            "finishing" => Move::Finishing,
+            "moved" => Move::Moved,
+            "failed" => Move::Failed,
+            _ => Move::NotStarted,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Move::NotStarted => "",
+            Move::Copying => "copying",
+            Move::Copied => "copied",
+            Move::Finishing => "finishing",
+            Move::Moved => "moved",
+            Move::Failed => "failed",
+        }
+    }
+}
+
+/// What the next step of a move depends on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveFacts {
+    pub state: Move,
+    /// The agent's `storage.version`.
+    pub agent: u32,
+    /// The old store is in Pyo Static's bundle (and not being removed).
+    pub old_here: bool,
+    /// Pyo Storage takes files.
+    pub storage_ready: bool,
+    /// `pyo-static` there is this Pyo's: it reads Pyo Storage first.
+    pub static_current: bool,
+    /// Seconds since the move's last change.
+    pub since: i64,
+    /// Builds still running that started before new folders went to Pyo
+    /// Storage: they may write to the old store.
+    pub old_builds: i64,
+}
+
+/// What to do next in a move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Wait,
+    /// Copy and check, the first time (or again after a failure).
+    Copy,
+    /// The last copy and check, before the old store goes.
+    FinalCopy,
+}
+
+/// How long new folders go to Pyo Storage, the old store still there,
+/// before the last copy.
+pub const SETTLE_SECS: i64 = 3600;
+/// How long after a failure the move starts again.
+pub const RETRY_SECS: i64 = 6 * 3600;
+/// A copy whose answer never came (the agent restarted) is sent again.
+pub const STUCK_SECS: i64 = 6 * 3600;
+
+/// The next step: nothing unless the agent knows Pyo Storage, the old store
+/// is there and Pyo Storage takes files. The first copy once `pyo-static`
+/// reads Pyo Storage; the last an hour after the first checked out, with no
+/// build left that may still write to the old store.
+pub fn next_step(f: &MoveFacts) -> Step {
+    if f.agent < pyo_proto::STORAGE_VERSION || !f.old_here || !f.storage_ready {
+        return Step::Wait;
+    }
+    match f.state {
+        Move::NotStarted if f.static_current => Step::Copy,
+        Move::Failed if f.since >= RETRY_SECS => Step::Copy,
+        Move::Copying if f.since >= STUCK_SECS => Step::Copy,
+        Move::Copied if f.since >= SETTLE_SECS && f.old_builds == 0 => Step::FinalCopy,
+        Move::Finishing if f.since >= STUCK_SECS => Step::FinalCopy,
+        _ => Step::Wait,
+    }
+}
+
+/// The move after the agent's answer to the copy it waits for: copied
+/// (first copy) or moved (last copy) only when the agent knows Pyo Storage
+/// and checked every file out. Anything else stops it, the old store kept.
+pub fn after(state: Move, ok: bool, moved: Option<&pyo_proto::SitesMoved>) -> Move {
+    let good = ok
+        && moved.is_some_and(|m| m.verified && m.version >= pyo_proto::STORAGE_VERSION);
+    match (state, good) {
+        (Move::Copying, true) => Move::Copied,
+        (Move::Finishing, true) => Move::Moved,
+        (Move::Copying | Move::Finishing, false) => Move::Failed,
+        (s, _) => s,
+    }
+}
+
+/// Where a cluster's move is.
+pub async fn move_state(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<Move> {
+    let s: Option<String> =
+        sqlx::query_scalar("SELECT sites_move FROM pyo.cluster_storage WHERE cluster_id = $1")
+            .bind(cluster_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    Ok(Move::parse(s.as_deref().unwrap_or("")))
+}
+
+/// A heartbeat's turn of a cluster's move (see the module's steps).
+async fn move_tick(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<()> {
+    if !crate::sites::store_on_cluster() {
+        return Ok(());
+    }
+    let (agent, old_here, bundle) = static_facts(tx, cluster_id).await?;
+    if agent < pyo_proto::STORAGE_VERSION || !old_here {
+        return Ok(());
+    }
+    let row: Option<(String, i64, i64)> = sqlx::query_as(
+        "SELECT s.sites_move, extract(epoch FROM now() - s.updated_at)::bigint,
+                (SELECT count(*) FROM pyo.build_jobs j JOIN pyo.deployments d ON d.id = j.deployment_id
+                  WHERE d.cluster_id = s.cluster_id AND j.status = 'running'
+                    AND coalesce(j.started_at, j.created_at) < coalesce(s.sites_at, now()))
+           FROM pyo.cluster_storage s WHERE s.cluster_id = $1",
+    )
+    .bind(cluster_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (state, since, old_builds) = row
+        .map(|(st, since, n)| (Move::parse(&st), since, n))
+        .unwrap_or((Move::NotStarted, 0, 0));
+    if state == Move::Moved {
+        return Ok(());
+    }
+    // Pyo Storage, installed for the move; pyo-static brought to this
+    // Pyo's (an update that waits for a site's change otherwise).
+    let ready = matches!(ensure(tx, cluster_id).await?, Ready::Ready { .. });
+    let old_version = static_bundle(StaticStore::Old).version;
+    let static_current = bundle
+        .as_ref()
+        .is_some_and(|(v, st)| *v == old_version && st == "applied");
+    if bundle.as_ref().is_some_and(|(v, _)| *v != old_version)
+        && crate::sites::wanted(tx, cluster_id).await?
+    {
+        crate::sites::sync(tx, cluster_id).await?;
+    }
+    let step = next_step(&MoveFacts {
+        state,
+        agent,
+        old_here,
+        storage_ready: ready,
+        static_current,
+        since,
+        old_builds,
+    });
+    let next = match step {
+        Step::Wait => return Ok(()),
+        Step::Copy => Move::Copying,
+        Step::FinalCopy => Move::Finishing,
+    };
+    let command = crate::deploy::enqueue(tx, cluster_id, pyo_proto::Command::MoveSiteFiles {}).await?;
+    sqlx::query(
+        "INSERT INTO pyo.cluster_storage (cluster_id, sites_move, command_id, sites_at) VALUES ($1, $2, $3, now())
+         ON CONFLICT (cluster_id) DO UPDATE SET sites_move = $2, command_id = $3, message = '',
+                sites_at = coalesce(pyo.cluster_storage.sites_at, now()), updated_at = now()",
+    )
+    .bind(cluster_id)
+    .bind(next.as_str())
+    .bind(&command)
+    .execute(&mut **tx)
+    .await?;
+    tracing::info!(cluster = cluster_id, step = next.as_str(), "moving static sites' files to Pyo Storage");
+    Ok(())
+}
+
+/// The agent answered a command (or it couldn't be sent): a move's copy
+/// moves it on, when it's the one the move waits for.
+pub async fn finished(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    command_id: &str,
+    command: &serde_json::Value,
+    r: &pyo_proto::CommandResult,
+) -> ApiResult<()> {
+    if command["kind"] != serde_json::json!("move_site_files") {
+        return Ok(());
+    }
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT sites_move, command_id FROM pyo.cluster_storage WHERE cluster_id = $1 FOR UPDATE",
+    )
+    .bind(cluster_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((state, waits_for)) = row else {
+        return Ok(());
+    };
+    if waits_for.as_deref() != Some(command_id) {
+        return Ok(());
+    }
+    let state = Move::parse(&state);
+    let moved: Option<pyo_proto::SitesMoved> = r
+        .data
+        .clone()
+        .and_then(|d| serde_json::from_value(d).ok());
+    let next = after(state, r.ok, moved.as_ref());
+    if next == state {
+        return Ok(());
+    }
+    let why = if next == Move::Failed {
+        r.message
+            .clone()
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "The agent couldn't copy the files.".into())
+    } else {
+        String::new()
+    };
+    sqlx::query(
+        "UPDATE pyo.cluster_storage SET sites_move = $2, message = $3, updated_at = now(),
+                copied_at = CASE WHEN $2 = 'copied' THEN now() ELSE copied_at END,
+                moved_at = CASE WHEN $2 = 'moved' THEN now() ELSE moved_at END
+          WHERE cluster_id = $1",
+    )
+    .bind(cluster_id)
+    .bind(next.as_str())
+    .bind(&why)
+    .execute(&mut **tx)
+    .await?;
+    let (team_id, name): (String, String) =
+        sqlx::query_as("SELECT team_id, name FROM pyo.clusters WHERE id = $1")
+            .bind(cluster_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let said = match next {
+        Move::Moved => Some((
+            "success",
+            format!("Moved static sites' files to Pyo Storage on {name}"),
+        )),
+        Move::Failed => Some((
+            "warning",
+            format!(
+                "Couldn't move static sites' files to Pyo Storage on {name}: {why} The old store stays in use, and Pyo tries again later."
+            ),
+        )),
+        _ => None,
+    };
+    if let Some((status, title)) = said {
+        crate::ops::log_activity(
+            tx,
+            &team_id,
+            "Pyo",
+            "cluster.updated",
+            status,
+            &title,
+            serde_json::json!({ "kind": "cluster", "id": cluster_id, "label": name }),
+            serde_json::json!({ "clusterId": cluster_id, "bundle": pyo_proto::bundles::STORAGE_ID }),
+        )
+        .await?;
+    }
+    // Pyo Static without the old store: the agent deletes it.
+    if next == Move::Moved {
+        crate::sites::sync(tx, cluster_id).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -330,6 +636,96 @@ mod tests {
         assert!(!sites_to_storage(Old, false, true), "Pyo Storage not ready");
         assert!(!sites_to_storage(Old, true, false), "an older pyo-static");
         assert!(sites_to_storage(Old, true, true));
+    }
+
+    fn moving(state: Move) -> MoveFacts {
+        MoveFacts {
+            state,
+            agent: 1,
+            old_here: true,
+            storage_ready: true,
+            static_current: true,
+            since: 0,
+            old_builds: 0,
+        }
+    }
+
+    #[test]
+    fn a_move_starts_only_when_pyo_storage_and_pyo_static_are_ready() {
+        assert_eq!(next_step(&moving(Move::NotStarted)), Step::Copy);
+        let mut f = moving(Move::NotStarted);
+        f.agent = 0;
+        assert_eq!(next_step(&f), Step::Wait, "an agent older than Pyo Storage");
+        let mut f = moving(Move::NotStarted);
+        f.storage_ready = false;
+        assert_eq!(next_step(&f), Step::Wait);
+        let mut f = moving(Move::NotStarted);
+        f.static_current = false;
+        assert_eq!(next_step(&f), Step::Wait, "pyo-static doesn't read Pyo Storage yet");
+        let mut f = moving(Move::NotStarted);
+        f.old_here = false;
+        assert_eq!(next_step(&f), Step::Wait, "nothing to move");
+        // A copy under way is waited for, and sent again only when stuck.
+        assert_eq!(next_step(&moving(Move::Copying)), Step::Wait);
+        let mut f = moving(Move::Copying);
+        f.since = STUCK_SECS;
+        assert_eq!(next_step(&f), Step::Copy);
+    }
+
+    #[test]
+    fn the_last_copy_waits_an_hour_and_for_older_builds() {
+        let mut f = moving(Move::Copied);
+        f.since = SETTLE_SECS - 1;
+        assert_eq!(next_step(&f), Step::Wait);
+        f.since = SETTLE_SECS;
+        f.old_builds = 1;
+        assert_eq!(next_step(&f), Step::Wait, "a build may still write to the old store");
+        f.old_builds = 0;
+        assert_eq!(next_step(&f), Step::FinalCopy);
+        f.storage_ready = false;
+        assert_eq!(next_step(&f), Step::Wait);
+        // Done, or failed: nothing until it's time to try again.
+        assert_eq!(next_step(&moving(Move::Moved)), Step::Wait);
+        let mut f = moving(Move::Failed);
+        assert_eq!(next_step(&f), Step::Wait);
+        f.since = RETRY_SECS;
+        assert_eq!(next_step(&f), Step::Copy);
+    }
+
+    #[test]
+    fn the_old_store_goes_only_after_two_checked_copies() {
+        let good = pyo_proto::SitesMoved {
+            version: 1,
+            files: 3,
+            bytes: 10,
+            copied: 3,
+            verified: true,
+        };
+        assert_eq!(after(Move::Copying, true, Some(&good)), Move::Copied);
+        assert_eq!(after(Move::Finishing, true, Some(&good)), Move::Moved);
+        // Not checked, no data (an older agent), a failure: stopped.
+        let unchecked = pyo_proto::SitesMoved {
+            verified: false,
+            ..good.clone()
+        };
+        assert_eq!(after(Move::Finishing, true, Some(&unchecked)), Move::Failed);
+        assert_eq!(after(Move::Finishing, true, None), Move::Failed);
+        assert_eq!(after(Move::Copying, false, Some(&good)), Move::Failed);
+        let old_agent = pyo_proto::SitesMoved {
+            version: 0,
+            ..good.clone()
+        };
+        assert_eq!(after(Move::Finishing, true, Some(&old_agent)), Move::Failed);
+        // An answer it doesn't wait for changes nothing.
+        assert_eq!(after(Move::Copied, true, Some(&good)), Move::Copied);
+        assert_eq!(after(Move::NotStarted, true, Some(&good)), Move::NotStarted);
+        assert_eq!(after(Move::Moved, false, None), Move::Moved);
+        // Only Moved lets Pyo Static's bundle drop the old store.
+        for m in [Move::NotStarted, Move::Copying, Move::Copied, Move::Finishing, Move::Failed] {
+            assert_eq!(static_store(false, 1, true, m == Move::Moved), StaticStore::Old);
+            assert_eq!(Move::parse(m.as_str()), m);
+        }
+        assert_eq!(static_store(false, 1, true, true), StaticStore::Storage);
     }
 
     #[test]

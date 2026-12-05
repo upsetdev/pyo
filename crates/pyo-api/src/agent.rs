@@ -1090,6 +1090,8 @@ async fn command_result(
     };
     let shown = crate::install::shown(r.message.as_deref(), &install);
     crate::bundles::finished(&mut tx, &cluster.id, &id, &command, r.ok, shown.as_deref()).await?;
+    // A move of static sites' files into Pyo Storage (storage.rs).
+    crate::storage::finished(&mut tx, &cluster.id, &id, &command, &r).await?;
     // Databases set up (or updated): the databases waiting for them go out.
     if r.ok
         && command["kind"] == json!("apply_bundle")
@@ -1301,6 +1303,20 @@ async fn undeliverable(s: &AppState, id: &str, command: &Value, why: &str) {
             .await
         && let Ok(mut tx) = s.db.begin().await
         && crate::bundles::finished(&mut tx, &cluster, id, command, false, Some(why))
+            .await
+            .is_ok()
+    {
+        let _ = tx.commit().await;
+    }
+    // A move of static sites' files: stopped, the old store kept.
+    if command["kind"] == json!("move_site_files")
+        && let Ok(cluster) =
+            sqlx::query_scalar::<_, String>("SELECT cluster_id FROM pyo.commands WHERE id = $1")
+                .bind(id)
+                .fetch_one(&s.db)
+                .await
+        && let Ok(mut tx) = s.db.begin().await
+        && crate::storage::finished(&mut tx, &cluster, id, command, &r)
             .await
             .is_ok()
     {

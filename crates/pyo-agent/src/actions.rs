@@ -112,6 +112,7 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
         Command::CheckDatabaseImport(spec) => {
             return crate::dbimport::check(&agent.kube, *spec).await;
         }
+        Command::MoveSiteFiles {} => return crate::storage::move_site_files(agent).await,
         Command::QueryTraffic(q) => {
             return match crate::traffic::link::query(&q).await {
                 Ok(a) => CommandResult {

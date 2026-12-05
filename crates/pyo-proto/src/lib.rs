@@ -1475,6 +1475,13 @@ pub enum Command {
     /// the database to import into is empty, from a short Job in the
     /// team's databases namespace. `data` has what it found.
     CheckDatabaseImport(Box<dbimport::ImportCheck>),
+    /// Copy every file of the old static sites' store (system.rs
+    /// `STATIC_STORE_*`) into Pyo Storage's `pyo-sites` that isn't there
+    /// yet, again until nothing is left, then check every one arrived:
+    /// the same name, size and ETag (pyo-agent's storage.rs). Run once
+    /// to move a cluster's files, and again right before the old store
+    /// goes. `data` is a [`SitesMoved`]. Nothing is deleted.
+    MoveSiteFiles {},
     /// Kept requests, connections or WAF findings from the cluster's
     /// traffic store, newest first (traffic.rs). `data` is a
     /// [`traffic::TrafficAnswer`].
@@ -2849,6 +2856,22 @@ pub struct VolumeSpec {
 }
 
 // ── Replies ────────────────────────────────────────────────────────────────
+
+/// What `MoveSiteFiles` did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitesMoved {
+    /// The agent's [`STORAGE_VERSION`].
+    pub version: u32,
+    /// Files in the old store, and their bytes.
+    pub files: u64,
+    pub bytes: u64,
+    /// Files copied this time.
+    pub copied: u64,
+    /// Every file of the old store is in Pyo Storage with the same name,
+    /// size and ETag, and `pyo-static`'s key reads it there.
+    pub verified: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]

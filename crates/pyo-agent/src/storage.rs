@@ -14,6 +14,14 @@
 //! - [`keeper`] sets it up until it works, then checks its disk each
 //!   minute. Each heartbeat reports both ([`report`]): Pyo refuses an
 //!   upload bigger than the free disk.
+//! - [`move_site_files`]: static sites' files move here from the old store
+//!   beside `pyo-static` (sitestore.rs), once per cluster. Every file of
+//!   the old store's bucket not here yet is copied (read from one, written
+//!   to the other, within the cluster), again until a pass finds nothing
+//!   new, then every one is checked: the same name, size and ETag, read
+//!   with `pyo-static`'s key. Nothing is deleted: Pyo drops the old store
+//!   later, only after a second run checked out (pyo-api's storage.rs).
+//!   Removed folders aren't deleted meanwhile ([`moving`]).
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -32,6 +40,9 @@ use pyo_proto::{
 use serde_json::{Map, Value, json};
 
 use crate::{Agent, sitestore};
+
+/// The S3 region both stores answer to.
+const REGION: &str = pyo_proto::system::STATIC_STORE_REGION;
 
 /// What the keeper found last.
 static LAST: Mutex<Option<StorageReport>> = Mutex::new(None);
@@ -216,9 +227,240 @@ pub async fn keeper(agent: Agent) {
     }
 }
 
+// ── Moving static sites' files ─────────────────────────────────────────────
+
+/// Every object of a bucket, page by page.
+async fn list(
+    http: &reqwest::Client,
+    base: &str,
+    bucket: &str,
+    key: &Key,
+) -> anyhow::Result<Vec<s3::Listed>> {
+    let mut out = vec![];
+    let mut token: Option<String> = None;
+    loop {
+        let mut q: Vec<(&str, &str)> = vec![("list-type", "2"), ("max-keys", "1000")];
+        if let Some(t) = &token {
+            q.push(("continuation-token", t.as_str()));
+        }
+        let (url, headers) =
+            s3::signed_query("GET", base, bucket, "", &q, s3::EMPTY_SHA256, REGION, key);
+        let res = headers
+            .into_iter()
+            .fold(http.get(&url), |r, (k, v)| r.header(k, v))
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            anyhow::bail!("the store at {base} answered {} listing {bucket}", res.status());
+        }
+        let (page, next) = s3::parse_listing(&res.text().await?);
+        out.extend(page);
+        match next {
+            Some(t) => token = Some(t),
+            None => return Ok(out),
+        }
+    }
+}
+
+/// Whether `to` holds `from`'s object as it is: the same size, and the
+/// same ETag (the content's MD5) unless one was uploaded in parts.
+fn same(from: &s3::Listed, to: &s3::Listed) -> bool {
+    from.size == to.size
+        && (from.etag.contains('-') || to.etag.contains('-') || from.etag == to.etag)
+}
+
+/// The objects of `from` that `to` doesn't hold as they are.
+fn missing<'a>(from: &'a [s3::Listed], to: &[s3::Listed]) -> Vec<&'a s3::Listed> {
+    let there: std::collections::HashMap<&str, &s3::Listed> =
+        to.iter().map(|o| (o.key.as_str(), o)).collect();
+    from.iter()
+        .filter(|o| there.get(o.key.as_str()).is_none_or(|t| !same(o, t)))
+        .collect()
+}
+
+/// One object from the store at `from` to the one at `to`, streamed:
+/// false when it was gone meanwhile.
+async fn copy(
+    http: &reqwest::Client,
+    from: &str,
+    to: &str,
+    o: &s3::Listed,
+    key: &Key,
+) -> anyhow::Result<bool> {
+    let (url, headers) = s3::signed(
+        "GET",
+        from,
+        STORAGE_SITES_BUCKET,
+        &o.key,
+        s3::EMPTY_SHA256,
+        REGION,
+        key,
+    );
+    let res = headers
+        .into_iter()
+        .fold(http.get(&url), |r, (k, v)| r.header(k, v))
+        .timeout(Duration::from_secs(600))
+        .send()
+        .await?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !res.status().is_success() {
+        anyhow::bail!("the old store answered {} for {}", res.status(), o.key);
+    }
+    let len = res.content_length().unwrap_or(o.size);
+    // Checked after by its ETag, which Garage makes from what it got.
+    let (url, headers) = s3::signed(
+        "PUT",
+        to,
+        STORAGE_SITES_BUCKET,
+        &o.key,
+        "UNSIGNED-PAYLOAD",
+        REGION,
+        key,
+    );
+    let put = headers
+        .into_iter()
+        .fold(http.put(&url), |r, (k, v)| r.header(k, v))
+        .header("content-length", len)
+        .body(reqwest::Body::wrap_stream(res.bytes_stream()))
+        .timeout(Duration::from_secs(600))
+        .send()
+        .await?;
+    if !put.status().is_success() {
+        anyhow::bail!("Pyo Storage answered {} for {}", put.status(), o.key);
+    }
+    Ok(true)
+}
+
+/// Files copied at once.
+const PARALLEL: usize = 8;
+/// Passes before the check: each copies what the one before didn't see.
+const PASSES: usize = 5;
+
+/// Moves static sites' files here from the old store, and checks them
+/// (the `MoveSiteFiles` command).
+pub async fn move_site_files(agent: &Agent) -> pyo_proto::CommandResult {
+    match move_sites(agent).await {
+        Ok(m) => {
+            tracing::info!(files = m.files, copied = m.copied, "static sites' files are in Pyo Storage");
+            pyo_proto::CommandResult {
+                ok: true,
+                message: Some(format!(
+                    "{} files are in Pyo Storage ({} copied now).",
+                    m.files, m.copied
+                )),
+                logs: vec![],
+                data: serde_json::to_value(&m).ok(),
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "couldn't move static sites' files to Pyo Storage");
+            crate::failed(format!("{e:#}"))
+        }
+    }
+}
+
+async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
+    use futures::StreamExt;
+    let _moving = moving().lock().await;
+    if !installed(&agent.kube).await? || !report().ready {
+        anyhow::bail!("Pyo Storage isn't set up on this cluster yet.");
+    }
+    // Nothing to move.
+    if !sitestore::installed(&agent.kube).await? {
+        return Ok(pyo_proto::SitesMoved {
+            version: STORAGE_VERSION,
+            verified: true,
+            ..Default::default()
+        });
+    }
+    // The builders' key reads and writes both; pyo-static's reads both.
+    let write = sitestore::write_key(&agent.kube).await?;
+    let read = sitestore::read_key(&sitestore::store_keys(&agent.kube).await?);
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .build()?;
+    let (old, new) = (
+        pyo_proto::system::static_store_url(),
+        pyo_proto::system::storage_url(),
+    );
+    let mut copied = 0u64;
+    for _ in 0..PASSES {
+        let from = list(&http, &old, STORAGE_SITES_BUCKET, &write).await?;
+        let to = list(&http, &new, STORAGE_SITES_BUCKET, &write).await?;
+        let todo = missing(&from, &to);
+        if todo.is_empty() {
+            break;
+        }
+        let results: Vec<anyhow::Result<bool>> = futures::stream::iter(todo)
+            .map(|o| copy(&http, &old, &new, o, &write))
+            .buffer_unordered(PARALLEL)
+            .collect()
+            .await;
+        for r in results {
+            if r? {
+                copied += 1;
+            }
+        }
+    }
+    // The check, with pyo-static's key on Pyo Storage.
+    let from = list(&http, &old, STORAGE_SITES_BUCKET, &write).await?;
+    let to = list(&http, &new, STORAGE_SITES_BUCKET, &read).await?;
+    let left = missing(&from, &to);
+    if let Some(first) = left.first() {
+        anyhow::bail!(
+            "{} of {} files aren't in Pyo Storage as they are in the old store (the first: {}). The old store stays in use.",
+            left.len(),
+            from.len(),
+            first.key
+        );
+    }
+    Ok(pyo_proto::SitesMoved {
+        version: STORAGE_VERSION,
+        files: from.len() as u64,
+        bytes: from.iter().map(|o| o.size).sum(),
+        copied,
+        verified: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn o(key: &str, size: u64, etag: &str) -> s3::Listed {
+        s3::Listed {
+            key: key.into(),
+            size,
+            etag: etag.into(),
+        }
+    }
+
+    #[test]
+    fn only_files_that_arent_there_as_they_are_are_copied() {
+        let from = [
+            o("sites/d1/index.html", 10, "aa"),
+            o("sites/d1/app.js", 20, "bb"),
+            o("sites/d1/big.bin", 30, "cc-2"),
+            o("sites/d2/index.html", 5, "dd"),
+        ];
+        let to = [
+            o("sites/d1/index.html", 10, "aa"),
+            // Damaged on the way: copied again.
+            o("sites/d1/app.js", 20, "xx"),
+            // Uploaded in parts: its ETag isn't its MD5, the size says.
+            o("sites/d1/big.bin", 30, "ee"),
+            // Only here (a new folder): left alone.
+            o("sites/d3/index.html", 1, "ff"),
+        ];
+        let keys: Vec<&str> = missing(&from, &to).iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(keys, ["sites/d1/app.js", "sites/d2/index.html"]);
+        assert!(missing(&from, &from).is_empty());
+        assert!(missing(&[], &to).is_empty());
+        assert!(!same(&o("k", 1, "a-2"), &o("k", 2, "a-2")), "sizes differ");
+    }
 
     #[test]
     fn its_secrets_are_made_here_and_fill_its_admin_secret() {
