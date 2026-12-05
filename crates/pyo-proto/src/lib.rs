@@ -2965,7 +2965,7 @@ pub fn db_tools_image(engine: &str) -> &'static str {
         "mysql" => "docker.io/library/mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00",
         "mariadb" => "docker.io/library/mariadb:11.8@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc",
         "mongo" => "docker.io/library/mongo:8.0@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01",
-        _ => "docker.io/valkey/valkey:8.0@sha256:fcb69dfef81599baefeee6cdd0b8339b61b7983a8ee08d307e44844db5bd7047",
+        _ => "docker.io/valkey/valkey:8.0@sha256:3a1994e6054d97ec975adfaf05eea3c9be77aef47e61696030491a515b44f9fc",
     }
 }
 

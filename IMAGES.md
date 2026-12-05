@@ -53,8 +53,8 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | [`docker.io/library/mysql`](https://hub.docker.com/_/mysql) | `8.4` | `sha256:8c233bad33d5…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
 | [`docker.io/library/mariadb`](https://hub.docker.com/_/mariadb) | `11.8` | `sha256:e1d5495f4456…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
 | [`docker.io/library/mongo`](https://hub.docker.com/_/mongo) | `8.0` | `sha256:479e85ced54f…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
-| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.0` | `sha256:fcb69dfef815…` | KV databases, by Valkey version |
-| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.1` | `sha256:5032c4dd7abe…` | KV databases, by Valkey version |
+| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.0` | `sha256:3a1994e6054d…` | KV databases, by Valkey version |
+| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.1` | `sha256:834e588e42f3…` | KV databases, by Valkey version |
 | [`docker.io/valkey/valkey-bundle`](https://hub.docker.com/r/valkey/valkey-bundle) | `8.1.12` | `sha256:ca9d1c30a6b3…` | KV databases with modules: Valkey 8.1 |
 | [`docker.io/envoyproxy/gateway-helm`](https://hub.docker.com/r/envoyproxy/gateway-helm) | `v1.9.4` | `sha256:34ea35e4e799…` | Pyo Gateway: Envoy Gateway's Helm chart |
 | [`docker.io/envoyproxy/gateway`](https://hub.docker.com/r/envoyproxy/gateway) | `v1.9.4` | `sha256:defcc385af09…` | Pyo Gateway: Envoy Gateway's controller |
