@@ -352,7 +352,7 @@ pub fn check_settings(mode: &str, level: u8, exceptions: &[u32]) -> ApiResult<()
         ));
     }
     if !(1..=4).contains(&level) {
-        return Err(bad("The WAF's strictness is 1 (fewest false alarms) to 4."));
+        return Err(bad("The WAF's aggressiveness is 1 (fewest false alarms) to 4."));
     }
     if exceptions.len() > 200 {
         return Err(bad("A service has at most 200 WAF exceptions."));
