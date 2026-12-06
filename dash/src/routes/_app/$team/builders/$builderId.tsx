@@ -137,7 +137,7 @@ function BuilderPage() {
       <Layered bare>
         <section
           aria-label="Connection"
-          className="grid gap-x-8 gap-y-5 rounded-xl bg-muted p-5 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-x-8 gap-y-5 rounded-xl border border-frame-border bg-muted p-5 sm:grid-cols-2 lg:grid-cols-3"
         >
           <Field label="Status">
             <span className="inline-flex items-center gap-1.5">

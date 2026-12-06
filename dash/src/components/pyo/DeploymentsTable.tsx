@@ -405,7 +405,7 @@ export function DeploymentsTable({
         </div>
       ) : null}
       {rows.length ? (
-        <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
           {rows.map((d) => {
             const app = s.services.find((a) => a.id === d.serviceId);
             const cluster = s.clusters.find((c) => c.id === d.clusterId);

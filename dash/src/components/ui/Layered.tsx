@@ -68,7 +68,7 @@ export function Layered({
           children
         ) : (
           <div
-            className={`min-w-0 overflow-hidden rounded-xl ${danger ? "bg-destructive/[0.07]" : "bg-muted"} ${bodyClassName}`}
+            className={`min-w-0 overflow-hidden rounded-xl border ${danger ? "border-destructive/15 bg-destructive/[0.07]" : "border-frame-border bg-muted"} ${bodyClassName}`}
           >
             {children}
           </div>

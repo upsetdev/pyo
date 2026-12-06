@@ -380,7 +380,7 @@ export function LastDeploy({
  * Shared by project, service, template and cluster cards.
  */
 export const CARD_HOVER = "transition-colors hover:bg-accent";
-const CARD = `group/card relative flex flex-col rounded-xl bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`;
+const CARD = `group/card relative flex flex-col rounded-xl border border-frame-border bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`;
 
 /** Requests over the last 24 hours, for projects with a live domain. */
 export function ProjectTraffic({ p, st }: { p: Project; st: Stats }) {

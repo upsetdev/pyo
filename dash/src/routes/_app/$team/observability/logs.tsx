@@ -423,7 +423,7 @@ function Tail({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl bg-muted">
+    <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
       <Zoomable
         zoomed={zoomed}
         onClose={() => setZoomed(false)}

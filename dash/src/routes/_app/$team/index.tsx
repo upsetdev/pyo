@@ -434,7 +434,7 @@ function Pulse({ team, hasSites }: { team: string; hasSites: boolean }) {
         </AppLink>
       }
     >
-      <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-muted lg:grid-cols-4">
+      <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-frame-border bg-muted lg:grid-cols-4">
         {tiles.map((t, i) => (
           <Link
             key={t.label}

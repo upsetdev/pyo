@@ -592,7 +592,7 @@ function Logs({ d }: { d: Deployment }) {
     <Layered bare title={<><ScrollIcon size={14} weight="fill" /> Logs</>}>
       <section
         aria-label="Logs"
-        className="overflow-hidden rounded-xl bg-muted"
+        className="overflow-hidden rounded-xl border border-frame-border bg-muted"
       >
         <Zoomable
           zoomed={zoomed}

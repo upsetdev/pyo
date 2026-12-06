@@ -47,7 +47,7 @@ export function TemplateCard({
   action?: string;
 }) {
   return (
-    <article className={`group relative flex flex-col rounded-xl bg-muted p-5 min-h-[150px] ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
+    <article className={`group relative flex flex-col rounded-xl border border-frame-border bg-muted p-5 min-h-[150px] ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
       {/* The whole card is the target; the Details button sits above it. */}
       <button
         type="button"

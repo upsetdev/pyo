@@ -99,7 +99,7 @@ export function ConnectionsCard({ app }: { app: Application }) {
     >
       <section
         aria-label="Connections"
-        className="overflow-hidden rounded-xl bg-muted"
+        className="overflow-hidden rounded-xl border border-frame-border bg-muted"
       >
         {proxied.length ? (
           <>

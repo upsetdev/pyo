@@ -79,7 +79,7 @@ export function ListCard({
       </p>
     );
   return (
-    <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+    <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
       {children}
     </ul>
   );

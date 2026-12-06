@@ -252,7 +252,7 @@ function ServersPage() {
                   <section
                     key={c.id}
                     aria-labelledby={`cl-${c.id}`}
-                    className="overflow-hidden rounded-xl bg-muted"
+                    className="overflow-hidden rounded-xl border border-frame-border bg-muted"
                   >
                     <Link
                       to="/$team/clusters/$clusterId"
@@ -482,7 +482,7 @@ function ClusterCard({
   const sum = clusterSummary(s, c);
   const places = placesOf(c, s.servers);
   return (
-    <article className={`relative flex flex-col rounded-xl bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}>
+    <article className={`relative flex flex-col rounded-xl border border-frame-border bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="truncate text-[14px] font-semibold">
