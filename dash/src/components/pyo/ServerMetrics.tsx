@@ -263,7 +263,7 @@ function Loaded({
                     {t.sub}
                   </span>
                   {on ? (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
+                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" />
                   ) : null}
                 </button>
               );
