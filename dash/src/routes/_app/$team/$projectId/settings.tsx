@@ -14,7 +14,6 @@ import {
   HashIcon,
   InfoIcon,
   LinkSimpleIcon,
-  NotePencilIcon,
   TextAaIcon,
   TrashIcon,
   TreeStructureIcon,
@@ -57,16 +56,13 @@ function ProjectSettings({ project }: { project: Project }) {
         .filter(Boolean),
     ),
   ];
-  const dirty =
-    f.name.trim() !== project.name ||
-    f.description.trim() !== project.description;
+  const dirty = f.name.trim() !== project.name;
 
   const save = () => {
     f.setTouched(true);
     if (!f.valid) return;
     api.updateProject(project.id, {
       name: f.name.trim(),
-      description: f.description.trim(),
     });
     toast({ title: "Project saved" });
   };
@@ -89,21 +85,10 @@ function ProjectSettings({ project }: { project: Project }) {
               />
             }
           />
-          <Row icon={NotePencilIcon} title="Description" subtitle="Optional.">
-            <Input
-              aria-label="Description"
-              className="!h-8 !text-[12.5px]"
-              value={f.description}
-              onChange={(e) => f.setDescription(e.target.value)}
-            />
-          </Row>
         </Group>
         {dirty ? (
           <SaveBar
-            onDiscard={() => {
-              f.setName(project.name);
-              f.setDescription(project.description);
-            }}
+            onDiscard={() => f.setName(project.name)}
             onSave={save}
           />
         ) : null}

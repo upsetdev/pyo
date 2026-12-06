@@ -716,7 +716,7 @@ function Configure({
       setCreating(true);
       // One new project for them all, made first.
       if (target.projectId === NEW_PROJECT) {
-        const p = api.startProject({ ...newProjectFor(s, d.name, d.teamId), description: "" });
+        const p = api.startProject(newProjectFor(s, d.name, d.teamId));
         if (!(await p.done)) {
           setCreating(false);
           setDbError("Couldn't create the project.");
