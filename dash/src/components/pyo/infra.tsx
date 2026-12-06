@@ -64,6 +64,7 @@ export function InfraPage({
   return (
     <GroupedPage wide title="Clusters" subtitle={description} actions={actions}>
       <RouteTabs
+        pill
         label="Infrastructure sections"
         tabs={[
           { label: "Clusters", to: "/clusters", exact: true },

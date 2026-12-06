@@ -32,6 +32,7 @@ function SettingsLayout() {
     isTeamAdmin(roleIn(s));
   const tabs = (
     <RouteTabs
+      pill
       label="Team settings"
       tabs={[
         { label: "General", to: "/settings", exact: true },
