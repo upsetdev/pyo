@@ -19,7 +19,6 @@ import {
   MoonIcon,
   PlugsConnectedIcon,
   RocketLaunchIcon,
-  SidebarSimpleIcon,
   SignOutIcon,
   SquaresFourIcon,
   SunIcon,
@@ -28,6 +27,7 @@ import {
   UserPlusIcon,
   type Icon,
 } from "@phosphor-icons/react";
+import { SidebarIcon } from "./SidebarIcon";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -175,7 +175,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
               className="-ml-1.5 mr-2 hidden h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground lg:inline-flex"
             >
-              <SidebarSimpleIcon size={16} />
+              <SidebarIcon />
             </button>
             <div className="min-w-0 flex-1">
               {crumbs.length ? <Trail crumbs={crumbs} /> : null}
