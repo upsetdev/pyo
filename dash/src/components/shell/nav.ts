@@ -150,10 +150,10 @@ export function currentHref(items: NavLink[], pathname: string): string | undefi
   return all.sort((x, y) => matchLength(y, pathname) - matchLength(x, pathname))[0]?.href;
 }
 
-/** A sidebar link: bright text, a grey fill on hover and on the current page, which also gets medium weight. */
+/** A sidebar link: bright text, and the same grey fill on hover and on the current page. */
 export const navItemClass = (active: boolean) =>
   `group flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[13.5px] text-foreground transition-[background-color,color,box-shadow] duration-200 ease-out ${
-    active ? "bg-foreground/[0.09] font-medium" : "hover:bg-foreground/[0.09]"
+    active ? "bg-foreground/[0.09]" : "hover:bg-foreground/[0.09]"
   }`;
 /** Its icon: a mid grey under the text, full strength when current or hovered. */
 export const navIconClass = (active: boolean) =>
@@ -163,7 +163,7 @@ export const NAV_ICON_WEIGHT = "light" as const;
 /** A page inside an open group: indented along a thin line. */
 export const navChildClass = (active: boolean) =>
   `flex items-center rounded-lg px-2.5 py-[6px] text-[13px] text-foreground transition-[background-color,color,box-shadow] duration-200 ease-out ${
-    active ? "bg-foreground/[0.09] font-medium" : "hover:bg-foreground/[0.09]"
+    active ? "bg-foreground/[0.09]" : "hover:bg-foreground/[0.09]"
   }`;
 export const NAV_LABEL =
   "mb-2 px-2.5 text-[12px] font-medium text-muted-foreground/70";
