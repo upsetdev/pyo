@@ -111,7 +111,6 @@ function Domains() {
                 className="w-48"
               />
               <FilterChip
-                size="toolbar"
                 icon={SortAscendingIcon}
                 label={SORTS[sort]}
                 active={false}

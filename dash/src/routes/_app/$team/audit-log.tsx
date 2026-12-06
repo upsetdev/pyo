@@ -221,7 +221,7 @@ function AuditLogPage() {
           <a
             href={audit.csvHref(team.id, filter)}
             download
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12px] font-medium transition-colors hover:bg-accent"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12px] font-medium transition-colors hover:bg-accent"
           >
             <DownloadSimpleIcon size={12} />
             CSV
