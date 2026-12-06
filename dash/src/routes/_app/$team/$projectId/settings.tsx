@@ -18,6 +18,7 @@ import {
   TrashIcon,
   TreeStructureIcon,
   WarningIcon,
+  FileTextIcon,
 } from "@phosphor-icons/react";
 import { Input } from "~/components/ui/Field";
 import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
@@ -47,6 +48,7 @@ function ProjectSettings({ project }: { project: Project }) {
   const f = useProjectForm(project);
   const [deleting, setDeleting] = useState(false);
   const apps = listedServices(s).filter((a) => a.projectId === project.id);
+  const composeFile = apps.find((a) => a.compose?.file)?.compose?.file;
   const clusters = [
     ...new Set(
       apps
@@ -120,6 +122,17 @@ function ProjectSettings({ project }: { project: Project }) {
             subtitle={<code className="font-mono text-[11.5px]">{project.namespace}</code>}
             right={<CopyButton value={project.namespace} label="Copy slug" />}
           />
+          {composeFile ? (
+            <Row
+              icon={FileTextIcon}
+              title="Compose file"
+              subtitle={
+                <>
+                  <code className="font-mono text-[11.5px]">{composeFile}</code>. pyo deploy -f applies changes in it.
+                </>
+              }
+            />
+          ) : null}
           <Row
             icon={TreeStructureIcon}
             title="Clusters"
