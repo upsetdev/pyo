@@ -104,7 +104,7 @@ fn command_words(q: &str) -> ApiResult<Vec<String>> {
         || words.iter().map(String::len).sum::<usize>() > 64 * 1024
         || words.iter().any(|w| w.contains('\0'))
     {
-        return Err(ApiError::bad_request("A command is 256 arguments and 64 KiB at most, with no NUL characters."));
+        return Err(ApiError::bad_request("A command can have at most 256 arguments and 64 KiB, and no NUL characters."));
     }
     if words.first().is_some_and(|w| w.is_empty()) {
         return Err(ApiError::bad_request("Name the command to run."));

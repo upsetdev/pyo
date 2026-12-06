@@ -336,7 +336,7 @@ async fn door(State(s): State<AppState>, req: Request) -> Response {
         return errors(
             StatusCode::UNAUTHORIZED,
             "UNAUTHORIZED",
-            "Pyo doesn't know that token. It was revoked, expired or mistyped. Make a new one on the Registry page.",
+            "Token not valid. It was revoked, has expired or is mistyped. Create a new one on the Registry page.",
         );
     };
     let _ = sqlx::query("UPDATE pyo.registry_tokens SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')").bind(&id).execute(&s.db).await;
@@ -448,7 +448,7 @@ async fn machine_door(
         return errors(
             StatusCode::UNAUTHORIZED,
             "UNAUTHORIZED",
-            "Pyo doesn't know that login. The builder was removed or its login rotated.",
+            "Login not valid. The builder was removed or its login was rotated.",
         );
     };
     let path = parts.uri.path().to_owned();

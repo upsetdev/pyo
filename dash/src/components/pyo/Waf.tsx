@@ -55,19 +55,19 @@ import { Arrow } from "~/components/ui/Arrow";
 // there that turns it on, and stops after the last one turns it off.
 
 const LEVELS = [
-  { value: 1, label: "Standard", hint: "Catches common attacks. Rarely blocks real visitors." },
-  { value: 2, label: "Aggressive", hint: "Adds rules for disguised attacks. Blocks some real requests." },
+  { value: 1, label: "Standard", hint: "Catches common attacks. Rarely blocks legitimate requests." },
+  { value: 2, label: "Aggressive", hint: "Adds rules against evasion techniques. Blocks some legitimate requests." },
   { value: 3, label: "Very aggressive", hint: "Adds rules for rare attacks. Most apps need exceptions." },
-  { value: 4, label: "Maximum", hint: "Runs every rule. Blocks many real requests until you add exceptions." },
+  { value: 4, label: "Maximum", hint: "Runs every rule. Blocks many legitimate requests until you add exceptions." },
 ];
 
 const MODE_LABEL: Record<string, string> = { off: "Off", log: "Log only", block: "Block" };
 /** Inbound anomaly thresholds by name: how many matches block a request. */
 const THRESHOLDS = [
-  { value: 5, label: "Standard", hint: "Blocks at a score of 5: one critical match." },
-  { value: 10, label: "Relaxed", hint: "Blocks at a score of 10: two critical matches." },
-  { value: 20, label: "Lenient", hint: "Blocks at a score of 20: four critical matches." },
-  { value: 50, label: "Most lenient", hint: "Blocks at a score of 50: ten critical matches." },
+  { value: 5, label: "Standard", hint: "Blocks a request at an anomaly score of 5 (one critical rule match)." },
+  { value: 10, label: "Relaxed", hint: "Blocks a request at an anomaly score of 10 (two critical rule matches)." },
+  { value: 20, label: "Lenient", hint: "Blocks a request at an anomaly score of 20 (four critical rule matches)." },
+  { value: 50, label: "Most lenient", hint: "Blocks a request at an anomaly score of 50 (ten critical rule matches)." },
 ];
 /** Custom rules' numbers start here; the Core Rule Set's are below. */
 export const CUSTOM_FROM = 1_000_000;
@@ -326,9 +326,9 @@ const OP_LABEL: Record<string, string> = {
 };
 const ACTIONS: ActionOption<WafAction>[] = [
   { value: "block", label: "Block", tone: "danger", hint: "Returns 403." },
-  { value: "allow", label: "Allow", tone: "success", hint: "Lets it through. Later rules and OWASP don't run." },
-  { value: "log", label: "Log", tone: "neutral", hint: "Records it, then runs the next rule." },
-  { value: "skipOwasp", label: "Skip OWASP", tone: "warning", hint: "No OWASP checks. Later rules still run." },
+  { value: "allow", label: "Allow", tone: "success", hint: "Allows the request. Skips later rules and OWASP checks." },
+  { value: "log", label: "Log", tone: "neutral", hint: "Logs the request and continues with the next rule." },
+  { value: "skipOwasp", label: "Skip OWASP", tone: "warning", hint: "Skips OWASP checks. Later rules still run." },
 ];
 /** The operators a field offers. */
 const opsFor = (f: WafField): string[] =>

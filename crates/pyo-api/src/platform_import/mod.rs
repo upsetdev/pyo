@@ -667,7 +667,7 @@ impl Fetch {
                 {
                     let mut seg = url
                         .path_segments_mut()
-                        .map_err(|_| ApiError::bad_request("That address can't take a path. Use an https:// URL."))?;
+                        .map_err(|_| ApiError::bad_request("Enter the address without a path, as an https:// URL."))?;
                     seg.pop_if_empty();
                     seg.extend(p.split('/').filter(|x| !x.is_empty()));
                 }

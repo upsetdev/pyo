@@ -956,7 +956,7 @@ export function GpuField({
         <p className="flex gap-1.5 text-[12px] leading-5 text-muted-foreground">
           <WarningIcon size={14} className="mt-0.5 shrink-0 text-warning" />
           <span>
-            Each deploy stops a replica before its new one starts, so 1 replica means downtime. No
+            Each deploy stops a replica before starting its replacement. With 1 replica, the service goes down during deploys. No
             autoscaling. <LearnMore page="gpus" />
           </span>
         </p>

@@ -246,7 +246,7 @@ async fn warn_expiring_in(s: &AppState, table: &str, fix: &str) -> ApiResult<()>
     for (id, team, name, step, days) in due {
         let mut tx = s.db.begin().await?;
         let title = if step == 0 {
-            format!("Certificate {name} has expired: {fix}")
+            format!("Certificate {name} has expired. {fix}")
         } else {
             match days.max(1) {
                 1 => format!("Certificate {name} expires in 1 day"),

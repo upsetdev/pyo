@@ -335,7 +335,7 @@ fn pull_limit_hit(message: &str) -> bool {
 
 /// Docker Hub's pull limit, in plain words. Pyo's own images come from it
 /// only when ghcr.io fails (registries.yaml); the others always do.
-pub const PULL_LIMIT: &str = "Docker Hub's pull limit for this server's address is used up. Without a login, Docker Hub allows 100 pulls in 6 hours. Try again within 6 hours, or add a Docker Hub login to the server's registries.yaml (see Pyo's install docs).";
+pub const PULL_LIMIT: &str = "Docker Hub's pull limit for this server's address is reached (100 pulls per 6 hours without a login). Try again in up to 6 hours, or add a Docker Hub login to the server's registries.yaml (see Pyo's install docs).";
 
 /// A waiting container's reason and message, as the upgrader says it:
 /// Docker Hub's limit in plain words, anything else as Kubernetes says it.

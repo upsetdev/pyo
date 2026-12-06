@@ -267,7 +267,7 @@ async fn running_job(s: &AppState, b: &BuilderAuth, job_id: &str) -> ApiResult<(
     .bind(&b.id)
     .fetch_optional(&s.db)
     .await?
-    .ok_or_else(|| ApiError::new(StatusCode::GONE, "This build isn't running any more: it finished, failed or was cancelled."))
+    .ok_or_else(|| ApiError::new(StatusCode::GONE, "This build is no longer running. It finished, failed or was cancelled."))
 }
 
 async fn progress(

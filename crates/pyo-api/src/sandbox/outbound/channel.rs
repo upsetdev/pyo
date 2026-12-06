@@ -468,7 +468,7 @@ async fn take(
             .bind(&ids)
             .execute(&mut *c)
             .await?;
-            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Pyo's signer couldn't sign the commands. They went back to the queue."))
+            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Signing the commands failed. They were queued again."))
         }
     }
 }

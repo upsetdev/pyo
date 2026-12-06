@@ -610,7 +610,7 @@ fn list_tools(
             .parse::<usize>()
             .ok()
             .filter(|n| *n < mine.len())
-            .ok_or((-32602, "The cursor isn't a nextCursor from this list.".to_owned()))?,
+            .ok_or((-32602, "Invalid cursor. Use the nextCursor from the previous page.".to_owned()))?,
     };
     let end = (start + PAGE).min(mine.len());
     let mut out = json!({ "tools": &mine[start..end] });

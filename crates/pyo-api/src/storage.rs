@@ -115,17 +115,17 @@ impl Ready {
                 "Pyo Storage needs this cluster's newer install. Run the cluster's connect command again, then try again.",
             )),
             Ready::WaitingForInstall => Some(unavailable(
-                "Pyo Storage waits for this cluster's install to update. Try again once the update finishes.",
+                "Pyo Storage needs this cluster's install to update first. Try again after the update.",
             )),
             Ready::Starting => Some(unavailable(STARTING)),
             Ready::Failed(why) => {
                 // Kubernetes' own words stay out of it.
                 let why = from_agent(Some(why), "");
                 let m = if why.is_empty() {
-                    "Pyo Storage couldn't start on this cluster. Pyo keeps trying to start it. Try again once it runs.".to_owned()
+                    "Pyo Storage couldn't start on this cluster. Pyo is retrying. Try again once it's running.".to_owned()
                 } else {
                     format!(
-                        "Pyo Storage couldn't start on this cluster: {why} Pyo keeps trying to start it. Try again once it runs."
+                        "Pyo Storage couldn't start on this cluster: {why} Pyo is retrying. Try again once it's running."
                     )
                 };
                 Some(unavailable(m.as_str()))
@@ -532,7 +532,7 @@ pub async fn finished(
     let why = if next == Move::Failed {
         from_agent(
             r.message.as_deref(),
-            "Couldn't copy the static sites' files to Pyo Storage. The old store stays in use, and Pyo tries again in 6 hours.",
+            "Couldn't copy the static sites' files to Pyo Storage. The old store stays in use. Pyo retries in 6 hours.",
         )
     } else {
         String::new()
@@ -561,7 +561,7 @@ pub async fn finished(
         Move::Failed => Some((
             "warning",
             format!(
-                "Couldn't move static sites' files to Pyo Storage on {name}: {why} The old store stays in use, and Pyo tries again in 6 hours."
+                "Couldn't move static sites' files to Pyo Storage on {name}: {why} The old store stays in use. Pyo retries in 6 hours."
             ),
         )),
         _ => None,

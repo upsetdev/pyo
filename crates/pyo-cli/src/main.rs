@@ -1024,7 +1024,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                     ui::dim("This server has under 3.5 GB of memory: turning it off saves memory.")
                 );
             } else if v["small"].as_bool() == Some(false) && !on {
-                println!("{}", ui::dim("This server has 3.5 GB of memory or more now, enough for it."));
+                println!("{}", ui::dim("This server now has at least 3.5 GB of memory, enough for it."));
             }
             Ok(())
         }

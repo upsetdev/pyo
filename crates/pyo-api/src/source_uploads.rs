@@ -172,7 +172,7 @@ pub async fn create(
     if waiting >= MAX_WAITING {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
-            format!("This team has {MAX_WAITING} uploads waiting, the most it can have at once. Try again once one of them is built or expires."),
+            format!("This team has {MAX_WAITING} waiting uploads, its limit. Try again after one is built or expires."),
         ));
     }
     let id = crate::ids::new_id("src");
@@ -485,7 +485,7 @@ async fn job_upload(
     let job = job.ok_or_else(|| {
         ApiError::new(
             StatusCode::GONE,
-            "This build isn't running any more: it finished, failed or was cancelled.",
+            "This build is no longer running. It finished, failed or was cancelled.",
         )
     })?;
     serde_json::from_value(job["sourceUpload"].clone())
