@@ -291,7 +291,7 @@ function AppLayout() {
         ) : null}
       </div>
       <div className="mt-6">
-        <RouteTabs label="Service sections" tabs={tabs} underline />
+        <RouteTabs label="Service sections" tabs={tabs} />
       </div>
       <div className="mt-7">
         <Outlet />

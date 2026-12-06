@@ -191,7 +191,6 @@ function ProjectLayout() {
       }
     >
       <RouteTabs
-        underline
         label="Project sections"
         tabs={[
           { label: "Overview", to: base, exact: true, also: [`${base}/services`] },
