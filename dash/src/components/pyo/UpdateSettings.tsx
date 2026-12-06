@@ -224,7 +224,7 @@ function Status({ u, onOpen }: { u: Updates; onOpen: () => void }) {
         title={
           u.plan?.pyo.needed
             ? `Pyo ${u.latest.version} is available`
-            : `Some agents aren't on ${u.latest.version} yet`
+            : agentsBehind(u, u.latest.version)
         }
         action={
           <Button size="sm" onClick={onOpen}>
@@ -320,7 +320,7 @@ function ModeForm({ u }: { u: Updates }) {
         <p className="-mt-2 text-[12.5px] text-muted-foreground">
           {f.mode === "manual"
             ? "You choose when."
-            : "Applied in the window below. Some releases wait for you."}
+            : "Applied in the window below. A release waits for you when an admin must start it, it needs another version first, or it failed before."}
         </p>
         {f.mode === "auto" ? (
           <div className="flex flex-wrap items-end gap-4">
@@ -682,6 +682,14 @@ function Row({
   );
 }
 
+/** The agents not on `version` yet, by name when there's one. */
+function agentsBehind(u: Updates, version: string) {
+  const behind = (u.plan?.agents ?? []).filter((a) => a.needed);
+  if (behind.length === 1) return `The agent on ${behind[0].name} isn't on ${version} yet`;
+  if (behind.length > 1) return `${behind.length} agents aren't on ${version} yet`;
+  return `Agents aren't on ${version} yet`;
+}
+
 function BackupHint({ u }: { u: Updates }) {
   const last = u.backup.lastAt;
   const old = !last || Date.now() - last > 24 * 3600_000;
@@ -705,7 +713,7 @@ function BackupHint({ u }: { u: Updates }) {
     >
       {old
         ? "Back up first: database changes can't be undone."
-        : "Recent enough to restore from if you need to."}
+        : "It's under a day old. Restore from it if the update goes wrong."}
     </StatusNote>
   );
 }

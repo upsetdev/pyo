@@ -201,7 +201,7 @@ function Extensions({ d }: { d: Database }) {
         open={asking}
         onClose={() => setAsking(false)}
         tone={turnOff.length && !kv ? "danger" : "primary"}
-        title={single ? `Turn ${turnOn.length ? "on" : "off"} ${single}?` : `Save ${changes.length} changes?`}
+        title={single ? `Turn ${turnOn.length ? "on" : "off"} ${single}?` : `Save changes to ${list(changes)}?`}
         description={
           <span className="block space-y-2">
             {restartText ? <span className="block">{restartText}</span> : null}

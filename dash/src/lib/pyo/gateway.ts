@@ -76,7 +76,7 @@ export function dropLines(name: string, from: GatewaySettings, to: GatewaySettin
 export function agentBlock(c: Cluster): string | null {
   if (!c.capabilities.gatewaySettings) return "Update this cluster's agent first.";
   const state = c.capabilities.agentInstall?.state;
-  if (state === "updating") return "This cluster is updating. Try again in a few minutes.";
+  if (state === "updating") return "This cluster is updating. Try again when its update finishes.";
   if (state === "outdated" || state === "roles") return "Run the command under Refresh this cluster first.";
   return null;
 }

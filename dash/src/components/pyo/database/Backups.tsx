@@ -117,7 +117,7 @@ function Backups({ d }: { d: Database }) {
           <div className="space-y-3 p-4">
             <p className="text-[13px]">
               {!usable || first === null
-                ? "No backup yet. The first runs shortly after backups are turned on."
+                ? "No backup yet. The first starts as soon as backups are turned on."
                 : mysql && last !== null
                 ? `You can restore to any moment from ${dateTime(first)} to ${dateTime(last)}, its latest backup.`
                 : `You can restore to any moment from ${dateTime(first)} to now.`}

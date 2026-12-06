@@ -99,10 +99,10 @@ export function roomWarning(
         ? [`${amount(needCpu)} CPU`, amount(roomCpu)]
         : [`${amount(needMem)} GB of memory`, `${amount(roomMem)} GB`];
   if (ask === "upTo")
-    return `At ${replicas} replicas this service needs about ${need}. Your servers have ${room} free, so some would wait until there's room.`;
+    return `At ${replicas} replicas this service needs about ${need}. Your servers have ${room} free, so the replicas that don't fit would wait until there's room.`;
   if (replicas === 1)
     return `This replica needs about ${need}. Your servers have ${room} free, so it will wait until there's room.`;
-  return `These ${replicas} replicas need about ${need}. Your servers have ${room} free, so some will wait until there's room.`;
+  return `These ${replicas} replicas need about ${need}. Your servers have ${room} free, so the replicas that don't fit will wait until there's room.`;
 }
 
 /** The note for a service with `replicas` (and, when changing, these resources). */
