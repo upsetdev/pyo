@@ -340,7 +340,7 @@ export function VolumeTable({
     <div className="@container">
       <div
         aria-hidden
-        className={`hidden h-10 items-center gap-x-4 border-b border-card-border bg-muted/60 px-4 text-[11.5px] font-medium text-muted-foreground @xl:grid ${VOLUME_COLS}`}
+        className={`hidden h-10 items-center gap-x-4 border-b border-divider px-4 text-[11.5px] font-medium text-muted-foreground @xl:grid ${VOLUME_COLS}`}
       >
         <span>Volume</span>
         <span>{showService ? "Service" : "Folder"}</span>

@@ -255,7 +255,7 @@ function ServerPage() {
       ) : null}
 
       <Layered bare>
-        <div className="grid gap-px overflow-hidden rounded-[14px] border border-card-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-px overflow-hidden rounded-xl bg-divider sm:grid-cols-2 lg:grid-cols-4">
           <Usage
             label="CPU"
             off={off}
@@ -509,7 +509,7 @@ function Usage({
   const color =
     r > badAt ? "bg-destructive" : r > warnAt ? "bg-warning" : "bg-primary";
   return (
-    <div className="bg-card px-5 py-4">
+    <div className="bg-muted px-5 py-4">
       <p className="text-[12.5px] text-muted-foreground">{label}</p>
       <p className="mt-1.5 text-[24px] font-semibold tabular-nums tracking-tight">
         {off ? "—" : `${Math.round(r * 100)}%`}
