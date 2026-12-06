@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { OnStrip } from "~/components/ui/FilterChip";
 import { SearchInput } from "~/components/ui/Table";
 
 /**
@@ -12,6 +13,9 @@ import { SearchInput } from "~/components/ui/Table";
  * Panel, a table's box): it draws only the line under it. Without it,
  * for a grid of cards or a list of several boxes, it draws its own box
  * and sits directly above them.
+ *
+ * With no search there is no strip to fill: the chips are a plain row
+ * starting on the left, then Clear, with the view switch on the right.
  */
 export function FilterBar({
   search,
@@ -44,41 +48,54 @@ export function FilterBar({
   /** Inside the list's own surface, as its top strip. */
   attached?: boolean;
 }) {
+  const clear =
+    filtering && onClear ? (
+      <button
+        type="button"
+        onClick={onClear}
+        className="inline-flex h-8 shrink-0 items-center rounded-full px-2.5 text-[12px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        Clear
+      </button>
+    ) : null;
+  if (!search)
+    return (
+      <div className={`flex flex-wrap items-center gap-1.5 ${attached ? "border-b border-divider px-1.5 py-1.5" : ""}`}>
+        <OnStrip.Provider value={attached}>
+          {children}
+          {sort}
+          {clear}
+          {right ? <div className="ml-auto flex items-center gap-1.5">{right}</div> : null}
+        </OnStrip.Provider>
+      </div>
+    );
   return (
     <div
-      role={search ? "search" : undefined}
+      role="search"
       className={`flex min-h-11 flex-wrap items-center gap-x-1.5 gap-y-1 px-1.5 py-1.5 ${
         attached ? "border-b border-divider" : "rounded-xl border border-frame-border bg-muted"
       }`}
     >
-      {search ? (
-        <SearchInput
-          bare
-          size="toolbar"
-          value={search.value}
-          onChange={search.onChange}
-          placeholder={search.placeholder ?? "Search"}
-          label={search.label}
-          shortcut={search.shortcut}
-          className="min-w-40 flex-1"
-        />
-      ) : null}
+      <SearchInput
+        bare
+        size="toolbar"
+        value={search.value}
+        onChange={search.onChange}
+        placeholder={search.placeholder ?? "Search"}
+        label={search.label}
+        shortcut={search.shortcut}
+        className="min-w-40 flex-1"
+      />
       {/* Growing to the left: Clear comes first, so the chips, the order and
           the view stay where they are when it shows. */}
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-        {filtering && onClear ? (
-          <button
-            type="button"
-            onClick={onClear}
-            className="inline-flex h-8 shrink-0 items-center rounded-full px-2.5 text-[12px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            Clear
-          </button>
-        ) : null}
-        {children}
-        {sort}
-        {right}
-      </div>
+      <OnStrip.Provider value>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          {clear}
+          {children}
+          {sort}
+          {right}
+        </div>
+      </OnStrip.Provider>
     </div>
   );
 }

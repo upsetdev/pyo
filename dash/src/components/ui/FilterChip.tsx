@@ -1,5 +1,9 @@
 import { CaretDownIcon, CheckIcon, SortAscendingIcon, type Icon } from "@phosphor-icons/react";
+import { createContext, useContext } from "react";
 import { Menu } from "~/components/ui/Menu";
+
+/** True on a FilterBar's strip, whose surface is the chip's own fill: chips there take a hairline instead. */
+export const OnStrip = createContext(false);
 
 /**
  * A filter as a small pill that opens its choices. With `name` it says
@@ -30,6 +34,7 @@ export function FilterChip({
   onChange: (v: string) => void;
 }) {
   const on = active ?? (name ? value !== items[0]?.value : false);
+  const strip = useContext(OnStrip);
   const chosen = label ?? items.find((i) => i.value === value)?.label ?? "";
   return (
     <Menu
@@ -46,11 +51,12 @@ export function FilterChip({
         <button
           {...t}
           type="button"
-          // No fill at rest, so it reads the same on a page and on a list's strip.
           className={`inline-flex h-8 max-w-[260px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors ${
             on
-              ? "border-primary/25 bg-primary/15 text-primary hover:bg-primary/20"
-              : "border-input text-muted-foreground hover:bg-accent hover:text-foreground"
+              ? "border-transparent bg-primary/15 text-primary hover:bg-primary/20"
+              : strip
+                ? "border-input text-muted-foreground hover:bg-accent hover:text-foreground"
+                : "border-transparent bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
           }`}
         >
           <IconCmp size={13} className="shrink-0" />

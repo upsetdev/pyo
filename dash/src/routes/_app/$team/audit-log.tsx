@@ -25,7 +25,6 @@ import { useEffect, useState } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { ErrorState } from "~/components/ui/Panel";
@@ -231,20 +230,12 @@ function AuditLogPage() {
       }
     >
       <div className="space-y-2">
-        <FilterBar
-          filtering={filtered || custom}
-          onClear={() => {
-            setPerson("");
-            setKind("");
-            setFrom("");
-            setTo("");
-            setCustom(false);
-          }}
-        >
+        <div className="flex flex-wrap items-center gap-1.5">
           <FilterChip
             icon={UserIcon}
-            name="Person"
             label={personLabel(person, page?.people ?? [])}
+            active={!!person}
+            menuLabel="Person"
             items={[
               { value: "", label: "Everyone" },
               ...(page?.people ?? []).map((p) => ({ value: p.id, label: p.name || p.email })),
@@ -255,16 +246,18 @@ function AuditLogPage() {
           />
           <FilterChip
             icon={LightningIcon}
-            name="Action"
+            label={kind ? KINDS[kind] : "All actions"}
+            active={!!kind}
+            menuLabel="Action"
             items={[{ value: "", label: "All actions" }, ...Object.entries(KINDS).map(([value, label]) => ({ value, label }))]}
             value={kind}
             onChange={setKind}
           />
           <FilterChip
             icon={CalendarBlankIcon}
-            name="When"
             label={rangeLabel(from, to, custom)}
             active={!!(from || to)}
+            menuLabel="When"
             items={[
               ...RANGES.map((r) => ({ value: r.id, label: r.label })),
               { value: "custom", label: "Custom range" },
@@ -281,78 +274,91 @@ function AuditLogPage() {
               setTo("");
             }}
           />
-          {custom ? (
-            <div className="inline-flex h-8 items-center gap-1.5 rounded-full bg-muted px-3 text-[12px]">
-              <input
-                type="date"
-                aria-label="From"
-                value={from}
-                max={to || undefined}
-                onChange={(e) => setFrom(e.target.value)}
-                className={DATE}
-              />
-              <ArrowRightIcon size={11} className="shrink-0 text-muted-foreground" aria-hidden />
-              <input
-                type="date"
-                aria-label="To"
-                value={to}
-                min={from || undefined}
-                onChange={(e) => setTo(e.target.value)}
-                className={DATE}
-              />
-            </div>
+          {filtered || custom ? (
+            <button
+              type="button"
+              onClick={() => {
+                setPerson("");
+                setKind("");
+                setFrom("");
+                setTo("");
+                setCustom(false);
+              }}
+              className="ml-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Clear
+            </button>
           ) : null}
-        </FilterBar>
-        {error ? (
-          <Group>
-            <ErrorState title={error} onRetry={() => setTries((n) => n + 1)} />
-          </Group>
-        ) : !page ? (
-          <Group>
-            <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">Loading…</p>
-          </Group>
-        ) : !page.events.length ? (
-          <Group>
-            <Row icon={ListMagnifyingGlassIcon} title={filtered ? "Nothing matches" : "Nothing yet"} />
-          </Group>
-        ) : (
-          <div className="space-y-7">
-            {days.map(([label, events]) => (
-              <Section key={label} label={label}>
-                <Group>
-                  {events.map((e) => (
-                    <Row
-                      key={e.id}
-                      icon={VIA_ICONS[e.via]}
-                      title={
-                        <span className="flex items-center gap-2">
-                          {e.outcome === "failed" ? <Badge tone="danger">Failed</Badge> : null}
-                          <span className="truncate">{e.title}</span>
-                        </span>
-                      }
-                      subtitle={
-                        <LabelRow>
-                          {e.actor.name}
-                          {VIA[e.via] ? <Badge>{VIA[e.via]}</Badge> : null}
-                          {e.key ? <Badge mono>{e.key}</Badge> : null}
-                          {e.ip ? <Badge mono>{e.ip}</Badge> : null}
-                          {browserOf(e.userAgent) ? <Badge>{browserOf(e.userAgent)}</Badge> : null}
-                        </LabelRow>
-                      }
-                      right={
-                        <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
-                          {clockTime(e.at)}
-                        </span>
-                      }
-                      onClick={() => setOpen(e)}
-                    />
-                  ))}
-                </Group>
-              </Section>
-            ))}
+        </div>
+        {custom ? (
+          <div className="inline-flex h-8 items-center gap-1.5 rounded-full bg-muted px-3 text-[12px]">
+            <input
+              type="date"
+              aria-label="From"
+              value={from}
+              max={to || undefined}
+              onChange={(e) => setFrom(e.target.value)}
+              className={DATE}
+            />
+            <ArrowRightIcon size={11} className="shrink-0 text-muted-foreground" aria-hidden />
+            <input
+              type="date"
+              aria-label="To"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.target.value)}
+              className={DATE}
+            />
           </div>
-        )}
+        ) : null}
       </div>
+      {error ? (
+        <Group>
+          <ErrorState title={error} onRetry={() => setTries((n) => n + 1)} />
+        </Group>
+      ) : !page ? (
+        <Group>
+          <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">Loading…</p>
+        </Group>
+      ) : !page.events.length ? (
+        <Group>
+          <Row icon={ListMagnifyingGlassIcon} title={filtered ? "Nothing matches" : "Nothing yet"} />
+        </Group>
+      ) : (
+        days.map(([label, events]) => (
+          <Section key={label} label={label}>
+            <Group>
+              {events.map((e) => (
+                <Row
+                  key={e.id}
+                  icon={VIA_ICONS[e.via]}
+                  title={
+                    <span className="flex items-center gap-2">
+                      {e.outcome === "failed" ? <Badge tone="danger">Failed</Badge> : null}
+                      <span className="truncate">{e.title}</span>
+                    </span>
+                  }
+                  subtitle={
+                    <LabelRow>
+                      {e.actor.name}
+                      {VIA[e.via] ? <Badge>{VIA[e.via]}</Badge> : null}
+                      {e.key ? <Badge mono>{e.key}</Badge> : null}
+                      {e.ip ? <Badge mono>{e.ip}</Badge> : null}
+                      {browserOf(e.userAgent) ? <Badge>{browserOf(e.userAgent)}</Badge> : null}
+                    </LabelRow>
+                  }
+                  right={
+                    <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
+                      {clockTime(e.at)}
+                    </span>
+                  }
+                  onClick={() => setOpen(e)}
+                />
+              ))}
+            </Group>
+          </Section>
+        ))
+      )}
       {page?.next ? (
         <div className="flex justify-center">
           <Button size="xs" variant="secondary" disabled={more} onClick={loadMore}>
