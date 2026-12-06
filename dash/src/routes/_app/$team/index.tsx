@@ -45,7 +45,7 @@ import {
   type MetricsEntity,
 } from "~/lib/pyo/backend";
 import { useQuery } from "~/lib/pyo/query";
-import { compact, cpu, mem, pct, plural, timeAgo } from "~/lib/pyo/format";
+import { compact, cpu, mem, pct, timeAgo } from "~/lib/pyo/format";
 import {
   buildersIn,
   servicesIn,
@@ -167,7 +167,6 @@ function OverviewPage() {
           <FilterBar
             search={{ value: query, onChange: setQuery, label: "Search projects", shortcut: "/" }}
             filtering={!!ql}
-            count={`${shown.length} of ${plural(projects.length, "project")}`}
             onClear={() => setQuery("")}
           />
         ) : null}

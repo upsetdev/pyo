@@ -164,7 +164,6 @@ function ServersPage() {
               shortcut: "/",
             }}
             filtering={!!ql || filter !== "all"}
-            count={`${groups.reduce((t, g) => t + g.servers.length, 0)} of ${plural(allServers.length, "server")}`}
             onClear={() => {
               setQ("");
               setFilter("all");

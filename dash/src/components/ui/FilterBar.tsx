@@ -4,9 +4,9 @@ import { SearchInput } from "~/components/ui/Table";
 /**
  * A list's search and filters, as the top strip of the list's own box,
  * the same on every page. The search is always at the strip's left. On
- * its right, in one order: how many show and Clear while anything narrows
- * the list, the filter chips (FilterChip with a `name`), the order
- * (SortChip), and the grid or list switch.
+ * its right, in one order: Clear while anything narrows the list, the
+ * filter chips (FilterChip with a `name`), the order (SortChip), and the
+ * grid or list switch.
  *
  * `attached` when it's the first thing inside the list's surface (a
  * Panel, a table's box): it draws only the line under it. Without it,
@@ -19,7 +19,6 @@ export function FilterBar({
   sort,
   right,
   filtering = false,
-  count,
   onClear,
   attached = false,
 }: {
@@ -40,8 +39,6 @@ export function FilterBar({
   right?: ReactNode;
   /** The search or a filter narrows the list now. */
   filtering?: boolean;
-  /** How many show, while narrowed: "3 of 12 servers". */
-  count?: string;
   /** Back to everything: clears the search and every filter. */
   onClear?: () => void;
   /** Inside the list's own surface, as its top strip. */
@@ -66,14 +63,9 @@ export function FilterBar({
           className="min-w-40 flex-1"
         />
       ) : null}
-      {/* Growing to the left: what shows while filtering comes first, so the
-          chips, the order and the view stay where they are. */}
+      {/* Growing to the left: Clear comes first, so the chips, the order and
+          the view stay where they are when it shows. */}
       <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-        {filtering && count ? (
-          <span aria-live="polite" className="px-1.5 text-[12px] tabular-nums text-muted-foreground">
-            {count}
-          </span>
-        ) : null}
         {filtering && onClear ? (
           <button
             type="button"

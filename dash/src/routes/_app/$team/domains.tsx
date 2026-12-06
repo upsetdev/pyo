@@ -15,7 +15,7 @@ import { EmptyState, Panel } from "~/components/ui/Panel";
 import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { onlyRedirects, redirectTarget } from "~/components/pyo/DomainRules";
 import { fetchDomainTraffic } from "~/lib/pyo/backend";
-import { compact, plural } from "~/lib/pyo/format";
+import { compact } from "~/lib/pyo/format";
 import { hostsOf } from "~/lib/pyo/hosts";
 import { currentSlug } from "~/lib/pyo/paths";
 import { useQuery } from "~/lib/pyo/query";
@@ -104,7 +104,6 @@ function Domains() {
               attached
               search={{ value: q, onChange: setQ, label: "Search by domain, service or project", shortcut: "/" }}
               filtering={!!needle || filter !== "all"}
-              count={`${shown.length} of ${plural(rows.length, "domain")}`}
               onClear={() => {
                 setQ("");
                 setFilter("all");

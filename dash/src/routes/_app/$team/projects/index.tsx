@@ -132,7 +132,6 @@ function ProjectsPage() {
           <FilterBar
             search={{ value: query, onChange: setQuery, label: "Search projects", shortcut: "/" }}
             filtering={!!query.trim()}
-            count={`${rows.length} of ${plural(all.length, "project")}`}
             onClear={() => setQuery("")}
             sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
             right={<ViewToggle value={view} onChange={setView} />}

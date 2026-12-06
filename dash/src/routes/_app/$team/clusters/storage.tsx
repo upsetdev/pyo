@@ -5,7 +5,6 @@ import { VolumeTable } from "~/components/pyo/tables";
 import { PlugsConnectedIcon, TreeStructureIcon } from "@phosphor-icons/react";
 import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
-import { plural } from "~/lib/pyo/format";
 import { EmptyState, Panel } from "~/components/ui/Panel";
 import { clustersIn, usePyo, volumesIn } from "~/lib/pyo/store";
 import { seo } from "~/lib/seo";
@@ -38,7 +37,6 @@ function StoragePage() {
             <FilterBar
               attached
               filtering={!!cluster || attached !== "all"}
-              count={`${volumes.length} of ${plural(all.length, "volume")}`}
               onClear={() => {
                 setCluster("");
                 setAttached("all");

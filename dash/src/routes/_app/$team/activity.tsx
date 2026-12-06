@@ -33,7 +33,7 @@ import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Gro
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { CopyButton } from "~/components/ui/Table";
 import { byDay, clockTime } from "~/lib/pyo/days";
-import { dateTime, plural } from "~/lib/pyo/format";
+import { dateTime } from "~/lib/pyo/format";
 import { activityIn, projectsIn, usePyo } from "~/lib/pyo/store";
 import type { ActivityEvent } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -96,7 +96,6 @@ function ActivityPage() {
           <FilterBar
             search={{ value: q, onChange: setQ, label: "Search events or people" }}
             filtering={filtered}
-            count={`${events.length} of ${plural(all.length, "event")}`}
             onClear={() => {
               setQ("");
               setGroup("all");
