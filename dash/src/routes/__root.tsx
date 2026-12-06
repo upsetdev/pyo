@@ -120,7 +120,7 @@ function RouteError({ error, reset }: ErrorComponentProps) {
       <p className="mt-2 max-w-md text-[13px] leading-6 text-muted-foreground">
         {error instanceof Error && error.message
           ? error.message
-          : "It gave no reason. Try again, or go to the overview."}
+          : "Unknown error. Try again, or go to the overview."}
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         {/* reset alone re-renders, but a failed beforeLoad or loader only

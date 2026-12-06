@@ -28,7 +28,7 @@ use crate::{
 type Resolved = Result<Vec<String>, String>;
 
 /// Why a name has no addresses: Pyo's own lookup found none.
-pub const NO_ADDRESS: &str = "Pyo's DNS lookup found no address for it.";
+pub const NO_ADDRESS: &str = "No DNS record found.";
 
 /// Whether Pyo's own DNS lookup says anything about a domain. Tailnet
 /// names (ts.net, or a free name on a Tailscale address) resolve only on
@@ -60,7 +60,7 @@ async fn resolve(host: &str) -> Resolved {
             Ok(ips)
         }
         Ok(Err(_)) => Err(NO_ADDRESS.to_owned()),
-        Err(_) => Err("Pyo's DNS lookup timed out after 3 seconds.".to_owned()),
+        Err(_) => Err("DNS lookup timed out after 3 seconds.".to_owned()),
     };
     let mut cache = DNS.lock().unwrap();
     if cache.len() > 5000 {
@@ -266,7 +266,7 @@ pub fn warnings(
             Ok(ips) => ips,
             Err(e) => {
                 out.push(format!(
-                    "{host}: {e} Point its A or AAAA record at a server of this cluster that takes public traffic."
+                    "{host}: {e} Add an A or AAAA record pointing to a server in this cluster that accepts public traffic."
                 ));
                 continue;
             }
@@ -769,7 +769,7 @@ mod tests {
         let r: Resolved = Err(NO_ADDRESS.into());
         assert_eq!(
             tunnel_warning("shop.example.com", &r, None, &cf).unwrap(),
-            "shop.example.com: Pyo's DNS lookup found no address for it. Its record in Cloudflare should point at the cluster's tunnel."
+            "shop.example.com: No DNS record found. Its record in Cloudflare should point at the cluster's tunnel."
         );
         // Never the cluster's servers, or "ingress".
         let w = tunnel_warning("shop.example.com", &Ok(vec!["9.9.9.9".into()]), target, &cf).unwrap();

@@ -78,7 +78,7 @@ fn client() -> ApiResult<reqwest::Client> {
 fn endpoint(base: &Url, segments: &[&str]) -> ApiResult<Url> {
     let mut url = base.clone();
     url.path_segments_mut()
-        .map_err(|_| ApiError::bad_request("That address can't take a path. Use an https:// URL."))?
+        .map_err(|_| ApiError::bad_request("Enter the address without a path, as an https:// URL."))?
         .pop_if_empty()
         .extend(segments);
     Ok(url)
@@ -88,7 +88,7 @@ fn endpoint(base: &Url, segments: &[&str]) -> ApiResult<Url> {
 fn path_segments(path: &str) -> ApiResult<Vec<&str>> {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     if parts.iter().any(|p| *p == "." || *p == "..") {
-        return Err(ApiError::bad_request("A path can't have . or .. parts."));
+        return Err(ApiError::bad_request("A path can't contain . or .. segments."));
     }
     Ok(parts)
 }
@@ -753,7 +753,7 @@ pub async fn imports_ok(
         }
         let path = import["path"].as_str().unwrap_or("");
         if path.len() > 512 {
-            return Err(ApiError::bad_request("A path is 512 bytes at most."));
+            return Err(ApiError::bad_request("A path can be at most 512 bytes."));
         }
         path_segments(path)?;
     }
