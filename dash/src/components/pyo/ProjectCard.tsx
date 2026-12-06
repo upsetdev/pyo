@@ -361,14 +361,18 @@ export function LastDeploy({
     );
   if (isActive(d.status))
     return <span className="text-muted-foreground">Deploying now</span>;
+  // One line in a right-aligned column too: the time keeps its width and a
+  // long revision shrinks to an ellipsis (shown whole on hover).
   return (
-    <LabelRow className="text-muted-foreground">
+    <LabelRow className="!flex-nowrap text-muted-foreground">
       {d.source.type === "git" ? (
-        `${timeAgo(d.createdAt)} on ${d.source.branch}`
+        <span className="truncate">{`${timeAgo(d.createdAt)} on ${d.source.branch}`}</span>
       ) : (
         <>
-          {timeAgo(d.createdAt)}
-          <Badge mono>{d.revisionLabel}</Badge>
+          <span className="shrink-0 whitespace-nowrap">{timeAgo(d.createdAt)}</span>
+          <Badge mono className="min-w-0 !shrink">
+            {d.revisionLabel}
+          </Badge>
         </>
       )}
     </LabelRow>
