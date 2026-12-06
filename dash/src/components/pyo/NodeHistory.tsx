@@ -1,10 +1,13 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { ChartLineUpIcon, ClockIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { SERIES, TimeSeriesChart, type Series } from "~/components/charts/Charts";
-import { Select } from "~/components/ui/Field";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Section } from "~/components/ui/Grouped";
 import { StatTab } from "~/components/ui/Stat";
-import { ErrorState, Panel, Skeleton } from "~/components/ui/Panel";
+import { ErrorState, Skeleton } from "~/components/ui/Panel";
 import { fetchMetrics, type MetricsEntity } from "~/lib/pyo/backend";
 import { pct, rate } from "~/lib/pyo/format";
 import { useQuery } from "~/lib/pyo/query";
@@ -33,9 +36,11 @@ export function NodeHistory(props: { team: string; clusterId: string; node: stri
   return useObservabilityOn() ? (
     <History {...props} />
   ) : (
-    <Panel title="History">
-      <ObservabilityOff compact />
-    </Panel>
+    <Section label="History" icon={ChartLineUpIcon}>
+      <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
+        <ObservabilityOff compact />
+      </div>
+    </Section>
   );
 }
 
@@ -43,42 +48,25 @@ function History({ team, clusterId, node }: { team: string; clusterId: string; n
   const [range, setRange] = useState("24h");
   const [tab, setTab] = useState<Tab>("cpu");
   const q = useQuery(`metrics:${team}:${clusterId}:${range}`, () => fetchMetrics({ team, cluster: clusterId, range }), { refreshMs: 30_000 });
-  const rangePicker = (
-    <div className="w-40 sm:w-44">
-      <Select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Time range" heading="Time range">
-        {RANGES.map((r) => (
-          <option key={r.value} value={r.value}>
-            {r.label}
-          </option>
-        ))}
-      </Select>
-    </div>
+  // The range sits where every list has its filters: above what it changes, on the left.
+  const frame = (body: ReactNode) => (
+    <Section label="History" icon={ChartLineUpIcon}>
+      <FilterBar>
+        <FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />
+      </FilterBar>
+      <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">{body}</div>
+    </Section>
   );
-  if (q.status === "loading")
-    return (
-      <Panel title="History" actions={rangePicker}>
-        <Skeleton className="m-4 h-60 rounded-lg" />
-      </Panel>
-    );
+  if (q.status === "loading") return frame(<Skeleton className="m-4 h-60 rounded-lg" />);
   if (q.status === "error")
-    return (
-      <Panel title="History" actions={rangePicker}>
-        <ErrorState title="Couldn't load history" description={q.error} onRetry={q.retry} />
-      </Panel>
-    );
+    return frame(<ErrorState title="Couldn't load history" description={q.error} onRetry={q.retry} />);
   const e = q.data.servers.find((n) => n.id === node);
   const times = q.data.times;
   if (!e || !times.length)
-    return (
-      <Panel title="History" actions={rangePicker}>
-        <p className="px-4 py-6 text-[13px] text-muted-foreground">Collecting: history shows up within a minute.</p>
-      </Panel>
+    return frame(
+      <p className="px-4 py-6 text-[13px] text-muted-foreground">Collecting. History shows up within a minute.</p>,
     );
-  return (
-    <Panel title="History" actions={rangePicker}>
-      <Loaded e={e} times={times} tab={tab} setTab={setTab} />
-    </Panel>
-  );
+  return frame(<Loaded e={e} times={times} tab={tab} setTab={setTab} />);
 }
 
 function Loaded({ e, times, tab, setTab }: { e: MetricsEntity; times: number[]; tab: Tab; setTab: (t: Tab) => void }) {
