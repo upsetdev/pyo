@@ -30,7 +30,6 @@ function NewProjectPage() {
           if (!f.valid) return;
           const id = api.createProject({
             name: f.name,
-            description: f.description,
             namespace: f.namespace,
           });
           f.created();

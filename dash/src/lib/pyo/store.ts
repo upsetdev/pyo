@@ -1849,11 +1849,11 @@ export const api = {
   },
 
   // Projects
-  createProject(input: { name: string; description: string; namespace: string }) {
+  createProject(input: { name: string; namespace: string }) {
     return api.startProject(input).id;
   },
   /** `done`: resolves once the API has it (true) or refused it (false). */
-  startProject(input: { name: string; description: string; namespace: string }) {
+  startProject(input: { name: string; namespace: string }) {
     const id = newId("prj");
     const teamId = get().currentTeamId;
     update((s) => {
@@ -1863,7 +1863,7 @@ export const api = {
         teamId,
         name: input.name.trim(),
         namespace: input.namespace,
-        description: input.description.trim(),
+        description: "",
         createdAt: now,
         updatedAt: now,
       });
@@ -1873,13 +1873,13 @@ export const api = {
       teamId,
       name: input.name.trim(),
       namespace: input.namespace,
-      description: input.description.trim(),
+      description: "",
     }).then((r) => !!r);
     return { id, done };
   },
   updateProject(
     id: string,
-    patch: Partial<Pick<Project, "name" | "description">>,
+    patch: Partial<Pick<Project, "name">>,
   ) {
     update((s) => {
       Object.assign(

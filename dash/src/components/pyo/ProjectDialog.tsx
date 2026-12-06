@@ -16,7 +16,6 @@ export function useProjectForm(project?: Project) {
   const [name, setName] = useState(project?.name ?? "");
   const [namespace, setNamespace] = useState(project?.namespace ?? "");
   const [nsEdited, setNsEdited] = useState(!!project);
-  const [description, setDescription] = useState(project?.description ?? "");
   const [touched, setTouched] = useState(false);
   // Once it has made its project, which is in the store at once: the checks
   // stay as they were, so it doesn't read as taking its own name while the
@@ -55,8 +54,6 @@ export function useProjectForm(project?: Project) {
       setNsEdited(true);
       setNamespace(v);
     },
-    description,
-    setDescription,
     touched,
     setTouched,
     created: () => setMade(true),
@@ -132,7 +129,6 @@ export function ProjectDialog({
   useEffect(() => {
     if (!open) return;
     f.setName(project?.name ?? "");
-    f.setDescription(project?.description ?? "");
     f.setTouched(false);
     f.reset();
     // Reset when reopened.
@@ -151,14 +147,12 @@ export function ProjectDialog({
         if (project) {
           api.updateProject(project.id, {
             name: f.name.trim(),
-            description: f.description.trim(),
           });
           toast({ title: "Project updated" });
           onClose();
         } else {
           const id = api.createProject({
             name: f.name,
-            description: f.description,
             namespace: f.namespace,
           });
           f.created();
