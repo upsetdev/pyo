@@ -948,7 +948,7 @@ function Configure({
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-[14px] border border-card-border bg-card p-5">
+    <section className="rounded-xl bg-muted p-5">
       <h2 className="mb-4 text-[15px] font-semibold">{title}</h2>
       {children}
     </section>
