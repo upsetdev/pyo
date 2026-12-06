@@ -125,7 +125,7 @@ export function TrafficCanvas({ app }: { app: Application }) {
               <button
                 type="button"
                 onClick={() => setBig(true)}
-                className="absolute right-5 top-5 z-10 inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-border-strong bg-card px-2 text-[12px] font-medium text-muted-foreground shadow-sm hover:text-foreground"
+                className="absolute right-5 top-5 z-10 inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-input bg-card px-2 text-[12px] font-medium text-muted-foreground shadow-sm hover:border-input-hover hover:text-foreground"
               >
                 <ArrowsOutSimpleIcon size={12} /> Expand
               </button>

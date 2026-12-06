@@ -285,7 +285,7 @@ function ScrollButton({ side, onClick }: { side: "left" | "right"; onClick: () =
       tabIndex={-1}
       aria-hidden
       onClick={onClick}
-      className={`absolute inset-y-0 z-[3] my-auto flex h-6 w-6 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-sm hover:text-foreground ${side === "left" ? "left-0" : "right-0"}`}
+      className={`absolute inset-y-0 z-[3] my-auto flex h-6 w-6 items-center justify-center rounded-full border border-input bg-card text-muted-foreground shadow-sm hover:border-input-hover hover:text-foreground ${side === "left" ? "left-0" : "right-0"}`}
     >
       {side === "left" ? <CaretLeftIcon size={11} /> : <CaretRightIcon size={11} />}
     </button>
