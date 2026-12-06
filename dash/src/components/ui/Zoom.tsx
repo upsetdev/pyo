@@ -36,7 +36,11 @@ export function Zoomable({
 
   useLayoutEffect(() => {
     if (!node) return;
-    node.className = zoomed ? "flex min-h-0 flex-1 flex-col" : "";
+    // In place, the same frame as full screen: toolbar, viewer and bottom
+    // edge in one bordered box.
+    node.className = zoomed
+      ? "flex min-h-0 flex-1 flex-col"
+      : "overflow-hidden rounded-xl border border-border";
     (zoomed ? overlay.current : slot.current)?.appendChild(node);
   }, [zoomed, node]);
 
