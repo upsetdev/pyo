@@ -127,7 +127,7 @@ pub fn condition(c: ConditionInput) -> ApiResult<WafCondition> {
     }
     if let Some(v) = values.iter().find(|v| v.len() > WAF_MAX_VALUE) {
         return Err(bad(format!(
-            "Values are at most {WAF_MAX_VALUE} bytes. {:?}… is longer.",
+            "Values can be at most {WAF_MAX_VALUE} bytes. {:?}… is too long.",
             v.chars().take(20).collect::<String>()
         )));
     }
@@ -287,7 +287,7 @@ pub async fn check_rules(
     }
     if serde_json::to_vec(&all).map(|v| v.len()).unwrap_or(0) > MAX_RULES_BYTES {
         return Err(ApiError::conflict(format!(
-            "These rules take more than {} KiB together. Shorten lists, or combine rules.",
+            "These rules exceed {} KiB in total. Shorten lists, or combine rules.",
             MAX_RULES_BYTES / 1024
         )));
     }

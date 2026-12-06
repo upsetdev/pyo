@@ -320,7 +320,7 @@ function ModeForm({ u }: { u: Updates }) {
         <p className="-mt-2 text-[12.5px] text-muted-foreground">
           {f.mode === "manual"
             ? "You choose when."
-            : "Applied in the window below. A release waits for you when an admin must start it, it needs another version first, or it failed before."}
+            : "Applied in the window below. A release waits for an admin when it must be started manually, needs another version first, or failed before."}
         </p>
         {f.mode === "auto" ? (
           <div className="flex flex-wrap items-end gap-4">
@@ -713,7 +713,7 @@ function BackupHint({ u }: { u: Updates }) {
     >
       {old
         ? "Back up first: database changes can't be undone."
-        : "It's under a day old. Restore from it if the update goes wrong."}
+        : "Less than a day old. You can restore from it if the update fails."}
     </StatusNote>
   );
 }

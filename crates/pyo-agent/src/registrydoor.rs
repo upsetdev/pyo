@@ -172,7 +172,7 @@ fn decide(
     };
     let Some(token) = tokens.find(&password, now) else {
         return Err(unauthorized(
-            "Pyo doesn't know that token. It was revoked, expired or mistyped. Make a new one on the Registry page.",
+            "Token not valid. It was revoked, has expired or is mistyped. Create a new one on the Registry page.",
         ));
     };
     let slug = &tokens.team_slug;

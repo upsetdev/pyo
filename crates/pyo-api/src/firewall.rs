@@ -236,7 +236,7 @@ pub async fn check_count(
         .collect();
     if changing.is_none() && others.len() >= MAX_RULES {
         return Err(ApiError::conflict(format!(
-            "A service's firewall holds at most {MAX_RULES} rules. Combine addresses into ranges, or remove rules first."
+            "A service's firewall can have at most {MAX_RULES} rules. Combine addresses into ranges, or remove rules first."
         )));
     }
     let cost: usize = others

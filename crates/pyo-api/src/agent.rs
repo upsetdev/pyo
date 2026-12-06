@@ -103,7 +103,7 @@ impl FromRequestParts<AppState> for AgentCluster {
         let (id, team_id) = row.ok_or_else(|| {
             ApiError::new(
                 StatusCode::UNAUTHORIZED,
-                "Pyo doesn't know this agent token. The cluster was removed or its token rotated. Run the cluster's connect command again.",
+                "Agent token not valid. The cluster was removed or its token was rotated. Run the cluster's connect command again.",
             )
         })?;
         Ok(AgentCluster { id, team_id })
@@ -280,7 +280,7 @@ async fn heartbeat(
 ) -> ApiResult<Json<Value>> {
     if hb.protocol != PROTOCOL_VERSION {
         return Err(ApiError::bad_request(format!(
-            "This API speaks agent protocol {PROTOCOL_VERSION}, and the agent sent {}. Update the agent.",
+            "This API needs agent protocol {PROTOCOL_VERSION}, but the agent sent {}. Update the agent.",
             hb.protocol
         )));
     }
@@ -1035,7 +1035,7 @@ pub(crate) async fn sign_all(
                 .await?;
             Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Pyo's signer couldn't sign the commands. They went back to the queue.",
+                "Signing the commands failed. They were queued again.",
             ))
         }
     }
@@ -1496,9 +1496,9 @@ fn tls_problem(c: &pyo_proto::CertificateReport, ctx: &TlsContext) -> Option<Str
                 // nip.io isn't a public suffix, so every nip.io user shares
                 // one weekly limit at Let's Encrypt. cert-manager retries
                 // with a backoff, and slots come back over the week.
-                "Let's Encrypt's weekly limit for nip.io addresses is used up, and it frees up over the week. Pyo tries again on its own. For HTTPS now, add your own domain.".to_owned()
+                "Let's Encrypt's weekly limit for nip.io addresses is reached. Pyo retries automatically. For HTTPS now, add your own domain.".to_owned()
             } else {
-                "Let's Encrypt's limit for this domain is used up. Pyo tries again on its own.".to_owned()
+                "Let's Encrypt's limit for this domain is reached. Pyo retries automatically.".to_owned()
             }
         } else if has(&["caa"]) {
             "The domain's CAA record doesn't allow Let's Encrypt. Add letsencrypt.org to it."

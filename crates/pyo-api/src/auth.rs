@@ -428,7 +428,7 @@ pub(crate) fn check_password(password: &str) -> ApiResult<()> {
         ));
     }
     if password.len() > 512 {
-        return Err(ApiError::bad_request("A password is 512 bytes at most."));
+        return Err(ApiError::bad_request("A password can be at most 512 bytes."));
     }
     Ok(())
 }

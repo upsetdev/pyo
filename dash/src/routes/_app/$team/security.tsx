@@ -500,7 +500,7 @@ function Security() {
                 {issues.length > 1 ? <Badge tone="warning">+{issues.length - 1} more below</Badge> : null}
               </LabelRow>
             ) : (
-              "Everything Pyo checks is in place."
+              "All checks pass."
             )
           }
           right={
