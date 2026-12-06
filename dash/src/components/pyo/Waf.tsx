@@ -55,19 +55,19 @@ import { Arrow } from "~/components/ui/Arrow";
 // there that turns it on, and stops after the last one turns it off.
 
 const LEVELS = [
-  { value: 1, label: "Standard", hint: "" },
-  { value: 2, label: "Aggressive", hint: "Some false alarms." },
-  { value: 3, label: "Very aggressive", hint: "Expect exceptions." },
-  { value: 4, label: "Maximum", hint: "Many false alarms." },
+  { value: 1, label: "Standard", hint: "Catches common attacks. Rarely blocks real visitors." },
+  { value: 2, label: "Aggressive", hint: "Adds rules for disguised attacks. Blocks some real requests." },
+  { value: 3, label: "Very aggressive", hint: "Adds rules for rare attacks. Most apps need exceptions." },
+  { value: 4, label: "Maximum", hint: "Runs every rule. Blocks many real requests until you add exceptions." },
 ];
 
 const MODE_LABEL: Record<string, string> = { off: "Off", log: "Log only", block: "Block" };
 /** Inbound anomaly thresholds by name: how many matches block a request. */
 const THRESHOLDS = [
-  { value: 5, label: "Standard", hint: "One strong match blocks." },
-  { value: 10, label: "Relaxed", hint: "Takes two strong matches." },
-  { value: 20, label: "Lenient", hint: "Takes several matches." },
-  { value: 50, label: "Most lenient", hint: "Blocks only blatant attacks." },
+  { value: 5, label: "Standard", hint: "Blocks at a score of 5: one critical match." },
+  { value: 10, label: "Relaxed", hint: "Blocks at a score of 10: two critical matches." },
+  { value: 20, label: "Lenient", hint: "Blocks at a score of 20: four critical matches." },
+  { value: 50, label: "Most lenient", hint: "Blocks at a score of 50: ten critical matches." },
 ];
 /** Custom rules' numbers start here; the Core Rule Set's are below. */
 export const CUSTOM_FROM = 1_000_000;
@@ -244,7 +244,7 @@ function ServiceSettings({ app, disabled }: { app: Application; disabled: boolea
             ]}
           />
         </SettingRow>
-        <SettingRow label="Aggressiveness" hint={LEVELS.find((l) => l.value === level)?.hint || "Few false alarms."}>
+        <SettingRow label="Aggressiveness" hint={LEVELS.find((l) => l.value === level)?.hint}>
           <Select
             aria-label="Aggressiveness"
             className="w-[168px]"
@@ -274,7 +274,7 @@ function ServiceSettings({ app, disabled }: { app: Application; disabled: boolea
             ))}
           </Select>
         </SettingRow>
-        <SettingRow label="Exceptions" hint="OWASP rules not applied.">
+        <SettingRow label="Exceptions" hint="OWASP rule IDs this service skips.">
           <div className="w-[168px]">
             <TagInput
               aria-label="Exceptions"
@@ -319,9 +319,9 @@ const OP_LABEL: Record<string, string> = {
 };
 const ACTIONS: ActionOption<WafAction>[] = [
   { value: "block", label: "Block", tone: "danger", hint: "Returns 403." },
-  { value: "allow", label: "Allow", tone: "success", hint: "Skips later rules and OWASP." },
-  { value: "log", label: "Log", tone: "neutral", hint: "Records it, goes on." },
-  { value: "skipOwasp", label: "Skip OWASP", tone: "warning", hint: "Later rules still run." },
+  { value: "allow", label: "Allow", tone: "success", hint: "Lets it through. Later rules and OWASP don't run." },
+  { value: "log", label: "Log", tone: "neutral", hint: "Records it, then runs the next rule." },
+  { value: "skipOwasp", label: "Skip OWASP", tone: "warning", hint: "No OWASP checks. Later rules still run." },
 ];
 /** The operators a field offers. */
 const opsFor = (f: WafField): string[] =>
