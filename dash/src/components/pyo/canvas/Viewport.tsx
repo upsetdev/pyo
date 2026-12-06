@@ -151,7 +151,7 @@ export function Viewport({
         <ScaleContext.Provider value={view.k}>{children}</ScaleContext.Provider>
       </div>
       {overlay}
-      <div data-overlay className="absolute bottom-2 right-2 flex overflow-hidden rounded-md border border-border-strong bg-card shadow-sm">
+      <div data-overlay className="absolute bottom-2 right-2 flex overflow-hidden rounded-md border border-input bg-card shadow-sm">
         <CanvasButton label="Zoom in" onClick={() => zoomBy(1.2)}>
           <PlusIcon size={13} />
         </CanvasButton>
