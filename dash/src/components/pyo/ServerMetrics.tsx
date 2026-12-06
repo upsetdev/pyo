@@ -1,6 +1,7 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { ArrowsInSimpleIcon, CpuIcon, HardDrivesIcon, StackIcon } from "@phosphor-icons/react";
 import { Group, Section } from "~/components/ui/Grouped";
+import { StatTab } from "~/components/ui/Stat";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import {
@@ -245,27 +246,15 @@ function Loaded({
             {tabs.map((t) => {
               const on = t.id === metric;
               return (
-                <button
+                <StatTab
                   key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setMetric(t.id)}
-                  className={`relative border-b border-r border-divider px-4 py-4 text-left transition-colors last:border-r-0 sm:border-b-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
-                >
-                  <span className="block text-[12.5px] font-medium text-muted-foreground">
-                    {t.label}
-                  </span>
-                  <span className="mt-1.5 block text-[22px] font-semibold tabular-nums tracking-tight sm:text-[26px]">
-                    {t.value}
-                  </span>
-                  <span className="block truncate text-[12px] tabular-nums text-muted-foreground">
-                    {t.sub}
-                  </span>
-                  {on ? (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" />
-                  ) : null}
-                </button>
+                  selected={on}
+                  onSelect={() => setMetric(t.id)}
+                  className="border-b border-r border-divider last:border-r-0 sm:border-b-0"
+                  label={t.label}
+                  value={t.value}
+                  sub={t.sub}
+                />
               );
             })}
           </div>

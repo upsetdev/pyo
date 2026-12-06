@@ -1,5 +1,6 @@
 import { NodeHistory } from "~/components/pyo/NodeHistory";
-import { Layered } from "~/components/ui/Layered";
+import { PageFrame } from "~/components/ui/Grouped";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import {
   CheckCircleIcon,
   DotsThreeIcon,
@@ -127,135 +128,135 @@ function ServerPage() {
   );
 
   return (
-    <Page>
-      <PageHeader
-        icon={<IconTile icon={HardDrivesIcon} size="lg" />}
-        title={
-          <span className="flex items-center gap-2.5">
-            <span className="truncate">{n.name}</span>
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
-              <Dot tone={st.tone} className="h-2 w-2" />
-              {st.label}
-            </span>
-            <span className="flex flex-wrap items-center gap-1 text-[13px] font-normal">
-              <TagsBeside
-                name={n.name}
-                tags={n.tags}
-                suggestions={[...new Set(s.servers.flatMap((x) => x.tags ?? []))]}
-                hint="Used to place services, e.g. gpu."
-                onSave={(tags) => api.setServerTags(n.id, tags)}
-              />
-            </span>
-          </span>
-        }
-        meta={
-          <>
-            {serverRole(n) ? (
-              <span>
-                <ServerRole node={n} />
+    <PageFrame wide>
+      <div className="space-y-7">
+        <PageHeader
+          icon={<IconTile icon={HardDrivesIcon} size="lg" />}
+          title={
+            <span className="flex items-center gap-2.5">
+              <span className="truncate">{n.name}</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
+                <Dot tone={st.tone} className="h-2 w-2" />
+                {st.label}
               </span>
-            ) : null}
-            <Link
-              to="/$team/clusters/$clusterId"
-              params={{ team: currentSlug(), clusterId: c.name }}
-              className="inline-flex items-center gap-1.5 hover:text-foreground"
-            >
-              <TreeStructureIcon size={13} />
-              {c.name}
-            </Link>
-            <span className="inline-flex items-center gap-1 font-mono">
-              {n.internalIP}
-              <CopyButton value={n.internalIP} label="Copy IP address" />
+              <span className="flex flex-wrap items-center gap-1 text-[13px] font-normal">
+                <TagsBeside
+                  name={n.name}
+                  tags={n.tags}
+                  suggestions={[...new Set(s.servers.flatMap((x) => x.tags ?? []))]}
+                  hint="Used to place services, e.g. gpu."
+                  onSave={(tags) => api.setServerTags(n.id, tags)}
+                />
+              </span>
             </span>
-            <span>k3s {n.kubeletVersion.replace(/\+k3s\d+$/, "")}</span>
-            <PlaceFlags
-              places={[n.location ?? c.location]}
-              size={22}
-              detail={
-                n.locationSource === "geoip"
-                  ? "detected from its IP address"
-                  : n.locationSource === "manual"
-                    ? "set by hand"
-                    : "detecting…"
-              }
-            />
-          </>
-        }
-        actions={
-          <>
-            {!n.maintenance && !n.removal ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={schedule.disabled}
-                onClick={schedule.onSelect}
+          }
+          meta={
+            <>
+              {serverRole(n) ? (
+                <span>
+                  <ServerRole node={n} />
+                </span>
+              ) : null}
+              <Link
+                to="/$team/clusters/$clusterId"
+                params={{ team: currentSlug(), clusterId: c.name }}
+                className="inline-flex items-center gap-1.5 hover:text-foreground"
               >
-                {schedule.label}
-              </Button>
-            ) : null}
-            {!n.removal ? (
-              <Button
-                variant={n.maintenance ? "primary" : "secondary"}
-                size="sm"
-                onClick={maintenance.onSelect}
-              >
-                {maintenance.label}
-              </Button>
-            ) : null}
-            <Menu
-              label={`More for ${n.name}`}
-              items={[
-                {
-                  label: "Change region",
-                  icon: <MapPinIcon size={14} />,
-                  onSelect: () => editRegion(n),
-                },
-                { type: "separator" },
-                {
-                  label: "Remove server",
-                  icon: <TrashIcon size={14} />,
-                  danger: true,
-                  disabled: !!n.removal,
-                  onSelect: () => remove(n),
-                },
-              ]}
-              trigger={(t) => (
+                <TreeStructureIcon size={13} />
+                {c.name}
+              </Link>
+              <span className="inline-flex items-center gap-1 font-mono">
+                {n.internalIP}
+                <CopyButton value={n.internalIP} label="Copy IP address" />
+              </span>
+              <span>k3s {n.kubeletVersion.replace(/\+k3s\d+$/, "")}</span>
+              <PlaceFlags
+                places={[n.location ?? c.location]}
+                size={22}
+                detail={
+                  n.locationSource === "geoip"
+                    ? "detected from its IP address"
+                    : n.locationSource === "manual"
+                      ? "set by hand"
+                      : "detecting…"
+                }
+              />
+            </>
+          }
+          actions={
+            <>
+              {!n.maintenance && !n.removal ? (
                 <Button
-                  {...t}
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`More for ${n.name}`}
+                  variant="secondary"
+                  size="sm"
+                  disabled={schedule.disabled}
+                  onClick={schedule.onSelect}
                 >
-                  <DotsThreeIcon size={16} weight="bold" />
+                  {schedule.label}
                 </Button>
-              )}
-            />
-          </>
-        }
-      />
+              ) : null}
+              {!n.removal ? (
+                <Button
+                  variant={n.maintenance ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={maintenance.onSelect}
+                >
+                  {maintenance.label}
+                </Button>
+              ) : null}
+              <Menu
+                label={`More for ${n.name}`}
+                items={[
+                  {
+                    label: "Change region",
+                    icon: <MapPinIcon size={14} />,
+                    onSelect: () => editRegion(n),
+                  },
+                  { type: "separator" },
+                  {
+                    label: "Remove server",
+                    icon: <TrashIcon size={14} />,
+                    danger: true,
+                    disabled: !!n.removal,
+                    onSelect: () => remove(n),
+                  },
+                ]}
+                trigger={(t) => (
+                  <Button
+                    {...t}
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`More for ${n.name}`}
+                  >
+                    <DotsThreeIcon size={16} weight="bold" />
+                  </Button>
+                )}
+              />
+            </>
+          }
+        />
 
-      {n.removal ? (
-        <RemovalNote n={n} />
-      ) : off ? (
-        <Callout
-          tone="danger"
-          icon={WarningCircleIcon}
-          title={`${n.name} isn't responding`}
-        >
-          Not reporting. Workloads moved elsewhere.
-        </Callout>
-      ) : n.maintenance ? (
-        <Callout tone="warning" title="In maintenance">
-          Nothing new starts here.
-        </Callout>
-      ) : !n.schedulable ? (
-        <Callout tone="warning" title="Scheduling paused">
-          Nothing new starts here.
-        </Callout>
-      ) : null}
+        {n.removal ? (
+          <RemovalNote n={n} />
+        ) : off ? (
+          <Callout
+            tone="danger"
+            icon={WarningCircleIcon}
+            title={`${n.name} isn't responding`}
+          >
+            Not reporting. Workloads moved elsewhere.
+          </Callout>
+        ) : n.maintenance ? (
+          <Callout tone="warning" title="In maintenance">
+            Nothing new starts here.
+          </Callout>
+        ) : !n.schedulable ? (
+          <Callout tone="warning" title="Scheduling paused">
+            Nothing new starts here.
+          </Callout>
+        ) : null}
 
-      <Layered bare>
-        <div className="grid gap-px overflow-hidden rounded-xl bg-divider sm:grid-cols-2 lg:grid-cols-4">
+        <StatGrid cols="sm:grid-cols-2 lg:grid-cols-4">
           <Usage
             label="CPU"
             off={off}
@@ -281,210 +282,200 @@ function ServerPage() {
               badAt={0.95}
             />
           ) : (
-            <div className="bg-card px-5 py-4">
-              <p className="text-[12.5px] text-muted-foreground">Disk</p>
-              <p className="mt-1.5 text-[24px] font-semibold tabular-nums tracking-tight">—</p>
-              <p className="mt-2 text-[12px] text-muted-foreground">Not reported yet</p>
-            </div>
+            <StatTile label="Disk" value="—" sub="Not reported yet" />
           )}
-          <div className="bg-card px-5 py-4">
-            <p className="text-[12.5px] text-muted-foreground">Workloads</p>
-            <p className="mt-1.5 text-[24px] font-semibold tabular-nums tracking-tight">
-              {off ? "—" : running.length}
-            </p>
-            <p className="mt-2 text-[12px] text-muted-foreground">
-              {off
-                ? "None while offline"
-                : `${n.podCount} of ${n.capacity.pods} containers`}
-            </p>
+          <StatTile
+            label="Workloads"
+            value={off ? "—" : running.length}
+            sub={off ? "None while offline" : `${n.podCount} of ${n.capacity.pods} containers`}
+          />
+        </StatGrid>
+
+        <NodeHistory team={c.teamId} clusterId={n.clusterId} node={n.name} />
+
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <Panel title="Running on this server">
+            {running.length ? (
+              <ul className="list-rows">
+                {running.map((w) => {
+                  const project = s.projects.find((p) => p.id === w.projectId);
+                  const body = (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium">
+                          {w.name}
+                        </span>
+                        <LabelRow className="text-[12px] text-muted-foreground">
+                          <span className="truncate">
+                            {w.serviceId ? (project?.name ?? "Service") : "System"}
+                          </span>
+                          <Badge>{w.kind}</Badge>
+                        </LabelRow>
+                      </span>
+                      <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+                        {w.namespace}
+                      </span>
+                    </>
+                  );
+                  return (
+                    <li key={w.id}>
+                      {w.serviceId ? (
+                        <Link
+                          to="/$team/$projectId/$serviceId"
+                          params={{
+                            team: currentSlug(),
+                            ...serviceParams(w.serviceId),
+                          }}
+                          className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-accent/40"
+                        >
+                          {body}
+                        </Link>
+                      ) : (
+                        <div className="flex items-center gap-3 px-4 py-2.5">
+                          {body}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <EmptyState
+                compact
+                title={off ? "Nothing is running here" : "No workloads yet"}
+                description={
+                  off ? "Its workloads moved to other servers." : undefined
+                }
+              />
+            )}
+          </Panel>
+
+          <div className="space-y-4">
+            <Panel title="Health checks">
+              <ul className="list-rows">
+                {n.conditions.map((cd) => {
+                  const meta = CHECKS[cd.type] ?? {
+                    label: cd.type,
+                    healthy: "False" as const,
+                  };
+                  const ok = cd.status === meta.healthy;
+                  const unknown = cd.status === "Unknown";
+                  return (
+                    <li
+                      key={cd.type}
+                      className="flex items-start gap-3 px-4 py-2.5"
+                      title={`${cd.type}=${cd.status}`}
+                    >
+                      {unknown ? (
+                        <QuestionIcon
+                          size={16}
+                          className="mt-0.5 shrink-0 text-warning"
+                          aria-label="Unknown"
+                        />
+                      ) : ok ? (
+                        <CheckCircleIcon
+                          size={16}
+                          weight="fill"
+                          className="mt-0.5 shrink-0 text-success"
+                          aria-label="OK"
+                        />
+                      ) : (
+                        <WarningCircleIcon
+                          size={16}
+                          weight="fill"
+                          className="mt-0.5 shrink-0 text-destructive"
+                          aria-label="Problem"
+                        />
+                      )}
+                      <span className="min-w-0">
+                        <span className="block text-[13px]">{meta.label}</span>
+                        {!ok || unknown ? (
+                          <span className="block text-[12px] text-muted-foreground">
+                            {off ? "No data while offline" : cd.message}
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Panel>
+            <Panel title="Details">
+              <KeyValue
+                items={[
+                  ...(serverRole(n)
+                    ? [["Role", <ServerRole node={n} />] as [ReactNode, ReactNode]]
+                    : []),
+                  [
+                    "Region",
+                    <span className="inline-flex items-center gap-2">
+                      <RegionName region={regionOf(n, c)} />
+                      <button
+                        type="button"
+                        onClick={() => editRegion(n)}
+                        className="text-[12px] font-medium text-primary hover:text-primary/80"
+                      >
+                        Change
+                      </button>
+                    </span>,
+                  ],
+                  ["Internal IP", <Mono>{n.internalIP}</Mono>],
+                  [
+                    "Public IP",
+                    n.externalIP ? (
+                      <Mono>{n.externalIP}</Mono>
+                    ) : (
+                      <span className="text-muted-foreground">None</span>
+                    ),
+                  ],
+                  [
+                    "Size",
+                    <LabelRow>
+                      {n.capacity.cpu} CPU<Badge>{n.capacity.memoryGi} GB</Badge>
+                    </LabelRow>,
+                  ],
+                  ...(gpuText(n)
+                    ? [["GPU", gpuText(n)] as [string, string]]
+                    : []),
+                  [
+                    "OS",
+                    <LabelRow>
+                      {n.osImage}
+                      <Badge>{n.arch}</Badge>
+                    </LabelRow>,
+                  ],
+                  [
+                    "Runtime",
+                    <Mono>
+                      {n.containerRuntime.replace("containerd://", "containerd ")}
+                    </Mono>,
+                  ],
+                  ["Joined", dateTime(n.createdAt)],
+                ]}
+              />
+            </Panel>
+            {n.gpuStatus ? (
+              <GpuPanel
+                n={n}
+                services={running
+                  .map((w) => s.services.find((a) => a.id === w.serviceId))
+                  .filter(
+                    (a): a is NonNullable<typeof a> =>
+                      !!a && (a.resources.gpu ?? 0) > 0,
+                  )}
+              />
+            ) : null}
           </div>
         </div>
-      </Layered>
 
-      <NodeHistory team={c.teamId} clusterId={n.clusterId} node={n.name} />
-
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <Panel title="Running on this server">
-          {running.length ? (
-            <ul className="list-rows">
-              {running.map((w) => {
-                const project = s.projects.find((p) => p.id === w.projectId);
-                const body = (
-                  <>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium">
-                        {w.name}
-                      </span>
-                      <LabelRow className="text-[12px] text-muted-foreground">
-                        <span className="truncate">
-                          {w.serviceId ? (project?.name ?? "Service") : "System"}
-                        </span>
-                        <Badge>{w.kind}</Badge>
-                      </LabelRow>
-                    </span>
-                    <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
-                      {w.namespace}
-                    </span>
-                  </>
-                );
-                return (
-                  <li key={w.id}>
-                    {w.serviceId ? (
-                      <Link
-                        to="/$team/$projectId/$serviceId"
-                        params={{
-                          team: currentSlug(),
-                          ...serviceParams(w.serviceId),
-                        }}
-                        className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-accent/40"
-                      >
-                        {body}
-                      </Link>
-                    ) : (
-                      <div className="flex items-center gap-3 px-4 py-2.5">
-                        {body}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <EmptyState
-              compact
-              title={off ? "Nothing is running here" : "No workloads yet"}
-              description={
-                off ? "Its workloads moved to other servers." : undefined
-              }
-            />
-          )}
-        </Panel>
-
-        <div className="space-y-4">
-          <Panel title="Health checks">
-            <ul className="list-rows">
-              {n.conditions.map((cd) => {
-                const meta = CHECKS[cd.type] ?? {
-                  label: cd.type,
-                  healthy: "False" as const,
-                };
-                const ok = cd.status === meta.healthy;
-                const unknown = cd.status === "Unknown";
-                return (
-                  <li
-                    key={cd.type}
-                    className="flex items-start gap-3 px-4 py-2.5"
-                    title={`${cd.type}=${cd.status}`}
-                  >
-                    {unknown ? (
-                      <QuestionIcon
-                        size={16}
-                        className="mt-0.5 shrink-0 text-warning"
-                        aria-label="Unknown"
-                      />
-                    ) : ok ? (
-                      <CheckCircleIcon
-                        size={16}
-                        weight="fill"
-                        className="mt-0.5 shrink-0 text-success"
-                        aria-label="OK"
-                      />
-                    ) : (
-                      <WarningCircleIcon
-                        size={16}
-                        weight="fill"
-                        className="mt-0.5 shrink-0 text-destructive"
-                        aria-label="Problem"
-                      />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block text-[13px]">{meta.label}</span>
-                      {!ok || unknown ? (
-                        <span className="block text-[12px] text-muted-foreground">
-                          {off ? "No data while offline" : cd.message}
-                        </span>
-                      ) : null}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+        {events.length ? (
+          <Panel title="Recent events">
+            <ActivityRows events={events.slice(0, 6)} />
           </Panel>
-          <Panel title="Details">
-            <KeyValue
-              items={[
-                ...(serverRole(n)
-                  ? [["Role", <ServerRole node={n} />] as [ReactNode, ReactNode]]
-                  : []),
-                [
-                  "Region",
-                  <span className="inline-flex items-center gap-2">
-                    <RegionName region={regionOf(n, c)} />
-                    <button
-                      type="button"
-                      onClick={() => editRegion(n)}
-                      className="text-[12px] font-medium text-primary hover:text-primary/80"
-                    >
-                      Change
-                    </button>
-                  </span>,
-                ],
-                ["Internal IP", <Mono>{n.internalIP}</Mono>],
-                [
-                  "Public IP",
-                  n.externalIP ? (
-                    <Mono>{n.externalIP}</Mono>
-                  ) : (
-                    <span className="text-muted-foreground">None</span>
-                  ),
-                ],
-                [
-                  "Size",
-                  <LabelRow>
-                    {n.capacity.cpu} CPU<Badge>{n.capacity.memoryGi} GB</Badge>
-                  </LabelRow>,
-                ],
-                ...(gpuText(n)
-                  ? [["GPU", gpuText(n)] as [string, string]]
-                  : []),
-                [
-                  "OS",
-                  <LabelRow>
-                    {n.osImage}
-                    <Badge>{n.arch}</Badge>
-                  </LabelRow>,
-                ],
-                [
-                  "Runtime",
-                  <Mono>
-                    {n.containerRuntime.replace("containerd://", "containerd ")}
-                  </Mono>,
-                ],
-                ["Joined", dateTime(n.createdAt)],
-              ]}
-            />
-          </Panel>
-          {n.gpuStatus ? (
-            <GpuPanel
-              n={n}
-              services={running
-                .map((w) => s.services.find((a) => a.id === w.serviceId))
-                .filter(
-                  (a): a is NonNullable<typeof a> =>
-                    !!a && (a.resources.gpu ?? 0) > 0,
-                )}
-            />
-          ) : null}
-        </div>
+        ) : null}
+        {dialog}
       </div>
-
-      {events.length ? (
-        <Panel title="Recent events">
-          <ActivityRows events={events.slice(0, 6)} />
-        </Panel>
-      ) : null}
-      {dialog}
-    </Page>
+    </PageFrame>
   );
 }
 
@@ -509,32 +500,27 @@ function Usage({
   const color =
     r > badAt ? "bg-destructive" : r > warnAt ? "bg-warning" : "bg-primary";
   return (
-    <div className="bg-muted px-5 py-4">
-      <p className="text-[12.5px] text-muted-foreground">{label}</p>
-      <p className="mt-1.5 text-[24px] font-semibold tabular-nums tracking-tight">
-        {off ? "—" : `${Math.round(r * 100)}%`}
-      </p>
-      <div className="mt-2 flex items-center gap-3">
-        <div
-          className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10"
-          role="meter"
-          aria-label={`${label} usage`}
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={off ? 0 : used}
-        >
-          {off ? null : (
-            <div
-              className={`h-full rounded-full ${color}`}
-              style={{ width: `${Math.max(r * 100, 2)}%` }}
-            />
-          )}
-        </div>
-        <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">
-          {off ? `${total} ${unit}` : `${+used.toFixed(1)} of ${total} ${unit}`}
-        </span>
-      </div>
-    </div>
+    <StatTile
+      label={label}
+      value={off ? "—" : `${Math.round(r * 100)}%`}
+      sub={off ? `${total} ${unit}` : `${+used.toFixed(1)} of ${total} ${unit}`}
+    >
+      <span
+        className="block h-1.5 overflow-hidden rounded-full bg-foreground/10"
+        role="meter"
+        aria-label={`${label} usage`}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={off ? 0 : used}
+      >
+        {off ? null : (
+          <span
+            className={`block h-full rounded-full ${color}`}
+            style={{ width: `${Math.max(r * 100, 2)}%` }}
+          />
+        )}
+      </span>
+    </StatTile>
   );
 }
 

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { SERIES, TimeSeriesChart, type Series } from "~/components/charts/Charts";
 import { Select } from "~/components/ui/Field";
+import { StatTab } from "~/components/ui/Stat";
 import { ErrorState, Panel, Skeleton } from "~/components/ui/Panel";
 import { fetchMetrics, type MetricsEntity } from "~/lib/pyo/backend";
 import { pct, rate } from "~/lib/pyo/format";
@@ -141,23 +142,19 @@ function Loaded({ e, times, tab, setTab }: { e: MetricsEntity; times: number[]; 
   const empty = !cur.series.some((s) => has(s.values));
   return (
     <div>
-      <div role="tablist" aria-label="Metric" className="grid grid-cols-3 border-b border-border sm:grid-cols-6">
+      <div role="tablist" aria-label="Metric" className="grid grid-cols-3 border-b border-divider sm:grid-cols-6">
         {tabs.map((t) => {
           const on = t.id === tab;
           return (
-            <button
+            <StatTab
               key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => setTab(t.id)}
-              className={`relative border-b border-r border-border px-4 py-3 text-left transition-colors sm:border-b-0 ${on ? "bg-accent/40" : "hover:bg-accent/20"}`}
-            >
-              <span className="block text-[12px] font-medium text-muted-foreground">{t.label}</span>
-              <span className="mt-1 block text-[18px] font-semibold tabular-nums tracking-tight">{t.value}</span>
-              <span className="block truncate text-[11.5px] tabular-nums text-muted-foreground">{t.sub}</span>
-              {on ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" /> : null}
-            </button>
+              selected={on}
+              onSelect={() => setTab(t.id)}
+              className="border-b border-r border-divider sm:border-b-0"
+              label={t.label}
+              value={t.value}
+              sub={t.sub}
+            />
           );
         })}
       </div>
