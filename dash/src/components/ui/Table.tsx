@@ -159,13 +159,13 @@ export function sortBy<T, K extends string>(
 }
 
 /**
- * Route-backed tabs: a pill bar, or `underline` (a project's and a service's pages).
+ * Route-backed tabs: a page's sections, as underline tabs. Pills are for
+ * picking a value (Segmented), not for navigation.
  * `exact` marks tabs that match only their own path.
  */
 export function RouteTabs({
   tabs,
   label,
-  underline,
 }: {
   tabs: {
     label: ReactNode;
@@ -175,7 +175,6 @@ export function RouteTabs({
     also?: string[];
   }[];
   label: string;
-  underline?: boolean;
 }) {
   const pathname = useTeamPathname();
   const active = tabs.find((t) =>
@@ -184,7 +183,7 @@ export function RouteTabs({
       : [t.to, ...(t.also ?? [])].some((to) => pathname === to || pathname.startsWith(`${to}/`)),
   )?.to;
   // Each tab is its own page, so this remounts: remember the last one so the
-  // pill slides over from it.
+  // active line slides over from it.
   // Recorded once, as the page opens: by the time this unmounts the path is
   // already the next tab's.
   const [from] = useState(() => lastRouteTab.get(label));
@@ -193,13 +192,12 @@ export function RouteTabs({
     if (opened) lastRouteTab.set(label, opened);
   }, [label, opened]);
   return (
-    // The page's main navigation: a pill bar a size above the chips, or
-    // underlines with the active one's line in blue.
+    // The page's main navigation: underlines, the active one's line in blue.
     <Tabs
       label={label}
       value={active}
       from={from}
-      {...(underline ? { variant: "underline" as const } : { pill: true })}
+      variant="underline"
       items={tabs.map((t) => ({ value: t.to, href: t.to, exact: t.exact, label: t.label, count: t.count }))}
     />
   );
