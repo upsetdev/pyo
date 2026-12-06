@@ -117,7 +117,7 @@ function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
   const ready = d.status?.readyInstances ?? 0;
   return (
     <article
-      className={`group/card relative flex flex-col gap-4 rounded-xl bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}
+      className={`group/card relative flex flex-col gap-4 rounded-xl border border-frame-border bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}
     >
       <div className="flex items-start gap-3">
         <span

@@ -54,7 +54,7 @@ export function Stat({
   tone?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-xl bg-muted p-3.5">
+    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-frame-border bg-muted p-3.5">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
         <IconCmp size={16} />
       </span>
@@ -105,7 +105,7 @@ export function Section({
 export function Group({ children, tone }: { children: ReactNode; tone?: "danger" }) {
   return (
     <div
-      className={`overflow-hidden rounded-xl ${tone === "danger" ? "bg-destructive/[0.07]" : "bg-muted"} [&>*+*]:border-t [&>*+*]:border-divider`}
+      className={`overflow-hidden rounded-xl border ${tone === "danger" ? "border-destructive/15 bg-destructive/[0.07]" : "border-frame-border bg-muted"} [&>*+*]:border-t [&>*+*]:border-divider`}
     >
       {children}
     </div>

@@ -213,7 +213,7 @@ function ProjectOverview() {
             ))}
           </div>
         ) : (
-          <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
             {rows.map(({ a, latest }) => (
               <li
                 key={a.id}

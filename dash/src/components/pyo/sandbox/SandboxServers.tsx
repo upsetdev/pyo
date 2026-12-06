@@ -109,7 +109,7 @@ export function SandboxServers() {
   return (
     <section
       aria-labelledby="sandbox-servers"
-      className="overflow-hidden rounded-xl bg-muted"
+      className="overflow-hidden rounded-xl border border-frame-border bg-muted"
     >
       <div className="flex items-center justify-between gap-4 border-b border-border bg-muted/30 px-5 py-3.5">
         <div className="min-w-0">

@@ -440,7 +440,7 @@ function Loaded({
   return (
     <>
       <Section>
-        <section aria-label="Traffic" className="overflow-hidden rounded-xl bg-muted">
+        <section aria-label="Traffic" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
@@ -676,7 +676,7 @@ function Card({
   const [all, setAll] = useState(false);
   const sorted = [...rows].sort((x, y) => y.value - x.value);
   return (
-    <section aria-label={title} className="flex h-full min-w-0 flex-col rounded-xl bg-muted">
+    <section aria-label={title} className="flex h-full min-w-0 flex-col rounded-xl border border-frame-border bg-muted">
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>

@@ -108,11 +108,11 @@ export function BootShell() {
             <div className={`h-7 w-48 ${bar}`} />
             <div className={`h-4 w-72 ${bar} opacity-60`} />
             <div className="grid gap-4 pt-5 sm:grid-cols-3">
-              <div className="h-28 rounded-xl bg-muted" />
-              <div className="h-28 rounded-xl bg-muted" />
-              <div className="h-28 rounded-xl bg-muted" />
+              <div className="h-28 rounded-xl border border-frame-border bg-muted" />
+              <div className="h-28 rounded-xl border border-frame-border bg-muted" />
+              <div className="h-28 rounded-xl border border-frame-border bg-muted" />
             </div>
-            <div className="h-64 rounded-xl bg-muted" />
+            <div className="h-64 rounded-xl border border-frame-border bg-muted" />
           </div>
           <ClusterSettingsBoot />
         </div>
@@ -128,7 +128,7 @@ function BootCard({ title, body }: { title: string; body: string }) {
       <div className="flex min-h-6 items-center px-1">
         <div className={`h-3.5 ${title} rounded-md bg-muted-foreground/15`} />
       </div>
-      <div className={`${body} rounded-xl bg-muted`} />
+      <div className={`${body} rounded-xl border border-frame-border bg-muted`} />
     </div>
   );
 }

@@ -214,7 +214,7 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
   return (
     <div className="space-y-6">
       <Layered bare>
-        <section aria-label="Database health" className="overflow-hidden rounded-xl bg-muted">
+        <section aria-label="Database health" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div role="tablist" aria-label="Metric" className="grid grid-cols-2 border-b border-border sm:grid-cols-4">
             {tabs.map((x) => {
               const on = x.id === tab;

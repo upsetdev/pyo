@@ -59,7 +59,7 @@ export function SettingsFrame({
       </nav>
       {list ? (
         <nav aria-label="Settings" className="md:hidden">
-          <ul className="overflow-hidden rounded-xl bg-muted [&>*+*]:border-t [&>*+*]:border-divider">
+          <ul className="overflow-hidden rounded-xl border border-frame-border bg-muted [&>*+*]:border-t [&>*+*]:border-divider">
             {items.map((it, i) => {
               const IconCmp = it.icon ?? GearSixIcon;
               return (

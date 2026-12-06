@@ -505,9 +505,9 @@ function Skeleton() {
   return (
     <div aria-busy aria-label="Loading traffic">
       <div className="flex gap-3 px-4 py-4">
-        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-muted" />
-        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-muted" />
-        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-muted" />
+        <div className="h-14 flex-1 animate-pulse rounded-[10px] border border-frame-border bg-muted" />
+        <div className="h-14 flex-1 animate-pulse rounded-[10px] border border-frame-border bg-muted" />
+        <div className="h-14 flex-1 animate-pulse rounded-[10px] border border-frame-border bg-muted" />
       </div>
     </div>
   );

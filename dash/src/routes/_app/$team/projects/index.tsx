@@ -168,7 +168,7 @@ function ProjectsPage() {
               ))}
             </div>
           ) : (
-            <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
               {rows.map(({ p, st }) => (
                 <li
                   key={p.id}

@@ -97,7 +97,7 @@ export function Panel({
     return (
       <section
         id={id}
-        className={`min-w-0 overflow-hidden rounded-xl ${tone === "danger" ? "bg-destructive/[0.07]" : "bg-muted"} ${className}`}
+        className={`min-w-0 overflow-hidden rounded-xl border ${tone === "danger" ? "border-destructive/15 bg-destructive/[0.07]" : "border-frame-border bg-muted"} ${className}`}
       >
         {title || actions ? (
           <header className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-divider px-4 py-2.5">
@@ -287,7 +287,7 @@ export function MetricStrip({
   cols?: string;
 }) {
   return (
-    <div className={`grid ${cols} gap-px overflow-hidden rounded-xl bg-divider [&>*]:bg-muted`}>
+    <div className={`grid ${cols} gap-px overflow-hidden rounded-xl border border-frame-border bg-divider [&>*]:bg-muted`}>
       {children}
     </div>
   );
@@ -440,7 +440,7 @@ export function NoMatches({
 }) {
   const q = query?.trim();
   return (
-    <div className="flex flex-col items-center rounded-xl bg-muted px-6 py-12 text-center">
+    <div className="flex flex-col items-center rounded-xl border border-frame-border bg-muted px-6 py-12 text-center">
       <span className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground">
         <MagnifyingGlassIcon size={16} />
       </span>

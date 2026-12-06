@@ -236,7 +236,7 @@ function Loaded({
   return (
     <>
       <Section>
-        <section aria-label="Server usage" className="overflow-hidden rounded-xl bg-muted">
+        <section aria-label="Server usage" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
@@ -296,7 +296,7 @@ function Loaded({
       </Section>
 
       <Section label="Servers" icon={HardDrivesIcon}>
-        <div className="overflow-hidden rounded-xl bg-muted">
+        <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
         <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
           <span>Server</span>
           <span>CPU</span>
@@ -370,7 +370,7 @@ function Loaded({
 
       {ingress.length ? (
         <Section label="Gateway" icon={ArrowsInSimpleIcon}>
-          <div className="overflow-hidden rounded-xl bg-muted">
+          <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
             <span>Cluster</span>
             <span>CPU</span>
@@ -411,7 +411,7 @@ function Loaded({
       ) : null}
 
       <Section label="Services" icon={StackIcon}>
-        <div className="overflow-hidden rounded-xl bg-muted">
+        <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
         {topServices.length ? (
           <>
             <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
