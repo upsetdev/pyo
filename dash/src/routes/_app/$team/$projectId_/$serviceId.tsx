@@ -32,9 +32,9 @@ import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
-import { EmptyState, Page, PageFrame, PageHeader } from "~/components/ui/Panel";
+import { EmptyState, Page, PageFrame } from "~/components/ui/Panel";
 import { ServiceIcon } from "~/components/pyo/common";
-import { Badge, LabelRow, Status, serviceLabel, serviceTone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, serviceLabel, serviceTone } from "~/components/ui/Badge";
 import { StatusNote } from "~/components/ui/StatusNote";
 import {
   deploymentPath,
@@ -130,36 +130,34 @@ function AppLayout() {
   return (
     <PageFrame wide>
       {/* Who it is and how it's doing on the left, what to do with it on the right
-          (under it on a phone): the same header as a server's or a cluster's. */}
-      <PageHeader
-        icon={<ServiceIcon app={app} size="lg" />}
-        title={
-          <span className="flex items-center gap-2.5">
-            <span className="truncate">{app.name}</span>
-            <Status
-              tone={serviceTone[app.status]}
-              label={serviceLabel[app.status]}
-              className="shrink-0 text-[12.5px] font-normal"
-            />
-          </span>
-        }
-        meta={
-          <>
-            {domain ? (
-              <a
-                href={domainUrl(domain)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono transition-colors hover:text-foreground"
-              >
-                <span className="truncate">{domain.hostname}</span>
-                <ArrowUpRightIcon size={11} className="shrink-0" />
-              </a>
-            ) : (
-              <span className="truncate font-mono">
-                {cron ? `${app.schedule} UTC` : `${app.name}.${project?.namespace ?? "default"}`}
-              </span>
-            )}
+          (under it on a phone). */}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="min-w-0 space-y-3">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <ServiceIcon app={app} size="lg" />
+            <div className="min-w-0">
+              <h1 className="truncate text-[24px] font-semibold leading-tight tracking-tight">{app.name}</h1>
+              {domain ? (
+                <a
+                  href={domainUrl(domain)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex max-w-full items-center gap-1 font-mono text-[12.5px] text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <span className="truncate">{domain.hostname}</span>
+                  <ArrowUpRightIcon size={11} className="shrink-0" />
+                </a>
+              ) : (
+                <p className="truncate font-mono text-[12.5px] text-muted-foreground">
+                  {cron ? `${app.schedule} UTC` : `${app.name}.${project?.namespace ?? "default"}`}
+                </p>
+              )}
+            </div>
+          </div>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+            <span className="inline-flex items-center gap-2 text-foreground">
+              <Dot tone={serviceTone[app.status]} /> {serviceLabel[app.status]}
+            </span>
             <LabelRow>
               {parent ? (
                 <>
@@ -187,86 +185,84 @@ function AppLayout() {
               ) : null}
             </LabelRow>
             {live ? <span>Deployed {timeAgo(live.finishedAt ?? live.createdAt)}</span> : null}
-          </>
-        }
-        actions={
-          <>
-            {active ? (
-              <ButtonLink href={deploymentPath(active.id)} size="sm" variant="secondary">
-                View rollout
-              </ButtonLink>
-            ) : (
-              <Button size="sm" onClick={deploy}>
-                <RocketLaunchIcon size={14} /> {stopped ? "Start" : "Deploy"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {active ? (
+            <ButtonLink href={deploymentPath(active.id)} size="sm" variant="secondary">
+              View rollout
+            </ButtonLink>
+          ) : (
+            <Button size="sm" onClick={deploy}>
+              <RocketLaunchIcon size={14} /> {stopped ? "Start" : "Deploy"}
+            </Button>
+          )}
+          {current ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={stopped || !!active}
+              onClick={() => setConfirm("restart")}
+            >
+              <ArrowClockwiseIcon size={13} /> {cron ? "Run now" : "Restart"}
+            </Button>
+          ) : null}
+          {current && !cron ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!!active}
+              title={active ? "A deploy is running" : "Change how many replicas run"}
+              onClick={() => setScaling(true)}
+            >
+              <ArrowsOutSimpleIcon size={13} /> Scale
+            </Button>
+          ) : null}
+          <Menu
+            label="More actions"
+            items={[
+              ...(current && !stopped && !cron
+                ? [
+                    {
+                      label: "Terminal",
+                      icon: <TerminalWindowIcon size={14} />,
+                      href: `${base}/terminal`,
+                    },
+                  ]
+                : []),
+              {
+                label: cron ? "Pause" : "Stop",
+                icon: <StopIcon size={14} />,
+                disabled: stopped || !!active,
+                onSelect: () => setConfirm("stop"),
+              },
+              ...(!cron && app.domains.length
+                ? [
+                    {
+                      label: "View analytics",
+                      icon: <ChartLineUpIcon size={14} />,
+                      href: `${base}/analytics`,
+                    },
+                  ]
+                : []),
+              copyIdItem("Service", app.id),
+              copyIdItem("Project", app.projectId),
+              { type: "separator" as const },
+              {
+                label: "Delete",
+                icon: <TrashIcon size={14} />,
+                danger: true,
+                onSelect: () => setConfirm("delete"),
+              },
+            ]}
+            trigger={(t) => (
+              <Button {...t} variant="secondary" size="icon">
+                <DotsThreeIcon size={16} weight="bold" />
               </Button>
             )}
-            {current ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={stopped || !!active}
-                onClick={() => setConfirm("restart")}
-              >
-                <ArrowClockwiseIcon size={13} /> {cron ? "Run now" : "Restart"}
-              </Button>
-            ) : null}
-            {current && !cron ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!!active}
-                title={active ? "A deploy is running" : "Change how many replicas run"}
-                onClick={() => setScaling(true)}
-              >
-                <ArrowsOutSimpleIcon size={13} /> Scale
-              </Button>
-            ) : null}
-            <Menu
-              label="More actions"
-              items={[
-                ...(current && !stopped && !cron
-                  ? [
-                      {
-                        label: "Terminal",
-                        icon: <TerminalWindowIcon size={14} />,
-                        href: `${base}/terminal`,
-                      },
-                    ]
-                  : []),
-                {
-                  label: cron ? "Pause" : "Stop",
-                  icon: <StopIcon size={14} />,
-                  disabled: stopped || !!active,
-                  onSelect: () => setConfirm("stop"),
-                },
-                ...(!cron && app.domains.length
-                  ? [
-                      {
-                        label: "View analytics",
-                        icon: <ChartLineUpIcon size={14} />,
-                        href: `${base}/analytics`,
-                      },
-                    ]
-                  : []),
-                copyIdItem("Service", app.id),
-                copyIdItem("Project", app.projectId),
-                { type: "separator" as const },
-                {
-                  label: "Delete",
-                  icon: <TrashIcon size={14} />,
-                  danger: true,
-                  onSelect: () => setConfirm("delete"),
-                },
-              ]}
-              trigger={(t) => (
-                <Button {...t} variant="secondary" size="icon">
-                  <DotsThreeIcon size={16} weight="bold" />
-                </Button>
-              )}
-            />
-          </>
-        }
-      />
+          />
+        </div>
+      </div>
       <div className="mt-6 space-y-4 empty:hidden">
         {app.pendingChanges && !active ? (
           <StatusNote
