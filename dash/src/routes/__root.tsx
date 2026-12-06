@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { BootShell } from "~/components/shell/BootShell";
+import { Logo } from "~/components/site/Logo";
 import { ThemeProvider, themeScript } from "~/components/site/ThemeProvider";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { seo } from "~/lib/seo";
@@ -55,7 +56,9 @@ function RootDocument({ children }: { children: ReactNode }) {
 }
 
 // data-boot-page picks the content's outline for pages with their own (styles.css).
-const bootScript = `(function(){var d=document.documentElement.dataset,p=location.pathname;d.boot=/^\\/(login|signup|setup)(\\/|$)/.test(p)?"auth":"app";if(/^\\/[^/]+\\/clusters\\/[^/]+\\/settings\\/?$/.test(p))d.bootPage="cluster-settings"})()`;
+// The sign-in form's outline on its pages, and also when this browser isn't
+// signed in (no session hint, lib/pyo/sessionHint.ts).
+const bootScript = `(function(){var d=document.documentElement.dataset,p=location.pathname;d.boot=/^\\/(login|signup|setup)(\\/|$)/.test(p)||!/(?:^|;\\s*)pyo_session_hint=1(?:;|$)/.test(document.cookie)?"auth":"app";if(/^\\/[^/]+\\/clusters\\/[^/]+\\/settings\\/?$/.test(p))d.bootPage="cluster-settings"})()`;
 
 /**
  * What shows from the first paint, before any JavaScript, until a page marked
@@ -64,17 +67,30 @@ const bootScript = `(function(){var d=document.documentElement.dataset,p=locatio
  * outline (BootShell), other pages a generic one.
  */
 function BootSkeleton() {
-  const bar = "rounded-md bg-muted/70";
+  const bar = "rounded-md bg-foreground/[0.06]";
   return (
     <div id="boot" aria-hidden="true" className="fixed inset-0 -z-10 bg-sidebar">
       <BootShell />
-      <div className="boot-auth flex h-full animate-pulse items-center justify-center px-4">
-        <div className="w-full max-w-[360px] space-y-3">
-          <div className="mx-auto mb-8 h-9 w-9 rounded-lg bg-muted" />
-          <div className={`mx-auto h-5 w-40 ${bar}`} />
-          <div className="h-9 rounded-lg border border-border bg-card" />
-          <div className="h-9 rounded-lg border border-border bg-card" />
-          <div className="h-9 rounded-lg bg-muted" />
+      {/* The sign-in page's outline (routes/_auth.tsx, AuthForm): the logo,
+          the title and line under it, two fields and the button. */}
+      <div className="boot-auth flex h-full items-center justify-center px-4 py-16">
+        <div className="w-full max-w-[360px]">
+          <div className="mx-auto mb-8 flex w-fit">
+            <Logo showName={false} className="[&_svg]:h-9 [&_svg]:w-9" />
+          </div>
+          <div className="animate-pulse">
+            <div className={`mx-auto h-[26px] w-52 ${bar}`} />
+            <div className={`mx-auto mt-2 h-4 w-28 ${bar}`} />
+            <div className="mt-8 space-y-4">
+              {[0, 1].map((i) => (
+                <div key={i} className="space-y-1.5">
+                  <div className={`h-3.5 w-16 ${bar}`} />
+                  <div className="h-9 rounded-full border border-input bg-field" />
+                </div>
+              ))}
+              <div className="!mt-6 h-10 rounded-full bg-primary/40" />
+            </div>
+          </div>
         </div>
       </div>
     </div>

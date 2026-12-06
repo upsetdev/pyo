@@ -2,6 +2,7 @@
 // this dashboard, and Vite proxies /api to it in dev. Sessions are an
 // HttpOnly cookie; every request carries x-pyo-csrf, which the API
 // requires on anything that changes state.
+import { clearSessionHint } from "./sessionHint";
 
 import type {
   AuditEvent,
@@ -46,6 +47,8 @@ export async function request<T>(
   } catch {
     throw new ApiError("Can't reach the Pyo API. Check your connection.", 0);
   }
+  // No session any more: the next load draws the sign-in page.
+  if (res.status === 401) clearSessionHint();
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok)

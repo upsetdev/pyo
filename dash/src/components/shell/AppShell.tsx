@@ -1,4 +1,5 @@
 import { Unreachable } from "~/components/shell/Unreachable";
+import { clearSessionHint } from "~/lib/pyo/sessionHint";
 import { fetchMeta } from "~/lib/pyo/backend";
 import { useQuery } from "~/lib/pyo/query";
 import {
@@ -992,6 +993,7 @@ export function ProfileMenu() {
               .logout()
               .catch(() => undefined)
               .finally(() => {
+                clearSessionHint();
                 resetState();
                 window.location.assign("/login");
               });
