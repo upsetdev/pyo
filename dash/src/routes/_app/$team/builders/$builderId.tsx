@@ -82,14 +82,14 @@ function BuilderPage() {
     <Page>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-3 truncate text-[17px] font-semibold tracking-tight">
+          <h1 className="flex items-center gap-3 truncate text-[24px] font-semibold leading-tight tracking-tight">
             {b.name}
             <span className="inline-flex items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
               <Dot tone={st.tone} className="h-2 w-2" />
               {b.info.busyWith && b.status === "ready" ? "Building" : st.label}
             </span>
           </h1>
-          <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+          <p className="mt-1 text-[13px] text-muted-foreground">
             <LabelRow>
               {b.kind === "cluster"
                 ? "Builder in a cluster"

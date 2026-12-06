@@ -11,9 +11,16 @@ import { Layered, useInLayer } from "./Layered";
 // Layout primitives. Panels are grouped sections: a small label over one
 // flat surface; content inside uses dividers, not more cards.
 
+/** A page title: 17px on lists and forms, 24px for one item's name. */
+export const pageTitleClass = (item?: boolean) =>
+  item
+    ? "text-[24px] font-semibold leading-tight tracking-tight text-foreground"
+    : "text-[17px] font-semibold tracking-tight text-foreground";
+
 /**
- * An item's or page's header: its name at the size every page title has,
- * a line under it, small facts (`meta`), and its actions on the right.
+ * A page's header: its title, a line under it, small facts (`meta`), and
+ * its actions on the right. `item` for one thing's own page (a server, a
+ * cluster, a sandbox): its name is larger, like a service's.
  */
 export function PageHeader({
   title,
@@ -21,23 +28,23 @@ export function PageHeader({
   actions,
   meta,
   icon,
+  item,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   meta?: ReactNode;
   icon?: ReactNode;
+  item?: boolean;
 }) {
   return (
-    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+    <div className={`flex min-h-8 flex-wrap justify-between gap-x-6 gap-y-3 ${item ? "items-start" : "items-center"}`}>
       <div className="flex min-w-0 items-center gap-3">
         {icon}
         <div className="min-w-0">
           {/* The extra room on the left keeps a title's hover background, which reaches past
               its text, from being cut. */}
-          <h1 className="-ml-2 truncate pl-2 text-[17px] font-semibold tracking-tight text-foreground">
-            {title}
-          </h1>
+          <h1 className={`-ml-2 truncate pl-2 ${pageTitleClass(item)}`}>{title}</h1>
           {description ? (
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">
               {description}

@@ -1,7 +1,7 @@
 import { CheckCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Button } from "./Button";
-import { PageFrame } from "./Panel";
+import { PageFrame, pageTitleClass } from "./Panel";
 
 // Grouped lists, as in a settings app: a page is a narrow column of
 // sections, each a small label over one rounded group of rows. A row is an
@@ -18,6 +18,7 @@ export function GroupedPage({
   subtitle,
   actions,
   wide,
+  item,
   children,
 }: {
   title: ReactNode;
@@ -25,13 +26,15 @@ export function GroupedPage({
   subtitle?: ReactNode;
   actions?: ReactNode;
   wide?: boolean;
+  /** One thing's own page (a project, a database): its name is larger. */
+  item?: boolean;
   children: ReactNode;
 }) {
   return (
     <PageFrame wide={wide}>
-      <div className="mb-6 flex min-h-8 flex-wrap items-center justify-between gap-3">
+      <div className={`mb-6 flex min-h-8 flex-wrap justify-between gap-3 ${item ? "items-start" : "items-center"}`}>
         <div className="min-w-0">
-          <h1 className="truncate text-[17px] font-semibold tracking-tight text-foreground">{title}</h1>
+          <h1 className={`truncate ${pageTitleClass(item)}`}>{title}</h1>
           {subtitle ? <p className="mt-0.5 text-[12.5px] text-muted-foreground">{subtitle}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
