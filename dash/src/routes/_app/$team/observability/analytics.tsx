@@ -226,7 +226,9 @@ function AnalyticsPage() {
       {view === "server" ? (
         <>
           {bar(
-            clusters.length > 1 ? (
+            // The cluster picker, also with one cluster, so the bar looks
+            // the same however many there are.
+            clusters.length ? (
               <FilterChip
                 icon={TreeStructureIcon}
                 label={clusters.find((c) => c.id === cluster)?.name ?? "All clusters"}
@@ -236,20 +238,6 @@ function AnalyticsPage() {
                 value={cluster}
                 onChange={(v) => setFilter({ cluster: v === "all" ? undefined : v })}
               />
-            ) : clusters[0] ? (
-              // One cluster: nothing to pick, so say what's shown.
-              <span className="inline-flex h-7 items-center gap-1.5 px-2 text-[12px] text-muted-foreground">
-                <TreeStructureIcon size={13} />
-                <span className="font-medium text-foreground">
-                  {clusters[0].name}
-                </span>
-                <Badge>
-                  {plural(
-                    s.servers.filter((n) => n.clusterId === clusters[0].id).length,
-                    "server",
-                  )}
-                </Badge>
-              </span>
             ) : null,
           )}
           <ServerMetrics
