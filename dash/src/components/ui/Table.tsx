@@ -160,7 +160,7 @@ export function sortBy<T, K extends string>(
 
 /**
  * Route-backed tabs: one item's sections (a project, service, cluster…) as
- * underline tabs, or with `pill` a team's own sections (settings, clusters).
+ * underline tabs, or with `pill` team settings.
  * `exact` marks tabs that match only their own path.
  */
 export function RouteTabs({
