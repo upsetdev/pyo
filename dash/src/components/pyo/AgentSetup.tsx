@@ -2,18 +2,23 @@ import { CheckIcon, XIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { siClaude, siGithubcopilot, siGooglegemini, siOpenai } from "simple-icons";
 import { BrandMark } from "~/components/pyo/common";
+import { useHosted } from "~/components/pyo/Managed";
 import { fetchMeta } from "~/lib/pyo/backend";
 import { copyText } from "~/lib/pyo/clipboard";
+import { currentSlug } from "~/lib/pyo/paths";
 import { useQuery } from "~/lib/pyo/query";
 import { usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 
 // "Add Pyo to your agent": copies a prompt for a coding agent (Claude Code,
 // Codex, Gemini, Copilot…). It points the agent at pyo.dev/llms.txt, which
-// has the steps, and names this Pyo's address, as it reports it.
+// has the steps, and names this Pyo's address, as it reports it. On Pyo
+// Cloud it says so and names the team, since an account can have several.
 
 /** What the agent is told to do, for the Pyo at `url`. */
-export function agentPrompt(url: string) {
+export function agentPrompt(url: string, cloud?: { team: string }) {
+  if (cloud)
+    return `Read https://pyo.dev/llms.txt and set up Pyo for me. I use Pyo Cloud, and my team is ${cloud.team}. My Pyo is at ${url}`;
   return `Read https://pyo.dev/llms.txt and set up Pyo for me. My Pyo is at ${url}`;
 }
 
@@ -30,6 +35,8 @@ const DISMISSED = "pyo.addToAgent.dismissed";
 export function AddToAgent() {
   const s = usePyo();
   const meta = useQuery("meta", fetchMeta);
+  const hosted = useHosted();
+  const team = currentSlug();
   const [copied, setCopied] = useState(false);
   const [hover, setHover] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
@@ -47,7 +54,7 @@ export function AddToAgent() {
   ).replace(/\/$/, "");
   const copy = async () => {
     try {
-      await copyText(agentPrompt(url));
+      await copyText(agentPrompt(url, hosted && team ? { team } : undefined));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
