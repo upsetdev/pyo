@@ -308,7 +308,7 @@ function EnginePicker({ onPick }: { onPick: (e: DbEngine) => void }) {
             key={k}
             type="button"
             onClick={() => onPick(k)}
-            className="flex items-center gap-3 rounded-[14px] border border-card-border bg-card p-3 text-left transition-colors hover:border-border-strong/70 hover:bg-accent/40"
+            className="flex items-center gap-3 rounded-[14px] border border-card-border bg-card p-3 text-left transition-colors hover:border-input-hover hover:bg-accent/40"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60">
               <BrandMark icon={e.icon} size={18} />
