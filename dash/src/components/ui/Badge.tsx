@@ -30,6 +30,26 @@ const dotClass: Record<Tone, string> = {
   progress: "bg-primary text-primary dark:bg-info dark:text-info animate-pulse-dot",
 };
 
+/** A title with its count as a label beside it: "MySQL" then a "1" badge. */
+export function TitleCount({
+  children,
+  n,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  n: number;
+  tone?: Tone;
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <span className="truncate">{children}</span>
+      <Badge tone={tone} className="shrink-0 tabular-nums">
+        {n}
+      </Badge>
+    </span>
+  );
+}
+
 export function Badge({
   tone = "neutral",
   children,

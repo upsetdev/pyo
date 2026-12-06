@@ -28,7 +28,7 @@ import {
   ViewToggle,
 } from "~/components/pyo/ProjectCard";
 import { collectIssues } from "~/components/pyo/widgets";
-import { DeletingStatus, ServiceStatusBadge } from "~/components/ui/Badge";
+import { DeletingStatus, ServiceStatusBadge, TitleCount } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Section } from "~/components/ui/Grouped";
@@ -262,7 +262,7 @@ function ProjectOverview() {
       </Section>
 
       {issues.length ? (
-        <Section label={`Issues · ${issues.length}`} icon={WarningIcon} tone="danger">
+        <Section label={<TitleCount n={issues.length} tone="danger">Issues</TitleCount>} icon={WarningIcon} tone="danger">
           <IssueRows issues={issues} />
         </Section>
       ) : null}

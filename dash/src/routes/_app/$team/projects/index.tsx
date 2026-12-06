@@ -7,6 +7,7 @@ import {
   SortAscendingIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
+import { TitleCount } from "~/components/ui/Badge";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { DeleteProjectDialog } from "~/components/pyo/VolumeDialogs";
 import { copyIdItem } from "~/components/pyo/copyId";
@@ -120,7 +121,7 @@ function ProjectsPage() {
   return (
     <GroupedPage
       wide
-      title={all.length ? `Projects · ${all.length}` : "Projects"}
+      title={all.length ? <TitleCount n={all.length}>Projects</TitleCount> : "Projects"}
       actions={
         <>
           {all.length ? (
