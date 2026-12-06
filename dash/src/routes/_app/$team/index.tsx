@@ -15,9 +15,9 @@ import {
   MagnifyingGlassIcon,
   PlusIcon,
   RocketLaunchIcon,
-  StackIcon,
 } from "@phosphor-icons/react";
-import { Footnotes, Group, GroupedPage, Row, Section, Stat } from "~/components/ui/Grouped";
+import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { useState } from "react";
 import { deployStatus } from "~/components/pyo/lists";
@@ -142,34 +142,23 @@ function OverviewPage() {
       <RemoteAccessNote />
       <FirstRunChecklist s={s} />
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Stat
-          icon={StackIcon}
+      <StatGrid cols="sm:grid-cols-3">
+        <StatTile
+          label={apps.length === 1 ? "Service running" : "Services running"}
           value={`${running} of ${apps.length}`}
-          label={apps.length === 1 ? "service running" : "services running"}
-          tone={<Dot tone={running < apps.length ? "warning" : "success"} />}
+          beside={<Dot tone={running < apps.length ? "warning" : "success"} />}
         />
-        <Stat
-          icon={HardDrivesIcon}
+        <StatTile
+          label={nodes.total === 1 ? "Server online" : "Servers online"}
           value={`${nodes.ready} of ${nodes.total}`}
-          label={nodes.total === 1 ? "server online" : "servers online"}
-          tone={<Dot tone={nodes.ready < nodes.total ? "warning" : "success"} />}
+          beside={<Dot tone={nodes.ready < nodes.total ? "warning" : "success"} />}
         />
-        <Stat
-          icon={RocketLaunchIcon}
+        <StatTile
+          label="Last deploy"
           value={lastDeploy ? timeAgo(lastDeploy.createdAt) : "None yet"}
-          label={
-            lastDeploy ? (
-              <LabelRow>
-                Last deploy
-                <Badge>{apps.find((a) => a.id === lastDeploy.serviceId)?.name ?? "deleted service"}</Badge>
-              </LabelRow>
-            ) : (
-              "Last deploy"
-            )
-          }
+          sub={lastDeploy ? (apps.find((a) => a.id === lastDeploy.serviceId)?.name ?? "deleted service") : undefined}
         />
-      </div>
+      </StatGrid>
 
       <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-7">
@@ -434,45 +423,26 @@ function Pulse({ team, hasSites }: { team: string; hasSites: boolean }) {
         </AppLink>
       }
     >
-      <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-frame-border bg-muted lg:grid-cols-4">
-        {tiles.map((t, i) => (
-          <Link
+      <StatGrid>
+        {tiles.map((t) => (
+          <StatTile
             key={t.label}
-            to="/$team/observability/analytics"
-            params={{ team: currentSlug() }}
-            search={t.server ? { view: "server" } : {}}
-            className={`group flex min-w-0 flex-col gap-2 overflow-hidden border-divider px-4 py-4 transition-colors hover:bg-accent/40 ${i % 2 === 0 ? "border-r" : ""} ${i < 2 ? "border-b lg:border-b-0" : ""} lg:border-r lg:last:border-r-0`}
-          >
-            <span className="flex items-baseline justify-between gap-2 text-[12.5px]">
-              <span className="font-medium text-muted-foreground">
-                {t.label}
-              </span>
-              <span className="text-[11.5px] text-muted-foreground/80">
-                {t.period}
-              </span>
-            </span>
-            {t.loading ? (
-              <Skeleton className="h-7 w-20" />
-            ) : (
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-[22px] font-semibold tabular-nums tracking-tight">
-                  {t.value}
+            href={t.server ? "/observability/analytics?view=server" : "/observability/analytics"}
+            label={t.label}
+            hint={t.period}
+            value={t.loading ? <Skeleton className="h-7 w-20" /> : t.value}
+            beside={
+              !t.loading && t.trend !== undefined && Number.isFinite(t.trend) ? (
+                <span
+                  className={`text-[11.5px] font-medium tabular-nums ${Math.abs(t.trend) < 0.005 ? "text-muted-foreground" : t.trend > 0 ? "text-success" : "text-destructive"}`}
+                >
+                  {t.trend > 0 ? "+" : ""}
+                  {Math.round(t.trend * 100)}%
                 </span>
-                {t.trend !== undefined && Number.isFinite(t.trend) ? (
-                  <span
-                    className={`text-[11.5px] font-medium tabular-nums ${Math.abs(t.trend) < 0.005 ? "text-muted-foreground" : t.trend > 0 ? "text-success" : "text-destructive"}`}
-                  >
-                    {t.trend > 0 ? "+" : ""}
-                    {Math.round(t.trend * 100)}%
-                  </span>
-                ) : null}
-                {t.sub ? (
-                  <span className="text-[12px] tabular-nums text-muted-foreground">
-                    {t.sub}
-                  </span>
-                ) : null}
-              </span>
-            )}
+              ) : null
+            }
+            sub={t.loading ? undefined : (t.sub ?? "\u00a0")}
+          >
             <span className="block h-7">
               {t.values.length > 1 ? (
                 <Sparkline
@@ -485,9 +455,9 @@ function Pulse({ team, hasSites }: { team: string; hasSites: boolean }) {
                 />
               ) : null}
             </span>
-          </Link>
+          </StatTile>
         ))}
-      </div>
+      </StatGrid>
       <Footnotes items={[{ icon: InfoIcon, text: "Traffic over the last 7 days, usage over 24 hours." }]} />
     </Section>
   );
