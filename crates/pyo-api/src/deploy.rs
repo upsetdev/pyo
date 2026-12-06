@@ -148,6 +148,7 @@ fn build_job(
         clone_username: None,
         upload_site,
         site_on_cluster: false,
+        site_storage: false,
         source_upload: None,
     };
     if let Some(u) = upload {

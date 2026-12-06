@@ -35,6 +35,22 @@
 //!   or after `PYO_DATABASE_IMPORT_RETENTION_HOURS` (24) unless an import
 //!   is using it. So does one never finished, whichever way it was sent,
 //!   after the same hours. One never started goes once its URL expired.
+//! - **Files on the cluster:** an upload that names its cluster
+//!   (`clusterId`) goes to that cluster's Pyo Storage instead (storage.rs),
+//!   on any Pyo, and must where Pyo has no store of its own (Pyo Cloud).
+//!   Pyo Storage is installed for it if it isn't (a plain "starting" answer
+//!   until it takes files), and an upload bigger than its server's free
+//!   disk allows is refused up front ([`fits`]). Each part goes on as it
+//!   arrives, through memory only: the agent is asked to take it
+//!   (`ImportFile`), dials back to `/api/agent/v1/database-imports/transfers/<id>`,
+//!   and this process sends it the part's bytes over that socket. With
+//!   several web replicas the agent may land on another one, which hands
+//!   its socket to this one as a terminal's is (terminal.rs `hand_over`).
+//!   The agent checks each part's size and SHA-256 and stores it in a
+//!   multipart upload, joined at the end. The sizes, order, hash so far
+//!   and the look at the file's start are the same as for Pyo's own
+//!   store. The import's Job reads the file with a URL the agent presigns
+//!   (no token), and the agent deletes it when Pyo says (`DeleteImportFile`).
 
 use crate::error::Json;
 use crate::error::Query;
@@ -50,8 +66,8 @@ use axum::{
 };
 use futures::StreamExt;
 use pyo_proto::{
-    Command, CommandResult, EnvVar, NamedSecret,
-    dbimport::{Connection, ImportCheck, Target},
+    Command, CommandResult, EnvVar, ImportFilePart, ImportFileStep, NamedSecret,
+    dbimport::{Connection, ImportCheck, Target as CheckTarget},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -86,9 +102,12 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-/// For the import Jobs on the clusters: the uploaded dump.
+/// For the import Jobs on the clusters: the uploaded dump. For the agents:
+/// a part's bytes on their way into the cluster's Pyo Storage.
 pub fn agent_routes() -> Router<AppState> {
-    Router::new().route("/database-imports/{id}/dump", get(dump))
+    Router::new()
+        .route("/database-imports/{id}/dump", get(dump))
+        .route("/database-imports/transfers/{id}", get(transfer_side))
 }
 
 const GIB: u64 = 1 << 30;
@@ -416,6 +435,19 @@ struct Upload {
     format: String,
     extensions: Value,
     source_version: String,
+    /// In this cluster's Pyo Storage, else in Pyo's own store.
+    cluster_id: Option<String>,
+}
+
+/// A file in one cluster's Pyo Storage can't be imported on another.
+fn same_cluster(u: &Upload, cluster_id: &str) -> ApiResult<()> {
+    match &u.cluster_id {
+        Some(c) if c != cluster_id => Err(bad(format!(
+            "{} is in another cluster's Pyo Storage. Upload it again for this database's cluster.",
+            u.file_name
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// What the checks found and what will be done: the source's `version`,
@@ -530,7 +562,7 @@ async fn plan(
     let (source, upload) = match (&req.url, &req.upload_id) {
         (Some(url), None) => (Some(parse_url(&req.engine, url)?), None),
         (None, Some(id)) => {
-            let u: Option<Upload> = sqlx::query_as("SELECT id, team_id, engine, file_name, size, format, extensions, source_version FROM pyo.database_import_uploads WHERE id = $1 AND state = 'uploaded'").bind(id).fetch_optional(&mut *tx).await?;
+            let u: Option<Upload> = sqlx::query_as("SELECT id, team_id, engine, file_name, size, format, extensions, source_version, cluster_id FROM pyo.database_import_uploads WHERE id = $1 AND state = 'uploaded'").bind(id).fetch_optional(&mut *tx).await?;
             let u = u.filter(|u| u.team_id == req.team_id).ok_or_else(|| {
                 bad("No such upload, or its file isn't sent yet (or it went): upload it again.")
             })?;
@@ -550,6 +582,7 @@ async fn plan(
                     }
                 )));
             }
+            same_cluster(&u, &into.cluster_id)?;
             (None, Some(u))
         }
         _ => {
@@ -563,7 +596,7 @@ async fn plan(
     // The cluster checks what it can reach.
     let mut found = json!({});
     if source.is_some() || into.existing {
-        let target = into.existing.then(|| Target {
+        let target = into.existing.then(|| CheckTarget {
             host: format!(
                 "{}-{}.{}.svc.cluster.local",
                 into.name,
@@ -931,9 +964,12 @@ pub async fn retry(
         String::new()
     };
     let upload: Option<Upload> = match &upload_id {
-        Some(u) => sqlx::query_as("SELECT id, team_id, engine, file_name, size, format, extensions, source_version FROM pyo.database_import_uploads WHERE id = $1 AND state = 'uploaded'").bind(u).fetch_optional(&mut *tx).await?,
+        Some(u) => sqlx::query_as("SELECT id, team_id, engine, file_name, size, format, extensions, source_version, cluster_id FROM pyo.database_import_uploads WHERE id = $1 AND state = 'uploaded'").bind(u).fetch_optional(&mut *tx).await?,
         None => None,
     };
+    if let Some(u) = &upload {
+        same_cluster(u, &t.cluster_id)?;
+    }
     if source == "file" && upload.is_none() {
         return Err(ApiError::conflict(format!(
             "The dump is gone: files are kept {}. Upload it again.",
@@ -953,7 +989,7 @@ pub async fn retry(
             namespace: t.namespace.clone(),
             engine: t.engine.clone(),
             source: conn.clone(),
-            target: (!new_database || t.engine == "mysql" || source == "file").then(|| Target {
+            target: (!new_database || t.engine == "mysql" || source == "file").then(|| CheckTarget {
                 host: format!(
                     "{}-{}.{}.svc.cluster.local",
                     t.name,
@@ -1149,9 +1185,10 @@ pub(crate) async fn spec_part(
     database_id: &str,
     database_name: &str,
 ) -> ApiResult<(Option<Value>, Option<NamedSecret>, Vec<String>)> {
-    let row: Option<(String, String, Value, String, String)> =
-        sqlx::query_as("SELECT state, source, spec, password, token FROM pyo.database_imports WHERE database_id = $1 ORDER BY created_at DESC LIMIT 1").bind(database_id).fetch_optional(&mut **tx).await?;
-    let Some((state, source, spec, password, token)) = row else {
+    type Row = (String, String, Value, String, String, Option<String>, Option<String>);
+    let row: Option<Row> =
+        sqlx::query_as("SELECT i.state, i.source, i.spec, i.password, i.token, i.upload_id, u.cluster_id FROM pyo.database_imports i LEFT JOIN pyo.database_import_uploads u ON u.id = i.upload_id WHERE i.database_id = $1 ORDER BY i.created_at DESC LIMIT 1").bind(database_id).fetch_optional(&mut **tx).await?;
+    let Some((state, source, spec, password, token, upload_id, on_cluster)) = row else {
         return Ok((None, None, vec![]));
     };
     let secret = format!("{database_name}-import");
@@ -1168,6 +1205,23 @@ pub(crate) async fn spec_part(
                 vault.open(&password).await?
             },
         }]
+    } else if let (Some(upload_id), Some(_)) = (&upload_id, &on_cluster) {
+        // In the cluster's Pyo Storage: the agent puts a presigned URL in,
+        // which the Job reads without a token.
+        vec![
+            EnvVar {
+                key: "url".into(),
+                value: format!(
+                    "{}{}",
+                    pyo_proto::system::STORAGE_DUMP_PREFIX,
+                    pyo_proto::system::storage_import_object(upload_id)
+                ),
+            },
+            EnvVar {
+                key: "token".into(),
+                value: String::new(),
+            },
+        ]
     } else {
         let id = spec["id"].as_str().unwrap_or("");
         vec![
@@ -1327,7 +1381,7 @@ impl Store {
         let Some((url, _, _)) = crate::backup::local_store() else {
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "This installation has no storage of its own for uploads. Import from a URL instead.",
+                "This installation keeps uploads in the cluster's Pyo Storage. Update the Pyo CLI, or import from a URL instead.",
             ));
         };
         let (access_key, secret) = crate::backupstore::team_login(db, team_id).await?;
@@ -1531,6 +1585,259 @@ impl Store {
     }
 }
 
+/// Where an upload's file goes: Pyo's own store, or its cluster's Pyo
+/// Storage through the cluster's agent.
+enum Target {
+    Own(Store),
+    Cluster(ClusterStore),
+}
+
+impl Target {
+    /// The upload's: its cluster's Pyo Storage when it names one.
+    async fn of(s: &AppState, team_id: &str, cluster_id: Option<&str>, upload_id: &str) -> ApiResult<Self> {
+        match cluster_id {
+            Some(c) => Ok(Target::Cluster(ClusterStore {
+                s: s.clone(),
+                cluster_id: c.to_owned(),
+                upload_id: upload_id.to_owned(),
+            })),
+            None => Ok(Target::Own(Store::for_team(&s.db, team_id).await?)),
+        }
+    }
+
+    async fn start_multipart(&self, key: &str) -> ApiResult<String> {
+        match self {
+            Target::Own(st) => st.start_multipart(key).await,
+            Target::Cluster(c) => c.start().await,
+        }
+    }
+
+    /// Part `n` (from 1): its ETag.
+    async fn put_part(&self, key: &str, upload_id: &str, n: u64, body: Vec<u8>) -> ApiResult<String> {
+        match self {
+            Target::Own(st) => st.put_part(key, upload_id, n, body).await.map_err(store_failed),
+            Target::Cluster(c) => c.put_part(upload_id, n, body).await,
+        }
+    }
+
+    async fn complete_multipart(&self, key: &str, upload_id: &str, etags: &[String]) -> ApiResult<()> {
+        match self {
+            Target::Own(st) => st
+                .complete_multipart(key, upload_id, etags)
+                .await
+                .map_err(store_failed),
+            Target::Cluster(c) => c.complete(upload_id, etags).await,
+        }
+    }
+
+    /// Drop a multipart upload: whether it's gone (on a cluster, whether
+    /// the agent was asked to).
+    async fn abort_multipart(&self, key: &str, upload_id: &str) -> bool {
+        match self {
+            Target::Own(st) => st.abort_multipart(key, upload_id).await,
+            Target::Cluster(c) => c.delete(upload_id).await.is_ok(),
+        }
+    }
+
+    async fn delete(&self, key: &str) -> ApiResult<()> {
+        match self {
+            Target::Own(st) => st.delete(key).await.map_err(store_failed),
+            Target::Cluster(c) => c.delete("").await,
+        }
+    }
+}
+
+/// How long the agent has to dial back for a part's bytes.
+const AGENT_WAIT: Duration = Duration::from_secs(20);
+/// How long a step on the cluster may take once the agent has it.
+const STEP_WAIT: Duration = Duration::from_secs(90);
+/// The bytes in each frame of a part sent to the agent.
+const FRAME: usize = 1 << 20;
+
+/// An upload's file in its cluster's Pyo Storage, through the cluster's
+/// agent (`ImportFile` commands). Nothing of it is kept here.
+struct ClusterStore {
+    s: AppState,
+    cluster_id: String,
+    upload_id: String,
+}
+
+fn agent_gone() -> ApiError {
+    ApiError::new(
+        StatusCode::GATEWAY_TIMEOUT,
+        "The cluster's agent didn't answer. Is the server online? Try again.",
+    )
+}
+
+impl ClusterStore {
+    /// Queue a command for the cluster's agent: its id.
+    async fn send(&self, command: Command) -> ApiResult<String> {
+        let mut tx = self.s.db.begin().await?;
+        let id = deploy::enqueue(&mut tx, &self.cluster_id, command).await?;
+        tx.commit().await?;
+        self.s.wake(&self.cluster_id).await;
+        Ok(id)
+    }
+
+    fn step(&self, step: ImportFilePart) -> Command {
+        Command::ImportFile(Box::new(ImportFileStep {
+            upload_id: self.upload_id.clone(),
+            step,
+        }))
+    }
+
+    /// The agent's answer to a command: its data, or why it failed.
+    async fn answer(&self, command_id: &str, wait: Duration) -> ApiResult<Value> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let row: Option<(String, Option<Value>)> =
+                sqlx::query_as("SELECT status, result FROM pyo.commands WHERE id = $1")
+                    .bind(command_id)
+                    .fetch_optional(&self.s.db)
+                    .await?;
+            if let Some((status, result)) = row
+                && (status == "done" || status == "failed")
+            {
+                let r: CommandResult = result
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                if !r.ok {
+                    tracing::info!(upload = %self.upload_id, error = r.message.as_deref().unwrap_or(""), "the cluster couldn't store an import's file");
+                    return Err(ApiError::new(
+                        StatusCode::BAD_GATEWAY,
+                        crate::storage::from_agent(
+                            r.message.as_deref(),
+                            "Couldn't store the file on the cluster. Try again.",
+                        ),
+                    ));
+                }
+                return Ok(r.data.unwrap_or_default());
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err(agent_gone());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn start(&self) -> ApiResult<String> {
+        let id = self.send(self.step(ImportFilePart::Start)).await?;
+        let data = self.answer(&id, STEP_WAIT).await?;
+        data["multipart"]
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "Couldn't store the file. Try again."))
+    }
+
+    /// Part `n` (from 1): the agent dials back for its bytes, which go
+    /// from memory onto the socket, and stores it. Its ETag.
+    async fn put_part(&self, multipart: &str, n: u64, body: Vec<u8>) -> ApiResult<String> {
+        use futures::SinkExt;
+        use sha2::Digest;
+        let session = crate::ids::new_id("ixf");
+        sqlx::query("INSERT INTO pyo.import_transfers (id, cluster_id, upload_id, relay) VALUES ($1, $2, $3, $4)")
+            .bind(&session)
+            .bind(&self.cluster_id)
+            .bind(&self.upload_id)
+            .bind(&self.s.config.relay_addr)
+            .execute(&self.s.db)
+            .await?;
+        let (waiting, socket) = tokio::sync::oneshot::channel();
+        self.s.terminals.lock().await.insert(session.clone(), waiting);
+        let step = ImportFilePart::Part {
+            session_id: session.clone(),
+            multipart: multipart.to_owned(),
+            number: n as u32,
+            size: body.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(&body)),
+        };
+        let sent = self.send(self.step(step)).await;
+        let agent = match sent {
+            Ok(_) => tokio::time::timeout(AGENT_WAIT, socket).await.ok().and_then(Result::ok),
+            Err(_) => None,
+        };
+        self.s.terminals.lock().await.remove(&session);
+        let _ = sqlx::query("DELETE FROM pyo.import_transfers WHERE id = $1 OR created_at < now() - interval '1 hour'")
+            .bind(&session)
+            .execute(&self.s.db)
+            .await;
+        let command_id = sent?;
+        let mut ws = agent.ok_or_else(agent_gone)?;
+        let bytes = Bytes::from(body);
+        let mut at = 0;
+        while at < bytes.len() {
+            let end = (at + FRAME).min(bytes.len());
+            ws.send(axum::extract::ws::Message::Binary(bytes.slice(at..end)))
+                .await
+                .map_err(|_| agent_gone())?;
+            at = end;
+        }
+        ws.send(axum::extract::ws::Message::text("end"))
+            .await
+            .map_err(|_| agent_gone())?;
+        // Open until the agent stored it: it closes its end then.
+        let data = self.answer(&command_id, STEP_WAIT).await;
+        let _ = ws.close().await;
+        Ok(data?["etag"].as_str().unwrap_or("").to_owned())
+    }
+
+    async fn complete(&self, multipart: &str, etags: &[String]) -> ApiResult<()> {
+        let id = self
+            .send(self.step(ImportFilePart::Complete {
+                multipart: multipart.to_owned(),
+                etags: etags.to_vec(),
+            }))
+            .await?;
+        self.answer(&id, STEP_WAIT).await.map(|_| ())
+    }
+
+    /// The agent deletes the file (and an unfinished upload's parts) when
+    /// it gets to it: a queued command, kept until it's connected.
+    async fn delete(&self, multipart: &str) -> ApiResult<()> {
+        self.send(Command::DeleteImportFile {
+            upload_id: self.upload_id.clone(),
+            multipart: multipart.to_owned(),
+        })
+        .await
+        .map(|_| ())
+    }
+}
+
+/// GET /api/agent/v1/database-imports/transfers/{id} (WebSocket): the
+/// agent's end of a part's transfer, for this cluster's own transfers
+/// only, a minute at most after it was asked.
+async fn transfer_side(
+    State(s): State<AppState>,
+    cluster: crate::agent::AgentCluster,
+    Path(id): Path<String>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT relay FROM pyo.import_transfers WHERE id = $1 AND cluster_id = $2 AND created_at > now() - interval '1 minute'",
+    )
+    .bind(&id)
+    .bind(&cluster.id)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((relay,)) = row else {
+        return Err(ApiError::not_found("Upload"));
+    };
+    crate::terminal::hand_over(&s, &id, relay, ws, "Upload").await
+}
+
+/// Room an import needs on the cluster's disk besides the file: the
+/// Postgres Job's copy of it, and a margin for the server.
+const DISK_MARGIN: u64 = 2 * GIB;
+
+/// Whether a file of `size` bytes fits on a disk with `free` bytes free:
+/// the file in Pyo Storage, the import Job's copy of it (Postgres fetches
+/// it whole), and [`DISK_MARGIN`]. A disk not measured yet (`total` 0)
+/// isn't held against it.
+fn fits(size: u64, free: u64, total: u64) -> bool {
+    total == 0 || size.saturating_mul(2).saturating_add(DISK_MARGIN) <= free
+}
+
 /// What a dump's start says: the extensions it makes and the version it
 /// was dumped from.
 pub fn sniff(engine: &str, text: &[u8]) -> (Vec<String>, String) {
@@ -1607,6 +1914,10 @@ pub struct NewUpload {
     /// Its media type, if any. It comes back in `headers`.
     #[serde(default)]
     content_type: Option<String>,
+    /// The cluster of the database it's for: the file goes to that
+    /// cluster's Pyo Storage. Needed where Pyo has no storage of its own.
+    #[serde(default)]
+    cluster_id: Option<String>,
 }
 
 /// Where and how to send an upload's file.
@@ -1637,6 +1948,49 @@ fn upload_target(
     }
 }
 
+/// An upload into a cluster's Pyo Storage: the cluster is the team's, Pyo
+/// Storage takes files there (installed now if it isn't), the file fits
+/// on its disk, and the cluster's databases system reads a dump from it.
+async fn on_cluster(
+    tx: &mut Transaction<'_, Postgres>,
+    team_id: &str,
+    cluster_id: &str,
+    size: u64,
+) -> ApiResult<()> {
+    let team: Option<String> = sqlx::query_scalar("SELECT team_id FROM pyo.clusters WHERE id = $1")
+        .bind(cluster_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if team.as_deref() != Some(team_id) {
+        return Err(ApiError::not_found("Cluster"));
+    }
+    let ready = crate::storage::ensure(tx, cluster_id).await?;
+    if let Some(e) = ready.error() {
+        return Err(e);
+    }
+    if let crate::storage::Ready::Up { free, total } = ready
+        && !fits(size, free, total)
+    {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "The file is {}, and the cluster's server has {} of disk free. An import needs room for the file twice, and {} more. Free up disk on the server, or import a smaller dump.",
+                size_text(size),
+                size_text(free),
+                size_text(DISK_MARGIN)
+            ),
+        ));
+    }
+    // An older databases system's Job reads dumps only from Pyo.
+    if !crate::bundles::databases_current(tx, cluster_id).await? {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Pyo is updating databases on this cluster. Try again in a few minutes.",
+        ));
+    }
+    Ok(())
+}
+
 /// Start an upload
 ///
 /// The first step of uploading a dump to import: say what it is and get
@@ -1647,18 +2001,24 @@ fn upload_target(
 /// `completeDatabaseDumpUpload`, so no request is bigger than a proxy in
 /// front takes. Then call `startDatabaseImport` with `uploadId`. Postgres takes `.sql`, `.sql.gz`
 /// or a custom-format `.dump` (pg_dump -Fc). MySQL takes `.sql` or
-/// `.sql.gz` (mysqldump). The dump stays in the team's storage in Pyo until
-/// its import succeeds, or for `PYO_DATABASE_IMPORT_RETENTION_HOURS` (24 by
-/// default) when unused. At most `PYO_DATABASE_IMPORT_MAX_BYTES` (10 GiB by
-/// default). Owners and admins.
+/// `.sql.gz` (mysqldump). With `clusterId` (the database's cluster) the
+/// dump goes to that cluster's Pyo Storage, which Pyo installs there first
+/// if it isn't yet: a 503 says it's starting, try again in a minute.
+/// Without it, to the team's storage in Pyo, where Pyo has its own. The
+/// dump stays until its import succeeds, or for
+/// `PYO_DATABASE_IMPORT_RETENTION_HOURS` (24 by default) when unused. At
+/// most `PYO_DATABASE_IMPORT_MAX_BYTES` (10 GiB by default), and no more
+/// than the cluster's free disk allows. Owners and admins.
 #[utoipa::path(post, path = "/database-imports/uploads", operation_id = "createDatabaseDumpUpload", tag = "Databases",
     request_body = NewUpload,
     responses(
         (status = 200, description = "`uploadId` (for `startDatabaseImport`), and where to send the file: `uploadUrl` (relative to your Pyo's address when it starts with `/`), `method` (\"PUT\"), `headers` (send exactly these) and `expiresAt` (start sending before it). For parts: `partSize` (bytes in each part but the last) and `parts` (how many).", body = Object),
         (status = 400, description = "Not a file Pyo can import, by its name, or empty.", body = ErrorBody),
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can't make changes.", body = ErrorBody),
-        (status = 413, description = "Bigger than this installation takes.", body = ErrorBody),
-        (status = 503, description = "This installation has no storage for uploads.", body = ErrorBody),
+        (status = 404, description = "No such cluster in the team.", body = ErrorBody),
+        (status = 409, description = "The cluster's agent is too old for Pyo Storage, or its install needs the connect command again.", body = ErrorBody),
+        (status = 413, description = "Bigger than this installation takes, or than the cluster's free disk allows.", body = ErrorBody),
+        (status = 503, description = "Pyo Storage is starting on the cluster (try again in a minute), or, without `clusterId`, this installation has no storage for uploads.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub async fn create_upload(
@@ -1702,11 +2062,21 @@ pub async fn create_upload(
         })
         .unwrap_or("application/octet-stream")
         .to_owned();
+    let cluster_id = req
+        .cluster_id
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
     let mut tx = s.db.begin().await?;
     admin(&mut tx, &user, &req.team_id).await?;
+    if let Some(c) = &cluster_id {
+        on_cluster(&mut tx, &req.team_id, c, req.size).await?;
+    }
     tx.commit().await?;
-    // Fails early when there's no store.
-    Store::for_team(&s.db, &req.team_id).await?;
+    if cluster_id.is_none() {
+        // Fails early when there's no store.
+        Store::for_team(&s.db, &req.team_id).await?;
+    }
     let id = crate::ids::new_id("upl");
     let token = crate::ids::secret_token();
     let now_ms = std::time::SystemTime::now()
@@ -1715,8 +2085,8 @@ pub async fn create_upload(
         .unwrap_or(0);
     let expires_at = now_ms + UPLOAD_URL_SECS * 1000;
     sqlx::query(
-        "INSERT INTO pyo.database_import_uploads (id, team_id, engine, file_name, size, content_type, format, token_hash, token_expires_at, object_key, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint / 1000.0), $10, $11)",
+        "INSERT INTO pyo.database_import_uploads (id, team_id, engine, file_name, size, content_type, format, token_hash, token_expires_at, object_key, created_by, cluster_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint / 1000.0), $10, $11, $12)",
     )
     .bind(&id)
     .bind(&req.team_id)
@@ -1727,8 +2097,9 @@ pub async fn create_upload(
     .bind(format)
     .bind(crate::ids::sha256_hex(&token))
     .bind(expires_at)
-    .bind(format!("imports/{id}"))
+    .bind(pyo_proto::system::storage_import_object(&id))
     .bind(&user.name)
+    .bind(&cluster_id)
     .execute(&s.db)
     .await?;
     let t = upload_target(&id, &token, &content_type, expires_at);
@@ -1752,6 +2123,7 @@ struct Claimed {
     size: i64,
     format: String,
     object_key: String,
+    cluster_id: Option<String>,
 }
 
 /// Send an upload's file
@@ -1781,7 +2153,7 @@ pub async fn upload_content(
     let claimed: Option<Claimed> = sqlx::query_as(
         "UPDATE pyo.database_import_uploads SET state = 'uploading', token_hash = NULL
           WHERE id = $1 AND token_hash = $2 AND state = 'pending' AND token_expires_at > now()
-          RETURNING team_id, engine, size, format, object_key",
+          RETURNING team_id, engine, size, format, object_key, cluster_id",
     )
     .bind(&id)
     .bind(crate::ids::sha256_hex(&q.token))
@@ -1792,7 +2164,7 @@ pub async fn upload_content(
             "This upload URL is wrong, used already or expired: start the upload again.",
         ));
     };
-    let result = store_file(&s.db, &id, &u, &headers, body).await;
+    let result = store_file(&s, &id, &u, &headers, body).await;
     if let Err(e) = &result {
         tracing::info!(upload = %id, error = %e.message, "an import's upload failed");
         let _ = sqlx::query(
@@ -1835,12 +2207,13 @@ fn head_of(first_part: &[u8]) -> Vec<u8> {
 /// Stream the file into the store (multipart), check it, and mark the
 /// upload "uploaded"; on an error, the store's upload is aborted.
 async fn store_file(
-    db: &PgPool,
+    s: &AppState,
     id: &str,
     u: &Claimed,
     headers: &HeaderMap,
     body: Body,
 ) -> ApiResult<Json<Value>> {
+    let db = &s.db;
     use sha2::Digest;
     let size = u.size as u64;
     let mismatch = |got: u64| {
@@ -1856,7 +2229,7 @@ async fn store_file(
     {
         return Err(mismatch(len));
     }
-    let store = Store::for_team(db, &u.team_id).await?;
+    let store = Target::of(s, &u.team_id, u.cluster_id.as_deref(), id).await?;
     let key = u.object_key.as_str();
     let upload_id = store.start_multipart(key).await?;
     // For the sweeper, should this process stop half-way.
@@ -1910,8 +2283,7 @@ async fn store_file(
                 let part = std::mem::replace(&mut buf, Vec::with_capacity(PART));
                 let etag = store
                     .put_part(key, &upload_id, parts.len() as u64 + 1, part)
-                    .await
-                    .map_err(store_failed)?;
+                    .await?;
                 parts.push(etag);
             }
             if last {
@@ -1930,7 +2302,7 @@ async fn store_file(
     }
     if let Err(e) = store.complete_multipart(key, &upload_id, &parts).await {
         let _ = abort().await;
-        return Err(store_failed(e));
+        return Err(e);
     }
     // What was decompressed (a file cut off past the start is fine).
     if let Some(mut d) = gz {
@@ -2003,6 +2375,7 @@ fn load_hash(b: &[u8]) -> Option<sha2::Sha256> {
 #[derive(sqlx::FromRow)]
 struct Parted {
     team_id: String,
+    cluster_id: Option<String>,
     engine: Option<String>,
     size: i64,
     format: String,
@@ -2022,7 +2395,7 @@ struct Parted {
 
 macro_rules! parted {
     () => {
-        "SELECT team_id, engine, size, format, object_key, state, (state = 'pending' AND token_expires_at > now()) AS open,
+        "SELECT team_id, cluster_id, engine, size, format, object_key, state, (state = 'pending' AND token_expires_at > now()) AS open,
                 multipart_id, parts_received, hash_state, last_part_sha256, etags, sha256, extensions, source_version
            FROM pyo.database_import_uploads WHERE id = $1"
     };
@@ -2145,7 +2518,7 @@ pub async fn upload_part(
         (h, u.extensions.clone(), u.source_version.clone())
     };
     hash.update(&body);
-    let store = Store::for_team(&s.db, &u.team_id).await?;
+    let store = Target::of(&s, &u.team_id, u.cluster_id.as_deref(), &id).await?;
     let multipart = if n == 0 {
         store.start_multipart(&u.object_key).await?
     } else {
@@ -2160,7 +2533,7 @@ pub async fn upload_part(
             if n == 0 {
                 store.abort_multipart(&u.object_key, &multipart).await;
             }
-            return Err(store_failed(e));
+            return Err(e);
         }
     };
     sqlx::query(
@@ -2290,7 +2663,7 @@ pub async fn complete_upload(
         .and_then(load_hash)
         .map(|h| hex::encode(h.finalize()))
         .ok_or_else(|| ApiError::from(anyhow::anyhow!("an upload's saved hash is unreadable")))?;
-    let store = Store::for_team(&s.db, &u.team_id).await?;
+    let store = Target::of(&s, &u.team_id, u.cluster_id.as_deref(), &id).await?;
     if want.as_ref().is_some_and(|w| *w != sha256) {
         // Gone now, or left for the sweeper when the store can't be reached.
         if store.abort_multipart(&u.object_key, &u.multipart_id).await {
@@ -2307,8 +2680,7 @@ pub async fn complete_upload(
     let etags: Vec<String> = serde_json::from_value(u.etags.clone()).unwrap_or_default();
     store
         .complete_multipart(&u.object_key, &u.multipart_id, &etags)
-        .await
-        .map_err(store_failed)?;
+        .await?;
     sqlx::query(
         "UPDATE pyo.database_import_uploads SET state = 'uploaded', sha256 = $2, multipart_id = '', hash_state = NULL, uploaded_at = now()
           WHERE id = $1",
@@ -2360,12 +2732,10 @@ async fn dump(
             )
         })?;
     if !res.status().is_success() {
+        tracing::warn!(status = %res.status(), "couldn't read an import's file from the store");
         return Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
-            format!(
-                "Couldn't read the file: the store answered {}",
-                res.status()
-            ),
+            "Couldn't read the file. Try again.",
         ));
     }
     let len = res.content_length();
@@ -2382,10 +2752,11 @@ async fn dump(
 /// Files whose import succeeded, or unused past the retention, go (with
 /// the other clean-ups, every few minutes); so do uploads whose URL expired
 /// unused, and ones never finished within the retention (the store's
-/// multipart upload aborted).
+/// multipart upload aborted). One in a cluster's Pyo Storage is deleted by
+/// the cluster's agent.
 pub async fn sweep(db: &PgPool) -> anyhow::Result<()> {
-    let gone: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT u.id, u.team_id, u.object_key, u.multipart_id FROM pyo.database_import_uploads u
+    let gone: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT u.id, u.team_id, u.object_key, u.multipart_id, u.cluster_id FROM pyo.database_import_uploads u
           WHERE (u.state = 'pending' AND u.token_expires_at < now())
              OR (u.state = 'uploading' AND u.created_at < now() - make_interval(hours => $1))
              OR (u.state = 'uploaded' AND EXISTS (SELECT 1 FROM pyo.database_imports i WHERE i.upload_id = u.id AND i.state = 'succeeded'))
@@ -2395,7 +2766,29 @@ pub async fn sweep(db: &PgPool) -> anyhow::Result<()> {
     .bind(retention_hours() as i32)
     .fetch_all(db)
     .await?;
-    for (id, team, key, multipart) in gone {
+    for (id, team, key, multipart, cluster) in gone {
+        // In a cluster's Pyo Storage: its agent deletes it when it gets the
+        // command (kept until it's connected).
+        if let Some(cluster) = cluster {
+            let mut tx = db.begin().await?;
+            deploy::enqueue(
+                &mut tx,
+                &cluster,
+                Command::DeleteImportFile {
+                    upload_id: id.clone(),
+                    multipart,
+                },
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!(e.message))?;
+            sqlx::query("DELETE FROM pyo.database_import_uploads WHERE id = $1")
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            tracing::info!(upload = %id, "asked the cluster to delete an import's file");
+            continue;
+        }
         let store = match Store::for_team(db, &team).await {
             Ok(s) => s,
             Err(e) => {
@@ -2593,6 +2986,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_file_on_a_cluster_needs_room_and_stays_there() {
+        // The file twice and the margin.
+        assert!(fits(GIB, 4 * GIB, 100 * GIB));
+        assert!(!fits(GIB, 4 * GIB - 1, 100 * GIB));
+        assert!(!fits(10 * GIB, 15 * GIB, 100 * GIB));
+        // A disk not measured yet isn't held against it.
+        assert!(fits(10 * GIB, 0, 0));
+        assert!(!fits(u64::MAX, u64::MAX - 1, u64::MAX));
+        let u = Upload {
+            id: "upl_1".into(),
+            team_id: "team_1".into(),
+            engine: None,
+            file_name: "shop.sql".into(),
+            size: 1,
+            format: "sql".into(),
+            extensions: json!([]),
+            source_version: String::new(),
+            cluster_id: Some("cl_1".into()),
+        };
+        assert!(same_cluster(&u, "cl_1").is_ok());
+        let e = same_cluster(&u, "cl_2").unwrap_err();
+        assert!(e.message.contains("another cluster's Pyo Storage"), "{}", e.message);
+        // One in Pyo's own store goes anywhere.
+        assert!(same_cluster(&Upload { cluster_id: None, ..u }, "cl_2").is_ok());
+    }
+
     /// A stand-in for Pyo's store (Garage's S3 API): multipart uploads and
     /// objects, in memory. Signatures aren't checked.
     #[derive(Default)]
@@ -2783,6 +3203,7 @@ mod tests {
                 filename: name.into(),
                 size: size as u64,
                 content_type: None,
+                cluster_id: None,
             };
             let start = |who: &User, name: &str, size: usize| {
                 create_upload(

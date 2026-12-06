@@ -82,8 +82,9 @@ pub struct Cache {
     dir: PathBuf,
     login: PathBuf,
     /// Its key to the cluster's store (a folder with `key-id` and
-    /// `secret`) and the store's address, where the cluster has one.
-    store: Option<(PathBuf, String)>,
+    /// `secret`) and the stores' addresses, tried in order: Pyo Storage,
+    /// then the old store beside `pyo-static`, while the files move.
+    store: Option<(PathBuf, Vec<String>)>,
     http: reqwest::Client,
     deploys: Mutex<HashMap<String, Arc<Deploy>>>,
     /// One load per deploy at a time.
@@ -146,9 +147,10 @@ impl Cache {
         })
     }
 
-    /// Reads files in the cluster's store at `base` with the key in `dir`.
-    pub fn with_store(mut self, dir: PathBuf, base: String) -> Self {
-        self.store = Some((dir, base));
+    /// Reads files in the cluster's stores at `bases` (the first that has
+    /// a file) with the key in `dir`.
+    pub fn with_store(mut self, dir: PathBuf, bases: Vec<String>) -> Self {
+        self.store = Some((dir, bases));
         self
     }
 
@@ -156,7 +158,7 @@ impl Cache {
     /// `static_store_object`), with `pyo-static`'s key, re-read each time.
     async fn read_store(&self, deploy: &str, path: &str) -> anyhow::Result<reqwest::Response> {
         use pyo_proto::system::{STATIC_STORE_BUCKET, STATIC_STORE_REGION};
-        let (dir, base) = self.store.as_ref().context("this server has no key to its cluster's store")?;
+        let (dir, bases) = self.store.as_ref().context("this server has no key to its cluster's store")?;
         let read = |k: &str| {
             std::fs::read_to_string(dir.join(k))
                 .map(|s| s.trim().to_owned())
@@ -167,25 +169,31 @@ impl Cache {
             bail!("no key to the cluster's store yet (the pyo-static-store-read Secret is empty)");
         };
         let key = pyo_proto::s3::Key { id, secret };
-        let (url, headers) = pyo_proto::s3::signed(
-            "GET",
-            base,
-            STATIC_STORE_BUCKET,
-            &pyo_proto::system::static_store_object(deploy, path),
-            pyo_proto::s3::EMPTY_SHA256,
-            STATIC_STORE_REGION,
-            &key,
-        );
-        let res = headers
-            .into_iter()
-            .fold(self.http.get(&url), |r, (k, v)| r.header(k, v))
-            .timeout(Duration::from_secs(300))
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            bail!("the cluster's store answered {}", res.status());
+        let mut why = anyhow::anyhow!("this server has no address of its cluster's store");
+        for base in bases {
+            let (url, headers) = pyo_proto::s3::signed(
+                "GET",
+                base,
+                STATIC_STORE_BUCKET,
+                &pyo_proto::system::static_store_object(deploy, path),
+                pyo_proto::s3::EMPTY_SHA256,
+                STATIC_STORE_REGION,
+                &key,
+            );
+            let res = headers
+                .into_iter()
+                .fold(self.http.get(&url), |r, (k, v)| r.header(k, v))
+                .timeout(Duration::from_secs(300))
+                .send()
+                .await;
+            // Not there (or no such store here): the next one.
+            match res {
+                Ok(r) if r.status().is_success() => return Ok(r),
+                Ok(r) => why = anyhow::anyhow!("the cluster's store answered {}", r.status()),
+                Err(e) => why = e.into(),
+            }
         }
-        Ok(res)
+        Err(why)
     }
 
     /// Pyo's address and how to prove who this is, from the login Secret
@@ -636,6 +644,11 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, store).await.unwrap() });
+        // A store that doesn't have it (Pyo Storage before the files moved).
+        let empty = Router::new().fallback(|| async { axum::http::StatusCode::NOT_FOUND });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let empty_addr = listener.local_addr().unwrap();
+        let empty_server = tokio::spawn(async move { axum::serve(listener, empty).await.unwrap() });
 
         let dir = std::env::temp_dir().join(format!("pyo-static-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -645,7 +658,10 @@ mod tests {
         // No login to Pyo: the manifest is cached, the file is in the store.
         let cache = Cache::open(dir.join("cache"), dir.join("no-login"))
             .unwrap()
-            .with_store(dir.join("key"), format!("http://{addr}"));
+            .with_store(
+                dir.join("key"),
+                vec![format!("http://{empty_addr}"), format!("http://{addr}")],
+            );
         let manifest = SiteManifest {
             files: vec![SiteFile {
                 path: "index.html".into(),
@@ -664,6 +680,7 @@ mod tests {
         assert_eq!(asked[0].0, "/pyo-sites/sites/dpl_1/index.html");
         assert!(asked[0].1.as_deref().unwrap().contains("Credential=GKread/"));
         server.abort();
+        empty_server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

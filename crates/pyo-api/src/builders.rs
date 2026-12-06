@@ -234,6 +234,18 @@ async fn poll(
             job.site_on_cluster = job.upload_site
                 && crate::sites::store_on_cluster()
                 && on_deploys_cluster(&s.db, &b.id, &job.deployment_id).await?;
+            // Into Pyo Storage, or the old store while its files haven't
+            // moved (storage.rs).
+            if job.site_on_cluster {
+                let mut tx = s.db.begin().await?;
+                let deploy_cluster: String =
+                    sqlx::query_scalar("SELECT cluster_id FROM pyo.deployments WHERE id = $1")
+                        .bind(&job.deployment_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                job.site_storage = crate::storage::site_storage(&mut tx, &deploy_cluster).await?;
+                tx.commit().await?;
+            }
             crate::git::prepare_build(&s, &mut job).await;
             return Ok(Json(Some(job)));
         }

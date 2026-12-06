@@ -13,7 +13,9 @@
 //!   keys and makes the bucket: the builders' key reads and writes it,
 //!   `pyo-static`'s only reads. Each step only when needed.
 //! - [`keeper`] deletes the folders Pyo no longer keeps, from a list Pyo
-//!   signs for this cluster (api.rs `static_removed`), then says so.
+//!   signs for this cluster (api.rs `static_removed`), then says so. From
+//!   this store and from Pyo Storage (storage.rs), which takes this one's
+//!   place: a folder may be in both while the files move.
 
 use std::time::Duration;
 
@@ -53,7 +55,7 @@ pub(crate) async fn read(kube: &kube::Client, ns: &str, name: &str) -> anyhow::R
 /// A Secret of the agent's in pyo-system with these `fields`: what it
 /// holds, else made with `fresh` (the first made wins when two are made at
 /// once).
-async fn kept(
+pub(crate) async fn kept(
     kube: &kube::Client,
     name: &str,
     fields: &[&str],
@@ -101,7 +103,7 @@ fn fresh_keys() -> Map<String, Value> {
 }
 
 /// The store's secrets, kept in pyo-system ([`STATIC_STORE_KEYS`]).
-async fn store_keys(kube: &kube::Client) -> anyhow::Result<Map<String, Value>> {
+pub(crate) async fn store_keys(kube: &kube::Client) -> anyhow::Result<Map<String, Value>> {
     kept(
         kube,
         STATIC_STORE_KEYS,
@@ -134,14 +136,16 @@ fn bundle_secret(name: &str, keys: &Map<String, Value>) -> Option<Value> {
     }
 }
 
-/// Fills in the bundle's store Secrets from the kept secrets. Without them
-/// (pyo-system unreadable) they stay empty, and Garage waits for them.
+/// Fills in the bundle's store Secrets from the kept secrets: the old
+/// store's two, or only `pyo-static`'s read key where the files are in
+/// Pyo Storage (storage.rs). Without them (pyo-system unreadable) they
+/// stay empty, and Garage and `pyo-static` wait for them.
 pub async fn fill(agent: &Agent, bundle: &mut SystemBundle) {
-    if !bundle
-        .objects
-        .iter()
-        .any(|o| o["kind"] == "Secret" && o["metadata"]["name"] == STATIC_STORE_ADMIN)
-    {
+    if !bundle.objects.iter().any(|o| {
+        o["kind"] == "Secret"
+            && (o["metadata"]["name"] == STATIC_STORE_ADMIN
+                || o["metadata"]["name"] == STATIC_STORE_READ)
+    }) {
         return;
     }
     let keys = match store_keys(&agent.kube).await {
@@ -178,22 +182,22 @@ pub async fn write_key(kube: &kube::Client) -> anyhow::Result<Key> {
 }
 
 /// Whether this cluster has the store: its StatefulSet is there.
-async fn installed(kube: &kube::Client) -> anyhow::Result<bool> {
+pub(crate) async fn installed(kube: &kube::Client) -> anyhow::Result<bool> {
     Ok(Api::<StatefulSet>::namespaced(kube.clone(), STATIC_NS)
         .get_opt(STATIC_STORE_NAME)
         .await?
         .is_some())
 }
 
-/// The store's admin API (v2), with its token.
-struct Admin {
-    http: reqwest::Client,
-    base: String,
-    token: String,
+/// A store's admin API (v2), with its token.
+pub(crate) struct Admin {
+    pub http: reqwest::Client,
+    pub base: String,
+    pub token: String,
 }
 
 impl Admin {
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: reqwest::Method,
         endpoint: &str,
@@ -225,7 +229,7 @@ impl Admin {
         Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
     }
 
-    async fn ok(
+    pub(crate) async fn ok(
         &self,
         method: reqwest::Method,
         endpoint: &str,
@@ -254,19 +258,40 @@ fn in_layout(layout: &Value, node: &str) -> bool {
 /// bucket made, each key allowed what it may do. Each step only when
 /// needed, so it's safe to run again.
 pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
-    use reqwest::Method;
     let keys = store_keys(kube).await?;
     let token = keys["admin-token"].as_str().unwrap_or("").to_owned();
-    let read_key = Key {
-        id: keys["read-key-id"].as_str().unwrap_or("").to_owned(),
-        secret: keys["read-secret"].as_str().unwrap_or("").to_owned(),
-    };
     let write = write_key(kube).await?;
     let a = Admin {
         http: reqwest::Client::new(),
         base: pyo_proto::system::static_store_admin_url(),
         token,
     };
+    let read_key = read_key(&keys);
+    set_up(
+        &a,
+        &[(&write, "pyo-builders"), (&read_key, "pyo-static")],
+        &[(STATIC_STORE_BUCKET, vec![(&write, true), (&read_key, false)])],
+    )
+    .await
+}
+
+/// `pyo-static`'s read key, from the kept secrets.
+pub(crate) fn read_key(keys: &Map<String, Value>) -> Key {
+    Key {
+        id: keys["read-key-id"].as_str().unwrap_or("").to_owned(),
+        secret: keys["read-secret"].as_str().unwrap_or("").to_owned(),
+    }
+}
+
+/// A one-node Garage set up over its admin API: its node in the layout,
+/// `keys` imported (with their names), and each of `buckets` made with
+/// the keys it allows (true: read and write, false: read only).
+pub(crate) async fn set_up(
+    a: &Admin,
+    keys: &[(&Key, &str)],
+    buckets: &[(&str, Vec<(&Key, bool)>)],
+) -> anyhow::Result<()> {
+    use reqwest::Method;
     let node = a
         .ok(Method::GET, "GetNodeInfo", &[("node", "self")], None)
         .await?;
@@ -307,9 +332,9 @@ pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
                 v["message"].as_str().unwrap_or("")
             );
         }
-        tracing::info!("static sites' store: node added to the layout");
+        tracing::info!(store = %a.base, "store: node added to the layout");
     }
-    for (k, name) in [(&write, "pyo-builders"), (&read_key, "pyo-static")] {
+    for (k, name) in keys {
         match a
             .call(Method::GET, "GetKeyInfo", &[("id", k.id.as_str())], None)
             .await?
@@ -330,58 +355,76 @@ pub async fn setup(kube: &kube::Client) -> anyhow::Result<()> {
             ),
         }
     }
-    let bucket = match a
-        .call(
-            Method::GET,
-            "GetBucketInfo",
-            &[("globalAlias", STATIC_STORE_BUCKET)],
-            None,
-        )
-        .await?
-    {
-        (200, v) => v,
-        (404, _) => match a
+    for (bucket_name, allowed) in buckets {
+        let bucket_name: &str = bucket_name;
+        let bucket = match a
             .call(
-                Method::POST,
-                "CreateBucket",
-                &[],
-                Some(json!({ "globalAlias": STATIC_STORE_BUCKET })),
+                Method::GET,
+                "GetBucketInfo",
+                &[("globalAlias", bucket_name)],
+                None,
             )
             .await?
         {
             (200, v) => v,
-            (409, _) => {
-                a.ok(
-                    Method::GET,
-                    "GetBucketInfo",
-                    &[("globalAlias", STATIC_STORE_BUCKET)],
-                    None,
+            (404, _) => match a
+                .call(
+                    Method::POST,
+                    "CreateBucket",
+                    &[],
+                    Some(json!({ "globalAlias": bucket_name })),
                 )
                 .await?
-            }
+            {
+                (200, v) => v,
+                (409, _) => {
+                    a.ok(
+                        Method::GET,
+                        "GetBucketInfo",
+                        &[("globalAlias", bucket_name)],
+                        None,
+                    )
+                    .await?
+                }
+                (s, v) => bail!(
+                    "couldn't make the store's bucket {bucket_name} ({s}: {})",
+                    v["message"].as_str().unwrap_or("")
+                ),
+            },
             (s, v) => bail!(
-                "couldn't make the store's bucket ({s}: {})",
+                "couldn't read the store's bucket {bucket_name} ({s}: {})",
                 v["message"].as_str().unwrap_or("")
             ),
-        },
-        (s, v) => bail!(
-            "couldn't read the store's bucket ({s}: {})",
-            v["message"].as_str().unwrap_or("")
-        ),
-    };
-    let bucket_id = bucket["id"]
-        .as_str()
-        .context("the store's bucket has no id")?;
-    for (k, write) in [(&write, true), (&read_key, false)] {
-        a.ok(
-            Method::POST,
-            "AllowBucketKey",
-            &[],
-            Some(json!({ "bucketId": bucket_id, "accessKeyId": k.id, "permissions": { "read": true, "write": write, "owner": false } })),
-        )
-        .await?;
+        };
+        let bucket_id = bucket["id"]
+            .as_str()
+            .with_context(|| format!("the store's bucket {bucket_name} has no id"))?;
+        for (k, write) in allowed.iter() {
+            a.ok(
+                Method::POST,
+                "AllowBucketKey",
+                &[],
+                Some(json!({ "bucketId": bucket_id, "accessKeyId": k.id, "permissions": { "read": true, "write": write, "owner": false } })),
+            )
+            .await?;
+        }
     }
     Ok(())
+}
+
+/// The free and total bytes of the disk a store keeps its files on.
+pub(crate) async fn disk(a: &Admin) -> anyhow::Result<(u64, u64)> {
+    let node = a
+        .ok(reqwest::Method::GET, "GetNodeInfo", &[("node", "self")], None)
+        .await?;
+    let (_, info) = node["success"]
+        .as_object()
+        .and_then(|m| m.iter().next())
+        .context("the store didn't say which node it is")?;
+    Ok((
+        info["dataPartition"]["available"].as_u64().unwrap_or(0),
+        info["dataPartition"]["total"].as_u64().unwrap_or(0),
+    ))
 }
 
 /// [`setup`] once the store answers: tried every 10 seconds for up to 15
@@ -408,10 +451,12 @@ pub async fn setup_when_ready(kube: kube::Client) {
     tracing::warn!(error = %last, "couldn't set up the static sites' store");
 }
 
-/// Deletes a folder's files from the store; one already gone is fine.
+/// Deletes a folder's files from the store at `base`; one already gone
+/// is fine.
 async fn delete_folder(
     http: &reqwest::Client,
     key: &Key,
+    base: &str,
     deploy: &str,
     files: &[String],
 ) -> anyhow::Result<()> {
@@ -419,7 +464,7 @@ async fn delete_folder(
         let object = pyo_proto::system::static_store_object(deploy, f);
         let (url, headers) = s3::signed(
             "DELETE",
-            &pyo_proto::system::static_store_url(),
+            base,
             STATIC_STORE_BUCKET,
             &object,
             s3::EMPTY_SHA256,
@@ -439,28 +484,44 @@ async fn delete_folder(
     Ok(())
 }
 
-/// The folders Pyo no longer keeps, deleted from the store; without a
-/// store here (its bundle removed, and its files with it) they're only
-/// confirmed.
-async fn clean(agent: &Agent, store: bool) -> anyhow::Result<()> {
+/// The stores a removed folder's files may be in: the old one while it's
+/// here, Pyo Storage once it's set up. Its files may be in both while
+/// they move.
+pub(crate) fn stores(old: bool, storage: bool) -> Vec<String> {
+    let mut out = vec![];
+    if old {
+        out.push(pyo_proto::system::static_store_url());
+    }
+    if storage {
+        out.push(pyo_proto::system::storage_url());
+    }
+    out
+}
+
+/// The folders Pyo no longer keeps, deleted from the stores; without
+/// either here (removed, and their files with them) they're only
+/// confirmed. Never while files move between them (storage.rs).
+async fn clean(agent: &Agent, bases: &[String]) -> anyhow::Result<()> {
+    let _moving = crate::storage::moving().lock().await;
     let removed = agent.api.static_removed().await?;
     if removed.is_empty() {
         return Ok(());
     }
     let mut done = vec![];
-    if store {
+    if bases.is_empty() {
+        done = removed.into_iter().map(|(d, _)| d).collect();
+    } else {
         let key = write_key(&agent.kube).await?;
         let http = reqwest::Client::new();
-        for (deploy, files) in &removed {
-            match delete_folder(&http, &key, deploy, files).await {
-                Ok(()) => done.push(deploy.clone()),
-                Err(e) => {
-                    tracing::warn!(deploy = %deploy, error = %format!("{e:#}"), "couldn't delete a static site's folder")
+        'folders: for (deploy, files) in &removed {
+            for base in bases {
+                if let Err(e) = delete_folder(&http, &key, base, deploy, files).await {
+                    tracing::warn!(deploy = %deploy, error = %format!("{e:#}"), "couldn't delete a static site's folder");
+                    continue 'folders;
                 }
             }
+            done.push(deploy.clone());
         }
-    } else {
-        done = removed.into_iter().map(|(d, _)| d).collect();
     }
     if !done.is_empty() {
         agent.api.static_removed_done(&done).await?;
@@ -472,24 +533,30 @@ async fn clean(agent: &Agent, store: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Every 10 minutes: the store set up (again, if it's here and something
-/// was missed), then the folders Pyo no longer keeps deleted.
+/// Every 10 minutes: the old store set up (again, if it's here and
+/// something was missed), then the folders Pyo no longer keeps deleted.
 pub async fn keeper(agent: Agent) {
     let mut tick = tokio::time::interval(Duration::from_secs(600));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        let store = match installed(&agent.kube).await {
+        let old = match installed(&agent.kube).await {
             Ok(s) => s,
             // Not known: nothing deleted, nothing confirmed.
             Err(_) => continue,
         };
-        if store && let Err(e) = setup(&agent.kube).await {
+        if old && let Err(e) = setup(&agent.kube).await {
             tracing::warn!(error = %format!("{e:#}"), "the static sites' store isn't set up");
             continue;
         }
+        let storage = match crate::storage::installed(&agent.kube).await {
+            // Installed but not set up yet: its folders wait for it.
+            Ok(true) if !crate::storage::report().ready => continue,
+            Ok(s) => s,
+            Err(_) => continue,
+        };
         // An older Pyo has no such list: quietly nothing to do.
-        if let Err(e) = clean(&agent, store).await {
+        if let Err(e) = clean(&agent, &stores(old, storage)).await {
             tracing::debug!(error = %format!("{e:#}"), "couldn't clean the static sites' store");
         }
     }
@@ -520,5 +587,15 @@ mod tests {
         assert!(bundle_secret("pyo-static-login", &keys).is_none());
         let layout = json!({ "roles": [{ "id": "n1" }] });
         assert!(in_layout(&layout, "n1") && !in_layout(&layout, "n2"));
+        // A removed folder goes from every store it may be in.
+        assert!(stores(false, false).is_empty());
+        assert_eq!(
+            stores(true, true),
+            [
+                pyo_proto::system::static_store_url(),
+                pyo_proto::system::storage_url()
+            ]
+        );
+        assert_eq!(stores(false, true), [pyo_proto::system::storage_url()]);
     }
 }

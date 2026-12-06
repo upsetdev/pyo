@@ -999,9 +999,15 @@ impl Builder {
             match &self.site_store {
                 Some(key) => {
                     m.on_cluster = true;
+                    // Pyo Storage once Pyo says the cluster has it, else
+                    // the old store beside pyo-static. The same key opens both.
                     let store = site::Store {
                         http: &self.http,
-                        base: pyo_proto::system::static_store_url(),
+                        base: if build.site_storage {
+                            pyo_proto::system::storage_url()
+                        } else {
+                            pyo_proto::system::static_store_url()
+                        },
                         key,
                     };
                     site::upload_to_store(&self.http, &self.auth, &self.base, job, &build.deployment_id, &store, &m, &on_disk).await

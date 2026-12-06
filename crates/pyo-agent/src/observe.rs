@@ -1051,6 +1051,7 @@ async fn capabilities(
             crate::gateway::web_settings(client).await.ok(),
             udp443_taken(client).await,
         )),
+        storage: Some(crate::storage::report()),
     }
 }
 

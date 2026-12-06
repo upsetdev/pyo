@@ -612,6 +612,35 @@ pub struct Capabilities {
     /// from older agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<GatewayReport>,
+    /// Pyo Storage on this cluster (system.rs `STORAGE_*`), as the agent
+    /// sees it. None from agents older than it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageReport>,
+}
+
+/// What this agent does with Pyo Storage: 1 sets it up, moves static sites'
+/// files into it from the old store (`MoveSiteFiles`), and takes file
+/// imports' dumps into it (`ImportFile`, `DeleteImportFile`).
+pub const STORAGE_VERSION: u32 = 1;
+
+/// Pyo Storage, as the agent reports it each heartbeat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageReport {
+    /// [`STORAGE_VERSION`] of this agent, whether or not it's installed.
+    pub version: u32,
+    /// Its buckets and keys are set up: it takes files.
+    #[serde(default)]
+    pub ready: bool,
+    /// Free and total bytes of the disk its files are on (its server's
+    /// disk with local-path volumes), from its last check. 0 before one.
+    #[serde(default)]
+    pub free_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    /// Why it isn't set up, while it isn't, in plain words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// The gateway's parts as the agent sees them (the Gateway section's
@@ -1446,6 +1475,25 @@ pub enum Command {
     /// the database to import into is empty, from a short Job in the
     /// team's databases namespace. `data` has what it found.
     CheckDatabaseImport(Box<dbimport::ImportCheck>),
+    /// Copy every file of the old static sites' store (system.rs
+    /// `STATIC_STORE_*`) into Pyo Storage's `pyo-sites` that isn't there
+    /// yet, again until nothing is left, then check every one arrived:
+    /// the same name, size and ETag (pyo-agent's storage.rs). Run once
+    /// to move a cluster's files, and again right before the old store
+    /// goes. `data` is a [`SitesMoved`]. Nothing is deleted.
+    MoveSiteFiles {},
+    /// A step of a file import's upload into Pyo Storage's `pyo-imports`
+    /// (pyo-agent's storage.rs): start its multipart upload (`data`:
+    /// `{"multipart"}`), take a part over a socket the agent dials back to
+    /// Pyo and store it (`data`: `{"etag"}`), or join the parts.
+    ImportFile(Box<ImportFileStep>),
+    /// An import's dump goes from Pyo Storage: its unfinished multipart
+    /// upload, if any, and the file. One already gone is fine.
+    DeleteImportFile {
+        upload_id: String,
+        #[serde(default)]
+        multipart: String,
+    },
     /// Kept requests, connections or WAF findings from the cluster's
     /// traffic store, newest first (traffic.rs). `data` is a
     /// [`traffic::TrafficAnswer`].
@@ -2045,6 +2093,11 @@ pub struct BuildJob {
     /// it knows (`BuildProgress::static_site`), so the store is started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub site_on_cluster: bool,
+    /// With `site_on_cluster`: into Pyo Storage (system.rs `STORAGE_*`),
+    /// not the old store beside `pyo-static`. Set only once Pyo Storage
+    /// takes files and the cluster's `pyo-static` reads it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_storage: bool,
     /// A folder sent with `pyo deploy` to build instead of a Git checkout:
     /// the builder fetches it from Pyo, which deletes it once it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2815,6 +2868,54 @@ pub struct VolumeSpec {
 }
 
 // ── Replies ────────────────────────────────────────────────────────────────
+
+/// A step of an import's upload into Pyo Storage ([`Command::ImportFile`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFileStep {
+    /// The upload's id: its file is `system::storage_import_object` of it.
+    pub upload_id: String,
+    pub step: ImportFilePart,
+}
+
+/// Which step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImportFilePart {
+    /// Start the multipart upload.
+    Start,
+    /// Part `number` (from 1): dial `/api/agent/v1/database-imports/transfers/<session_id>`,
+    /// take binary frames until a text frame "end", and store them if they
+    /// are `size` bytes with this SHA-256 (hex).
+    Part {
+        session_id: String,
+        multipart: String,
+        number: u32,
+        size: u64,
+        sha256: String,
+    },
+    /// Join the parts (their ETags, in order).
+    Complete {
+        multipart: String,
+        etags: Vec<String>,
+    },
+}
+
+/// What `MoveSiteFiles` did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitesMoved {
+    /// The agent's [`STORAGE_VERSION`].
+    pub version: u32,
+    /// Files in the old store, and their bytes.
+    pub files: u64,
+    pub bytes: u64,
+    /// Files copied this time.
+    pub copied: u64,
+    /// Every file of the old store is in Pyo Storage with the same name,
+    /// size and ETag, and `pyo-static`'s key reads it there.
+    pub verified: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]

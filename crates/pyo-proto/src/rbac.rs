@@ -286,10 +286,12 @@ pub fn project_namespace_refusal(
 }
 
 /// Whether a namespace is the cluster's or Pyo's own, so never a project's:
-/// the kept ones, Pyo's static sites', and `kube-*` and `pyo-db-*`.
+/// the kept ones, Pyo's static sites' and Pyo Storage's, and `kube-*` and
+/// `pyo-db-*`.
 pub fn system_namespace(name: &str) -> bool {
     KEPT_NAMESPACES.contains(&name)
         || name == system::STATIC_NS
+        || name == system::STORAGE_NS
         || KEPT_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
@@ -1798,7 +1800,7 @@ mod tests {
                 "[dyn('kube-'), dyn('pyo-db-')].exists(p, variables.reqName.startsWith(p))"
             )
         );
-        assert!(policy.contains("(variables.reqName in [dyn('pyo-waf'), dyn('pyo-static'), dyn('pyo-databases')] && oldObject.metadata.labels[?'pyo.dev/bundle'].orValue('') != '')"));
+        assert!(policy.contains("(variables.reqName in [dyn('pyo-waf'), dyn('pyo-static'), dyn('pyo-databases'), dyn('pyo-storage')] && oldObject.metadata.labels[?'pyo.dev/bundle'].orValue('') != '')"));
         assert!(policy.contains("oldObject.metadata.labels[?'pyo/project-id'].orValue('') != ''"));
     }
 
@@ -1857,7 +1859,7 @@ mod tests {
             None
         );
         // Never a project's: the cluster's and Pyo's own, Pyo's labels or not.
-        for ns in ["default", "kube-system", "pyo-system", "pyo-gateway", "pyo-static", "pyo-db-team1", "cert-manager"] {
+        for ns in ["default", "kube-system", "pyo-system", "pyo-gateway", "pyo-static", "pyo-storage", "pyo-db-team1", "cert-manager"] {
             assert_eq!(
                 project_namespace_taken(ns, Some(&ours)),
                 Some(format!("{ns} is a system namespace. Use a project with another name.")),
@@ -2809,6 +2811,9 @@ mod tests {
     /// The gateway hardening changes no role, but Envoy Gateway's chart
     /// moves to v1.9.4: as above, a cluster gets it with its connect
     /// command, and runs on the chart it has until then.
+    /// Pyo Storage: the agent manages a fourth bundle namespace,
+    /// `pyo-storage`. A cluster with the self-update role gets it with a
+    /// refresh, any other with its connect command.
     #[test]
     fn the_roles_are_as_0_52_1s() {
         assert_eq!(
@@ -2817,7 +2822,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "5a6c591c4b0cc968"
+            "c183e710ab6ba033"
         );
     }
 

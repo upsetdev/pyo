@@ -130,26 +130,58 @@ function sendPart(url: string, data: ArrayBuffer, sha: string | undefined, onSen
   });
 }
 
+/** How long an upload waits for Pyo Storage to start on the cluster. */
+const STORAGE_WAIT = 10 * 60 * 1000;
+
 /**
- * Upload a dump into the team's storage: say what it is, then send it in
- * the parts Pyo asks for, in order, each sent again on a passing problem.
- * Parts keep each request small enough for a proxy in front (Cloudflare
- * takes at most 100 MB). `onProgress` gets 0 to 1.
+ * Start an upload, asking again while Pyo Storage starts on the cluster
+ * (Pyo answers 503 meanwhile). `onWaiting` gets what Pyo says, then "".
+ */
+async function startUpload(body: unknown, signal?: AbortSignal, onWaiting?: (message: string) => void): Promise<UploadTarget> {
+  const until = Date.now() + STORAGE_WAIT;
+  for (;;) {
+    try {
+      const t = await post<UploadTarget>("/api/v1/database-imports/uploads", body);
+      onWaiting?.("");
+      return t;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 503 || Date.now() > until) {
+        onWaiting?.("");
+        throw e;
+      }
+      onWaiting?.(e.message);
+      await wait(10_000, signal);
+    }
+  }
+}
+
+/**
+ * Upload a dump into the cluster's Pyo Storage: say what it is, then send
+ * it in the parts Pyo asks for, in order, each sent again on a passing
+ * problem. Parts keep each request small enough for a proxy in front
+ * (Cloudflare takes at most 100 MB). `onProgress` gets 0 to 1.
  */
 export async function uploadDump(
   teamId: string,
+  clusterId: string,
   engine: "postgres" | "mysql",
   file: File,
   onProgress: (p: number) => void,
   signal?: AbortSignal,
+  onWaiting?: (message: string) => void,
 ): Promise<{ uploadId: string }> {
-  const t = await post<UploadTarget>("/api/v1/database-imports/uploads", {
-    teamId,
-    engine,
-    filename: file.name,
-    size: file.size,
-    contentType: file.type || undefined,
-  });
+  const t = await startUpload(
+    {
+      teamId,
+      clusterId: clusterId || undefined,
+      engine,
+      filename: file.name,
+      size: file.size,
+      contentType: file.type || undefined,
+    },
+    signal,
+    onWaiting,
+  );
   const base = `/api/v1/database-imports/uploads/${encodeURIComponent(t.uploadId)}`;
   let sent = 0;
   for (let n = 0; n < t.parts; n++) {
