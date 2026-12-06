@@ -6,7 +6,6 @@ import {
   HardDrivesIcon,
   PlusIcon,
   GraphicsCardIcon,
-  SortAscendingIcon,
 } from "@phosphor-icons/react";
 import { Tags } from "~/components/ui/TagInput";
 import { copyIdItem } from "~/components/pyo/copyId";
@@ -35,9 +34,9 @@ import {
 } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Menu } from "~/components/ui/Menu";
-import { FilterChip } from "~/components/ui/FilterChip";
-import { EmptyState, NoMatches, Panel } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip, SortChip } from "~/components/ui/FilterChip";
+import { EmptyState, Meter, NoMatches, Panel } from "~/components/ui/Panel";
 import { gpuCell, gpuText, plural } from "~/lib/pyo/format";
 import { clustersIn, clusterSummary, serversOf, usePyo } from "~/lib/pyo/store";
 import type { Cluster, ClusterServer } from "~/lib/pyo/types";
@@ -70,39 +69,10 @@ function clusterGpus(servers: ClusterServer[]): [string, string?] | null {
   return [`${total} GPU${total === 1 ? "" : "s"}`, `${Math.max(0, total - used)} free`];
 }
 
-function Usage({
-  used,
-  total,
-  off,
-}: {
-  used: number;
-  total: number;
-  off?: boolean;
-}) {
-  if (off || !total)
-    return <span className="text-[12px] text-muted-foreground">—</span>;
-  const r = Math.min(1, used / total);
-  const color =
-    r > 0.9 ? "bg-destructive" : r > 0.75 ? "bg-warning" : "bg-primary";
-  return (
-    <span
-      className="flex items-center gap-2"
-      role="meter"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(r * 100)}
-    >
-      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10">
-        <span
-          className={`block h-full rounded-full ${color}`}
-          style={{ width: `${Math.max(r * 100, 2)}%` }}
-        />
-      </span>
-      <span className="w-8 text-right text-[12px] tabular-nums text-muted-foreground">
-        {Math.round(r * 100)}%
-      </span>
-    </span>
-  );
+/** CPU or memory in use, as the shared meter. A dash while the server or cluster doesn't report. */
+function Usage({ used, total, off, label }: { used: number; total: number; off?: boolean; label: string }) {
+  if (off || !total) return <span className="text-[12px] text-muted-foreground">—</span>;
+  return <Meter value={used} max={total} label={label} />;
 }
 
 function ServersPage() {
@@ -186,48 +156,43 @@ function ServersPage() {
     >
       {clusters.length ? (
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <SearchInput
-              value={q}
-              onChange={setQ}
-              placeholder="Search clusters, servers, regions, IPs, tags or GPUs"
-              label="Search clusters and servers"
-              className="w-full sm:w-80"
-            />
-            <FilterChip
-              icon={SortAscendingIcon}
-              label={SORTS[sort]}
-              active={false}
-              menuLabel="Sort by"
-              items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
-              value={sort}
-              onChange={(v) => setSort(v as typeof sort)}
-            />
-            <FilterChip
-              icon={HardDrivesIcon}
-              label={
-                filter === "attention"
-                  ? `Needs attention (${attention})`
-                  : filter === "gpu"
-                    ? `GPU servers (${gpuServers})`
-                    : `All servers (${allServers.length})`
-              }
-              active={filter !== "all"}
-              menuLabel="Show"
-              items={[
-                { value: "all", label: `All servers (${allServers.length})` },
-                ...(attention || filter === "attention"
-                  ? [{ value: "attention", label: `Needs attention (${attention})` }]
-                  : []),
-                ...(gpuServers || filter === "gpu" ? [{ value: "gpu", label: `GPU servers (${gpuServers})` }] : []),
-              ]}
-              value={filter}
-              onChange={(v) => setFilter(v as Filter)}
-            />
-            <span className="ml-auto">
-              <ViewToggle value={view} onChange={setView} />
-            </span>
-          </div>
+          <FilterBar
+            search={{
+              value: q,
+              onChange: setQ,
+              label: "Search clusters, servers, regions, IP addresses, tags or GPUs",
+              shortcut: "/",
+            }}
+            filtering={!!ql || filter !== "all"}
+            count={`${groups.reduce((t, g) => t + g.servers.length, 0)} of ${plural(allServers.length, "server")}`}
+            onClear={() => {
+              setQ("");
+              setFilter("all");
+            }}
+            right={
+              <>
+                <SortChip value={sort} onChange={setSort} options={SORTS} />
+                <ViewToggle value={view} onChange={setView} />
+              </>
+            }
+          >
+            {attention || gpuServers || filter !== "all" ? (
+              <FilterChip
+                icon={HardDrivesIcon}
+                name="Servers"
+                label={filter === "attention" ? "Needs attention" : "With a GPU"}
+                items={[
+                  { value: "all", label: `All (${allServers.length})` },
+                  ...(attention || filter === "attention"
+                    ? [{ value: "attention", label: `Needs attention (${attention})` }]
+                    : []),
+                  ...(gpuServers || filter === "gpu" ? [{ value: "gpu", label: `With a GPU (${gpuServers})` }] : []),
+                ]}
+                value={filter}
+                onChange={(v) => setFilter(v as Filter)}
+              />
+            ) : null}
+          </FilterBar>
           {groups.length && view === "grid" ? (
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {groups.map(({ c }) => (
@@ -257,7 +222,7 @@ function ServersPage() {
                     <Link
                       to="/$team/clusters/$clusterId"
                       params={{ team: currentSlug(), clusterId: c.name }}
-                      className={`${cols} group border-b border-border bg-muted/30 px-5 py-3.5 transition-colors hover:bg-accent/40`}
+                      className={`${cols} group border-b border-divider px-4 py-3 transition-colors hover:bg-accent/60`}
                     >
                       <div className="min-w-0">
                         <h2
@@ -292,6 +257,7 @@ function ServersPage() {
                           CPU
                         </p>
                         <Usage
+                          label={`${c.name} CPU`}
                           used={sum.cpu.used}
                           total={sum.cpu.capacity}
                           off={c.status === "unreachable"}
@@ -302,6 +268,7 @@ function ServersPage() {
                           Memory
                         </p>
                         <Usage
+                          label={`${c.name} memory`}
                           used={sum.memory.used}
                           total={sum.memory.capacity}
                           off={c.status === "unreachable"}
@@ -340,7 +307,7 @@ function ServersPage() {
                         return (
                           <li
                             key={n.id}
-                            className={`${cols} relative px-5 py-3 transition-colors hover:bg-accent/30`}
+                            className={`${cols} relative px-4 py-2.5 transition-colors hover:bg-accent/60`}
                           >
                             <div className="min-w-0">
                               <div className="flex items-center gap-2.5">
@@ -393,6 +360,7 @@ function ServersPage() {
                             </div>
                             <div className="hidden md:block">
                               <Usage
+                                label={`${n.name} CPU`}
                                 used={n.usage.cpu}
                                 total={n.capacity.cpu}
                                 off={off}
@@ -400,6 +368,7 @@ function ServersPage() {
                             </div>
                             <div className="hidden md:block">
                               <Usage
+                                label={`${n.name} memory`}
                                 used={n.usage.memoryGi}
                                 total={n.capacity.memoryGi}
                                 off={off}
@@ -510,15 +479,11 @@ function ClusterCard({
           </p>
           {clusterGpus(serversOf(s, c.id)) ? (
             <LabelRow className="mt-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
+              <Badge>
                 <GraphicsCardIcon size={12} aria-hidden />
                 {clusterGpus(serversOf(s, c.id))?.[0]}
-              </span>
-              {clusterGpus(serversOf(s, c.id))?.[1] ? (
-                <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
-                  {clusterGpus(serversOf(s, c.id))?.[1]}
-                </span>
-              ) : null}
+              </Badge>
+              {clusterGpus(serversOf(s, c.id))?.[1] ? <Badge>{clusterGpus(serversOf(s, c.id))?.[1]}</Badge> : null}
             </LabelRow>
           ) : null}
         </div>

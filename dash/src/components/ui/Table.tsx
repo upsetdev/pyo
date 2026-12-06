@@ -6,6 +6,7 @@ import {
   CheckIcon,
   CopyIcon,
   MagnifyingGlassIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { useTeamPathname } from "~/lib/pyo/paths";
 import { AppLink } from "./AppLink";
@@ -270,9 +271,22 @@ export function SearchInput({
         placeholder={placeholder}
         aria-label={label ?? placeholder}
         aria-keyshortcuts={shortcut}
-        // No browser clear button: Escape clears it.
-        className={`${size === "toolbar" ? "h-8 text-[12.5px]" : "h-9 text-[13px]"} w-full rounded-full pl-8 placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${shortcut ? "pr-10" : "pr-3"}`}
+        // No browser clear button: ours, and Escape.
+        className={`${size === "toolbar" ? "h-8 text-[12.5px]" : "h-9 text-[13px]"} w-full rounded-full pl-8 placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${value ? "pr-8" : shortcut ? "pr-10" : "pr-3"}`}
       />
+      {value ? (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => {
+            onChange("");
+            ref.current?.focus();
+          }}
+          className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+        >
+          <XIcon size={11} weight="bold" />
+        </button>
+      ) : null}
       {shortcut && !value ? (
         <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-border px-1.5 font-mono text-[11px] leading-5 text-muted-foreground">
           {shortcut}

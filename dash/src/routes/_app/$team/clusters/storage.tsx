@@ -2,7 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { InfraPage } from "~/components/pyo/infra";
 import { VolumeTable } from "~/components/pyo/tables";
-import { Segmented, Select } from "~/components/ui/Field";
+import { PlugsConnectedIcon, TreeStructureIcon } from "@phosphor-icons/react";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { plural } from "~/lib/pyo/format";
 import { EmptyState, Panel } from "~/components/ui/Panel";
 import { clustersIn, usePyo, volumesIn } from "~/lib/pyo/store";
 import { seo } from "~/lib/seo";
@@ -29,48 +32,46 @@ function StoragePage() {
   );
   return (
     <InfraPage>
-      <Panel
-        title="Volumes"
-        actions={
-          all.length ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {clusters.length > 1 ? (
-                <div className="w-40">
-                  <Select
-                    value={cluster}
-                    onChange={(e) => setCluster(e.target.value)}
-                    aria-label="Cluster"
-                  >
-                    <option value="">All clusters</option>
-                    {clusters.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              ) : null}
-              <Segmented
-                label="Attached"
-                size="md"
-                value={attached}
-                onChange={setAttached}
-                options={[
-                  { value: "all", label: "All" },
-                  { value: "attached", label: "Attached" },
-                  { value: "detached", label: "Not attached" },
-                ]}
+      <div className="space-y-2">
+        {all.length ? (
+          <FilterBar
+            filtering={!!cluster || attached !== "all"}
+            count={`${volumes.length} of ${plural(all.length, "volume")}`}
+            onClear={() => {
+              setCluster("");
+              setAttached("all");
+            }}
+          >
+            {clusters.length > 1 ? (
+              <FilterChip
+                icon={TreeStructureIcon}
+                name="Cluster"
+                items={[{ value: "", label: "All clusters" }, ...clusters.map((c) => ({ value: c.id, label: c.name }))]}
+                value={cluster}
+                onChange={setCluster}
               />
-            </div>
-          ) : null
-        }
-      >
-        {all.length && !volumes.length ? (
-          <EmptyState compact title="No volumes match" />
-        ) : (
-          <VolumeTable s={s} volumes={volumes} showProject />
-        )}
-      </Panel>
+            ) : null}
+            <FilterChip
+              icon={PlugsConnectedIcon}
+              name="Attached"
+              items={[
+                { value: "all", label: "All volumes" },
+                { value: "attached", label: "To a service" },
+                { value: "detached", label: "Not attached" },
+              ]}
+              value={attached}
+              onChange={(v) => setAttached(v as Attached)}
+            />
+          </FilterBar>
+        ) : null}
+        <Panel>
+          {all.length && !volumes.length ? (
+            <EmptyState compact title="No volumes match" />
+          ) : (
+            <VolumeTable s={s} volumes={volumes} showProject />
+          )}
+        </Panel>
+      </div>
     </InfraPage>
   );
 }
