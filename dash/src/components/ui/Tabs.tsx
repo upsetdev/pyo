@@ -31,7 +31,8 @@ export type TabItem<T extends string = string> = {
 };
 
 type Variant = "segmented" | "underline";
-type Size = "md" | "base" | "sm";
+/** "toolbar": 32px, beside small buttons in a page header. */
+type Size = "md" | "base" | "toolbar" | "sm";
 
 const LIST: Record<Variant, Record<Size, string>> = {
   segmented: {
@@ -39,11 +40,13 @@ const LIST: Record<Variant, Record<Size, string>> = {
     // equal segments (see WIDE), so its height is a minimum.
     md: "min-h-9 rounded-[18px] p-0.5 max-sm:grid max-sm:w-full",
     base: "h-9 rounded-lg px-0.5",
+    toolbar: "h-8 rounded-lg px-0.5",
     sm: "h-7 rounded-md px-0.5",
   },
   underline: {
     md: "gap-4 border-b border-divider",
     base: "gap-4 border-b border-divider",
+    toolbar: "gap-3 border-b border-divider",
     sm: "gap-3 border-b border-divider",
   },
 };
@@ -52,11 +55,13 @@ const TAB: Record<Variant, Record<Size, string>> = {
   segmented: {
     md: "h-8 min-w-[5.5rem] grow basis-auto justify-center rounded-md px-4 text-[13.5px] font-medium max-sm:min-w-0 max-sm:px-3",
     base: "my-0.5 rounded-md px-2.5 text-[13px]",
+    toolbar: "my-0.5 rounded-md px-2.5 text-[12px]",
     sm: "my-0.5 rounded-sm px-2 text-[12px]",
   },
   underline: {
     md: "my-1 rounded px-2 py-2 text-[13px]",
     base: "my-1 rounded px-2 py-2 text-[13px]",
+    toolbar: "my-1 rounded px-1.5 py-1.5 text-[12px]",
     sm: "my-1 rounded px-1.5 py-1.5 text-[12px]",
   },
 };

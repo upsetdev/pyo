@@ -705,7 +705,7 @@ export function ViewToggle({
   return (
     <Segmented
       label="View"
-      size="xs"
+      size="toolbar"
       className="shrink-0"
       value={value}
       onChange={onChange}
