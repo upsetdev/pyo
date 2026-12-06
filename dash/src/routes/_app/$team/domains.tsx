@@ -107,7 +107,7 @@ function Domains() {
               setQ("");
               setFilter("all");
             }}
-            right={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
           >
             {waiting || filter !== "all" ? (
               <FilterChip

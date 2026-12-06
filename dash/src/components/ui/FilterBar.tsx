@@ -3,13 +3,16 @@ import { SearchInput } from "~/components/ui/Table";
 
 /**
  * A list's search and filters, in one row above it, the same on every
- * page: the search, then the filter chips (FilterChip with a `name`), then
- * Clear while anything narrows the list. On the right: how many show
- * while it's narrowed, the order (SortChip) and the view.
+ * page. Everything that changes what the list shows starts on the left,
+ * in one order: the search, the filter chips (FilterChip with a `name`),
+ * the order (SortChip), then Clear while anything narrows the list. The
+ * right holds only how many show while it's narrowed, and the grid or
+ * list switch.
  */
 export function FilterBar({
   search,
   children,
+  sort,
   right,
   filtering = false,
   count,
@@ -26,9 +29,11 @@ export function FilterBar({
     /** Its width from sm up. */
     width?: string;
   };
-  /** The filter chips. */
+  /** The filter chips, and a switch between kinds of rows. */
   children?: ReactNode;
-  /** The order and the view. */
+  /** The order: a SortChip, after the filters. */
+  sort?: ReactNode;
+  /** The grid or list switch. */
   right?: ReactNode;
   /** The search or a filter narrows the list now. */
   filtering?: boolean;
@@ -52,6 +57,7 @@ export function FilterBar({
         />
       ) : null}
       {children}
+      {sort}
       {filtering && onClear ? (
         <button
           type="button"

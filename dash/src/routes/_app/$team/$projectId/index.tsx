@@ -174,12 +174,8 @@ function ProjectOverview() {
           filtering={!!q}
           count={`${rows.length} of ${plural(total, "service")}`}
           onClear={() => setQuery("")}
-          right={
-            <>
-              <SortChip value={sort} onChange={setSort} options={SORTS} />
-              <ViewToggle value={view} onChange={setView} />
-            </>
-          }
+          sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+          right={<ViewToggle value={view} onChange={setView} />}
         />
         {!rows.length ? (
           <NoMatches
