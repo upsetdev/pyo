@@ -27,9 +27,7 @@ import { useHosted } from "~/components/pyo/Managed";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
 import { Badge, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
-import { FilterBar } from "~/components/ui/FilterBar";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
-import { NoMatches } from "~/components/ui/Panel";
 import { plural } from "~/lib/pyo/format";
 import { seo } from "~/lib/seo";
 import {
@@ -45,8 +43,8 @@ import { takeGithubReturn } from "~/lib/pyo/github-return";
 import { toast } from "~/lib/pyo/toast";
 import { BrandMark, CLOUDFLARE_LOGO, DOCKER_LOGO, GITHUB_LOGO } from "~/components/pyo/common";
 
-// Everything Pyo connects to, as cards: a filter by category, a search, and
-// each card's dialog to set it up or manage it. "/integrations#<id>" scrolls
+// Everything Pyo connects to, as rows under their category, each with its
+// dialog to set it up or manage it. "/integrations#<id>" scrolls
 // to a card and opens its dialog. Alert channels live on Notifications.
 export const Route = createFileRoute("/_app/$team/integrations")({
   // ?github=: back from GitHub (see useGithubReturn).
@@ -107,8 +105,6 @@ function Integrations() {
   // Hetzner on a hosted Pyo: not yet (new clusters there have no tailnet
   // to join until their own Tailscale is set up).
   const hosted = useHosted();
-  const [filter, setFilter] = useState<string>("all");
-  const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
 
@@ -250,21 +246,12 @@ function Integrations() {
   // Connected first, each group in the order above.
   const cards = [...all.filter((x) => x.connected), ...all.filter((x) => !x.connected)];
   const connectedN = all.filter((x) => x.connected).length;
-  const needle = q.trim().toLowerCase();
-  const shown = cards.filter(
-    (x) =>
-      (filter === "all" || (filter === "connected" ? x.connected : x.category === filter)) &&
-      (!needle ||
-        [x.name, x.category, x.description].some((t) => t.toLowerCase().includes(needle))),
-  );
 
   // "/integrations#tailscale": show the card, ring it, open its dialog.
   const ids = all.map((x) => x.id).join(",");
   const reveal = useCallback(() => {
     const id = window.location.hash.slice(1);
     if (!id || !ids.split(",").includes(id)) return;
-    setFilter("all");
-    setQ("");
     setOpen(id);
     setHighlight(id);
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "center" }));
@@ -313,68 +300,40 @@ function Integrations() {
     };
   };
 
-  const sections = CATEGORIES.map((c) => [c, shown.filter((x) => x.category === c)] as const).filter(
+  const sections = CATEGORIES.map((c) => [c, cards.filter((x) => x.category === c)] as const).filter(
     ([, xs]) => xs.length,
   );
   return (
     <GroupedPage title="Integrations">
-      <div className="space-y-2">
-        <FilterBar
-          search={{
-            value: q,
-            onChange: (v) => {
-              setQ(v);
-              setFilter("all");
-            },
-            label: "Search integrations",
-          }}
-          filtering={!!needle || filter !== "all"}
-          onClear={() => {
-            setQ("");
-            setFilter("all");
-          }}
-        />
-        {sections.length ? (
-          <div className="space-y-7">
-            {sections.map(([category, xs]) => (
-              <Section key={category} label={category} icon={CATEGORY_ICONS[category]}>
-                <Group>
-                  {xs.map((x) => {
-                    const c = card(x);
-                    return (
-                      <div
-                        key={x.id}
-                        id={x.id}
-                        className={`scroll-mt-24 transition-colors duration-700 ${c.highlight ? "bg-primary/10" : ""}`}
-                      >
-                        <Row
-                          iconNode={x.icon}
-                          title={x.name}
-                          subtitle={x.connected && c.detail ? c.detail : x.description}
-                          right={
-                            <>
-                              {x.connected ? <Badge tone={c.status.tone}>{c.status.label}</Badge> : null}
-                              {c.action}
-                            </>
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-                </Group>
-              </Section>
-            ))}
-          </div>
-        ) : (
-          <NoMatches
-            query={q}
-            what="integrations"
-            onClear={() => {
-              setQ("");
-              setFilter("all");
-            }}
-          />
-        )}
+      <div className="space-y-7">
+        {sections.map(([category, xs]) => (
+          <Section key={category} label={category} icon={CATEGORY_ICONS[category]}>
+            <Group>
+              {xs.map((x) => {
+                const c = card(x);
+                return (
+                  <div
+                    key={x.id}
+                    id={x.id}
+                    className={`scroll-mt-24 transition-colors duration-700 ${c.highlight ? "bg-primary/10" : ""}`}
+                  >
+                    <Row
+                      iconNode={x.icon}
+                      title={x.name}
+                      subtitle={x.connected && c.detail ? c.detail : x.description}
+                      right={
+                        <>
+                          {x.connected ? <Badge tone={c.status.tone}>{c.status.label}</Badge> : null}
+                          {c.action}
+                        </>
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </Group>
+          </Section>
+        ))}
       </div>
       <Footnotes
         items={[{ icon: PlugsConnectedIcon, text: `${connectedN} connected, ${all.length - connectedN} more available.` }]}
