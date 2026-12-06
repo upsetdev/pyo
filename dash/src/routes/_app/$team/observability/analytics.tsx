@@ -16,7 +16,6 @@ import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import { TimeSeriesChart } from "~/components/charts/Charts";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
-import { Badge } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { MenuPath } from "~/components/ui/MenuPath";
