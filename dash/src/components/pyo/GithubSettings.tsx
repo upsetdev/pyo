@@ -1,7 +1,7 @@
 import {
   ArrowSquareOutIcon,
   BuildingsIcon,
-  GitBranchIcon,
+  GithubLogoIcon,
   InfoIcon,
   LinkSimpleIcon,
   LockSimpleIcon,
@@ -49,7 +49,7 @@ export function GithubSettingsSection() {
   }, []);
   if (!s.user.isAdmin)
     return (
-      <Section label="GitHub App" icon={GitBranchIcon}>
+      <Section label="GitHub App" icon={GithubLogoIcon}>
         <Footnotes
           items={[
             {
@@ -155,7 +155,7 @@ function GithubApp() {
   const app = s.github;
   if (!app) return null;
   return (
-    <Section label="GitHub App" icon={GitBranchIcon}>
+    <Section label="GitHub App" icon={GithubLogoIcon}>
       <Group>
         <Row
           iconNode={<BrandMark icon={GITHUB_LOGO} size={15} />}
@@ -281,7 +281,7 @@ function GithubAppSetup() {
         form.submit();
       }}
     >
-      <Section label="GitHub App" icon={GitBranchIcon}>
+      <Section label="GitHub App" icon={GithubLogoIcon}>
         <Group>
           {hosted ? null : (
             <Row
