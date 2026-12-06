@@ -45,12 +45,15 @@ export function GroupedPage({
 export function Section({
   label,
   icon: IconCmp,
+  iconNode,
   actions,
   tone,
   children,
 }: {
   label?: ReactNode;
   icon?: Icon;
+  /** An icon that isn't a Phosphor one (a brand's logo), in place of `icon`. */
+  iconNode?: ReactNode;
   actions?: ReactNode;
   tone?: "danger";
   children: ReactNode;
@@ -62,7 +65,7 @@ export function Section({
           <h2
             className={`flex items-center gap-2 text-[12.5px] font-medium ${tone === "danger" ? "text-destructive" : "text-muted-foreground"}`}
           >
-            {IconCmp ? <IconCmp size={14} weight="fill" className="shrink-0" /> : null}
+            {iconNode ?? (IconCmp ? <IconCmp size={14} weight="fill" className="shrink-0" /> : null)}
             {label}
           </h2>
           {actions ? <div className="flex items-center gap-2">{actions}</div> : null}

@@ -1,7 +1,6 @@
 import {
   ArrowSquareOutIcon,
   BuildingsIcon,
-  GithubLogoIcon,
   InfoIcon,
   LinkSimpleIcon,
   LockSimpleIcon,
@@ -19,6 +18,9 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { GithubInstallation } from "~/lib/pyo/types";
+
+/** GitHub's round mark, for the section heading. */
+const MARK = <BrandMark icon={GITHUB_LOGO} size={14} />;
 
 // This installation's GitHub App, on Settings (/github). The installation
 // admin creates it once with GitHub's manifest flow. GitHub sends them back
@@ -49,7 +51,7 @@ export function GithubSettingsSection() {
   }, []);
   if (!s.user.isAdmin)
     return (
-      <Section label="GitHub App" icon={GithubLogoIcon}>
+      <Section label="GitHub App" iconNode={MARK}>
         <Footnotes
           items={[
             {
@@ -155,7 +157,7 @@ function GithubApp() {
   const app = s.github;
   if (!app) return null;
   return (
-    <Section label="GitHub App" icon={GithubLogoIcon}>
+    <Section label="GitHub App" iconNode={MARK}>
       <Group>
         <Row
           iconNode={<BrandMark icon={GITHUB_LOGO} size={15} />}
@@ -281,7 +283,7 @@ function GithubAppSetup() {
         form.submit();
       }}
     >
-      <Section label="GitHub App" icon={GithubLogoIcon}>
+      <Section label="GitHub App" iconNode={MARK}>
         <Group>
           {hosted ? null : (
             <Row
