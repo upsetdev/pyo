@@ -104,11 +104,14 @@ export function SandboxStatus({ state, sandbox }: { state: SandboxState; sandbox
 export function RuntimeBadge({ server }: { server: SandboxServer }) {
   const runtime = server.capability?.runtime;
   if (!runtime) return null;
+  const nested = runtime === "firecracker" && server.capability?.kvm === "nested";
   const badge = (
-    <Badge tone={runtime === "firecracker" ? "info" : runtime === "gvisor" ? "neutral" : "danger"}>
-      {RUNTIME_LABEL[runtime]}
-      {runtime === "firecracker" && server.capability?.kvm === "nested" ? " · nested" : ""}
-    </Badge>
+    <span className="inline-flex items-center gap-1.5">
+      <Badge tone={runtime === "firecracker" ? "info" : runtime === "gvisor" ? "neutral" : "danger"}>
+        {RUNTIME_LABEL[runtime]}
+      </Badge>
+      {nested ? <Badge>Nested</Badge> : null}
+    </span>
   );
   return server.summary ? <Tooltip content={server.summary}>{badge}</Tooltip> : badge;
 }

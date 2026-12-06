@@ -1,4 +1,5 @@
 import { SpinnerGapIcon, TrashIcon } from "@phosphor-icons/react";
+import { Badge } from "~/components/ui/Badge";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
@@ -360,8 +361,8 @@ export function RestoreVolumeDialog({
                   <span className="text-muted-foreground">
                     {" "}
                     · {timeAgo(x.time)}
-                    {i === 0 ? " · latest" : ""}
                   </span>
+                  {i === 0 ? <Badge className="ml-2">Latest</Badge> : null}
                 </span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">
                   {x.sizeBytes != null ? formatBytes(x.sizeBytes) : "—"}

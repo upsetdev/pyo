@@ -166,7 +166,7 @@ function ProjectOverview() {
   return (
     <div className="space-y-7">
       <Section
-        label={`Services · ${total}`}
+        label={<TitleCount n={total}>Services</TitleCount>}
         icon={StackIcon}
         actions={
           <>

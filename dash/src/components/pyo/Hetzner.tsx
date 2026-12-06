@@ -456,9 +456,9 @@ export function CloudServerFields({
                   <span className="font-mono font-medium">{t.name}</span>
                   <span className="text-muted-foreground">
                     {t.cores} vCPU · {t.memoryGb} GB · {t.diskGb} GB disk · {t.architecture}
-                    {t.cpuType === "dedicated" ? " · dedicated" : ""}
                     {!t.supported ? " · Arm isn't supported" : !usable ? " · unavailable here" : ""}
                   </span>
+                  {t.cpuType === "dedicated" ? <Badge>Dedicated</Badge> : null}
                   <span className="font-medium tabular-nums">
                     {money(options.currency, t.prices[value.location])}/mo
                   </span>

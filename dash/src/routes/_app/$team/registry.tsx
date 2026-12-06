@@ -4,7 +4,7 @@ import { useState } from "react";
 import { TimeAgo } from "~/components/pyo/common";
 import { useHosted } from "~/components/pyo/Managed";
 import { AppLink } from "~/components/ui/AppLink";
-import { Status } from "~/components/ui/Badge";
+import { Status, Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Select } from "~/components/ui/Field";
@@ -165,7 +165,7 @@ function Registry() {
                       <span className="block truncate font-medium">
                         {r.kind === "pushed" ? (
                           <>
-                            {r.repository.split("/").pop()} <span className="font-normal text-muted-foreground">· pushed</span>
+                            {r.repository.split("/").pop()} <Badge className="ml-1 align-middle">Pushed</Badge>
                           </>
                         ) : r.serviceId && serviceName(r.serviceId) ? (
                           <AppLink href={servicePath(r.serviceId)} className="hover:text-primary">
