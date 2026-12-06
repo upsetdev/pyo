@@ -467,13 +467,13 @@ export function ServiceTerminal({ app }: { app: Application }) {
         </div>
         {session ? (
           <div
-            className={`${zoomed ? "min-h-0 flex-1" : "h-[60vh] min-h-[320px]"} bg-background px-3 py-2`}
+            className={`${zoomed ? "min-h-0 flex-1" : "h-[60vh] min-h-[320px] border-x border-border"} bg-background px-3 py-2`}
           >
             <div ref={host} className="h-full w-full" />
           </div>
         ) : (
           <div
-            className={`${zoomed ? "min-h-0 flex-1" : "h-[60vh] min-h-[320px]"} flex flex-col items-center justify-center gap-3 px-4 text-center`}
+            className={`${zoomed ? "min-h-0 flex-1" : "h-[60vh] min-h-[320px] border-x border-border"} flex flex-col items-center justify-center gap-3 px-4 text-center`}
           >
             <p className="max-w-sm text-[13px] text-muted-foreground">
               {stopped
