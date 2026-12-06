@@ -1,11 +1,15 @@
 {
-  "version": "0.53.0",
+  "version": "0.54.0",
   "minFrom": null,
   "manualOnly": true,
   "beforeYouUpdate": [
-    "A sandbox server without Tailscale gets the fix for failed calls when its daemon updates: run its command again on the server, or sudo pyo-server update --version 0.53.0. Its sandboxes keep running.",
-    "The commands for adding a cluster, a server or a sandbox server now run pyo-server. Commands copied before the update keep working.",
-    "Each cluster's builders restart once after its agent updates, between builds.",
-    "Pyo Static restarts once on each cluster that has a static site."
+    "After updating, run the connect command shown in each cluster's settings. It moves Envoy Gateway to 1.9.4.",
+    "Skip the cluster Pyo runs on. Its server runs the command by itself.",
+    "Your Postgres and KV databases restart once. On a cluster that updates by itself, that's within a minute of the update. On any other cluster, it's when the connect command runs.",
+    "Pyo's Postgres, ClickHouse and registry restart once during the update. Pyo is down for a short time.",
+    "Pyo Gateway restarts once on each server. Open WebSockets reconnect, and open HTTPS connections close once.",
+    "The Cloudflare Tunnel connector restarts once on each cluster that uses it.",
+    "Sandbox servers get guest kernel 6.1.193 when their daemon updates. It fixes a crash in sandboxes with disks of 8 GB or more. On each one, run sudo pyo-server update --version 0.54.0. Its sandboxes keep running, and it makes its template snapshots again in the background.",
+    "A cluster that keeps its static sites' files beside Pyo Static copies them once into Pyo Storage, a new store in the pyo-storage namespace. The old store's volume stays, so the files take their disk space twice."
   ]
 }
