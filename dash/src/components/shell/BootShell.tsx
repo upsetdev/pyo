@@ -108,11 +108,11 @@ export function BootShell() {
             <div className={`h-7 w-48 ${bar}`} />
             <div className={`h-4 w-72 ${bar} opacity-60`} />
             <div className="grid gap-4 pt-5 sm:grid-cols-3">
-              <div className="h-28 rounded-[14px] border border-card-border bg-card" />
-              <div className="h-28 rounded-[14px] border border-card-border bg-card" />
-              <div className="h-28 rounded-[14px] border border-card-border bg-card" />
+              <div className="h-28 rounded-xl bg-muted" />
+              <div className="h-28 rounded-xl bg-muted" />
+              <div className="h-28 rounded-xl bg-muted" />
             </div>
-            <div className="h-64 rounded-[14px] border border-card-border bg-card" />
+            <div className="h-64 rounded-xl bg-muted" />
           </div>
           <ClusterSettingsBoot />
         </div>
@@ -121,14 +121,14 @@ export function BootShell() {
   );
 }
 
-/** A card's outline as Layered draws it: the frame, its title, the card. */
+/** A section's outline as Layered draws it: its label, then a flat surface. */
 function BootCard({ title, body }: { title: string; body: string }) {
   return (
-    <div className="rounded-[20px] border border-frame-border bg-muted p-1.5">
-      <div className="flex min-h-9 items-center px-3 pb-1.5 pt-1">
+    <div className="space-y-2">
+      <div className="flex min-h-6 items-center px-1">
         <div className={`h-3.5 ${title} rounded-md bg-muted-foreground/15`} />
       </div>
-      <div className={`${body} rounded-[14px] border border-card-border bg-card`} />
+      <div className={`${body} rounded-xl bg-muted`} />
     </div>
   );
 }
