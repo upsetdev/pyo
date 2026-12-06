@@ -88,7 +88,7 @@ function Previews({ app }: { app: Application }) {
       : null;
   if (!src || !provider)
     return (
-      <Panel>
+      <Panel title="Previews">
         <EmptyState
           compact
           icon={GitPullRequestIcon}
@@ -138,7 +138,7 @@ function PreviewList({
   const term = provider === "github" ? "pull request" : "merge request";
   const sign = provider === "github" ? "#" : "!";
   return (
-    <Panel>
+    <Panel title="Previews">
       {previews.length ? (
         <Table>
           <thead>

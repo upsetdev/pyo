@@ -47,7 +47,7 @@ function Volumes({ app }: { app: Application }) {
 
   return (
     <div className="space-y-7">
-      <Panel>
+      <Panel title="Volumes">
         <VolumeTable
           s={s}
           volumes={volumes}
