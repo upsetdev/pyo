@@ -705,7 +705,7 @@ pub(crate) struct Snapshot {
         (status = 404, description = "No such volume, or it isn't yours to see.", body = ErrorBody),
         (status = 409, description = "The team has no backups, or its backup store can't be reached from the volume's cluster.", body = ErrorBody),
         (status = 502, description = "The cluster couldn't list them.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
 pub(crate) async fn snapshots(
@@ -801,7 +801,7 @@ async fn answer(s: &AppState, cmd_id: &str, what: &str) -> ApiResult<CommandResu
         (status = 404, description = "No such volume, or it isn't yours to see.", body = ErrorBody),
         (status = 409, description = "The team has no backups, or its backup store can't be reached from the volume's cluster.", body = ErrorBody),
         (status = 502, description = "The cluster couldn't delete it.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub(crate) async fn delete_snapshot(

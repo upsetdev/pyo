@@ -2230,7 +2230,7 @@ pub(crate) enum Op {
     SetDatabaseExtensions { id: String, extensions: Vec<String> },
     /// Start a Postgres database's failed setup over. Only while its status has `reason` "SetupFailed": setup failed before it held any data. It's made again with the same name, login and settings. Developers and up.
     RetryDatabaseSetup { id: String },
-    /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait a few seconds instead of failing. `effect` says what happens to connections. Owners and admins.
+    /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait while it restarts instead of failing. `effect` says what happens to connections. Owners and admins.
     RestartDatabase { id: String },
     /// Change a database's size, instances, storage, version, pooler, REST API, read replicas or deletion protection. Instances are 1 for a single server, or for high availability 2 to 8 replicas for Postgres, 2 to 4 for KV, or 2 or 4 for MySQL. MySQL instances only grow. Storage only grows and the version only goes up. Only owners and admins can turn deletion protection off. Connected services get changed variables on their next deploy.
     UpdateDatabase {
@@ -2473,7 +2473,7 @@ pub(crate) enum Op {
         service_id: String,
         /// "off" (a new service's), "log" (log only) or "block".
         mode: String,
-        /// How strict, 1 (fewest false alarms) to 4: the Core Rule Set's paranoia level.
+        /// How strict: 1 (Standard), 2 (Aggressive), 3 (Very aggressive) or 4 (Maximum), the Core Rule Set's paranoia level.
         #[serde(default = "one")]
         level: u8,
         /// Rule ids not applied to this service, e.g. 942100.
@@ -3241,7 +3241,7 @@ pub(crate) enum Op {
 #[utoipa::path(post, path = "/ops", operation_id = "runOp", tag = "Operations",
     request_body(content = Op, description = "The operation: `op` and its fields."),
     responses(
-        (status = 200, description = "Done. Always `ok: true`, and some operations add more, such as a new API key or a join command. A `warning` comes with a change that went through but won't fully take effect yet, such as more replicas than the servers have room for.", body = Object),
+        (status = 200, description = "Done. Always `ok: true`, and operations that make something return it, such as a new API key or a join command. A `warning` comes with a change that went through but won't fully take effect yet, such as more replicas than the servers have room for.", body = Object),
         (status = 400, description = "Not a known operation, a missing field, or a value Pyo can't accept.", body = ErrorBody),
         (status = 403, description = "Your role in the team, or the API key's access, doesn't allow it.", body = ErrorBody),
         (status = 404, description = "The team or the thing it names doesn't exist, or isn't yours to see.", body = ErrorBody),
@@ -9936,7 +9936,7 @@ pub struct LogsQuery {
         (status = 400, description = "Not a replica name.", body = ErrorBody),
         (status = 404, description = "No such service, or it isn't yours to see.", body = ErrorBody),
         (status = 502, description = "The cluster couldn't read them.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer within 15 seconds (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer within 15 seconds. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
 pub(crate) async fn service_logs(

@@ -67,7 +67,7 @@ pub struct AddDatabase {
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can only read.", body = crate::error::ErrorBody),
         (status = 404, description = "No such team or service.", body = crate::error::ErrorBody),
         (status = 409, description = "The team already backs up a database by that name.", body = crate::error::ErrorBody),
-        (status = 504, description = "The cluster didn't finish checking in time (is it connected?).", body = crate::error::ErrorBody),
+        (status = 504, description = "The cluster didn't finish checking in time. Check that it's connected.", body = crate::error::ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("deploy"))))]
 pub async fn add(

@@ -1194,7 +1194,7 @@ async fn allowed(s: &AppState, user: &User, team_id: &str) -> ApiResult<()> {
         (status = 200, description = "The plan. Variables have no values.", body = ImportPlan),
         (status = 400, description = "The address or token isn't usable.", body = ErrorBody),
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can't make changes.", body = ErrorBody),
-        (status = 429, description = "Too many imports for now.", body = ErrorBody),
+        (status = 429, description = "More than 30 previews and imports by you in 15 minutes. The error says when to try again.", body = ErrorBody),
         (status = 502, description = "The platform couldn't be reached or refused the token.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
@@ -1419,7 +1419,7 @@ async fn record(db: &sqlx::PgPool, run: Option<&str>, results: &[ImportResult]) 
     responses(
         (status = 202, description = "Started: the import, `reading` at first.", body = ImportRun),
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can't make changes.", body = ErrorBody),
-        (status = 429, description = "Too many imports for now.", body = ErrorBody),
+        (status = 429, description = "More than 30 previews and imports by you in 15 minutes. The error says when to try again.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub async fn apply(

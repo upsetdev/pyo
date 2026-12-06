@@ -133,7 +133,7 @@ pub struct NewSourceUpload {
         (status = 400, description = "Empty, or not a SHA-256.", body = ErrorBody),
         (status = 403, description = "You can't deploy in this team.", body = ErrorBody),
         (status = 413, description = "Bigger than this installation takes.", body = ErrorBody),
-        (status = 429, description = "Too many uploads waiting in this team.", body = ErrorBody),
+        (status = 429, description = "The team has 10 uploads waiting, the most it can have.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("deploy"))))]
 pub async fn create(

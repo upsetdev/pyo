@@ -510,7 +510,7 @@ fn common_responses(spec: &mut Spec) {
             op.responses
                 .responses
                 .entry("500".into())
-                .or_insert_with(|| err("Something went wrong on Pyo's side. It's logged."));
+                .or_insert_with(|| err("Pyo hit an internal error and logged it."));
             let access = op
                 .extensions
                 .as_ref()
