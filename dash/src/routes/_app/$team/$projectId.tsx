@@ -80,7 +80,6 @@ function ProjectLayout() {
   return (
     <GroupedPage
       wide
-      item
       title={project.name}
       subtitle={
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1">

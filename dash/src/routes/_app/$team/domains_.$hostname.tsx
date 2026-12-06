@@ -91,7 +91,6 @@ function HostPage() {
   return (
     <Page>
       <PageHeader
-        item
         title={<span className="font-mono">{host.hostname}</span>}
         meta={
           <span className="inline-flex items-center gap-2">

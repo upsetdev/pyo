@@ -18,7 +18,6 @@ export function GroupedPage({
   subtitle,
   actions,
   wide,
-  item,
   children,
 }: {
   title: ReactNode;
@@ -26,15 +25,13 @@ export function GroupedPage({
   subtitle?: ReactNode;
   actions?: ReactNode;
   wide?: boolean;
-  /** One thing's own page (a project, a database): its name is larger. */
-  item?: boolean;
   children: ReactNode;
 }) {
   return (
     <PageFrame wide={wide}>
-      <div className={`mb-6 flex min-h-8 flex-wrap justify-between gap-3 ${item ? "items-start" : "items-center"}`}>
+      <div className={`mb-6 flex min-h-8 flex-wrap justify-between gap-3 ${subtitle ? "items-start" : "items-center"}`}>
         <div className="min-w-0">
-          <h1 className={`truncate ${pageTitleClass(item)}`}>{title}</h1>
+          <h1 className={`truncate ${pageTitleClass}`}>{title}</h1>
           {subtitle ? <p className="mt-0.5 text-[12.5px] text-muted-foreground">{subtitle}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

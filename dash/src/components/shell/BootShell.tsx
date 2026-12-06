@@ -124,7 +124,7 @@ function GroupedPageBoot() {
   return (
     <div className="boot-page-any mx-auto w-full max-w-[1120px] animate-pulse px-4 pb-16 pt-8 md:px-6 md:pt-12">
       <div className="mb-6 flex min-h-8 flex-col justify-center gap-1.5">
-        <div className={`h-[18px] w-44 ${BAR}`} />
+        <div className={`h-7 w-44 ${BAR}`} />
         <div className={`h-3.5 w-72 max-w-full ${BAR}`} />
       </div>
       <div className="space-y-7">
