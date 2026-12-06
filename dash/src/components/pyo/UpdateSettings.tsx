@@ -30,7 +30,7 @@ import { Footnotes, Group, Row, SaveBar, Section } from "~/components/ui/Grouped
 import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { StatusNote } from "~/components/ui/StatusNote";
 import { dateTime, timeAgo } from "~/lib/pyo/format";
-import { Markdown } from "~/lib/pyo/markdown";
+import { Markdown, withoutBeforeYouUpdate } from "~/lib/pyo/markdown";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type {
@@ -651,7 +651,8 @@ export function UpdateDialog({
           }
         >
           <Markdown
-            source={latest.notes}
+            // The notices are in their own box above, so not twice.
+            source={latest.beforeYouUpdate.length ? withoutBeforeYouUpdate(latest.notes) : latest.notes}
             className="max-h-64 overflow-y-auto break-words rounded-xl border border-frame-border bg-muted px-3.5 py-2.5 text-[12.5px] leading-5"
           />
         </Section>
