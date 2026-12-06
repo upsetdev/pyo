@@ -215,6 +215,7 @@ export function SearchInput({
   className = "",
   label,
   shortcut,
+  size = "base",
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -223,6 +224,8 @@ export function SearchInput({
   label?: string;
   /** A key that focuses the field from anywhere on the page, e.g. "/". */
   shortcut?: string;
+  /** "toolbar": 32px, beside small buttons in a page header. */
+  size?: "base" | "toolbar";
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -268,7 +271,7 @@ export function SearchInput({
         aria-label={label ?? placeholder}
         aria-keyshortcuts={shortcut}
         // No browser clear button: Escape clears it.
-        className={`h-9 w-full rounded-full pl-8 text-[13px] placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${shortcut ? "pr-10" : "pr-3"}`}
+        className={`${size === "toolbar" ? "h-8 text-[12.5px]" : "h-9 text-[13px]"} w-full rounded-full pl-8 placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${shortcut ? "pr-10" : "pr-3"}`}
       />
       {shortcut && !value ? (
         <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-border px-1.5 font-mono text-[11px] leading-5 text-muted-foreground">

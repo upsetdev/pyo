@@ -172,6 +172,7 @@ function ProjectOverview() {
           <>
             {total > 3 ? (
               <SearchInput
+                size="toolbar"
                 value={query}
                 onChange={setQuery}
                 shortcut="/"
@@ -181,6 +182,7 @@ function ProjectOverview() {
               />
             ) : null}
             <FilterChip
+              size="toolbar"
               icon={SortAscendingIcon}
               label={SORTS[sort]}
               active={false}

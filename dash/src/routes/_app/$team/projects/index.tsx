@@ -127,6 +127,7 @@ function ProjectsPage() {
           {all.length ? (
             <>
               <SearchInput
+                size="toolbar"
                 value={query}
                 onChange={setQuery}
                 shortcut="/"
@@ -135,6 +136,7 @@ function ProjectsPage() {
                 className="w-48"
               />
               <FilterChip
+                size="toolbar"
                 icon={SortAscendingIcon}
                 label={SORTS[sort]}
                 active={false}

@@ -102,6 +102,7 @@ function Domains() {
           {rows.length ? (
             <>
               <SearchInput
+                size="toolbar"
                 value={q}
                 onChange={setQ}
                 shortcut="/"
@@ -110,6 +111,7 @@ function Domains() {
                 className="w-48"
               />
               <FilterChip
+                size="toolbar"
                 icon={SortAscendingIcon}
                 label={SORTS[sort]}
                 active={false}
