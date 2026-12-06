@@ -1098,9 +1098,13 @@ async fn join_parts(
         }));
     }
     // The control plane's address, which new servers join through: its
-    // Tailscale address when it has one.
+    // Tailscale address when it has one. It's on the tailnet only when its
+    // k3s is too (its node address is the tailnet one): a machine on the
+    // tailnet whose k3s keeps a private address (one connected with its
+    // own k3s) lets new servers register, but they can't reach it after.
     let control: Option<(String, Option<String>, bool)> = sqlx::query_as(
-        "SELECT name, coalesce(nullif(report->>'tailnetIp', ''), report->>'internalIP'), coalesce(report->>'tailnetIp', '') <> ''
+        "SELECT name, coalesce(nullif(report->>'tailnetIp', ''), report->>'internalIP'),
+                coalesce(report->>'tailnetIp', '') <> '' AND report->>'internalIP' = report->>'tailnetIp'
            FROM pyo.servers WHERE cluster_id = $1 AND report->'roles' ? 'control-plane'
           ORDER BY (report->>'status' = 'ready') DESC LIMIT 1",
     )
@@ -1122,8 +1126,9 @@ async fn join_parts(
     )
     .await?;
     let registry = registry_door(tx, s, cluster_id).await?;
-    // A cluster connected without Tailscale (Pyo Cloud): its control-plane
-    // server joins the tailnet first, so new servers can reach it there.
+    // A cluster connected without Tailscale (Pyo Cloud), or whose k3s isn't
+    // on the tailnet yet: its control-plane server and k3s move onto it
+    // first (pyo-server tailnet), so new servers can reach it there.
     let tailnet_first = if on_tailnet {
         None
     } else {
@@ -2221,6 +2226,10 @@ pub(crate) enum Op {
     },
     /// Turn a Postgres database's extensions or a KV database's modules on and off. `extensions` is the full list to have on, from `listDatabaseExtensions` with `section` "pyo" for its engine. The database's owner adds Postgres's "additional" ones with CREATE EXTENSION. Some load a library, which restarts the database (`restart`). With high availability, it restarts one instance at a time and the primary hands over last. Every KV module restarts the database and needs KV 8.1. Turning a Postgres extension off drops it (DROP EXTENSION, without CASCADE). Postgres refuses while other objects depend on it, and the database's `extensions` shows this. Developers and up.
     SetDatabaseExtensions { id: String, extensions: Vec<String> },
+    /// Start a Postgres database's failed setup over. Only while its status has `reason` "SetupFailed": setup failed before it held any data. It's made again with the same name, login and settings. Developers and up.
+    RetryDatabaseSetup { id: String },
+    /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait a few seconds instead of failing. `effect` says what happens to connections. Owners and admins.
+    RestartDatabase { id: String },
     /// Change a database's size, instances, storage, version, pooler, REST API, read replicas or deletion protection. Instances are 1 for a single server, or for high availability 2 to 8 replicas for Postgres, 2 to 4 for KV, or 2 or 4 for MySQL. MySQL instances only grow. Storage only grows and the version only goes up. Only owners and admins can turn deletion protection off. Connected services get changed variables on their next deploy.
     UpdateDatabase {
         id: String,
@@ -2635,7 +2644,7 @@ pub(crate) enum Op {
         /// A template's service records where it came from in `source`: `templateVersion`, `appVersion`, `images` (each Compose service's image, `repository:tag@digest`, by name) and `fields` (the deploy form's values, with a secret one only as `{"secret": true, "set": …, "env": …}`). Saves keep them. Responses add `customized` when its image is no longer the template's.
         /// Its ports: `name`, `containerPort`, `protocol` ("HTTP", "TCP" or "UDP"), `exposure` ("internal", "http" for a website, "nodeport", or "loadbalancer" for a public TCP or UDP port) and `publicPort`.
         /// A public TCP or UDP port goes through the gateway unless `proxy` is false. Then, for TCP only, it can have `ipFilter` (`{"mode": "allow" or "deny", "cidrs": [...]}`), `connectionLimit` (open connections on the port, from everyone together), `sendProxyProtocol` ("V1" or "V2", to the service) and `acceptProxyProtocol` (read the visitor's address from a header sent by a load balancer in front, while connections without one still work). Ports 22, 53, 80, 443 and a few others can't be public. Each public port belongs to one service on its cluster.
-        /// Its `healthCheck`, which says when a replica is ready: `type` ("http" for a request to `path` on `port` answered with 2xx or 3xx, "tcp" for `port` accepting connections, "exec" to run `command`, or "none" so deploys don't wait for it), `initialDelaySeconds` and `periodSeconds`. With `auto` ("default" or "static") Pyo picks it from what each build finds: a static site or single-page app gets an HTTP check of `/`. A check without `auto` is kept as it is.
+        /// Its `healthCheck`, which says when a replica is ready: `type` ("http" for a request to `path` on `port` answered with 2xx or 3xx, "tcp" for `port` accepting connections, "exec" to run `command`, or "none" so deploys don't wait for it), `initialDelaySeconds` (the start period: the check runs from the start, failures in this time don't count, and the replica is ready at the first pass) and `periodSeconds`. With `auto` ("default" or "static") Pyo picks it from what each build finds: a static site or single-page app gets an HTTP check of `/`. A check without `auto` is kept as it is.
         /// A Git `source` has `buildArgs` (`[{"key": …, "value": …}]`), used by its next build: Dockerfile build arguments, or Railpack settings such as `RAILPACK_BUILD_CMD`. They can end up in the image, so no secrets.
         /// Its `serveAs`, for a build Pyo detects as a static site: "static" (the default) serves the build's output as static files from the cluster's shared static server, "service" runs it as a service of its own. Takes effect with the next deploy.
         /// Its `domains`: `id`, `hostname`, `portName` (the HTTP port it routes to), `tlsMode`, `redirectHttps`, and its rules in Pyo Gateway. `redirects` (at most 15): `[{"path": "/old", "toHost": …, "toPath": "/new", "status": 301 or 302, "keepPath": true}]`, each sending requests under `path` to another hostname or path, query kept. A domain without a `portName` only redirects, with a redirect of "/" (like www.example.com to example.com). `headers`: `{"response": {"set": [{"name": …, "value": …}], "remove": [names]}, "request": {…}}`, at most 16 per list. Hop-by-hop headers, `Host`, `X-Forwarded-*`, `X-Real-Ip`, `X-Envoy-*`, `Cf-*` and `X-Pyo-*` can't be changed. `path` (like "/api") routes only that path of the hostname, and `stripPrefix` sends it to the service without the prefix: services of one team on one cluster can share a hostname by path, and the longest path wins. The first entry for a hostname holds it (its DNS record, certificate, tunnel, redirects and HTTPS settings). The others show `"primary": false` and follow it. Rules go live in place.
@@ -2665,7 +2674,7 @@ pub(crate) enum Op {
         /// The whole service, as in the snapshot.
         /// Its ports: `name`, `containerPort`, `protocol` ("HTTP", "TCP" or "UDP"), `exposure` ("internal", "http" for a website, "nodeport", or "loadbalancer" for a public TCP or UDP port) and `publicPort`.
         /// A public TCP or UDP port goes through the gateway unless `proxy` is false. Then, for TCP only, it can have `ipFilter` (`{"mode": "allow" or "deny", "cidrs": [...]}`), `connectionLimit` (open connections on the port, from everyone together), `sendProxyProtocol` ("V1" or "V2", to the service) and `acceptProxyProtocol` (read the visitor's address from a header sent by a load balancer in front, while connections without one still work). Ports 22, 53, 80, 443 and a few others can't be public. Each public port belongs to one service on its cluster.
-        /// Its `healthCheck`, which says when a replica is ready: `type` ("http" for a request to `path` on `port` answered with 2xx or 3xx, "tcp" for `port` accepting connections, "exec" to run `command`, or "none" so deploys don't wait for it), `initialDelaySeconds` and `periodSeconds`. With `auto` ("default" or "static") Pyo picks it from what each build finds: a static site or single-page app gets an HTTP check of `/`. A check without `auto` is kept as it is.
+        /// Its `healthCheck`, which says when a replica is ready: `type` ("http" for a request to `path` on `port` answered with 2xx or 3xx, "tcp" for `port` accepting connections, "exec" to run `command`, or "none" so deploys don't wait for it), `initialDelaySeconds` (the start period: the check runs from the start, failures in this time don't count, and the replica is ready at the first pass) and `periodSeconds`. With `auto` ("default" or "static") Pyo picks it from what each build finds: a static site or single-page app gets an HTTP check of `/`. A check without `auto` is kept as it is.
         /// A Git `source` has `buildArgs` (`[{"key": …, "value": …}]`), used by its next build: Dockerfile build arguments, or Railpack settings such as `RAILPACK_BUILD_CMD`. They can end up in the image, so no secrets.
         /// Its `serveAs`, for a build Pyo detects as a static site: "static" (the default) serves the build's output as static files from the cluster's shared static server, "service" runs it as a service of its own. Takes effect with the next deploy.
         /// Its `domains`: `id`, `hostname`, `portName` (the HTTP port it routes to), `tlsMode`, `redirectHttps`, and its rules in Pyo Gateway. `redirects` (at most 15): `[{"path": "/old", "toHost": …, "toPath": "/new", "status": 301 or 302, "keepPath": true}]`, each sending requests under `path` to another hostname or path, query kept. A domain without a `portName` only redirects, with a redirect of "/" (like www.example.com to example.com). `headers`: `{"response": {"set": [{"name": …, "value": …}], "remove": [names]}, "request": {…}}`, at most 16 per list. Hop-by-hop headers, `Host`, `X-Forwarded-*`, `X-Real-Ip`, `X-Envoy-*`, `Cf-*` and `X-Pyo-*` can't be changed. `path` (like "/api") routes only that path of the hostname, and `stripPrefix` sends it to the service without the prefix: services of one team on one cluster can share a hostname by path, and the longest path wins. The first entry for a hostname holds it (its DNS record, certificate, tunnel, redirects and HTTPS settings). The others show `"primary": false` and follow it. Rules go live in place.
@@ -3747,6 +3756,8 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         Op::CreateDatabase { .. }
         | Op::UpdateDatabase { .. }
         | Op::SetDatabaseExtensions { .. }
+        | Op::RetryDatabaseSetup { .. }
+        | Op::RestartDatabase { .. }
         | Op::DeleteDatabase { .. }
         | Op::ConnectDatabase { .. }
         | Op::DisconnectDatabase { .. }
@@ -7062,6 +7073,17 @@ async fn apply(
                 return Err(ApiError::conflict("This deployment already finished."));
             }
             deploy::cancel(tx, &deployment_id).await?;
+            // Who stopped it, in its logs: a cancelled build says nothing else.
+            let by = if user.key.is_some() {
+                format!("Cancelled by {} with an API key.", user.name)
+            } else {
+                format!("Cancelled by {}.", user.name)
+            };
+            sqlx::query("INSERT INTO pyo.deployment_logs (deployment_id, at, level, source, message) VALUES ($1, now(), 'warn', 'pyo', $2)")
+                .bind(&deployment_id)
+                .bind(by)
+                .execute(&mut **tx)
+                .await?;
             wake.push(cluster_id);
             Ok(ok)
         }
@@ -7557,6 +7579,16 @@ async fn apply(
         }
         Op::SetDatabaseExtensions { id, extensions } => {
             let r = crate::databases::set_extensions(s, tx, user, &id, extensions).await?;
+            wake.extend(r["clusterId"].as_str().map(str::to_owned));
+            Ok(r)
+        }
+        Op::RetryDatabaseSetup { id } => {
+            let r = crate::databases::retry_setup(s, tx, user, &id).await?;
+            wake.extend(r["clusterId"].as_str().map(str::to_owned));
+            Ok(r)
+        }
+        Op::RestartDatabase { id } => {
+            let r = crate::databases::restart(s, tx, user, &id).await?;
             wake.extend(r["clusterId"].as_str().map(str::to_owned));
             Ok(r)
         }

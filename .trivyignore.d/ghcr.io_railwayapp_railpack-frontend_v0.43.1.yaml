@@ -1,0 +1,14 @@
+# ghcr.io/railwayapp/railpack-frontend:v0.43.1: Railpack's BuildKit frontend (pyo-builder source.rs). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Nothing in the image speaks QUIC: the frontend is a Go binary that doesn't load OpenSSL."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Nothing in the image speaks QUIC: the frontend is a Go binary that doesn't load OpenSSL."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140044
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: "In busybox-extras-openrc's httpd service. The image doesn't boot OpenRC or run busybox httpd."
+    expired_at: 2027-01-31

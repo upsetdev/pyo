@@ -297,6 +297,34 @@ pub async fn no_room(client: &Client, pod: &Pod, message: &str) -> Option<String
     )
 }
 
+/// How many more pods that need (cores, bytes) fit on `servers` next to
+/// what the pods there ask for now. Each server counts on its own: a pod
+/// never fits in the room left on two.
+pub fn fits(need: (f64, f64), servers: &[Server]) -> usize {
+    let (cpu, mem) = (need.0.max(0.001), need.1.max(1.0));
+    servers
+        .iter()
+        .map(|s| (s.free(false) / cpu).min(s.free(true) / mem).floor() as usize)
+        .sum()
+}
+
+/// How many pods like `pod` the servers it may run on have room for now.
+/// None when the cluster can't be read.
+pub async fn room_for(client: &Client, pod: &Pod) -> Option<usize> {
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .ok()?
+        .items;
+    let pods = crate::pods::list_pods(
+        &Api::<Pod>::all(client.clone()),
+        &ListParams::default().fields(crate::pods::LIVE),
+    )
+    .await
+    .ok()?;
+    Some(fits(pod_requests(pod), &servers_for(pod, &nodes, &pods)))
+}
+
 /// A container of the pod that was stopped for running out of memory: its
 /// message, at its limit.
 pub fn out_of_memory(p: &Pod) -> Option<String> {
@@ -400,6 +428,27 @@ mod tests {
             explain((0.1, mi(200.0)), true, false, &[empty]).unwrap(),
             "Needs 200 MiB of memory, 100 MiB is free."
         );
+    }
+
+    #[test]
+    fn fits_counts_whole_pods_on_each_server() {
+        // 120 MiB and 0.98 CPU free.
+        assert_eq!(fits((0.1, mi(64.0)), &[one_server()]), 1);
+        assert_eq!(fits((0.1, mi(60.0)), &[one_server()]), 2);
+        // CPU is the shorter here.
+        assert_eq!(fits((0.5, mi(16.0)), &[one_server()]), 1);
+        let empty = Server {
+            name: "s".into(),
+            cpu: 1.0,
+            memory: mi(100.0),
+            pods: vec![],
+        };
+        // 60 MiB free on each of two isn't room for one that needs 100.
+        let mut half = empty.clone();
+        half.pods = vec![("x".into(), 0.0, mi(40.0))];
+        assert_eq!(fits((0.1, mi(100.0)), &[half.clone(), half]), 0);
+        assert_eq!(fits((0.1, mi(50.0)), &[empty.clone(), empty]), 4);
+        assert_eq!(fits((0.1, mi(1.0)), &[]), 0);
     }
 
     fn node(name: &str, labels: serde_json::Value, taints: serde_json::Value, ready: bool) -> Node {

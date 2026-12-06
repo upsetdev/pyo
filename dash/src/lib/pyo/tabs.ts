@@ -18,20 +18,16 @@ export function serviceTabs(app: App): PageTab[] {
   return [
     { label: "Overview", tab: "" },
     { label: "Deployments", tab: "deployments" },
-    ...(!cron && app.domains.length ? [{ label: "Analytics", tab: "analytics" }] : []),
+    // Analytics (in the ⋯ menu, it opens Observability) and Terminal (in the
+    // ⋯ menu) have their pages but no tab.
     { label: "Logs", tab: "logs" },
-    ...(cron
-      ? []
-      : [
-          { label: "Terminal", tab: "terminal" },
-          { label: "Domains", tab: "domains" },
-          { label: "Firewall", tab: "firewall" },
-        ]),
+    { label: "Environment", tab: "env" },
+    ...(cron ? [] : [{ label: "Domains", tab: "domains" }]),
     // Git services; a preview copy has none of its own.
     ...(!cron && app.source.type === "git" && !app.previewOf
       ? [{ label: "Previews", tab: "previews" }]
       : []),
-    { label: "Settings", tab: "settings", also: ["env", "networking", "resources", "volumes"] },
+    { label: "Settings", tab: "settings", also: ["networking", "resources", "volumes", "firewall"] },
   ];
 }
 

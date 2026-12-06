@@ -158,10 +158,14 @@ export function sortBy<T, K extends string>(
   });
 }
 
-/** Route-backed tabs (underline). `exact` marks tabs that match only their own path. */
+/**
+ * Route-backed tabs: a pill bar, or `underline` (a project's and a service's pages).
+ * `exact` marks tabs that match only their own path.
+ */
 export function RouteTabs({
   tabs,
   label,
+  underline,
 }: {
   tabs: {
     label: ReactNode;
@@ -171,6 +175,7 @@ export function RouteTabs({
     also?: string[];
   }[];
   label: string;
+  underline?: boolean;
 }) {
   const pathname = useTeamPathname();
   const active = tabs.find((t) =>
@@ -188,10 +193,13 @@ export function RouteTabs({
     if (opened) lastRouteTab.set(label, opened);
   }, [label, opened]);
   return (
+    // The page's main navigation: a pill bar a size above the chips, or
+    // underlines with the active one's line in blue.
     <Tabs
       label={label}
       value={active}
       from={from}
+      {...(underline ? { variant: "underline" as const } : { pill: true })}
       items={tabs.map((t) => ({ value: t.to, href: t.to, exact: t.exact, label: t.label, count: t.count }))}
     />
   );
@@ -258,7 +266,8 @@ export function SearchInput({
         placeholder={placeholder}
         aria-label={label ?? placeholder}
         aria-keyshortcuts={shortcut}
-        className={`h-9 w-full rounded-full pl-8 text-[13px] placeholder:text-muted-foreground/80 ${fieldState} ${shortcut ? "pr-10" : "pr-3"}`}
+        // No browser clear button: Escape clears it.
+        className={`h-9 w-full rounded-full pl-8 text-[13px] placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${shortcut ? "pr-10" : "pr-3"}`}
       />
       {shortcut && !value ? (
         <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-border px-1.5 font-mono text-[11px] leading-5 text-muted-foreground">

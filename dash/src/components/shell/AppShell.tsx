@@ -26,7 +26,6 @@ import {
   TimerIcon,
   UserCircleIcon,
   UserPlusIcon,
-  XIcon,
   type Icon,
 } from "@phosphor-icons/react";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
@@ -148,15 +147,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           aria-label="Navigation"
           className={`absolute inset-y-0 left-0 flex w-64 max-w-[85vw] flex-col border-r border-shell-border bg-sidebar transition-transform duration-200 ${drawerOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`}
         >
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(false)}
-            aria-label="Close navigation"
-            className="absolute right-3 top-3.5 inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <XIcon size={14} />
-          </button>
-          <Sidebar pathname={pathname} drawer />
+          {/* Closes on a tap outside it or Escape: the team switcher gets the row. */}
+          <Sidebar pathname={pathname} />
         </aside>
       </div>
 
@@ -296,11 +288,8 @@ let lastMenu: "team" | "account" | null = null;
 
 function Sidebar({
   pathname,
-  drawer = false,
 }: {
   pathname: string;
-  /** In the mobile drawer: the team name stops short of its close button. */
-  drawer?: boolean;
 }) {
   // On pages outside a team (/profile, /backups) no team link is current.
   const inTeam = !!(useParams({ strict: false }) as { team?: string }).team;
@@ -343,7 +332,7 @@ function Sidebar({
     <>
       {/* Mark, then the team it's showing: "D / Acme". The mark sits
           over the nav icons (both centered 30px in). */}
-      <div className={`flex h-14 shrink-0 items-center px-3 ${drawer ? "pr-12" : ""}`}>
+      <div className="flex h-14 shrink-0 items-center px-3">
         <AppLink
           href="/"
           aria-label="Pyo overview"

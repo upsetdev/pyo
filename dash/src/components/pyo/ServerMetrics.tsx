@@ -1,6 +1,6 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
-import { Layered } from "~/components/ui/Layered";
-import { CpuIcon } from "@phosphor-icons/react";
+import { ArrowsInSimpleIcon, CpuIcon, HardDrivesIcon, StackIcon } from "@phosphor-icons/react";
+import { Group, Section } from "~/components/ui/Grouped";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import {
@@ -10,7 +10,7 @@ import {
   TimeSeriesChart,
 } from "~/components/charts/Charts";
 import { Dot } from "~/components/ui/Badge";
-import { EmptyState, ErrorState, Panel, Skeleton } from "~/components/ui/Panel";
+import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import {
   fetchMetrics,
   type MetricsEntity,
@@ -58,9 +58,9 @@ export function ServerMetrics(props: Parameters<typeof Metrics>[0]) {
   return useObservabilityOn() ? (
     <Metrics {...props} />
   ) : (
-    <Panel>
+    <Group>
       <ObservabilityOff />
-    </Panel>
+    </Group>
   );
 }
 
@@ -89,23 +89,23 @@ function Metrics({
     );
   if (q.status === "error")
     return (
-      <Panel>
+      <Group>
         <ErrorState
           title="Couldn't load metrics"
           description={q.error}
           onRetry={q.retry}
         />
-      </Panel>
+      </Group>
     );
   if (!q.data.times.length)
     return (
-      <Panel>
+      <Group>
         <EmptyState
           icon={CpuIcon}
           title="Collecting metrics"
           description="Shown once a cluster connects."
         />
-      </Panel>
+      </Group>
     );
   return <Loaded data={q.data} inCluster={inCluster} />;
 }
@@ -228,15 +228,12 @@ function Loaded({
 
   return (
     <>
-      <Layered bare>
-        <section
-          aria-label="Server usage"
-          className="overflow-hidden rounded-[14px] border border-card-border bg-card"
-        >
+      <Section>
+        <section aria-label="Server usage" className="overflow-hidden rounded-xl bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
-            className="grid grid-cols-3 border-b border-border sm:grid-cols-5"
+            className="grid grid-cols-3 border-b border-divider sm:grid-cols-5"
           >
             {tabs.map((t) => {
               const on = t.id === metric;
@@ -247,7 +244,7 @@ function Loaded({
                   role="tab"
                   aria-selected={on}
                   onClick={() => setMetric(t.id)}
-                  className={`relative border-b border-r border-border px-4 py-4 text-left transition-colors last:border-r-0 sm:border-b-0 sm:px-6 sm:py-5 ${on ? "bg-accent/40" : "hover:bg-accent/20"}`}
+                  className={`relative border-b border-r border-divider px-4 py-4 text-left transition-colors last:border-r-0 sm:border-b-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
                 >
                   <span className="block text-[12.5px] font-medium text-muted-foreground">
                     {t.label}
@@ -289,10 +286,11 @@ function Loaded({
             ) : null}
           </div>
         </section>
-      </Layered>
+      </Section>
 
-      <Panel title="Servers">
-        <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-border px-4 py-2 text-[12px] text-muted-foreground md:grid">
+      <Section label="Servers" icon={HardDrivesIcon}>
+        <div className="overflow-hidden rounded-xl bg-muted">
+        <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
           <span>Server</span>
           <span>CPU</span>
           <span>Memory</span>
@@ -360,11 +358,13 @@ function Loaded({
             );
           })}
         </ul>
-      </Panel>
+        </div>
+      </Section>
 
       {ingress.length ? (
-        <Panel title="Gateway">
-          <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-border px-4 py-2 text-[12px] text-muted-foreground md:grid">
+        <Section label="Gateway" icon={ArrowsInSimpleIcon}>
+          <div className="overflow-hidden rounded-xl bg-muted">
+          <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
             <span>Cluster</span>
             <span>CPU</span>
             <span>Memory</span>
@@ -396,16 +396,18 @@ function Loaded({
               </li>
             ))}
           </ul>
-          <p className="border-t border-border px-4 py-2.5 text-[12px] text-muted-foreground">
+          <p className="border-t border-divider px-4 py-2.5 text-[12px] text-muted-foreground">
             Against the cluster's total capacity.
           </p>
-        </Panel>
+          </div>
+        </Section>
       ) : null}
 
-      <Panel title="Services">
+      <Section label="Services" icon={StackIcon}>
+        <div className="overflow-hidden rounded-xl bg-muted">
         {topServices.length ? (
           <>
-            <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-border px-4 py-2 text-[12px] text-muted-foreground md:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
               <span>Service</span>
               <span>CPU</span>
               <span>Memory</span>
@@ -458,7 +460,8 @@ function Loaded({
             No services running in this range.
           </p>
         )}
-      </Panel>
+        </div>
+      </Section>
     </>
   );
 }

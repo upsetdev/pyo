@@ -1,14 +1,15 @@
 import { createContext, useContext, type ReactNode } from "react";
 
 const InLayer = createContext(false);
-/** True inside a Layered section: nested panels render as plain cards. */
+/** True inside a Layered section: nested panels render as plain surfaces. */
 export const useInLayer = () => useContext(InLayer);
 
 /**
- * Two layers: content on a card, set in a tinted one that can carry a title
- * (with a description and an action) above it and a short note under it.
- * `bare` when the content brings its own cards (a grid of them, or a list
- * that's one). `danger` tints it for destructive settings.
+ * A section in the grouped style (see Grouped.tsx): a small label (with a
+ * description and an action) over one flat rounded surface, and a short
+ * note under it. `bare` when the content brings its own surfaces (a grid
+ * of cards, or a list that's one). `danger` tints it for destructive
+ * settings.
  */
 export function Layered({
   title,
@@ -38,21 +39,21 @@ export function Layered({
     <section
       id={id}
       aria-labelledby={title && id ? `${id}-title` : undefined}
-      className={`min-w-0 rounded-[20px] border p-1.5 ${danger ? "border-destructive/15 bg-destructive/[0.06] dark:bg-destructive/[0.08]" : "border-frame-border bg-muted"} ${className}`}
+      className={`min-w-0 space-y-2 ${className}`}
     >
       {title || action ? (
-        <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 pb-1.5 pt-1">
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
           <div className="min-w-0">
             {title ? (
               <h2
                 id={id ? `${id}-title` : undefined}
-                className={`text-[13.5px] font-semibold ${danger ? "text-destructive" : ""}`}
+                className={`flex items-center gap-2 text-[12.5px] font-medium ${danger ? "text-destructive" : "text-muted-foreground"}`}
               >
                 {title}
               </h2>
             ) : null}
             {description ? (
-              <p className="text-[12.5px] text-muted-foreground">
+              <p className="text-[12px] text-muted-foreground/80">
                 {description}
               </p>
             ) : null}
@@ -67,14 +68,14 @@ export function Layered({
           children
         ) : (
           <div
-            className={`min-w-0 overflow-hidden rounded-[14px] border bg-card shadow-card ${danger ? "border-destructive/25" : "border-card-border"} ${bodyClassName}`}
+            className={`min-w-0 overflow-hidden rounded-xl ${danger ? "bg-destructive/[0.07]" : "bg-muted"} ${bodyClassName}`}
           >
             {children}
           </div>
         )}
       </InLayer.Provider>
       {footer ? (
-        <div className="px-3 pb-1.5 pt-2.5 text-[12.5px] text-muted-foreground">
+        <div className="px-1 text-[12px] text-muted-foreground">
           {footer}
         </div>
       ) : null}
@@ -83,8 +84,8 @@ export function Layered({
 }
 
 /**
- * A list page's body: the toolbar (search, filters, view) set in the tinted
- * layer, then the content's own card, table or grid.
+ * A list page's body: the toolbar (search, filters, view), then the
+ * content's own surface, table or grid.
  */
 export function ListSection({
   toolbar,
@@ -109,7 +110,7 @@ export function ListSection({
   );
 }
 
-/** Controls in a layered toolbar: the fields' 36px height, radius and surface. */
+/** Controls in a list's toolbar: the fields' 36px height, radius and surface. */
 export const TOOLBAR =
   "mb-1.5 flex flex-wrap items-center gap-1.5 [&_input[type=search]]:rounded-[10px] [&_input[type=search]]:pl-9 [&_svg.absolute]:left-3.5";
 

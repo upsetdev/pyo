@@ -1041,15 +1041,24 @@ mod tests {
         let block = &CONNECT_SCRIPT[start..end];
         let dir = std::env::temp_dir().join(format!("pyo-k3s-tailnet-{}", std::process::id()));
         let file = dir.join("config.yaml.d/40-pyo-tailnet.yaml");
+        let drop_in = dir.join("tailscaled.service.d/pyo-k3s.conf");
         let run = |args: &str| {
             std::process::Command::new("bash")
                 .args(["-c", &format!("{block}\nk3s_tailnet_config {args}")])
                 .env("K3S_TAILNET_CONFIG", &file)
+                .env("TAILSCALED_DROP_IN", &drop_in)
+                .env("SYSTEMCTL", "true")
                 .status()
                 .unwrap()
                 .success()
         };
         assert!(run("100.64.0.7 100.64.0.7 pyo-1.tail1234.ts.net"));
+        // k3s restarts after tailscaled starts, and tailscaled keeps its
+        // socket's folder: the same as pyo-server's k3s.rs writes.
+        assert_eq!(
+            std::fs::read_to_string(&drop_in).unwrap(),
+            pyo_proto::system::TAILSCALED_DROP_IN_TEXT
+        );
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             "node-ip: \"100.64.0.7\"\nflannel-iface: tailscale0\ntls-san+:\n  - \"100.64.0.7\"\n  - \"pyo-1.tail1234.ts.net\"\n"
@@ -1063,6 +1072,44 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "node-ip: \"100.64.0.8\"\nflannel-iface: tailscale0\n"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A k3s set up by hand with its address pinned in its unit: the flags
+    /// go, as pyo-server's k3s.rs takes them out, and the old unit is kept.
+    #[test]
+    fn k3s_unit_unpinned() {
+        let block = script_block("k3s-unpin", CONNECT_SCRIPT);
+        let dir = std::env::temp_dir().join(format!("pyo-k3s-unpin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let unit = dir.join("k3s.service");
+        let head = "[Service]\nExecStart=/usr/local/bin/k3s \\\n    server \\\n";
+        let unpin = |text: &str| {
+            std::fs::write(&unit, text).unwrap();
+            let out = std::process::Command::new("bash")
+                .args(["-c", &format!("{block}\nk3s_unit_unpin && cat \"$K3S_UNIT_OLD\"")])
+                .env("K3S_UNIT", &unit)
+                .output()
+                .unwrap();
+            (
+                out.status.success(),
+                std::fs::read_to_string(&unit).unwrap(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+        };
+        let pinned = format!("{head}\t'--write-kubeconfig-mode' \\\n\t'600' \\\n\t'--node-ip' \\\n\t'10.0.0.10' \\\n\n");
+        assert_eq!(
+            unpin(&pinned),
+            (true, format!("{head}\t'--write-kubeconfig-mode' \\\n\t'600' \\\n\n"), pinned.clone())
+        );
+        let last = format!("{head}\t'--disable=traefik' \\\n\t'--advertise-address=10.0.0.10'\nRestart=always\n");
+        assert_eq!(unpin(&last).1, format!("{head}\t'--disable=traefik'\nRestart=always\n"));
+        let middle = format!(
+            "{head}\t'--node-ip=10.0.0.10' \\\n\t'--flannel-iface' \\\n\t'eth1' \\\n\t'--disable' \\\n\t'traefik' \\\n\n"
+        );
+        assert_eq!(unpin(&middle).1, format!("{head}\t'--disable' \\\n\t'traefik' \\\n\n"));
+        let plain = format!("{head}\t'--disable' \\\n\t'traefik' \\\n\n");
+        assert_eq!(unpin(&plain), (false, plain.clone(), String::new()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

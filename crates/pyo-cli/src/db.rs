@@ -1,5 +1,7 @@
 //! `pyo db import`: copy a Postgres or MySQL database (by its URL) or a
-//! dump file into one of the team's built-in databases, and follow it.
+//! dump file into one of the team's built-in databases, and follow it. A
+//! dump goes to the database's cluster's Pyo Storage, through Pyo.
+//! `pyo db restart`: restart one while it runs.
 
 use std::time::Duration;
 
@@ -42,6 +44,22 @@ fn find<'a>(state: &'a Value, team: Option<&str>, which: &str) -> Result<&'a Val
     Ok(first)
 }
 
+/// Restart a running database. Pyo says what it does to connections.
+pub async fn restart(api: &Api, team: Option<&str>, which: &str) -> Result<()> {
+    let state = api.state().await?.0;
+    let db = find(&state, team, which)?;
+    let (id, name) = (
+        db["id"].as_str().unwrap_or(""),
+        db["name"].as_str().unwrap_or(""),
+    );
+    let r = api.op("restartDatabase", json!({ "id": id })).await?;
+    ui::ok(&format!("Restarting {name}"));
+    if let Some(effect) = r["effect"].as_str() {
+        eprintln!("  {}", ui::dim(effect));
+    }
+    Ok(())
+}
+
 /// Tries for each request of an upload, and the wait before the next.
 const TRIES: u32 = 6;
 
@@ -49,10 +67,42 @@ fn backoff(try_n: u32) -> Duration {
     Duration::from_secs((1u64 << try_n).min(30))
 }
 
+/// How long an upload waits for Pyo Storage to start on the cluster.
+const STORAGE_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// Start an upload into the cluster's Pyo Storage, waiting while Pyo
+/// Storage starts there (Pyo answers 503 meanwhile).
+async fn start_upload(api: &Api, body: &Value) -> Result<Value> {
+    let until = tokio::time::Instant::now() + STORAGE_WAIT;
+    let mut progress = Progress::new();
+    loop {
+        match api.post("/api/v1/database-imports/uploads", body).await {
+            Err(e)
+                if e.downcast_ref::<crate::api::Refused>().is_some_and(|r| r.status == 503)
+                    && tokio::time::Instant::now() < until =>
+            {
+                progress.show(&format!("Waiting: {e}"), true);
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+            r => {
+                progress.done();
+                return r;
+            }
+        }
+    }
+}
+
 /// Upload a dump: say what it is, then send it in the parts Pyo asks for,
 /// in order, each sent again when its request fails. A Pyo that takes no
-/// parts gets it in one request.
-async fn upload(api: &Api, team_id: &str, engine: &str, path: &std::path::Path) -> Result<Value> {
+/// parts gets it in one request. It goes to the database's cluster's Pyo
+/// Storage.
+async fn upload(
+    api: &Api,
+    team_id: &str,
+    cluster_id: &str,
+    engine: &str,
+    path: &std::path::Path,
+) -> Result<Value> {
     use sha2::Digest;
     use tokio::io::AsyncReadExt;
     let name = path
@@ -68,12 +118,11 @@ async fn upload(api: &Api, team_id: &str, engine: &str, path: &std::path::Path) 
         .await
         .with_context(|| format!("Can't read {}", path.display()))?
         .len();
-    let target = api
-        .post(
-            "/api/v1/database-imports/uploads",
-            &json!({ "teamId": team_id, "engine": engine, "filename": name, "size": size }),
-        )
-        .await?;
+    let mut body = json!({ "teamId": team_id, "engine": engine, "filename": name, "size": size });
+    if !cluster_id.is_empty() {
+        body["clusterId"] = json!(cluster_id);
+    }
+    let target = start_upload(api, &body).await?;
     let Some(part_size) = target["partSize"].as_u64().filter(|n| *n > 0) else {
         upload_whole(&target, api, file, size, &name).await?;
         return Ok(target);
@@ -108,7 +157,7 @@ async fn upload(api: &Api, team_id: &str, engine: &str, path: &std::path::Path) 
                 }
                 Err(e) => {
                     progress.done();
-                    return Err(e.context("The upload broke off. Try again."));
+                    return Err(crate::api::broke_off(e));
                 }
             }
         }
@@ -221,6 +270,7 @@ pub async fn import(
         db["engine"].as_str().unwrap_or(""),
         db["teamId"].as_str().unwrap_or(""),
     );
+    let cluster_id = db["clusterId"].as_str().unwrap_or("");
     if engine != "postgres" && engine != "mysql" {
         bail!("{name} is a KV database: imports are into Postgres and MySQL.");
     }
@@ -238,7 +288,8 @@ pub async fn import(
         match (url, file) {
             (Some(u), None) => body["url"] = json!(u),
             (None, Some(f)) => {
-                body["uploadId"] = upload(api, team_id, engine, &f).await?["uploadId"].clone()
+                body["uploadId"] =
+                    upload(api, team_id, cluster_id, engine, &f).await?["uploadId"].clone()
             }
             _ => bail!("Give the database to copy (--from, or PYO_IMPORT_URL) or a dump (--file)."),
         }

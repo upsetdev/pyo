@@ -144,7 +144,7 @@ test("release.json pins waf, geoip and MOCO's under their own tags", () => {
       expect(s).toMatch(/^[0-9a-f]{64}$/);
       expect(serverSh).toContain(`\nPYO_SERVER_SHA256_${arch.toUpperCase()}="${s}" # pyo:server-pin ${arch}\n`);
     }
-    expect(release.mirrors["registry:3.1.2"]).toMatch(/^docker\.io\/library\/registry:3\.1\.2@sha256:[0-9a-f]{64}$/);
+    expect(release.mirrors["registry:3.1.3"]).toMatch(/^docker\.io\/library\/registry:3\.1\.3@sha256:[0-9a-f]{64}$/);
     // The manifests hand Pyo and its worker the same two references.
     const manifests = JSON.stringify(release.manifests);
     for (const [image, key] of [

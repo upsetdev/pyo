@@ -2,16 +2,27 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DeleteProjectDialog } from "~/components/pyo/VolumeDialogs";
 import { useState } from "react";
 import { DeployHooksPanel } from "~/components/pyo/DeployHooks";
-import {
-  ProjectFormFields,
-  useProjectForm,
-} from "~/components/pyo/ProjectDialog";
+import { useProjectForm } from "~/components/pyo/ProjectDialog";
 import {
   projectSettingsNav,
   SettingsFrame,
 } from "~/components/pyo/SettingsFrame";
 import { Button } from "~/components/ui/Button";
-import { KeyValue, Panel } from "~/components/ui/Panel";
+import {
+  CalendarIcon,
+  HashIcon,
+  InfoIcon,
+  LinkSimpleIcon,
+  NotePencilIcon,
+  TextAaIcon,
+  TrashIcon,
+  TreeStructureIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
+import { Input } from "~/components/ui/Field";
+import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
+import { ProjectIcon } from "~/components/ui/ProjectIcon";
+import { CopyButton } from "~/components/ui/Table";
 import { dateTime, plural } from "~/lib/pyo/format";
 import { api, listedServices, usePyo, projectIdOf } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
@@ -47,71 +58,98 @@ function ProjectSettings({ project }: { project: Project }) {
     f.name.trim() !== project.name ||
     f.description.trim() !== project.description;
 
-  return (
-    <div className="space-y-4">
-      <Panel title="General">
-        <form
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            f.setTouched(true);
-            if (!f.valid) return;
-            api.updateProject(project.id, {
-              name: f.name.trim(),
-              description: f.description.trim(),
-            });
-            toast({ title: "Project saved" });
-          }}
-        >
-          <div className="p-4">
-            <ProjectFormFields f={f} editing autoFocus={false} />
-          </div>
-          <div className="flex justify-end border-t border-border px-4 py-3">
-            <Button type="submit" size="sm" disabled={!dirty}>
-              Save
-            </Button>
-          </div>
-        </form>
-      </Panel>
+  const save = () => {
+    f.setTouched(true);
+    if (!f.valid) return;
+    api.updateProject(project.id, {
+      name: f.name.trim(),
+      description: f.description.trim(),
+    });
+    toast({ title: "Project saved" });
+  };
+  const nameError = f.touched ? f.errors.name : "";
 
-      <Panel title="Details">
-        <KeyValue
-          items={[
-            [
-              "Project ID",
-              <span className="font-mono text-[11.5px]">{project.id}</span>,
-            ],
-            [
-              "Slug",
-              <span className="font-mono text-[11.5px]">
-                {project.namespace}
-              </span>,
-            ],
-            ["Clusters", clusters.length ? clusters.join(", ") : "None yet"],
-            ["Created", dateTime(project.createdAt)],
-          ]}
-        />
-      </Panel>
+  return (
+    <>
+      <Section label="General" icon={ProjectIcon}>
+        <Group>
+          <Row
+            icon={TextAaIcon}
+            title="Name"
+            subtitle={nameError ? <span className="text-destructive">{nameError}</span> : undefined}
+            right={
+              <Input
+                aria-label="Project name"
+                className="!h-8 w-56 !text-[12.5px]"
+                value={f.name}
+                onChange={(e) => f.setName(e.target.value)}
+              />
+            }
+          />
+          <Row icon={NotePencilIcon} title="Description" subtitle="Optional.">
+            <Input
+              aria-label="Description"
+              className="!h-8 !text-[12.5px]"
+              value={f.description}
+              onChange={(e) => f.setDescription(e.target.value)}
+            />
+          </Row>
+        </Group>
+        {dirty ? (
+          <SaveBar
+            onDiscard={() => {
+              f.setName(project.name);
+              f.setDescription(project.description);
+            }}
+            onSave={save}
+          />
+        ) : null}
+      </Section>
+
+      <Section label="Details" icon={InfoIcon}>
+        <Group>
+          <Row
+            icon={HashIcon}
+            title="Project ID"
+            subtitle={<code className="font-mono text-[11.5px]">{project.id}</code>}
+            right={<CopyButton value={project.id} label="Copy project ID" />}
+          />
+          <Row
+            icon={LinkSimpleIcon}
+            title="Slug"
+            subtitle={<code className="font-mono text-[11.5px]">{project.namespace}</code>}
+            right={<CopyButton value={project.namespace} label="Copy slug" />}
+          />
+          <Row
+            icon={TreeStructureIcon}
+            title="Clusters"
+            subtitle={clusters.length ? clusters.join(", ") : "None yet"}
+          />
+          <Row icon={CalendarIcon} title="Created" subtitle={dateTime(project.createdAt)} />
+        </Group>
+      </Section>
 
       <DeployHooksPanel projectId={project.id} />
-      <Panel title="Danger zone" tone="danger">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <p className="text-[13px] font-medium">Delete project</p>
-            <p className="text-[12px] text-muted-foreground">
-              Removes {plural(apps.length, "service")} from Pyo.
-            </p>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="text-destructive"
-            onClick={() => setDeleting(true)}
-          >
-            Delete project
-          </Button>
-        </div>
-      </Panel>
+
+      <Section label="Danger zone" icon={WarningIcon} tone="danger">
+        <Group>
+          <Row
+            icon={TrashIcon}
+            title="Delete project"
+            subtitle={`Removes ${plural(apps.length, "service")} from Pyo.`}
+            right={
+              <Button
+                variant="secondary"
+                size="sm"
+                className="text-destructive"
+                onClick={() => setDeleting(true)}
+              >
+                Delete
+              </Button>
+            }
+          />
+        </Group>
+      </Section>
 
       <DeleteProjectDialog
         open={deleting}
@@ -125,6 +163,6 @@ function ProjectSettings({ project }: { project: Project }) {
           });
         }}
       />
-    </div>
+    </>
   );
 }

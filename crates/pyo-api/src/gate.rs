@@ -39,6 +39,8 @@ const REMOVALS: &[&str] = &[
     "delete_namespace",
     "remove_bundle",
     "remove_builder",
+    // An import's dump in the cluster's Pyo Storage.
+    "delete_import_file",
     "remove_server",
     "forget_snapshot",
     "tailscale_remove",

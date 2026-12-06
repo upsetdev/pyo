@@ -612,6 +612,35 @@ pub struct Capabilities {
     /// from older agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<GatewayReport>,
+    /// Pyo Storage on this cluster (system.rs `STORAGE_*`), as the agent
+    /// sees it. None from agents older than it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageReport>,
+}
+
+/// What this agent does with Pyo Storage: 1 sets it up, moves static sites'
+/// files into it from the old store (`MoveSiteFiles`), and takes file
+/// imports' dumps into it (`ImportFile`, `DeleteImportFile`).
+pub const STORAGE_VERSION: u32 = 1;
+
+/// Pyo Storage, as the agent reports it each heartbeat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageReport {
+    /// [`STORAGE_VERSION`] of this agent, whether or not it's installed.
+    pub version: u32,
+    /// Its buckets and keys are set up: it takes files.
+    #[serde(default)]
+    pub ready: bool,
+    /// Free and total bytes of the disk its files are on (its server's
+    /// disk with local-path volumes), from its last check. 0 before one.
+    #[serde(default)]
+    pub free_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    /// Why it isn't set up, while it isn't, in plain words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// The gateway's parts as the agent sees them (the Gateway section's
@@ -733,7 +762,8 @@ pub struct ServerReport {
     pub name: String,
     /// "control-plane", "etcd", "worker".
     pub roles: Vec<String>,
-    /// "ready", "not_ready" or "unknown".
+    /// "ready", "not_ready", "unknown", or "unreachable": ready by its own
+    /// word, but the control plane can't reach it (pyo-agent's kubelet.rs).
     pub status: String,
     pub schedulable: bool,
     /// Set by Pyo's maintenance action (cordon plus an annotation).
@@ -1445,6 +1475,25 @@ pub enum Command {
     /// the database to import into is empty, from a short Job in the
     /// team's databases namespace. `data` has what it found.
     CheckDatabaseImport(Box<dbimport::ImportCheck>),
+    /// Copy every file of the old static sites' store (system.rs
+    /// `STATIC_STORE_*`) into Pyo Storage's `pyo-sites` that isn't there
+    /// yet, again until nothing is left, then check every one arrived:
+    /// the same name, size and ETag (pyo-agent's storage.rs). Run once
+    /// to move a cluster's files, and again right before the old store
+    /// goes. `data` is a [`SitesMoved`]. Nothing is deleted.
+    MoveSiteFiles {},
+    /// A step of a file import's upload into Pyo Storage's `pyo-imports`
+    /// (pyo-agent's storage.rs): start its multipart upload (`data`:
+    /// `{"multipart"}`), take a part over a socket the agent dials back to
+    /// Pyo and store it (`data`: `{"etag"}`), or join the parts.
+    ImportFile(Box<ImportFileStep>),
+    /// An import's dump goes from Pyo Storage: its unfinished multipart
+    /// upload, if any, and the file. One already gone is fine.
+    DeleteImportFile {
+        upload_id: String,
+        #[serde(default)]
+        multipart: String,
+    },
     /// Kept requests, connections or WAF findings from the cluster's
     /// traffic store, newest first (traffic.rs). `data` is a
     /// [`traffic::TrafficAnswer`].
@@ -2044,6 +2093,11 @@ pub struct BuildJob {
     /// it knows (`BuildProgress::static_site`), so the store is started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub site_on_cluster: bool,
+    /// With `site_on_cluster`: into Pyo Storage (system.rs `STORAGE_*`),
+    /// not the old store beside `pyo-static`. Set only once Pyo Storage
+    /// takes files and the cluster's `pyo-static` reads it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_storage: bool,
     /// A folder sent with `pyo deploy` to build instead of a Git checkout:
     /// the builder fetches it from Pyo, which deletes it once it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2815,6 +2869,54 @@ pub struct VolumeSpec {
 
 // ── Replies ────────────────────────────────────────────────────────────────
 
+/// A step of an import's upload into Pyo Storage ([`Command::ImportFile`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFileStep {
+    /// The upload's id: its file is `system::storage_import_object` of it.
+    pub upload_id: String,
+    pub step: ImportFilePart,
+}
+
+/// Which step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImportFilePart {
+    /// Start the multipart upload.
+    Start,
+    /// Part `number` (from 1): dial `/api/agent/v1/database-imports/transfers/<session_id>`,
+    /// take binary frames until a text frame "end", and store them if they
+    /// are `size` bytes with this SHA-256 (hex).
+    Part {
+        session_id: String,
+        multipart: String,
+        number: u32,
+        size: u64,
+        sha256: String,
+    },
+    /// Join the parts (their ETags, in order).
+    Complete {
+        multipart: String,
+        etags: Vec<String>,
+    },
+}
+
+/// What `MoveSiteFiles` did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitesMoved {
+    /// The agent's [`STORAGE_VERSION`].
+    pub version: u32,
+    /// Files in the old store, and their bytes.
+    pub files: u64,
+    pub bytes: u64,
+    /// Files copied this time.
+    pub copied: u64,
+    /// Every file of the old store is in Pyo Storage with the same name,
+    /// size and ETag, and `pyo-static`'s key reads it there.
+    pub verified: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
@@ -2960,16 +3062,16 @@ pub const BACKUP_DB_USER: &str = "pyo_backup";
 /// already has it. All come from Docker Hub by digest (deploy/mirrors.txt).
 pub fn db_tools_image(engine: &str) -> &'static str {
     match engine {
-        "postgres" => "docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
-        "mysql" => "docker.io/library/mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00",
+        "postgres" => "docker.io/library/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+        "mysql" => "docker.io/library/mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
         "mariadb" => "docker.io/library/mariadb:11.8@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc",
         "mongo" => "docker.io/library/mongo:8.0@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01",
-        _ => "docker.io/valkey/valkey:8.0@sha256:fcb69dfef81599baefeee6cdd0b8339b61b7983a8ee08d307e44844db5bd7047",
+        _ => "docker.io/valkey/valkey:8.0@sha256:3a1994e6054d97ec975adfaf05eea3c9be77aef47e61696030491a515b44f9fc",
     }
 }
 
 /// restic, pinned, from Docker Hub by digest (deploy/mirrors.txt).
-pub const RESTIC_IMAGE: &str = "docker.io/restic/restic:0.17.3@sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a";
+pub const RESTIC_IMAGE: &str = "docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a";
 
 /// One step of a rollout, posted as it happens.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

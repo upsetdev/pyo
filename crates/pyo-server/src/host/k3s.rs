@@ -199,6 +199,12 @@ pub fn install(
 pub const TAILNET_CONFIG: &str = "/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml";
 
 pub fn tailnet_config(ctx: &Ctx, ip: &str, names: &[&str]) -> Result<bool, Problem> {
+    // tailscaled's drop-in, written each time: no k3s restart for it.
+    use pyo_proto::system::{TAILSCALED_DROP_IN, TAILSCALED_DROP_IN_TEXT};
+    if ctx.read(TAILSCALED_DROP_IN).as_deref() != Some(TAILSCALED_DROP_IN_TEXT) {
+        ctx.write(TAILSCALED_DROP_IN, TAILSCALED_DROP_IN_TEXT.as_bytes(), 0o644)?;
+        ctx.run(&["systemctl", "daemon-reload"]);
+    }
     let mut new = format!("node-ip: \"{ip}\"\nflannel-iface: tailscale0\n");
     if !names.is_empty() {
         new.push_str("tls-san+:\n");
@@ -211,6 +217,60 @@ pub fn tailnet_config(ctx: &Ctx, ip: &str, names: &[&str]) -> Result<bool, Probl
     }
     ctx.write(TAILNET_CONFIG, new.as_bytes(), 0o644)?;
     Ok(true)
+}
+
+/// k3s's own unit, where its installer writes it.
+pub const SERVER_UNIT: &str = "/etc/systemd/system/k3s.service";
+
+/// Flags that pin k3s to an address or an interface. In its unit they win
+/// over [`TAILNET_CONFIG`]: a k3s installed by hand may have them.
+const ADDRESS_FLAGS: [&str; 3] = ["--node-ip", "--advertise-address", "--flannel-iface"];
+
+/// k3s's unit without [`ADDRESS_FLAGS`] (each with its value) in its
+/// ExecStart, one argument a line as k3s's installer writes it. None when
+/// it has none of them.
+pub fn without_address_flags(unit: &str) -> Option<String> {
+    let continues = |l: &str| l.trim_end().ends_with('\\');
+    // Some(true): the flag, its value on the next line; Some(false): flag=value.
+    let flag = |l: &str| {
+        let t = l.trim().trim_end_matches('\\').trim().trim_matches(['\'', '"']);
+        ADDRESS_FLAGS.iter().find_map(|f| {
+            if t == *f {
+                Some(true)
+            } else {
+                t.strip_prefix(f).filter(|r| r.starts_with('=')).map(|_| false)
+            }
+        })
+    };
+    let mut out: Vec<String> = vec![];
+    let mut lines = unit.lines();
+    let (mut exec, mut changed) = (false, false);
+    while let Some(l) = lines.next() {
+        if exec && let Some(with_value) = flag(l) {
+            changed = true;
+            let mut more = continues(l);
+            if with_value && more {
+                more = lines.next().is_some_and(continues);
+            }
+            // What went was the last argument: the one before ends it.
+            if !more {
+                if let Some(prev) = out.last_mut() {
+                    *prev = prev.trim_end().trim_end_matches('\\').trim_end().to_owned();
+                }
+                exec = false;
+            }
+            continue;
+        }
+        exec = if exec { continues(l) } else { l.trim_start().starts_with("ExecStart=") && continues(l) };
+        out.push(l.to_owned());
+    }
+    changed.then(|| {
+        let mut s = out.join("\n");
+        if unit.ends_with('\n') {
+            s.push('\n');
+        }
+        s
+    })
 }
 
 /// The memory helper k3s's unit runs at every boot: k3s's GOMEMLIMIT,
@@ -373,6 +433,10 @@ mod tests {
         let ctx = k.ctx();
         assert!(tailnet_config(&ctx, "100.64.0.2", &[]).unwrap());
         assert_eq!(k.read(TAILNET_CONFIG), "node-ip: \"100.64.0.2\"\nflannel-iface: tailscale0\n");
+        // k3s restarts after tailscaled starts (flannel's routes come back).
+        let drop_in = k.read(pyo_proto::system::TAILSCALED_DROP_IN);
+        assert!(drop_in.contains("RuntimeDirectoryPreserve=yes\n"), "{drop_in}");
+        assert!(drop_in.contains("systemctl try-restart --no-block k3s.service k3s-agent.service"), "{drop_in}");
         assert!(!tailnet_config(&ctx, "100.64.0.2", &[]).unwrap(), "the same again changes nothing");
         assert!(tailnet_config(&ctx, "100.64.0.2", &["cp.tail1234.ts.net"]).unwrap());
         assert!(k.read(TAILNET_CONFIG).ends_with("tls-san+:\n  - \"cp.tail1234.ts.net\"\n"));
@@ -410,5 +474,36 @@ mod tests {
         k.tools.says("systemctl enable --now pyo-zram.service", false, "");
         small_machine(&ctx, "k3s-agent").unwrap();
         assert!(k.said().contains("Couldn't set up compressed swap. Going on without it."));
+    }
+
+    const UNIT_HEAD: &str = "[Service]\nType=notify\nExecStartPre=-/sbin/modprobe overlay\nExecStart=/usr/local/bin/k3s \\\n    server \\\n";
+
+    #[test]
+    fn address_flags_leave_k3s_s_unit() {
+        // As k3s's installer writes it: one argument a line, a blank after.
+        let unit = format!(
+            "{UNIT_HEAD}\t'--write-kubeconfig-mode' \\\n\t'600' \\\n\t'--node-ip' \\\n\t'10.0.0.10' \\\n\n"
+        );
+        assert_eq!(
+            without_address_flags(&unit).unwrap(),
+            format!("{UNIT_HEAD}\t'--write-kubeconfig-mode' \\\n\t'600' \\\n\n")
+        );
+        // Last, without a backslash: the argument before ends the command.
+        let unit = format!("{UNIT_HEAD}\t'--disable=traefik' \\\n\t'--advertise-address=10.0.0.10'\nRestart=always\n");
+        assert_eq!(
+            without_address_flags(&unit).unwrap(),
+            format!("{UNIT_HEAD}\t'--disable=traefik'\nRestart=always\n")
+        );
+        // In the middle, both spellings, and the interface.
+        let unit = format!(
+            "{UNIT_HEAD}\t'--node-ip=10.0.0.10' \\\n\t'--flannel-iface' \\\n\t'eth1' \\\n\t'--disable' \\\n\t'traefik' \\\n\n"
+        );
+        assert_eq!(
+            without_address_flags(&unit).unwrap(),
+            format!("{UNIT_HEAD}\t'--disable' \\\n\t'traefik' \\\n\n")
+        );
+        // None of them, or only outside ExecStart: left alone.
+        assert_eq!(without_address_flags(&format!("{UNIT_HEAD}\t'--disable' \\\n\t'traefik' \\\n\n")), None);
+        assert_eq!(without_address_flags("[Unit]\nDescription=--node-ip\n"), None);
     }
 }

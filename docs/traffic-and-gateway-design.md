@@ -856,7 +856,7 @@ SetClusterGateway {
 
 ### 16.2 egctl checks in CI
 
-A test that runs `egctl x translate` v1.9.3 (checksum pinned) on Pyo's
+A test that runs `egctl x translate` v1.9.4 (checksum pinned) on Pyo's
 own objects for a sample service and compares listener and filter chain
 sets before and after each route-only setting: compression on with the
 anchor, both timeouts. It fails if one of them touches a listener. This
@@ -1284,6 +1284,75 @@ this list wins.
   off, and nothing open through it was cut on this one server. So open
   question 3 measured better than expected here. Not measured: several
   servers, a cloud load balancer, the tailnet and the tunnel.
+
+## Listener hardening as built (2026-12-03)
+
+Built on `feat/gateway-hardening`, with Envoy 1.39.6 and Envoy Gateway
+1.9.4. Each cluster needs **Refresh this cluster** once to get it.
+
+### Settings
+
+Written into every client policy Pyo writes: `pyo-http`, `pyo-https` and
+its variants, each service's CDN and tunnel policies
+(`cdn_client_policy_spec`) and `pyo-tailnet`'s
+(`tailnet_client_policy_for`). Port policies don't get them.
+
+| Setting | Field | Envoy Gateway's default before | Effect on open connections |
+|---|---|---|---|
+| Key exchange groups (HTTPS only) | `tls.ecdhCurves: [X25519MLKEM768, X25519, P-256]` (`ECDH_CURVES`) | Unset. Envoy offers X25519 and P-256 only | Every HTTPS filter chain changes: every HTTPS connection drains once |
+| HTTP/2 limits | `http2: { maxConcurrentStreams: 100, initialStreamWindowSize: 64Ki, initialConnectionWindowSize: 1Mi }` (`http2_limits`) | The same values when unset (`http2ProtocolOptions` in `internal/xds/translator/listener.go`) | None. The generated config doesn't change |
+| Path handling | `path: { escapedSlashesAction: UnescapeAndRedirect, disableMergeSlashes: false }` (`path_settings`) | The same: `MergeSlashes: true`, `UnescapeAndRedirect` (`internal/gatewayapi/listener.go`) | None |
+| Headers with an underscore | `headers.withUnderscoresAction: DropHeader` (`UNDERSCORE_HEADERS`) | `RejectRequest`: such a request got 400 | Each listener's connection manager changes: its connections drain once |
+
+HTTP/3 doesn't use `ecdhCurves`. Envoy Gateway copies the TLS parameters
+into the QUIC transport socket (`buildDownstreamQUICTransportSocket`), but
+Envoy's QUIC handshake runs on quiche's own SSL context and only reads the
+certificates from Envoy's (`quic_server_transport_socket_factory.cc`,
+`EnvoyQuicProofSource::OnNewSslCtx`). It offers BoringSSL's default
+groups, which start with X25519MLKEM768 (`DefaultSupportedGroupIds` in
+the BoringSSL Envoy 1.39.6 pins).
+
+### Overload manager
+
+Envoy Gateway already writes a `fixed_heap` monitor at 80% of the proxy's
+memory limit (512Mi, so about 410 MiB), with `shrink_heap` at 0.95 and
+`stop_accepting_requests` at 0.98 (`bootstrap.yaml.tpl`,
+`calculateMaxHeapSizeBytes`). The EnvoyProxy adds one action through
+`bootstrap: { type: Merge }` (`OVERLOAD_BOOTSTRAP`):
+`envoy.overload_actions.stop_accepting_connections` at 0.98 of the same
+monitor. A merge appends to Envoy Gateway's action list and leaves its
+admin and xDS settings alone (Envoy Gateway's own check refuses changes
+to those). Its readiness listener bypasses the overload manager. The
+proxies restart once, with the Envoy update.
+
+### Clusters not refreshed yet
+
+Their admission policy still pins the release before's forms. The agent
+writes this release's first. On a refusal it writes:
+
+- The proxies without the bootstrap, with Envoy's and the shutdown
+  manager's images read from the cluster's own EnvoyProxy
+  (`envoy_proxy_as_stored`). Then also without their priority, for
+  0.5.5's policy.
+- Each client policy without the four settings above
+  (`client_policy_before_hardening`). Then the older visitor header forms,
+  as before.
+
+So nothing changes on such a cluster. The agent reports `gatewayKept`
+with each heartbeat, and the cluster's settings show "Update needed" with
+"This cluster's install is older than Pyo's. Pyo Gateway keeps its
+previous version and has no post-quantum key exchange on HTTPS yet. Run
+the command under Refresh this cluster in the cluster's settings." Once
+the install changes, the agent writes everything whole.
+
+The new admission policy lists only this release's forms. The old ones
+are written only under an old policy, which lists them itself.
+
+### Checks not done
+
+Nothing here ran on a real cluster. The unit tests cover the fields on
+every variant, the policy's lists, the fallback against a fake API server
+with the old policy, and the bootstrap's content.
 
 ## 19. Estimate
 

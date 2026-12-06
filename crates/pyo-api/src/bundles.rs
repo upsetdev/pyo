@@ -8,18 +8,22 @@
 //!   (`sync_waf`, from firewall.rs's `sync`), with the installation's
 //!   images, and updated when they change.
 //! - Pyo Static: the same, while the cluster has a static site
-//!   (`sync_static`, from sites.rs's `sync`).
+//!   (`sync_static`, from sites.rs's `sync`). Its sites' files are in Pyo
+//!   Storage, or the old store in its own bundle (storage.rs).
 //! - Databases: set up on a cluster when a team makes its first database
 //!   there, and updated with Pyo (`sync_databases`, every heartbeat). Never
 //!   removed.
+//! - Pyo Storage: installed the first time the cluster needs it (a static
+//!   site's files, a file import), kept current each heartbeat, and never
+//!   removed (`sync_storage`, from storage.rs).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pyo_proto::{
     Command,
     bundles::{
-        BundleReport, DATABASES_ID, ObjectRef, POLICY_REFUSED, ReadyCheck, STATIC_ID, SystemBundle,
-        WAF_ID, never_pruned,
+        BundleReport, DATABASES_ID, ObjectRef, POLICY_REFUSED, ReadyCheck, STATIC_ID, STORAGE_ID,
+        SystemBundle, WAF_ID, never_pruned,
     },
 };
 use serde_json::{Value, json};
@@ -35,14 +39,10 @@ fn waf_bundle() -> SystemBundle {
     )
 }
 
-/// Pyo Static's bundle, with this installation's image.
-/// With the cluster's own store for the sites' files when this Pyo has no
-/// store of its own (Pyo Cloud): sites.rs.
+/// Pyo Static's bundle, with this installation's image, as a cluster
+/// without its own store gets it (for its name).
 fn static_bundle() -> SystemBundle {
-    pyo_proto::bundles::static_bundle(
-        &pyo_proto::system::static_image_from_env(),
-        crate::sites::store_on_cluster(),
-    )
+    crate::storage::static_bundle(crate::storage::StaticStore::Storage)
 }
 
 /// The databases system's bundle, with this installation's images.
@@ -211,6 +211,7 @@ fn known(id: &str) -> Option<SystemBundle> {
         WAF_ID => Some(waf_bundle()),
         STATIC_ID => Some(static_bundle()),
         DATABASES_ID => Some(databases_bundle()),
+        STORAGE_ID => Some(pyo_proto::bundles::storage_bundle()),
         _ => None,
     }
 }
@@ -437,13 +438,16 @@ pub async fn sync_waf(
 }
 
 /// Pyo Static's bundle as the cluster's sites need it (sites.rs): there
-/// while the cluster has a static site, like the WAF.
+/// while the cluster has a static site, like the WAF. Where Pyo has no
+/// store of its own, the sites' files are in Pyo Storage, or still in the
+/// old store that comes with this bundle (storage.rs `static_store`).
 pub async fn sync_static(
     tx: &mut Transaction<'_, Postgres>,
     cluster_id: &str,
     on: bool,
 ) -> ApiResult<()> {
-    sync_on_demand(tx, cluster_id, static_bundle(), on).await
+    let kind = crate::storage::static_store_of(tx, cluster_id).await?;
+    sync_on_demand(tx, cluster_id, crate::storage::static_bundle(kind), on).await
 }
 
 /// Whether a static deploy can't go to the cluster until its connect
@@ -517,6 +521,34 @@ async fn sync_on_demand(
     Ok(())
 }
 
+/// Pyo Storage on a cluster (storage.rs): installed when `install` (the
+/// first thing there that needs it) once the cluster's install lets it in
+/// (an older admission policy refuses its namespace), and kept current
+/// after: an update, or a failed install again after two minutes. Never
+/// removed.
+pub async fn sync_storage(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    install: bool,
+) -> ApiResult<()> {
+    let b = pyo_proto::bundles::storage_bundle();
+    let row = installed(tx, cluster_id, STORAGE_ID).await?;
+    if (row.is_none() && !install) || !install_current(tx, cluster_id).await? {
+        return Ok(());
+    }
+    match row {
+        None => send(tx, cluster_id, &b, vec![]).await,
+        Some((version, state, objects, _, stale)) => {
+            let current = version == b.version && state != "failed";
+            let retry: bool = sqlx::query_scalar("SELECT updated_at < now() - interval '2 minutes' FROM pyo.cluster_bundles WHERE cluster_id = $1 AND bundle = $2").bind(cluster_id).bind(STORAGE_ID).fetch_one(&mut **tx).await?;
+            if !current && !busy(&state, stale) && (state != "failed" || retry) {
+                send(tx, cluster_id, &b, dropped(&b, objects)).await?;
+            }
+            Ok(())
+        }
+    }
+}
+
 /// The databases system on a cluster, as this Pyo has it: updated when it's
 /// there and older (or failed over two minutes ago), once the cluster's
 /// install is this Pyo's (right after an update of Pyo, the agent's
@@ -549,6 +581,23 @@ pub async fn sync_databases(
             Ok(current && ready_on(tx, cluster_id, DATABASES_ID).await?)
         }
     }
+}
+
+/// Whether a cluster's databases system is this Pyo's, or not set up yet
+/// (then it will be, with this Pyo's): its import Jobs read dumps from Pyo
+/// Storage (storage.rs) only from this Pyo on.
+pub async fn databases_current(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+) -> ApiResult<bool> {
+    let version: Option<String> = sqlx::query_scalar(
+        "SELECT version FROM pyo.cluster_bundles WHERE cluster_id = $1 AND bundle = $2",
+    )
+    .bind(cluster_id)
+    .bind(DATABASES_ID)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(version.is_none_or(|v| v == databases_now().0))
 }
 
 /// Where the databases system is on each of these clusters, for the
@@ -1043,11 +1092,13 @@ mod tests {
         assert_eq!(plain(ours), ours);
     }
 
-    /// Only the WAF and databases, in their own namespaces.
+    /// Only Pyo's own, in their own namespaces.
     #[test]
     fn only_pyos_own_bundles() {
         assert_eq!(known("waf").unwrap().namespace, "pyo-waf");
         assert_eq!(known("databases").unwrap().namespace, "pyo-databases");
-        assert!(known("storage").is_none());
+        assert_eq!(known("storage").unwrap().namespace, "pyo-storage");
+        assert_eq!(known("storage").unwrap().name, "Pyo Storage");
+        assert!(known("minio").is_none());
     }
 }

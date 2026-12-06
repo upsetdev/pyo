@@ -4,6 +4,7 @@ import {
   PencilSimpleIcon,
   PlusIcon,
   RocketLaunchIcon,
+  SortAscendingIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
@@ -22,16 +23,10 @@ import {
 } from "~/components/pyo/ProjectCard";
 import { ProjectDialog } from "~/components/pyo/ProjectDialog";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { Select } from "~/components/ui/Field";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Group, GroupedPage } from "~/components/ui/Grouped";
 import { Menu, type MenuItem } from "~/components/ui/Menu";
-import {
-  EmptyState,
-  NoMatches,
-  Page,
-  PageHeader,
-  Panel,
-} from "~/components/ui/Panel";
-import { ListSection } from "~/components/ui/Layered";
+import { EmptyState, NoMatches } from "~/components/ui/Panel";
 import { SearchInput } from "~/components/ui/Table";
 import { plural } from "~/lib/pyo/format";
 import { projectsIn, projectStats, usePyo, projectParams, projectPath } from "~/lib/pyo/store";
@@ -45,6 +40,11 @@ export const Route = createFileRoute("/_app/$team/projects/")({
 });
 
 type SortKey = "activity" | "name" | "services";
+const SORTS: Record<SortKey, string> = {
+  activity: "Recent activity",
+  name: "Name",
+  services: "Most services",
+};
 
 // Vercel-style projects page: one toolbar (search, sort, view, new), then
 // cards or rows that show each project's URL, source and last deploy.
@@ -118,50 +118,41 @@ function ProjectsPage() {
   const deletingServices = deleting ? projectStats(s, deleting).apps.length : 0;
 
   return (
-    <Page>
-      <PageHeader
-        title="Projects"
-        actions={
-          <ButtonLink href="/projects/new" size="sm" variant="secondary">
-            <PlusIcon size={13} weight="bold" /> New project
-          </ButtonLink>
-        }
-      />
-
-      {all.length ? (
-        <ListSection
-          toolbar={
+    <GroupedPage
+      wide
+      title={all.length ? `Projects · ${all.length}` : "Projects"}
+      actions={
+        <>
+          {all.length ? (
             <>
               <SearchInput
                 value={query}
                 onChange={setQuery}
                 shortcut="/"
-                placeholder={`Search ${plural(all.length, "project")}…`}
-                className="min-w-0 flex-1 basis-full sm:basis-0"
+                placeholder="Search"
+                label="Search projects"
+                className="w-48"
               />
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as SortKey)}
-                  aria-label="Sort projects"
-                  heading="Sort by"
-                >
-                  <option value="activity">Recent activity</option>
-                  <option value="name">Name</option>
-                  <option value="services">Most services</option>
-                </Select>
-              </div>
+              <FilterChip
+                icon={SortAscendingIcon}
+                label={SORTS[sort]}
+                active={false}
+                menuLabel="Sort by"
+                items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
+                value={sort}
+                onChange={(v) => setSort(v as SortKey)}
+              />
               <ViewToggle value={view} onChange={setView} />
             </>
-          }
-          footer={
-            query.trim() && rows.length ? (
-              <>
-                {plural(rows.length, "project")} match “{query.trim()}”
-              </>
-            ) : undefined
-          }
-        >
+          ) : null}
+          <ButtonLink href="/projects/new" size="sm" variant="secondary">
+            <PlusIcon size={13} weight="bold" /> New project
+          </ButtonLink>
+        </>
+      }
+    >
+      {all.length ? (
+        <div className="space-y-2">
           {!rows.length ? (
             <NoMatches
               query={query}
@@ -170,13 +161,13 @@ function ProjectsPage() {
               onClear={() => setQuery("")}
             />
           ) : view === "grid" ? (
-            <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {rows.map(({ p, st }) => (
                 <ProjectCard key={p.id} p={p} st={st} menu={menu(p)} />
               ))}
             </div>
           ) : (
-            <ul className="list-rows overflow-hidden rounded-[14px] border border-card-border bg-card">
+            <ul className="list-rows overflow-hidden rounded-xl bg-muted">
               {rows.map(({ p, st }) => (
                 <li
                   key={p.id}
@@ -215,9 +206,14 @@ function ProjectsPage() {
               ))}
             </ul>
           )}
-        </ListSection>
+          {query.trim() && rows.length ? (
+            <p className="px-1 text-[12px] text-muted-foreground">
+              {plural(rows.length, "project")} match “{query.trim()}”
+            </p>
+          ) : null}
+        </div>
       ) : (
-        <Panel>
+        <Group>
           <EmptyState
             icon={ProjectIcon}
             title="No projects yet"
@@ -228,7 +224,7 @@ function ProjectsPage() {
               </ButtonLink>
             }
           />
-        </Panel>
+        </Group>
       )}
 
       <ProjectDialog
@@ -248,6 +244,6 @@ function ProjectsPage() {
           });
         }}
       />
-    </Page>
+    </GroupedPage>
   );
 }

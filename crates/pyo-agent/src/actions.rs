@@ -76,6 +76,10 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
                 crate::sites::fill_login(agent, &mut bundle).await;
                 crate::sitestore::fill(agent, &mut bundle).await;
             }
+            // Pyo Storage's admin Secret; the keeper sets it up once it runs.
+            if bundle.id == pyo_proto::bundles::STORAGE_ID {
+                crate::storage::fill(agent, &mut bundle).await;
+            }
             let applied = crate::bundles::apply(&agent.kube, &bundle, &prune).await;
             // Its store, set up once Garage runs.
             if store && applied.is_ok() {
@@ -108,6 +112,12 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
         Command::CheckDatabaseImport(spec) => {
             return crate::dbimport::check(&agent.kube, *spec).await;
         }
+        Command::MoveSiteFiles {} => return crate::boxed(crate::storage::move_site_files(agent)).await,
+        Command::ImportFile(step) => return crate::boxed(crate::storage::import_file(agent, *step)).await,
+        Command::DeleteImportFile {
+            upload_id,
+            multipart,
+        } => crate::storage::delete_import(agent, &upload_id, &multipart).await,
         Command::QueryTraffic(q) => {
             return match crate::traffic::link::query(&q).await {
                 Ok(a) => CommandResult {
@@ -792,7 +802,7 @@ pub async fn read_logs(
         out.static_site = true;
         return Ok(out);
     }
-    for name in &out.pods {
+    for (p, name) in list.iter().zip(&out.pods) {
         let lp = LogParams {
             tail_lines: Some(tail_lines.clamp(1, 2000)),
             since_seconds: since_seconds.filter(|s| *s > 0),
@@ -808,12 +818,15 @@ pub async fn read_logs(
                     out.lines.push(line);
                 }
             }
-            Err(e) => out.lines.push(LogLine {
-                at: now_ms(),
-                level: "warn".into(),
-                source: name.clone(),
-                message: format!("No output yet: {e}"),
-            }),
+            Err(e) => {
+                tracing::warn!(pod = %name, namespace = %service.namespace, error = %e, "couldn't read a pod's output");
+                out.lines.push(LogLine {
+                    at: now_ms(),
+                    level: "warn".into(),
+                    source: name.clone(),
+                    message: crate::pods::log_error(&e.to_string(), crate::pods::node_of(p)),
+                })
+            }
         }
     }
     out.lines.sort_by_key(|l| l.at);

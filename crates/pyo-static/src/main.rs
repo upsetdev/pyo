@@ -8,8 +8,9 @@
 //! Folders are read through Pyo (`/api/static/v1`, read-only, with the
 //! cluster's login in the `pyo-static-login` Secret), their files from the
 //! cluster's own store instead where the manifest says so (a Pyo with no
-//! store of its own: pyo-proto system.rs `STATIC_STORE_*`, read only, with
-//! the key in `pyo-static-store-read`), and kept in a cache on
+//! store of its own: Pyo Storage, pyo-proto system.rs `STORAGE_*`, else
+//! the old store beside it, `STATIC_STORE_*`, the first that has the file,
+//! read only, with the key in `pyo-static-store-read`), and kept in a cache on
 //! the pod's disk: the deploy's manifest, and each file by its SHA-256 (a
 //! file that didn't change between deploys is fetched once). A site whose
 //! folder is cached keeps answering while Pyo or its store can't be
@@ -69,7 +70,13 @@ async fn main() -> anyhow::Result<()> {
     let a = args()?;
     let cache = Arc::new(
         cache::Cache::open(a.cache, a.login)?
-            .with_store(a.store, pyo_proto::system::static_store_url()),
+            .with_store(
+                a.store,
+                vec![
+                    pyo_proto::system::storage_url(),
+                    pyo_proto::system::static_store_url(),
+                ],
+            ),
     );
     tokio::spawn(cache::Cache::keeper(cache.clone()));
     let app = Router::new().fallback(handle).with_state(cache);

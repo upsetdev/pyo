@@ -4,11 +4,13 @@ import {
   CopySimpleIcon,
   GlobeSimpleIcon,
   type Icon,
+  WarningIcon,
 } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ENGINE_ICON,
   SIZES,
+  SetupTime,
   dbState,
   engineDetail,
   sizeSpec,
@@ -31,10 +33,12 @@ import {
   railTB,
 } from "~/components/pyo/canvas/Graph";
 import { Badge, Status } from "~/components/ui/Badge";
-import { KeyValue, Panel } from "~/components/ui/Panel";
+import { Button } from "~/components/ui/Button";
+import { Callout, KeyValue, Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import { dateTime } from "~/lib/pyo/format";
-import { databaseHref, usePyo } from "~/lib/pyo/store";
+import { api, databaseHref, usePyo } from "~/lib/pyo/store";
+import { toast } from "~/lib/pyo/toast";
 import type { Database } from "~/lib/pyo/types";
 import { useDatabase } from "./DatabaseLayout";
 import { ImportPanel } from "./Import";
@@ -58,8 +62,9 @@ export function DatabaseOverview() {
     ["REST", e.rest],
   ];
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
-      <div className="min-w-0 space-y-6">
+    <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="min-w-0 space-y-7">
+        <SetupFailed d={d} />
         <ImportPanel d={d} />
         <Panel
           title={
@@ -72,7 +77,7 @@ export function DatabaseOverview() {
           actions={
             <Status
               tone={st.tone}
-              label={d.status?.message ? `${st.label} · ${d.status.message}` : st.label}
+              label={<>{d.status?.message ? `${st.label} · ${d.status.message}` : st.label}<SetupTime d={d} /></>}
               className="text-[12.5px]"
             />
           }
@@ -85,7 +90,7 @@ export function DatabaseOverview() {
               {endpoints
                 .filter(([, v]) => v)
                 .map(([k, v]) => (
-                  <li key={k} className="flex items-center justify-between gap-4 px-4 py-2.5 text-[13px]">
+                  <li key={k} className="flex min-h-10 items-center justify-between gap-4 px-3.5 py-2 text-[13px]">
                     <span className="shrink-0 text-muted-foreground">{k}</span>
                     <span className="flex min-w-0 items-center gap-1">
                       <code className="truncate font-mono text-[12px]">{v}</code>
@@ -101,7 +106,7 @@ export function DatabaseOverview() {
           )}
         </Panel>
       </div>
-      <div className="min-w-0 space-y-6">
+      <div className="min-w-0 space-y-7">
       <Health d={d} />
       <Panel title="Details">
         <KeyValue
@@ -153,6 +158,30 @@ export function DatabaseOverview() {
   );
 }
 
+/** Setup failed before the database held any data: start it over. */
+function SetupFailed({ d }: { d: Database }) {
+  const [busy, setBusy] = useState(false);
+  if (d.status?.reason !== "SetupFailed" || d.state !== "active") return null;
+  const retry = async () => {
+    setBusy(true);
+    const r = await api.retryDatabaseSetup(d.id);
+    setBusy(false);
+    if ("error" in r) toast({ tone: "error", title: "Setup didn't start again", description: r.error });
+    else toast({ title: "Starting setup again" });
+  };
+  return (
+    <Callout tone="danger" icon={WarningIcon} title="Setup failed">
+      <p>{d.status.message || "Postgres couldn't set up its first instance."}</p>
+      <p className="mt-1 text-muted-foreground">
+        It holds no data yet. Retry setup makes it again with the same name, login and settings.
+      </p>
+      <Button size="sm" className="mt-2" disabled={busy} onClick={() => void retry()}>
+        {busy ? "Starting…" : "Retry setup"}
+      </Button>
+    </Callout>
+  );
+}
+
 /** The last day at a glance: throughput, connections against the limit, storage. */
 function Health({ d }: { d: Database }) {
   const q = useDatabaseAnalytics(d.id, "24h");
@@ -185,7 +214,7 @@ function Health({ d }: { d: Database }) {
       <ul className="list-rows">
         {rows.map((r) => (
           <li key={r.label}>
-            <AppLink href={databaseHref(d.engine, d.id, "analytics")} className="flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-accent/30">
+            <AppLink href={databaseHref(d.engine, d.id, "analytics")} className="flex items-center gap-3 px-3.5 py-2.5 text-[13px] transition-colors hover:bg-accent/60">
               <span className="min-w-0 flex-1">
                 <span className="block text-[12px] text-muted-foreground">{r.label}</span>
                 <span className="block truncate tabular-nums">{r.value}</span>

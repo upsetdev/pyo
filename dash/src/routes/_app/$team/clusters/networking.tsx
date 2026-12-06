@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ClusterNetworking } from "~/components/pyo/ClusterNetworking";
-import { InfraHeader } from "~/components/pyo/infra";
-import { EmptyState, Page, Panel } from "~/components/ui/Panel";
+import { InfraPage } from "~/components/pyo/infra";
+import { EmptyState, Panel } from "~/components/ui/Panel";
 import { clustersIn, usePyo } from "~/lib/pyo/store";
 import { seo } from "~/lib/seo";
 
@@ -11,8 +11,7 @@ export const Route = createFileRoute("/_app/$team/clusters/networking")({
     const s = usePyo();
     const clusters = clustersIn(s);
     return (
-      <Page>
-        <InfraHeader />
+      <InfraPage>
         {clusters.length ? (
           clusters.map((c) => (
             <ClusterNetworking key={c.id} cluster={c} titled />
@@ -22,7 +21,7 @@ export const Route = createFileRoute("/_app/$team/clusters/networking")({
             <EmptyState compact title="No servers yet" />
           </Panel>
         )}
-      </Page>
+      </InfraPage>
     );
   },
 });

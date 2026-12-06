@@ -422,7 +422,7 @@ export type AnalyticsResponse = {
   previous: Pick<
     AnalyticsSummary,
     "requests" | "estimatedVisitors" | "pageviews" | "errorRate"
-  >;
+  > & { latency?: { p95: number } };
 };
 
 /** Traffic for a team's websites (all, one project's, one service's, or one domain). */
@@ -785,12 +785,6 @@ export const fetchGitBuildFile = (q: {
 }) =>
   request<{ file: "Dockerfile" | "Containerfile" | null }>(
     `/api/v1/git/build-file?${new URLSearchParams(q)}`,
-  );
-
-/** Whether the app's site can be shown in a frame (the API asks the site). */
-export const fetchPreview = (serviceId: string) =>
-  request<{ frameable: boolean; reason?: string }>(
-    `/api/v1/services/${encodeURIComponent(serviceId)}/preview`,
   );
 
 /** A database's part, as its logs tell it. */

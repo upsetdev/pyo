@@ -1,4 +1,4 @@
-import { NeedsTailscale } from "~/components/pyo/Tailscale";
+import { NeedsTailscale, useNeedsTailscale } from "~/components/pyo/Tailscale";
 import { useHosted } from "~/components/pyo/Managed";
 import { AddServerGate } from "~/components/pyo/AddServerGate";
 import { TailnetLockWait } from "~/components/pyo/TailnetLock";
@@ -148,9 +148,11 @@ function JoinForm({
     setCreating(false);
     if ("error" in r) setCreateError(r.error);
   };
+  // No command until Tailscale is set up: servers join over the tailnet.
+  const needsTailscale = useNeedsTailscale(clusterId);
   const live = useLiveCommand(
     `${value}|${tags.join(",")}`,
-    how === "command" && connected && !error && !joined,
+    how === "command" && connected && !error && !joined && needsTailscale === false,
     () => api.draftJoin(clusterId, value, tags),
   );
   const made = live.data;
@@ -291,10 +293,14 @@ function JoinForm({
           ) : (
           <div className="space-y-2 text-[13px]">
             <NeedsTailscale clusterId={clusterId} />
+            {needsTailscale !== false ? null : (
+            <>
             {made?.tailnetFirst ? (
               <div className="space-y-2">
                 <p className="font-medium">First, run this on {made.tailnetFirst.server}</p>
-                <p className="text-[12px] text-muted-foreground">It joins your tailnet, so new servers reach it there.</p>
+                <p className="text-[12px] text-muted-foreground">
+                  It puts this server and its k3s on your tailnet, so new servers reach it there. k3s restarts once and services keep running.
+                </p>
                 <LiveCommand command={made.tailnetFirst.command} stale={live.stale} />
               </div>
             ) : null}
@@ -343,6 +349,8 @@ function JoinForm({
                 </p>
               ) : null}
             </LiveCommand>
+            </>
+            )}
           </div>
           )}
         </div>

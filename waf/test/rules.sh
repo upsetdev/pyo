@@ -26,7 +26,7 @@ PY
 chmod 755 "$DIR"; chmod a+r "$DIR"/*
 docker run -d --name waf-rules-proc --network waf-rules -v "$BIN:/pyo-waf:ro" -v "$CONFIG:/etc/pyo-waf/config.json:ro" -v "$GEOIP:/geoip/c.mmdb:ro" \
   gcr.io/distroless/static-debian12:nonroot /pyo-waf -listen :9002 -config /etc/pyo-waf/config.json -geoip /geoip/c.mmdb >/dev/null
-docker run -d --name waf-rules-envoy --network waf-rules -p "127.0.0.1:$P:10000" -v "$DIR:/waf:ro" envoyproxy/envoy:v1.39.5 -c /waf/extproc.json >/dev/null
+docker run -d --name waf-rules-envoy --network waf-rules -p "127.0.0.1:$P:10000" -v "$DIR:/waf:ro" envoyproxy/envoy:v1.39.6 -c /waf/extproc.json >/dev/null
 timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:$P/; do sleep 1; done"
 sleep 2
 

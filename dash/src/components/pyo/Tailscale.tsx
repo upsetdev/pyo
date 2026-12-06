@@ -115,6 +115,18 @@ export function HeldTailscale() {
 }
 
 /**
+ * Whether a flow that joins servers waits for Tailscale to be set up (see
+ * NeedsTailscale). Undefined until it's known whether Pyo is hosted.
+ */
+export function useNeedsTailscale(clusterId?: string): boolean | undefined {
+  const s = usePyo();
+  const hosted = useHosted();
+  if (hosted === undefined) return undefined;
+  const own = clusterId ? s.clusters.find((c) => c.id === clusterId)?.tailscale : null;
+  return !(own || teamTailscale(s) || (!hosted && s.tailscale) || (hosted && !clusterId));
+}
+
+/**
  * Shown in connect and add-server flows until Tailscale is set up: servers
  * join over the tailnet. The team's Tailscale, or Pyo's when self-hosted
  * (a hosted Pyo's new clusters connect over the internet). Links to the
@@ -124,9 +136,7 @@ export function NeedsTailscale({ clusterId }: { clusterId?: string }) {
   const s = usePyo();
   const hosted = useHosted();
   const teamAdmin = useTeamAdmin();
-  if (hosted === undefined) return null;
-  const own = clusterId ? s.clusters.find((c) => c.id === clusterId)?.tailscale : null;
-  if (own || teamTailscale(s) || (!hosted && s.tailscale) || (hosted && !clusterId)) return null;
+  if (!useNeedsTailscale(clusterId)) return null;
   const can = hosted ? teamAdmin : teamAdmin || s.user.isAdmin;
   return (
     <Callout tone="warning">

@@ -71,6 +71,16 @@ pub struct DatabaseSpec {
     /// MySQL): a new `id` runs it (again). See import.rs.
     #[serde(default)]
     pub import: Option<ImportSpec>,
+    /// A new value starts a failed setup over (Postgres): what
+    /// CloudNativePG gave up on before it held any data is made again. The
+    /// status's `setupRetried` is the last one done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub setup_retry: String,
+    /// A new value restarts the database: replicas first, then the primary
+    /// hands over (or, alone, restarts). Postgres alone behind its pooler
+    /// pauses the pooler meanwhile, so queries wait rather than fail.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub restart: String,
 }
 
 /// An import into the database.
@@ -241,6 +251,9 @@ pub const CREATING: &str = "Creating";
 pub const FAILED: &str = "Failed";
 /// The status reason while an instance waits for a server with room.
 pub const UNSCHEDULABLE: &str = "Unschedulable";
+/// The status reason when setup failed before the database held any data:
+/// it can start over (spec.setupRetry).
+pub const SETUP_FAILED: &str = "SetupFailed";
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -251,7 +264,8 @@ pub struct DatabaseStatus {
     #[serde(default)]
     pub message: String,
     /// Why it can't go on, when that's known: [`UNSCHEDULABLE`] while an
-    /// instance has no server to run on (the message says what's short).
+    /// instance has no server to run on (the message says what's short),
+    /// [`SETUP_FAILED`] when its setup failed and can start over.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
     #[serde(default)]
@@ -286,6 +300,19 @@ pub struct DatabaseStatus {
     /// The last import (spec.import).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<ImportStatus>,
+    /// The last spec.setupRetry done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub setup_retried: String,
+    /// The last spec.restart passed on to the instances (Postgres).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub restarted: String,
+    /// Since when (ms) the pooler is paused for a restart; 0: it isn't.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restart_paused_at: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 /// How an import is going: "Pending" (waiting for the database), "Running",

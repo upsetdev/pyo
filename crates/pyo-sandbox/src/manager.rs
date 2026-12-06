@@ -119,6 +119,8 @@ pub struct Manager {
     pub cfg: Config,
     pub layout: Layout,
     pub fc: Firecracker,
+    /// The guest kernel's id, part of every snapshot key.
+    kernel_id: String,
     /// runsc, on gVisor servers.
     pub gv: Option<Gvisor>,
     capability: StdMutex<CapabilityReport>,
@@ -141,10 +143,12 @@ impl Manager {
         fc: Firecracker,
         capability: CapabilityReport,
     ) -> Manager {
+        let kernel_id = storage::kernel_id(&fc.kernel);
         Manager {
             cfg,
             layout,
             fc,
+            kernel_id,
             gv: None,
             capability: StdMutex::new(capability),
             sandboxes: StdMutex::new(HashMap::new()),
@@ -365,7 +369,15 @@ impl Manager {
             }
         }
         let key = self.snapshot_key(net.is_some(), spec.cpus, spec.memory_mib, spec.disk_mib);
-        let snap_dir = self.layout.template_snapshot(&spec.template, &key);
+        let mut snap_dir = self.layout.template_snapshot(&spec.template, &key);
+        // Right after a kernel update, until it's made again: the older
+        // snapshot, so starts stay as fast (see `refresh_snapshots`).
+        if !on_gvisor
+            && !snap_dir.join("vm.snap").exists()
+            && let Some(old) = self.older_snapshot(&spec.template, &key)
+        {
+            snap_dir = self.layout.template_snapshot(&spec.template, &old);
+        }
         // gVisor starts cold: its restores cost more and share no pages.
         let from_snapshot = !on_gvisor && snap_dir.join("vm.snap").exists();
         if self
@@ -574,12 +586,87 @@ impl Manager {
     pub fn snapshot_key(&self, network: bool, cpus: u32, memory_mib: u32, disk_mib: u32) -> String {
         snapshot_key(
             &self.capability().firecracker_version,
+            &self.kernel_id,
             self.fc.cpu_template.as_deref(),
             network,
             cpus,
             memory_mib,
             disk_mib,
         )
+    }
+
+    /// The start of this server's snapshot keys (Firecracker and kernel).
+    pub fn snapshot_prefix(&self) -> String {
+        storage::snapshot_prefix(&self.capability().firecracker_version, &self.kernel_id)
+    }
+
+    /// A template's snapshot from before a kernel update that restores in
+    /// place of `key`, until `refresh_snapshots` makes it again.
+    fn older_snapshot(&self, template: &str, key: &str) -> Option<String> {
+        let rest = key.strip_prefix(&self.snapshot_prefix())?;
+        let names = storage::dir_names(&self.layout.template_dir(template).join("snapshots"));
+        let fc = storage::firecracker_prefix(&self.capability().firecracker_version);
+        storage::older_kernel_key(&names, &fc, key, rest)
+            .filter(|old| self.layout.template_snapshot(template, old).join("vm.snap").exists())
+            .cloned()
+    }
+
+    /// Removes the template's snapshots of the same shape as the one just
+    /// made, from before a Firecracker or kernel update. Each is as big as
+    /// its machine's memory. Other shapes wait for their own.
+    async fn prune_snapshots(&self, made: &Path) {
+        let (Some(dir), Some(name)) = (made.parent(), made.file_name().and_then(|n| n.to_str())) else {
+            return;
+        };
+        let Some(rest) = name.strip_prefix(&self.snapshot_prefix()) else { return };
+        let same_shape = format!("-{rest}");
+        for n in storage::dir_names(dir) {
+            if n != name && n.starts_with("fc") && n.ends_with(&same_shape) {
+                tracing::info!(snapshot = %n, "removing a snapshot from before an update");
+                let _ = tokio::fs::remove_dir_all(dir.join(&n)).await;
+            }
+        }
+    }
+
+    /// After a Firecracker or kernel update: makes each template snapshot
+    /// again, of the same shape, in the background, one at a time beside
+    /// template builds. Until each is done, sandboxes restore the older
+    /// one (same Firecracker), so starts don't slow down.
+    pub fn spawn_snapshot_refresh(self: &Arc<Self>) {
+        if self.capability().runtime == Runtime::Gvisor {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move { me.refresh_snapshots().await });
+    }
+
+    async fn refresh_snapshots(&self) {
+        let current = self.snapshot_prefix();
+        for name in storage::dir_names(&self.layout.root.join("templates")) {
+            if self.template_report(&name).map(|t| t.state) != Some(TemplateState::Ready) {
+                continue;
+            }
+            let older: Vec<String> = storage::dir_names(&self.layout.template_dir(&name).join("snapshots"))
+                .into_iter()
+                .filter(|n| n.starts_with("fc") && !n.starts_with(&current) && !n.ends_with(".tmp"))
+                .collect();
+            for old in older {
+                let Some((net, cpus, memory_mib, disk_mib)) = storage::snapshot_shape(&old) else { continue };
+                let key = self.snapshot_key(net, cpus, memory_mib, disk_mib);
+                if self.layout.template_snapshot(&name, &key).join("vm.snap").exists() {
+                    continue;
+                }
+                let Ok(_turn) = self.build_gate.acquire().await else { return };
+                let mode = if net { NetworkMode::Internet } else { NetworkMode::None };
+                match self.snapshot_template(&name, cpus, memory_mib, disk_mib, Some(mode)).await {
+                    Ok(_) => tracing::info!(template = %name, snapshot = %key, "made a template snapshot again after an update"),
+                    Err(e) => tracing::warn!(
+                        template = %name, snapshot = %old, error = %e.message,
+                        "can't make the template snapshot again; sandboxes restore the older one"
+                    ),
+                }
+            }
+        }
     }
 
     async fn cold_start(
@@ -714,6 +801,7 @@ impl Manager {
             storage::dig_holes(&tmp.join("vm.mem")).await?;
             let _ = tokio::fs::remove_dir_all(&final_dir).await;
             tokio::fs::rename(&tmp, &final_dir).await?;
+            self.prune_snapshots(&final_dir).await;
             anyhow::Ok(())
         }
         .await;

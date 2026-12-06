@@ -392,7 +392,7 @@ pub async fn upload(api: &Api, team_id: &str, root: &Path, with_env: bool) -> Re
                         Err(_) if round < 2 => break,
                         Err(e) => {
                             progress.done();
-                            return Err(e.context("The upload broke off. Try again."));
+                            return Err(crate::api::broke_off(e));
                         }
                     }
                 }

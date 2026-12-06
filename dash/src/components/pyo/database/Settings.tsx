@@ -12,8 +12,18 @@ import {
 } from "~/components/pyo/Databases";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Stepper, Switch } from "~/components/ui/Field";
-import { Panel } from "~/components/ui/Panel";
+import {
+  ArrowsMergeIcon,
+  CopySimpleIcon,
+  CpuIcon,
+  GlobeSimpleIcon,
+  HardDriveIcon,
+  ShieldCheckIcon,
+  TrashIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
+import { Input, Stepper, Switch } from "~/components/ui/Field";
+import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
 import { currentSlug, teamPath } from "~/lib/pyo/paths";
 import { DB_SECTION, api } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
@@ -79,139 +89,140 @@ function Settings({ d }: { d: Database }) {
           : undefined,
       });
   };
+  const discard = () => {
+    setSize(d.size);
+    setCpu(d.cpuMillis ?? SIZE_SPECS[d.size]?.cpu ?? 500);
+    setMem(d.memoryMi ?? SIZE_SPECS[d.size]?.mem ?? 1024);
+    setHa(d.instances > 1);
+    setReplicas(d.instances > 1 ? d.instances - 1 : 2);
+    setStorage(d.storageGi);
+    setPooler(d.pooler);
+    setRest(d.rest);
+  };
   return (
-    <div className="space-y-6">
-      <Panel title="Resources">
-        <div className="space-y-5 p-4">
-          <AvailabilityField
-            engine={d.engine}
-            ha={ha}
-            replicas={replicas}
-            atLeast={d.engine === "mysql" ? d.instances : 1}
-            onChange={(h, r) => {
-              setHa(h);
-              setReplicas(r);
-            }}
-          />
-          <SizeFields
-            engine={d.engine}
-            size={size}
-            cpu={cpu}
-            mem={mem}
-            onChange={(v) => {
-              setSize(v.size);
-              setCpu(v.cpu);
-              setMem(v.mem);
-            }}
-          />
-          <div>
-            <Field
-              label="Storage (GiB)"
-              hint={storageError ? undefined : "Per instance. Only grows."}
-              error={storageError || undefined}
-            >
-              {(p) => (
-                <Input
-                  {...p}
-                  type="number"
-                  min={d.storageGi}
-                  max={1000}
-                  value={storage}
-                  onChange={(e) => setStorage(Number(e.target.value))}
-                />
-              )}
-            </Field>
+    <div className="max-w-[680px] space-y-7">
+      <Section label="Resources" icon={CpuIcon}>
+        <Group>
+          <div className="space-y-5 px-3.5 py-3.5">
+            <AvailabilityField
+              engine={d.engine}
+              ha={ha}
+              replicas={replicas}
+              atLeast={d.engine === "mysql" ? d.instances : 1}
+              onChange={(h, r) => {
+                setHa(h);
+                setReplicas(r);
+              }}
+            />
+            <SizeFields
+              engine={d.engine}
+              size={size}
+              cpu={cpu}
+              mem={mem}
+              onChange={(v) => {
+                setSize(v.size);
+                setCpu(v.cpu);
+                setMem(v.mem);
+              }}
+            />
           </div>
-        </div>
-        {d.engine === "mysql" ? null : (
-        <div className="border-t border-border p-4">
-          {d.engine === "postgres" ? (
-            <Switch
-              checked={pooler}
-              onChange={setPooler}
-              label="Connection pooler"
-              description="Many service connections share a few database connections."
-            />
-          ) : (
-            <Switch
-              checked={rest}
-              onChange={setRest}
-              label="REST API"
-              description="For serverless and edge code."
-            />
-          )}
-        </div>
-        )}
-        <div className="border-t border-border p-4">
-          <ResourceSummary
-            engine={d.engine}
-            cpu={custom ? cpu : (SIZE_SPECS[size]?.cpu ?? 0)}
-            mem={custom ? mem : (SIZE_SPECS[size]?.mem ?? 0)}
-            storageGi={storage}
-            instances={instances}
-            readReplicas={d.readReplicas?.instances ?? 0}
-            pooler={pooler}
-            rest={rest}
-          />
-        </div>
-        <div className="flex justify-end border-t border-border px-4 py-3">
-          <Button
-            size="sm"
-            disabled={
-              !dirty ||
-              !!storageError ||
-              !!sizeError ||
-              !replicasValid(d.engine, ha, replicas) ||
-              saving
+          <Row
+            icon={HardDriveIcon}
+            title="Storage (GiB)"
+            subtitle={
+              storageError ? <span className="text-destructive">{storageError}</span> : "Per instance. Only grows."
             }
-            onClick={() => void save()}
-          >
-            {saving ? "Saving…" : "Save changes"}
-          </Button>
-        </div>
-      </Panel>
-      {maxReadReplicas(d.engine) ? <ReadReplicas d={d} /> : null}
-      <Panel title="Danger zone" tone="danger">
-        <div className="space-y-4 p-4">
-          <Switch
-            checked={d.deletionProtection}
-            onChange={async (v) => {
-              const r = await api.updateDatabase(d.id, {
-                deletionProtection: v,
-              });
-              if ("error" in r)
-                toast({
-                  tone: "error",
-                  title: "Not saved",
-                  description: r.error,
-                });
-            }}
-            label="Deletion protection"
-            description="While on, it can't be deleted."
+            right={
+              <Input
+                aria-label="Storage in GiB"
+                type="number"
+                min={d.storageGi}
+                max={1000}
+                className="!h-8 w-24 !text-[12.5px]"
+                value={storage}
+                onChange={(e) => setStorage(Number(e.target.value))}
+              />
+            }
           />
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-            <div>
-              <p className="text-[13px] font-medium">Delete database</p>
-              <p className="text-[12px] text-muted-foreground">
-                {d.deletionProtection
-                  ? "Turn deletion protection off first."
-                  : d.connections.length
-                    ? "Disconnect its services first."
-                    : "Its data is deleted."}
-              </p>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="text-destructive"
-              disabled={d.deletionProtection || d.connections.length > 0}
-              onClick={() => setDeleting(true)}
-            >
-              Delete
-            </Button>
+          {d.engine === "postgres" ? (
+            <Row
+              icon={ArrowsMergeIcon}
+              title="Connection pooler"
+              subtitle="Many service connections share a few database connections."
+              right={<Switch ariaLabel="Connection pooler" checked={pooler} onChange={setPooler} />}
+            />
+          ) : d.engine === "valkey" ? (
+            <Row
+              icon={GlobeSimpleIcon}
+              title="REST API"
+              subtitle="For serverless and edge code."
+              right={<Switch ariaLabel="REST API" checked={rest} onChange={setRest} />}
+            />
+          ) : null}
+          <div className="px-3.5 py-3">
+            <ResourceSummary
+              engine={d.engine}
+              cpu={custom ? cpu : (SIZE_SPECS[size]?.cpu ?? 0)}
+              mem={custom ? mem : (SIZE_SPECS[size]?.mem ?? 0)}
+              storageGi={storage}
+              instances={instances}
+              readReplicas={d.readReplicas?.instances ?? 0}
+              pooler={pooler}
+              rest={rest}
+            />
           </div>
-        </div>
-      </Panel>
+        </Group>
+        {dirty ? (
+          <SaveBar
+            label={saving ? "Saving…" : "Save"}
+            disabled={!!storageError || !!sizeError || !replicasValid(d.engine, ha, replicas) || saving}
+            onDiscard={discard}
+            onSave={() => void save()}
+          />
+        ) : null}
+      </Section>
+      {maxReadReplicas(d.engine) ? <ReadReplicas d={d} /> : null}
+      <Section label="Danger zone" icon={WarningIcon} tone="danger">
+        <Group>
+          <Row
+            icon={ShieldCheckIcon}
+            title="Deletion protection"
+            subtitle="While on, it can't be deleted."
+            right={
+              <Switch
+                ariaLabel="Deletion protection"
+                checked={d.deletionProtection}
+                onChange={async (v) => {
+                  const r = await api.updateDatabase(d.id, { deletionProtection: v });
+                  if ("error" in r) toast({ tone: "error", title: "Not saved", description: r.error });
+                }}
+              />
+            }
+          />
+          <Row
+            icon={TrashIcon}
+            title="Delete database"
+            subtitle={
+              d.deletionProtection
+                ? "Turn deletion protection off first."
+                : d.connections.length
+                  ? "Disconnect its services first."
+                  : "Its data is deleted."
+            }
+            right={
+              <Button
+                variant="secondary"
+                size="sm"
+                className="text-destructive"
+                disabled={d.deletionProtection || d.connections.length > 0}
+                onClick={() => setDeleting(true)}
+              >
+                Delete
+              </Button>
+            }
+          />
+        </Group>
+      </Section>
       <ConfirmDialog
         open={deleting}
         onClose={() => setDeleting(false)}
@@ -259,24 +270,29 @@ function ReadReplicas({ d }: { d: Database }) {
       });
   };
   return (
-    <Panel title="Read replicas">
-      <div className="flex flex-wrap items-center justify-between gap-4 p-4">
-        <p className="min-w-0 flex-1 text-[12.5px] text-muted-foreground">
-          {pg
-            ? "Serve reads only, through DATABASE_URL_READ, and never become the primary."
-            : "Serve reads only, which REDIS_URL sends to them, and never become the primary."}
-        </p>
-        <Stepper aria-label="Read replicas" min={0} max={max} value={count} onChange={setCount} className="w-[132px]" />
-      </div>
-      <div className="flex justify-end border-t border-border px-4 py-3">
-        <Button
-          size="sm"
-          disabled={count === current || saving}
-          onClick={() => (count === 0 && current > 0 ? setConfirming(true) : void save())}
-        >
-          {saving ? "Saving…" : "Save changes"}
-        </Button>
-      </div>
+    <Section label="Read replicas" icon={CopySimpleIcon}>
+      <Group>
+        <Row
+          icon={CopySimpleIcon}
+          title="Read replicas"
+          subtitle={
+            pg
+              ? "Serve reads only, through DATABASE_URL_READ, and never become the primary."
+              : "Serve reads only, which REDIS_URL sends to them, and never become the primary."
+          }
+          right={
+            <Stepper aria-label="Read replicas" min={0} max={max} value={count} onChange={setCount} className="w-[132px]" />
+          }
+        />
+      </Group>
+      {count !== current ? (
+        <SaveBar
+          label={saving ? "Saving…" : "Save"}
+          disabled={saving}
+          onDiscard={() => setCount(current)}
+          onSave={() => (count === 0 && current > 0 ? setConfirming(true) : void save())}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirming}
         onClose={() => setConfirming(false)}
@@ -288,6 +304,6 @@ function ReadReplicas({ d }: { d: Database }) {
           void save();
         }}
       />
-    </Panel>
+    </Section>
   );
 }

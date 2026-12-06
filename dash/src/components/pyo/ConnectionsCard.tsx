@@ -80,30 +80,26 @@ export function ConnectionsCard({ app }: { app: Application }) {
     );
 
   return (
-    <Layered bare>
+    <Layered
+      bare
+      title="Connections"
+      description="Counted when a connection closes."
+      action={
+        proxied.length ? (
+          <Segmented
+            label="Time range"
+            size="xs"
+            value={range}
+            onChange={setRange}
+            options={RANGES.map((r) => ({ value: r, label: r }))}
+          />
+        ) : null
+      }
+    >
       <section
         aria-label="Connections"
-        className="overflow-hidden rounded-[14px] border border-card-border bg-card"
+        className="overflow-hidden rounded-xl bg-muted"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="min-w-0">
-            <h2 className="text-[14px] font-medium tracking-tight">
-              Connections
-            </h2>
-            <p className="text-[12px] text-muted-foreground">
-              Counted when a connection closes.
-            </p>
-          </div>
-          {proxied.length ? (
-            <Segmented
-              label="Time range"
-              size="xs"
-              value={range}
-              onChange={setRange}
-              options={RANGES.map((r) => ({ value: r, label: r }))}
-            />
-          ) : null}
-        </div>
         {proxied.length ? (
           <>
             <div
@@ -118,7 +114,7 @@ export function ConnectionsCard({ app }: { app: Application }) {
                   role="tab"
                   aria-selected={i === metric}
                   onClick={() => setMetric(i)}
-                  className={`relative border-b border-r border-border px-4 py-3 text-left transition-colors last:border-r-0 ${i === metric ? "bg-accent/40" : "hover:bg-accent/20"}`}
+                  className={`relative border-b border-r border-divider px-4 py-3 text-left transition-colors last:border-r-0 ${i === metric ? "bg-accent/40" : "hover:bg-accent/20"}`}
                 >
                   <span className="block text-[12px] text-muted-foreground">
                     {x.label}
@@ -163,7 +159,7 @@ export function ConnectionsCard({ app }: { app: Application }) {
             </div>
           </>
         ) : null}
-        <ul className="list-rows border-t border-border">
+        <ul className="list-rows border-t border-divider">
           {pub.map((p) => {
             const port = p.publicPort ?? p.containerPort;
             const proto = p.protocol === "UDP" ? "UDP" : "TCP";
@@ -223,7 +219,7 @@ export function ConnectionsCard({ app }: { app: Application }) {
           })}
         </ul>
         {data?.countries.length ? (
-          <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-border px-4 py-3 text-[12.5px]">
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-divider px-4 py-3 text-[12.5px]">
             {data.countries.slice(0, 8).map((c) => (
               <span key={c.code} className="inline-flex items-center gap-1.5">
                 <Flag country={c.code === "??" ? "" : c.code} size={14} />

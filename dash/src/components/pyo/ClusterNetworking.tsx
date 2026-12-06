@@ -80,7 +80,7 @@ export function ClusterNetworking({
           ).map(([k, v]) => (
             <div
               key={k}
-              className="rounded-[14px] border border-card-border bg-card px-4 py-3"
+              className="rounded-xl bg-muted px-4 py-3"
             >
               <p className="text-[11px] font-medium text-muted-foreground">
                 {k}

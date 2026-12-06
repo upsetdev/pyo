@@ -148,6 +148,7 @@ fn build_job(
         clone_username: None,
         upload_site,
         site_on_cluster: false,
+        site_storage: false,
         source_upload: None,
     };
     if let Some(u) = upload {
@@ -1482,11 +1483,16 @@ fn shown_failure(f: &mut pyo_proto::Failure, install: &str) {
 }
 
 /// Why a database can't start, from its status, to follow "can't start: ",
-/// and how long it may say so first. Its controller's words when it gives
-/// the reason Unschedulable; from older controllers, which don't, an
-/// instance that has no server.
+/// and how long it may say so first. A setup that failed (the reason
+/// SetupFailed) at once. Its controller's words when it gives the reason
+/// Unschedulable; from older controllers, which don't, an instance that
+/// has no server.
 fn cannot_start(status: &Value) -> Option<(String, i64)> {
     const NO_ROOM: &str = "no server has room for it";
+    // It won't get further by waiting: someone has to start it over.
+    if status["reason"] == crate::databases::SETUP_FAILED {
+        return Some(("its setup failed. Use Retry setup on its page".into(), 0));
+    }
     if status["reason"] == "Unschedulable" {
         let mut words = status["message"].as_str().unwrap_or_default().chars();
         let why = match words.next() {
@@ -3182,6 +3188,23 @@ mod stuck_tests {
             json!({ "phase": "Creating", "members": [{ "name": "ghost-db-0", "ready": false, "node": "a" }] }),
         )];
         assert_eq!(stuck(&started, &since, 10_000_000), (json!({}), None));
+    }
+
+    #[test]
+    fn a_database_whose_setup_failed_fails_the_rollout_at_once() {
+        let failed_setup = json!({
+            "phase": "Failed", "reason": "SetupFailed",
+            "message": "Setup failed: Postgres couldn't set up its first instance. Retry setup to start over.",
+        });
+        let waiting = vec![("main".to_owned(), failed_setup)];
+        let (since, failed) = stuck(&waiting, &json!({}), 1_000);
+        assert_eq!(since, json!({ "main": 1_000 }));
+        assert_eq!(failed, None);
+        // The next pass, without a grace.
+        assert_eq!(
+            stuck(&waiting, &since, 1_001).1.as_deref(),
+            Some("Database main can't start: its setup failed. Use Retry setup on its page.")
+        );
     }
 
     #[test]

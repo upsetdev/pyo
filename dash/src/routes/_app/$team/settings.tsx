@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { GroupedPage } from "~/components/ui/Grouped";
 import { Page, PageHeader } from "~/components/ui/Panel";
 import { RouteTabs } from "~/components/ui/Table";
 import { fetchMeta } from "~/lib/pyo/backend";
@@ -29,18 +30,29 @@ function SettingsLayout() {
     meta.status === "success" &&
     meta.data.features.includes("billing") &&
     isTeamAdmin(roleIn(s));
+  const tabs = (
+    <RouteTabs
+      label="Team settings"
+      tabs={[
+        { label: "General", to: "/settings", exact: true },
+        { label: "Observability", to: "/settings/observability" },
+        ...(billing ? [{ label: "Billing", to: "/settings/billing" }] : []),
+      ]}
+    />
+  );
+  // General and Observability: the grouped column (Grouped.tsx). Billing
+  // keeps the panels until it's redone the same way.
+  if (pathname === "/settings" || pathname === "/settings/observability")
+    return (
+      <GroupedPage title={TITLES[pathname] ?? "Settings"} actions={tabs}>
+        <Outlet />
+      </GroupedPage>
+    );
   return (
     <Page width="max-w-4xl">
       <div className="space-y-4">
         <PageHeader title={TITLES[pathname] ?? "Settings"} />
-        <RouteTabs
-          label="Team settings"
-          tabs={[
-            { label: "General", to: "/settings", exact: true },
-            { label: "Observability", to: "/settings/observability" },
-            ...(billing ? [{ label: "Billing", to: "/settings/billing" }] : []),
-          ]}
-        />
+        {tabs}
       </div>
       <Outlet />
     </Page>

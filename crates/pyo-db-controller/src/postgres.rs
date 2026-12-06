@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use k8s_openapi::{ByteString, api::core::v1::Secret};
-use kube::{Api, api::PostParams};
+use kube::{Api, ResourceExt, api::PostParams};
 
 use crate::{
     controller::{Kube, LABEL_COMPONENT, LABEL_DATABASE, phase_for, resources, secret_name},
@@ -21,6 +21,86 @@ use crate::{
 };
 
 const CNPG: &str = "postgresql.cnpg.io/v1";
+
+/// CloudNativePG's phase once it has given up on a Cluster: it won't try
+/// again by itself (for example after its first instance's setup failed).
+const UNRECOVERABLE: &str = "Cluster is unrecoverable and needs manual intervention";
+/// CloudNativePG's mark on an instance's disk: "initializing" until its
+/// data is set up, then "ready".
+const DISK_STATUS: &str = "cnpg.io/pvcStatus";
+
+/// Whether a Cluster's disks (each one's [`DISK_STATUS`]) hold no data
+/// yet: every one is still being set up, or there's none. Only then may
+/// it be made again without losing anything.
+pub(crate) fn no_data(disks: &[Option<&str>]) -> bool {
+    disks.iter().all(|d| *d == Some("initializing"))
+}
+
+/// The status for a Cluster CloudNativePG gave up on: a setup that failed
+/// before any data can start over ([`crd::SETUP_FAILED`]), one with data
+/// can't.
+pub(crate) fn gave_up(st: &mut DatabaseStatus, blank: bool) {
+    st.phase = crd::FAILED.into();
+    if blank {
+        st.reason = crd::SETUP_FAILED.into();
+        st.message =
+            "Setup failed: Postgres couldn't set up its first instance. Retry setup to start over."
+                .into();
+    } else {
+        st.message = "Postgres stopped and can't recover by itself.".into();
+    }
+}
+
+/// CloudNativePG restarts a Cluster's instances when this annotation
+/// changes (what `kubectl cnpg restart` sets): replicas first, then the
+/// primary hands over or, alone, restarts.
+pub(crate) const RESTARTED_AT: &str = "kubectl.kubernetes.io/restartedAt";
+/// How long the pooler is paused before a lone primary restarts: PgBouncer
+/// lets running transactions finish and holds new queries.
+const PAUSE_FIRST_MS: i64 = 3_000;
+/// The longest the pooler stays paused for a restart: queries wait at most
+/// this long, even if the primary isn't back.
+const PAUSE_MOST_MS: i64 = 90_000;
+
+/// What a restart does this pass.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Restart {
+    Nothing,
+    /// Pause the pooler (a lone primary behind it).
+    Pause,
+    /// Pass the restart on to CloudNativePG ([`RESTARTED_AT`]).
+    Apply,
+    /// The primary is back (or it took too long): the pooler goes on.
+    Resume,
+}
+
+/// The restart's next step. `want`: spec.restart; `restarted`: the last
+/// passed on; `paused_ms`: how long the pooler has been paused for it;
+/// `behind_pooler`: a lone primary with a pooler, which waits paused;
+/// `primary_back`: the primary restarted and ready.
+pub(crate) fn restart_step(
+    want: &str,
+    restarted: &str,
+    paused_ms: Option<i64>,
+    behind_pooler: bool,
+    primary_back: bool,
+) -> Restart {
+    let asked = !want.is_empty() && want != restarted;
+    match paused_ms {
+        None if asked && behind_pooler => Restart::Pause,
+        None if asked => Restart::Apply,
+        None => Restart::Nothing,
+        Some(ms) if asked => {
+            if ms >= PAUSE_FIRST_MS {
+                Restart::Apply
+            } else {
+                Restart::Nothing
+            }
+        }
+        Some(ms) if !behind_pooler || primary_back || ms >= PAUSE_MOST_MS => Restart::Resume,
+        Some(_) => Restart::Nothing,
+    }
+}
 
 pub fn owner(db: &Database) -> String {
     db.spec
@@ -264,6 +344,17 @@ async fn metrics(pod_ip: &str) -> Option<String> {
     tokio::time::timeout(Duration::from_secs(3), fetch)
         .await
         .ok()?
+}
+
+/// CloudNativePG's startup and readiness checks every 2 seconds (its
+/// default is 10): a new instance counts as ready up to 8s sooner.
+pub(crate) fn fast_probes() -> Value {
+    json!({ "startup": { "periodSeconds": 2 }, "readiness": { "periodSeconds": 2 } })
+}
+
+/// When the instance's Postgres started (ms), from its metrics.
+async fn started_ms(pod_ip: &str) -> Option<i64> {
+    metric(&metrics(pod_ip).await?, "cnpg_pg_postmaster_start_time").map(|s| (s * 1000.0) as i64)
 }
 
 /// A metric's value, from a line without labels.
@@ -541,6 +632,16 @@ impl Kube<'_> {
         )
     }
 
+    /// [`Self::postgres_pooler`], paused (PgBouncer's PAUSE: running
+    /// transactions finish, new queries wait) while a restart needs it.
+    pub fn paused_pooler(&self, paused: bool) -> Value {
+        let mut p = self.postgres_pooler();
+        if paused {
+            p["spec"]["pgbouncer"]["paused"] = json!(true);
+        }
+        p
+    }
+
     /// The read replicas' pooler: every instance of the read cluster is a
     /// replica, so type `r` (all instances) sends reads only there.
     pub fn read_replicas_pooler(&self) -> Value {
@@ -780,6 +881,50 @@ impl Kube<'_> {
         ))
     }
 
+    /// Each of the Cluster's disks' [`DISK_STATUS`].
+    async fn disk_states(&self, name: &str) -> anyhow::Result<Vec<Option<String>>> {
+        Ok(self
+            .list("v1", "PersistentVolumeClaim")
+            .await?
+            .into_iter()
+            .filter(|c| c.labels().get("cnpg.io/cluster").map(String::as_str) == Some(name))
+            .map(|c| c.annotations().get(DISK_STATUS).cloned())
+            .collect())
+    }
+
+    /// A failed setup started over (a new spec.setupRetry): the Cluster
+    /// CloudNativePG gave up on goes with its disks, and once they're gone
+    /// the pass makes it again. Only when the disks hold no data; anything
+    /// else is left as it is. True while it's on its way out.
+    async fn retry_setup(&self, st: &mut DatabaseStatus) -> anyhow::Result<bool> {
+        let want = &self.db.spec.setup_retry;
+        if want.is_empty() || *want == st.setup_retried {
+            return Ok(false);
+        }
+        let name = self.name();
+        let cluster = self.get(CNPG, "Cluster", &name).await?;
+        let disks = self.disk_states(&name).await?;
+        let blank = no_data(&disks.iter().map(Option::as_deref).collect::<Vec<_>>());
+        let failed = cluster
+            .as_ref()
+            .is_some_and(|c| c.data["status"]["phase"] == UNRECOVERABLE);
+        let going = cluster
+            .as_ref()
+            .is_some_and(|c| c.metadata.deletion_timestamp.is_some());
+        if failed && blank && !going {
+            self.remove(CNPG, "Cluster", &name).await?;
+            self.event(false, "SetupRetried", "Starting setup again".into())
+                .await;
+        }
+        if (failed || cluster.is_none()) && blank && !disks.is_empty() {
+            st.phase = crd::CREATING.into();
+            st.message = "Starting setup again".into();
+            return Ok(true);
+        }
+        st.setup_retried = want.clone();
+        Ok(false)
+    }
+
     pub async fn postgres(
         &self,
         mut st: DatabaseStatus,
@@ -791,6 +936,30 @@ impl Kube<'_> {
             st.message = "Starting the import again".into();
             return Ok((st, Duration::from_secs(5)));
         }
+        // A failed setup started again: the same.
+        if self.retry_setup(&mut st).await? {
+            return Ok((st, Duration::from_secs(3)));
+        }
+        // A restart asked for (spec.restart). A lone primary behind its
+        // pooler waits with the pooler paused; otherwise CloudNativePG
+        // restarts the replicas, then the primary hands over.
+        let behind_pooler = self.db.spec.instances <= 1 && pooler_on(self.db);
+        let now = pyo_proto::now_ms();
+        let paused_ms = (st.restart_paused_at > 0).then(|| now - st.restart_paused_at);
+        match restart_step(&self.db.spec.restart, &st.restarted, paused_ms, behind_pooler, false) {
+            Restart::Pause => st.restart_paused_at = now,
+            Restart::Apply => {
+                st.restarted = self.db.spec.restart.clone();
+                let note = if behind_pooler {
+                    "Restarting. Queries through the pooler wait meanwhile"
+                } else {
+                    "Restarting: replicas first, then the primary"
+                };
+                self.event(false, "Restarting", note.into()).await;
+            }
+            Restart::Resume => st.restart_paused_at = 0,
+            Restart::Nothing => {}
+        }
         let mut cm = self.object("v1", "ConfigMap", &monitoring(&name), INSTANCE);
         // CloudNativePG reloads the queries when they change.
         cm["metadata"]["labels"]["cnpg.io/reload"] = json!("");
@@ -798,10 +967,24 @@ impl Kube<'_> {
         self.apply(&cm).await?;
         let ext = self.extensions_plan(&name).await?;
         let mut cluster = self.postgres_cluster(&ext);
+        if !st.restarted.is_empty() {
+            cluster["metadata"]["annotations"][RESTARTED_AT] = json!(st.restarted);
+        }
         // With high availability CloudNativePG refuses a new image and new
         // settings at once (a switchover in between): the image first, the
         // settings at the next pass.
-        if let Some(have) = self.get(CNPG, "Cluster", &name).await? {
+        let have = self.get(CNPG, "Cluster", &name).await?;
+        // Its checks every 2s rather than CloudNativePG's 10s, so it's
+        // ready sooner: for a new Cluster only. One made without them keeps
+        // the default, since a change would restart it.
+        match &have {
+            None => cluster["spec"]["probes"] = fast_probes(),
+            Some(h) if !h.data["spec"]["probes"].is_null() => {
+                cluster["spec"]["probes"] = h.data["spec"]["probes"].clone();
+            }
+            Some(_) => {}
+        }
+        if let Some(have) = have {
             self.hold_image(&have.data, &mut cluster).await?;
             let spec = &have.data["spec"];
             if spec["imageName"] != cluster["spec"]["imageName"]
@@ -846,7 +1029,7 @@ impl Kube<'_> {
         }
         let pooler = format!("{name}-pooler");
         if pooler_on(self.db) {
-            self.apply(&self.postgres_pooler()).await?;
+            self.apply(&self.paused_pooler(st.restart_paused_at > 0)).await?;
         } else {
             self.remove(CNPG, "Pooler", &pooler).await?;
         }
@@ -913,13 +1096,45 @@ impl Kube<'_> {
         st.ready_instances = ready;
         let want = st.instances;
         phase_for(&mut st, ready, want, !primary.is_empty() && ready > 0);
-        if st.phase != crate::crd::READY && !cnpg_phase.is_empty() {
+        if cnpg_phase == UNRECOVERABLE {
+            let disks = self.disk_states(&name).await?;
+            gave_up(
+                &mut st,
+                no_data(&disks.iter().map(Option::as_deref).collect::<Vec<_>>()),
+            );
+        } else if st.phase != crate::crd::READY && !cnpg_phase.is_empty() {
             st.message = cnpg_phase;
         }
         let pods = self
             .pods(&format!("cnpg.io/cluster={name},cnpg.io/podRole=instance"))
             .await?;
         st.members = crate::controller::members(&pods, &primary, Some("cnpg.io/instanceRole"));
+        // Paused for a restart: the pooler goes on once the primary's
+        // Postgres started after the pause and it's ready (or it took too long).
+        if st.restart_paused_at > 0 {
+            let ready = st.members.iter().any(|m| m.name == primary && m.ready);
+            let ip = pods
+                .iter()
+                .find(|p| p.metadata.name.as_deref() == Some(primary.as_str()))
+                .and_then(|p| p.status.as_ref()?.pod_ip.clone());
+            let back = ready
+                && match ip {
+                    Some(ip) => started_ms(&ip).await.is_some_and(|t| t > st.restart_paused_at),
+                    None => false,
+                };
+            let paused_ms = Some(pyo_proto::now_ms() - st.restart_paused_at);
+            if restart_step(&self.db.spec.restart, &st.restarted, paused_ms, behind_pooler, back)
+                == Restart::Resume
+            {
+                st.restart_paused_at = 0;
+                if pooler_on(self.db) {
+                    self.apply(&self.paused_pooler(false)).await?;
+                }
+            }
+        }
+        if st.restart_paused_at > 0 {
+            st.message = "Restarting. Queries through the pooler wait meanwhile".into();
+        }
         if st.phase != crate::crd::READY {
             // Every pod of it: the first instance starts as an initdb job.
             let all = self
@@ -980,7 +1195,11 @@ impl Kube<'_> {
         st.extensions = ext.status;
         self.import(&mut st, !primary.is_empty() && ready > 0)
             .await?;
-        let next = crate::import::requeue(&st, Duration::from_secs(10));
+        let mut next = crate::import::requeue(&st, Duration::from_secs(10));
+        // Queries wait while the pooler is paused: look often.
+        if st.restart_paused_at > 0 {
+            next = next.min(Duration::from_secs(2));
+        }
         Ok((st, next))
     }
 }
@@ -1127,5 +1346,67 @@ mod tests {
         assert!(backup_status(&bad, None).message.starts_with(
             "WAL archiving fails: the storage refused it. Check the bucket and the access keys ("
         ));
+    }
+
+    #[test]
+    fn a_lone_primary_restarts_with_its_pooler_paused() {
+        use Restart::*;
+        // Asked: the pooler pauses first, and the restart waits for it.
+        assert_eq!(restart_step("r2", "r1", None, true, false), Pause);
+        assert_eq!(restart_step("r2", "r1", Some(1_000), true, false), Nothing);
+        assert_eq!(restart_step("r2", "r1", Some(PAUSE_FIRST_MS), true, false), Apply);
+        // Passed on: paused until the primary is back.
+        assert_eq!(restart_step("r2", "r2", Some(10_000), true, false), Nothing);
+        assert_eq!(restart_step("r2", "r2", Some(10_000), true, true), Resume);
+        // Never longer than PAUSE_MOST_MS.
+        assert_eq!(restart_step("r2", "r2", Some(PAUSE_MOST_MS), true, false), Resume);
+        // Nothing asked: nothing to do.
+        assert_eq!(restart_step("", "", None, true, false), Nothing);
+        assert_eq!(restart_step("r1", "r1", None, true, false), Nothing);
+    }
+
+    #[test]
+    fn replicas_or_no_pooler_restart_through_cloudnativepg_at_once() {
+        use Restart::*;
+        assert_eq!(restart_step("r2", "r1", None, false, false), Apply);
+        assert_eq!(restart_step("r1", "", None, false, false), Apply);
+        // Paused from before (replicas added meanwhile): it goes on.
+        assert_eq!(restart_step("r2", "r2", Some(1_000), false, false), Resume);
+    }
+
+    #[test]
+    fn only_disks_still_being_set_up_hold_no_data() {
+        assert!(no_data(&[]));
+        assert!(no_data(&[Some("initializing")]));
+        assert!(no_data(&[Some("initializing"), Some("initializing")]));
+        assert!(!no_data(&[Some("ready")]));
+        assert!(!no_data(&[Some("initializing"), Some("ready")]));
+        // Unmarked or detached: it may hold data.
+        assert!(!no_data(&[None]));
+        assert!(!no_data(&[Some("detached")]));
+    }
+
+    #[test]
+    fn a_failed_setup_can_start_over_and_a_failed_database_with_data_cannot() {
+        let mut st = DatabaseStatus {
+            phase: crd::CREATING.into(),
+            message: "Setting up primary".into(),
+            ..Default::default()
+        };
+        gave_up(&mut st, true);
+        assert_eq!(
+            (st.phase.as_str(), st.reason.as_str()),
+            (crd::FAILED, crd::SETUP_FAILED)
+        );
+        assert!(st.message.starts_with("Setup failed: "));
+        assert!(st.message.ends_with("Retry setup to start over."));
+
+        let mut st = DatabaseStatus {
+            phase: crd::DEGRADED.into(),
+            ..Default::default()
+        };
+        gave_up(&mut st, false);
+        assert_eq!((st.phase.as_str(), st.reason.as_str()), (crd::FAILED, ""));
+        assert_eq!(st.message, "Postgres stopped and can't recover by itself.");
     }
 }

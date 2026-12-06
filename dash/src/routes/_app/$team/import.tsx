@@ -67,6 +67,8 @@ function ImportForm() {
   const f = useDatabaseDraft(engine, null, busy);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
+  // What Pyo says while Pyo Storage starts on the cluster.
+  const [waiting, setWaiting] = useState("");
   const [check, setCheck] = useState<{ key: string; state: "checking" | "ok" | "error"; result?: ImportChecked; message?: string } | null>(null);
   const uploadSignal = useUploadSignal();
 
@@ -102,7 +104,8 @@ function ImportForm() {
     setBusy(true);
     setError("");
     try {
-      const src = await resolveSource(s.currentTeamId, engine, source, setProgress, uploadSignal());
+      const clusterId = into === "existing" ? (existing?.clusterId ?? "") : f.clusterId;
+      const src = await resolveSource(s.currentTeamId, clusterId, engine, source, setProgress, uploadSignal(), setWaiting);
       setProgress(source.mode === "file" ? 1 : null);
       const r =
         "databaseId" in target
@@ -245,6 +248,11 @@ function ImportForm() {
           <ButtonLink href={`/${DB_SECTION[engine]}`} variant="ghost" size="sm" className="mr-auto">
             Cancel
           </ButtonLink>
+          {waiting ? (
+            <p className="text-[12px] text-muted-foreground" role="status">
+              {waiting}
+            </p>
+          ) : null}
           {source.mode === "url" ? (
             <Button type="button" variant="secondary" size="sm" disabled={!canCheck} onClick={() => void runCheck()}>
               {checked?.state === "checking" ? "Checking…" : "Check connection"}

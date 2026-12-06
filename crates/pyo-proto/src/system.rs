@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 pub const CERT_MANAGER_VERSION: &str = "v1.21.2";
 
 /// Envoy Gateway release (Helm chart [`ENVOY_GATEWAY_CHART`]).
-/// v1.9.3: the newest patch of the newest minor with one (1.10.0 is a day old).
-pub const ENVOY_GATEWAY_VERSION: &str = "v1.9.3";
+/// v1.9.4: the newest patch of 1.9, with Envoy 1.39.6.
+pub const ENVOY_GATEWAY_VERSION: &str = "v1.9.4";
 
 /// Envoy Gateway's chart, its controller's image (also its certificate job
 /// and the proxies' shutdown manager) and Envoy's, for
@@ -38,8 +38,8 @@ pub const ENVOY_GATEWAY_VERSION: &str = "v1.9.3";
 /// shutdown manager's ([`envoy_proxy`]). A chart is pulled by tag: Helm
 /// takes no digest.
 pub const ENVOY_GATEWAY_CHART: &str = "oci://docker.io/envoyproxy/gateway-helm";
-pub const ENVOY_GATEWAY_IMAGE: &str = "docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f";
-pub const ENVOY_IMAGE: &str = "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0";
+pub const ENVOY_GATEWAY_IMAGE: &str = "docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164";
+pub const ENVOY_IMAGE: &str = "docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994";
 
 /// The agent's relay for Vector's server figures (pyo-agent's relay.rs), on
 /// its pod's address. platform.yaml's pyo-agent policy lets Vector in here.
@@ -362,31 +362,34 @@ fn store_labels() -> Value {
     json!({ "app.kubernetes.io/name": STATIC_STORE_NAME, "app.kubernetes.io/managed-by": "pyo" })
 }
 
-/// Its objects: its two Secrets, empty (the agent fills them in), its
-/// settings, Service and StatefulSet. Idle it holds a few MiB.
-pub fn static_store_objects() -> Vec<Value> {
-    let secret = |name: &str| {
-        json!({
-            "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-            "metadata": { "name": name, "namespace": STATIC_NS, "labels": store_labels() },
-        })
-    };
+/// `pyo-static`'s key to the cluster's store, read only: filled in by the
+/// agent from the keys it keeps. The same key reads the old store in
+/// [`STATIC_NS`] and Pyo Storage, so `pyo-static` mounts one Secret.
+pub fn static_store_read_secret() -> Value {
+    json!({
+        "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+        "metadata": { "name": STATIC_STORE_READ, "namespace": STATIC_NS, "labels": store_labels() },
+    })
+}
+
+/// A one-node Garage called `name` in `ns`: its settings, Service and
+/// StatefulSet, with its RPC secret and admin token from the Secret
+/// `admin`, and a volume of `disk` for its files.
+fn garage(ns: &str, name: &str, admin: &str, labels: &Value, disk: &str) -> Vec<Value> {
     let config = format!(
         "metadata_dir = \"/var/lib/garage/meta\"\ndata_dir = \"/var/lib/garage/data\"\ndb_engine = \"lmdb\"\nreplication_factor = 1\nblock_ram_buffer_max = \"32MiB\"\nrpc_bind_addr = \"127.0.0.1:3901\"\nrpc_public_addr = \"127.0.0.1:3901\"\n\n[s3_api]\ns3_region = \"{STATIC_STORE_REGION}\"\napi_bind_addr = \"0.0.0.0:{STATIC_STORE_S3_PORT}\"\n\n[admin]\napi_bind_addr = \"0.0.0.0:{STATIC_STORE_ADMIN_PORT}\"\nmetrics_require_token = true\n"
     );
     vec![
-        secret(STATIC_STORE_ADMIN),
-        secret(STATIC_STORE_READ),
         json!({
             "apiVersion": "v1", "kind": "ConfigMap",
-            "metadata": { "name": STATIC_STORE_NAME, "namespace": STATIC_NS, "labels": store_labels() },
+            "metadata": { "name": name, "namespace": ns, "labels": labels },
             "data": { "garage.toml": config },
         }),
         json!({
             "apiVersion": "v1", "kind": "Service",
-            "metadata": { "name": STATIC_STORE_NAME, "namespace": STATIC_NS, "labels": store_labels() },
+            "metadata": { "name": name, "namespace": ns, "labels": labels },
             "spec": {
-                "selector": { "app.kubernetes.io/name": STATIC_STORE_NAME },
+                "selector": { "app.kubernetes.io/name": name },
                 "ports": [
                     { "name": "s3", "port": STATIC_STORE_S3_PORT, "targetPort": STATIC_STORE_S3_PORT },
                     { "name": "admin", "port": STATIC_STORE_ADMIN_PORT, "targetPort": STATIC_STORE_ADMIN_PORT },
@@ -395,13 +398,13 @@ pub fn static_store_objects() -> Vec<Value> {
         }),
         json!({
             "apiVersion": "apps/v1", "kind": "StatefulSet",
-            "metadata": { "name": STATIC_STORE_NAME, "namespace": STATIC_NS, "labels": store_labels() },
+            "metadata": { "name": name, "namespace": ns, "labels": labels },
             "spec": {
-                "serviceName": STATIC_STORE_NAME,
+                "serviceName": name,
                 "replicas": 1,
-                "selector": { "matchLabels": { "app.kubernetes.io/name": STATIC_STORE_NAME } },
+                "selector": { "matchLabels": { "app.kubernetes.io/name": name } },
                 "template": {
-                    "metadata": { "labels": store_labels() },
+                    "metadata": { "labels": labels },
                     "spec": {
                         "automountServiceAccountToken": false,
                         "securityContext": { "runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "fsGroup": 1000, "seccompProfile": { "type": "RuntimeDefault" } },
@@ -410,8 +413,8 @@ pub fn static_store_objects() -> Vec<Value> {
                             "name": "garage", "image": STATIC_STORE_IMAGE,
                             "command": ["/garage", "-c", "/etc/garage/garage.toml", "server"],
                             "env": [
-                                { "name": "GARAGE_RPC_SECRET", "valueFrom": { "secretKeyRef": { "name": STATIC_STORE_ADMIN, "key": "rpc-secret" } } },
-                                { "name": "GARAGE_ADMIN_TOKEN", "valueFrom": { "secretKeyRef": { "name": STATIC_STORE_ADMIN, "key": "admin-token" } } },
+                                { "name": "GARAGE_RPC_SECRET", "valueFrom": { "secretKeyRef": { "name": admin, "key": "rpc-secret" } } },
+                                { "name": "GARAGE_ADMIN_TOKEN", "valueFrom": { "secretKeyRef": { "name": admin, "key": "admin-token" } } },
                             ],
                             "ports": [{ "name": "s3", "containerPort": STATIC_STORE_S3_PORT }, { "name": "admin", "containerPort": STATIC_STORE_ADMIN_PORT }],
                             // Ready once it listens: the agent sets up its
@@ -421,16 +424,103 @@ pub fn static_store_objects() -> Vec<Value> {
                             "volumeMounts": [{ "name": "config", "mountPath": "/etc/garage", "readOnly": true }, { "name": "data", "mountPath": "/var/lib/garage" }],
                             "resources": { "requests": { "cpu": "10m", "memory": "16Mi" }, "limits": { "memory": "256Mi" } },
                         }],
-                        "volumes": [{ "name": "config", "configMap": { "name": STATIC_STORE_NAME } }],
+                        "volumes": [{ "name": "config", "configMap": { "name": name } }],
                     },
                 },
                 "volumeClaimTemplates": [{
                     "metadata": { "name": "data" },
-                    "spec": { "accessModes": ["ReadWriteOnce"], "resources": { "requests": { "storage": "10Gi" } } },
+                    "spec": { "accessModes": ["ReadWriteOnce"], "resources": { "requests": { "storage": disk } } },
                 }],
             },
         }),
     ]
+}
+
+/// Its objects: its two Secrets, empty (the agent fills them in), its
+/// settings, Service and StatefulSet. Idle it holds a few MiB.
+pub fn static_store_objects() -> Vec<Value> {
+    let mut out = vec![
+        json!({
+            "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+            "metadata": { "name": STATIC_STORE_ADMIN, "namespace": STATIC_NS, "labels": store_labels() },
+        }),
+        static_store_read_secret(),
+    ];
+    out.extend(garage(
+        STATIC_NS,
+        STATIC_STORE_NAME,
+        STATIC_STORE_ADMIN,
+        &store_labels(),
+        "10Gi",
+    ));
+    out
+}
+
+/// Pyo Storage: the cluster's own object store, one Garage per cluster in
+/// [`STORAGE_NS`] (bundles.rs's `storage_bundle`). Static sites' files
+/// ([`STORAGE_SITES_BUCKET`]) and file imports' dumps
+/// ([`STORAGE_IMPORTS_BUCKET`]) are kept there. Installed the first time a
+/// cluster needs it, and kept. The agent makes its secrets and keys, so none
+/// of them leave the cluster, and sets it up over its admin API (pyo-agent's
+/// storage.rs). It replaces the store that came with Pyo Static
+/// ([`STATIC_STORE_NAME`]): the agent copies that one's files over once.
+/// Same S3 API, region and ports as that one.
+pub const STORAGE_NS: &str = "pyo-storage";
+pub const STORAGE_NAME: &str = "pyo-storage";
+/// Its RPC secret and admin token (`rpc-secret`, `admin-token`).
+pub const STORAGE_ADMIN: &str = "pyo-storage-admin";
+/// The agent's own copy of its secrets and the imports key, in pyo-system
+/// (`rpc-secret`, `admin-token`, `imports-key-id`, `imports-secret`). The
+/// builders' and `pyo-static`'s keys are the ones the old store has
+/// ([`SITE_STORE_WRITE`], [`STATIC_STORE_KEYS`]), imported here too.
+pub const STORAGE_KEYS: &str = "pyo-storage-keys";
+/// Static sites' files, as in the old store ([`static_store_object`]).
+pub const STORAGE_SITES_BUCKET: &str = STATIC_STORE_BUCKET;
+/// File imports' dumps ([`storage_import_object`]).
+pub const STORAGE_IMPORTS_BUCKET: &str = "pyo-imports";
+/// The size its volume asks for. Local-path volumes don't hold to it: the
+/// server's free disk is the limit there, which the agent reports.
+pub const STORAGE_DISK: &str = "20Gi";
+
+/// Its S3 API, in the cluster.
+pub fn storage_url() -> String {
+    format!("http://{STORAGE_NAME}.{STORAGE_NS}.svc.cluster.local:{STATIC_STORE_S3_PORT}")
+}
+
+/// Its admin API, in the cluster.
+pub fn storage_admin_url() -> String {
+    format!("http://{STORAGE_NAME}.{STORAGE_NS}.svc.cluster.local:{STATIC_STORE_ADMIN_PORT}")
+}
+
+/// Where an upload's dump is in [`STORAGE_IMPORTS_BUCKET`].
+pub fn storage_import_object(upload_id: &str) -> String {
+    format!("imports/{upload_id}")
+}
+
+/// An import Secret's value that names a dump in Pyo Storage:
+/// `$PYO_STORAGE/` and its object. The agent puts a presigned URL to it
+/// in its place, and the import's Job reads it without a token.
+pub const STORAGE_DUMP_PREFIX: &str = "$PYO_STORAGE/";
+
+pub fn storage_labels() -> Value {
+    json!({ "app.kubernetes.io/name": STORAGE_NAME, "app.kubernetes.io/managed-by": "pyo" })
+}
+
+/// Its objects: its admin Secret, empty (the agent fills it in), its
+/// settings, Service and StatefulSet.
+pub fn storage_objects() -> Vec<Value> {
+    let mut out = vec![json!({
+        "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+        "metadata": { "name": STORAGE_ADMIN, "namespace": STORAGE_NS, "labels": storage_labels() },
+    })];
+    out.extend(garage(
+        STORAGE_NS,
+        STORAGE_NAME,
+        STORAGE_ADMIN,
+        &storage_labels(),
+        STORAGE_DISK,
+    ));
+    out
 }
 
 /// Its DaemonSet, Service and settings ConfigMap, in [`WAF_NS`] (a
@@ -775,7 +865,7 @@ pub const ENVOY_GATEWAY_VALUES: &str = r#"crds:
 global:
   images:
     envoyGateway:
-      image: docker.io/envoyproxy/gateway:v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f
+      image: docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164
 config:
   envoyGateway:
     gateway:
@@ -892,6 +982,7 @@ pub fn envoy_proxy(geoip_image: &str, public: bool) -> Value {
             // PreStop waits for the shutdown manager, which closes that wait
             // at 10 s (the EOF it failed with), so the drain ends before.
             "shutdown": { "drainTimeout": "6s", "minDrainDuration": "3s" },
+            "bootstrap": { "type": "Merge", "value": OVERLOAD_BOOTSTRAP },
             // The firewall's country rules place visitors with this.
             "geoIP": { "provider": { "type": "MaxMind", "maxMind": { "countryDbSource": { "local": { "path": GEOIP_PATH } } } } },
             "telemetry": { "accessLog": { "settings": [{
@@ -901,6 +992,24 @@ pub fn envoy_proxy(geoip_image: &str, public: bool) -> Value {
         },
     })
 }
+
+/// What Pyo adds to Envoy's overload manager, merged into Envoy Gateway's
+/// own bootstrap (a merge appends to its lists and leaves the admin and
+/// xDS settings alone). Envoy Gateway already watches the heap: from the
+/// proxies' memory limit (512Mi) it sets a fixed_heap monitor at 80% of
+/// it (about 410 MiB), shrinks the heap at 95% of that and stops taking
+/// requests at 98%. At 98% the proxy also stops accepting connections, as
+/// Envoy's edge proxy guide does, so new connections can't push it into
+/// the container's limit. Its readiness listener bypasses the overload
+/// manager and keeps answering.
+pub const OVERLOAD_BOOTSTRAP: &str = "overload_manager:
+  actions:
+  - name: envoy.overload_actions.stop_accepting_connections
+    triggers:
+    - name: envoy.resource_monitors.fixed_heap
+      threshold:
+        value: 0.98
+";
 
 /// The proxies' Service: published on the servers or not. Envoy Gateway's
 /// schema gives externalTrafficPolicy Local either way (it's only used for
@@ -939,6 +1048,42 @@ pub fn envoy_proxy_without_priority(proxy: &Value) -> Option<Value> {
     older["spec"]["provider"]["kubernetes"]["envoyDaemonSet"]["pod"]
         .as_object_mut()?
         .remove("priorityClassName")?;
+    Some(older)
+}
+
+/// [`envoy_proxy`] as an install whose admission policy is older than this
+/// release lists it: without the bootstrap ([`OVERLOAD_BOOTSTRAP`]), and
+/// with Envoy's and the shutdown manager's images as the cluster's
+/// EnvoyProxy has them now (`stored`, its spec: the release before wrote
+/// it). So the proxies keep running what they run until the cluster is
+/// refreshed. An image `stored` doesn't set is left out too.
+pub fn envoy_proxy_as_stored(proxy: &Value, stored: &Value) -> Option<Value> {
+    let mut older = proxy.clone();
+    older["spec"].as_object_mut()?.remove("bootstrap");
+    let ds = &mut older["spec"]["provider"]["kubernetes"]["envoyDaemonSet"];
+    let was = &stored["provider"]["kubernetes"]["envoyDaemonSet"];
+    let container = ds["container"].as_object_mut()?;
+    match was["container"]["image"].as_str() {
+        Some(image) => container.insert("image".into(), json!(image)),
+        None => container.remove("image"),
+    };
+    let shutdown = |patch: &Value| -> Option<Value> {
+        patch["spec"]["template"]["spec"]["containers"]
+            .as_array()?
+            .iter()
+            .find(|c| c["name"] == "shutdown-manager")
+            .and_then(|c| c.get("image").cloned())
+    };
+    let was_shutdown = shutdown(&was["patch"]["value"]);
+    let containers = ds["patch"]["value"]["spec"]["template"]["spec"]["containers"].as_array_mut()?;
+    let c = containers
+        .iter_mut()
+        .find(|c| c["name"] == "shutdown-manager")?
+        .as_object_mut()?;
+    match was_shutdown {
+        Some(image) => c.insert("image".into(), image),
+        None => c.remove("image"),
+    };
     Some(older)
 }
 
@@ -1242,7 +1387,8 @@ pub fn tailnet_policy(servers: &[String]) -> Value {
 /// The tailnet listeners' client policy: the headers that name a visitor
 /// are removed ([`visitor_headers`]), as on the public listeners. Nothing
 /// sits in front of these listeners but Tailscale, so the visitor is the
-/// connection (the proxies' default).
+/// connection (the proxies' default). HTTP/2 limits, path handling and
+/// the key exchange groups as on the public listeners.
 pub fn tailnet_client_policy_spec() -> Value {
     tailnet_client_policy_for(false)
 }
@@ -1253,9 +1399,12 @@ pub fn tailnet_client_policy_for(tls13: bool) -> Value {
     let mut spec = json!({
         "targetRefs": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "name": TAILNET_GATEWAY }],
         "headers": visitor_headers(&[]),
+        "http2": http2_limits(),
+        "path": path_settings(),
+        "tls": { "ecdhCurves": ECDH_CURVES },
     });
     if tls13 {
-        spec["tls"] = json!({ "minVersion": "1.3" });
+        spec["tls"]["minVersion"] = json!("1.3");
     }
     spec
 }
@@ -1332,6 +1481,19 @@ pub fn tailnet_objects_with(servers: &[String], certs: &[String], own: &TailnetO
 pub const TAILNET_DAEMONSET: &str = "pyo-tailnet";
 /// tailscaled's socket directory on the servers.
 pub const TAILSCALE_SOCKET_DIR: &str = "/var/run/tailscale";
+/// tailscaled's drop-in on servers whose k3s runs over the tailnet. A
+/// tailscaled restart (an update) makes tailscale0 anew, and flannel, which
+/// runs over it, loses its routes to the other servers until k3s restarts.
+/// So k3s restarts after tailscaled starts, when k3s runs. tailscaled keeps
+/// [`TAILSCALE_SOCKET_DIR`] while it restarts, so the tailnet pods' mount
+/// of it keeps the socket. The scripts' `pyo:k3s-tailnet` block writes the
+/// same.
+pub const TAILSCALED_DROP_IN: &str = "/etc/systemd/system/tailscaled.service.d/pyo-k3s.conf";
+pub const TAILSCALED_DROP_IN_TEXT: &str = "# Managed by Pyo: k3s restarts with tailscaled, which keeps its socket folder.
+[Service]
+RuntimeDirectoryPreserve=yes
+ExecStartPost=-/bin/sh -c 'systemctl try-restart --no-block k3s.service k3s-agent.service'
+";
 
 pub fn tailnet_daemonset(image: &str) -> Value {
     let labels = json!({ "app.kubernetes.io/name": TAILNET_DAEMONSET, "app.kubernetes.io/managed-by": "pyo" });
@@ -1726,7 +1888,8 @@ pub const INTERNAL_HEADER_PREFIX: &str = "x-eg-internal-";
 /// address they saw, and Pyo reads it right to left. Every header Envoy
 /// Gateway keeps for itself ([`INTERNAL_HEADER_PREFIX`]) is removed too,
 /// on every listener, before any HTTP filter runs (Envoy's early header
-/// mutation, part of the listener, so no route changes it).
+/// mutation, part of the listener, so no route changes it). A header with
+/// an underscore in its name is dropped ([`UNDERSCORE_HEADERS`]).
 pub fn visitor_headers(kept: &[&str]) -> Value {
     let remove: Vec<&str> = CDN_VISITOR_HEADERS
         .iter()
@@ -1734,10 +1897,42 @@ pub fn visitor_headers(kept: &[&str]) -> Value {
         .filter(|h| !kept.contains(h))
         .copied()
         .collect();
-    json!({ "earlyRequestHeaders": {
-        "remove": remove,
-        "removeOnMatch": [{ "type": "Prefix", "value": INTERNAL_HEADER_PREFIX }],
-    } })
+    json!({
+        "earlyRequestHeaders": {
+            "remove": remove,
+            "removeOnMatch": [{ "type": "Prefix", "value": INTERNAL_HEADER_PREFIX }],
+        },
+        "withUnderscoresAction": UNDERSCORE_HEADERS,
+    })
+}
+
+/// What the proxies do with a request header whose name has an
+/// underscore: drop it and serve the request. Proxies and frameworks
+/// treat `x_user` and `x-user` as the same header in different ways, so
+/// a client could slip one past a rule that checks the other. Envoy
+/// Gateway's default refuses the whole request (400).
+pub const UNDERSCORE_HEADERS: &str = "DropHeader";
+
+/// The key exchange groups HTTPS offers, in order: the post-quantum
+/// hybrid first, then Envoy's own default (X25519, P-256), so a client
+/// without the hybrid still connects. HTTP/3 doesn't read this: Envoy's
+/// QUIC handshake uses BoringSSL's own list, which already starts with
+/// X25519MLKEM768.
+pub const ECDH_CURVES: [&str; 3] = ["X25519MLKEM768", "X25519", "P-256"];
+
+/// HTTP/2 limits per connection: 100 streams at once, a 64 KiB window per
+/// stream and 1 MiB per connection (Envoy's edge values). Envoy Gateway
+/// uses the same when none are set. Written out so they're pinned.
+pub fn http2_limits() -> Value {
+    json!({ "maxConcurrentStreams": 100, "initialStreamWindowSize": "64Ki", "initialConnectionWindowSize": "1Mi" })
+}
+
+/// Path handling: `//` merges into `/`, and a path with an escaped slash
+/// (`%2F`) is redirected to its unescaped form, so a route matches the
+/// path the backend sees. Envoy Gateway's default, written out so it's
+/// pinned.
+pub fn path_settings() -> Value {
+    json!({ "escapedSlashesAction": "UnescapeAndRedirect", "disableMergeSlashes": false })
 }
 
 /// Client traffic policies, on every Pyo Gateway: the visitor is the
@@ -1756,7 +1951,9 @@ pub fn visitor_headers(kept: &[&str]) -> Value {
 /// stored spec is exactly one the admission policy lists. A WebSocket or a
 /// stream stays open while quiet for [`STREAM_IDLE_TIMEOUT`]. Headers that
 /// name the visitor are removed ([`visitor_headers`]), except a CDN's own
-/// on HTTPS with origin pull on, where only the CDN gets through.
+/// on HTTPS with origin pull on, where only the CDN gets through. HTTP/2
+/// limits ([`http2_limits`]) and path handling ([`path_settings`]) on
+/// every listener, and on HTTPS the key exchange groups ([`ECDH_CURVES`]).
 pub fn client_policy_spec(https: bool, w: WebSettings) -> Value {
     let (origin_pull, proxy_protocol) = (w.origin_pull, w.proxy_protocol);
     let kept: &[&str] = if https && origin_pull {
@@ -1769,10 +1966,17 @@ pub fn client_policy_spec(https: bool, w: WebSettings) -> Value {
         "clientIPDetection": { "directSourceIP": {} },
         "connection": { "bufferLimit": WAF_BODY_LIMIT, "maxAcceptPerSocketEvent": 1 },
         "headers": visitor_headers(kept),
+        "http2": http2_limits(),
+        "path": path_settings(),
         "timeout": { "http": { "streamIdleTimeout": STREAM_IDLE_TIMEOUT } },
     });
+    // The key exchange groups: every HTTPS filter chain changes, so every
+    // HTTPS connection drains once when this first lands.
+    if https {
+        spec["tls"] = json!({ "ecdhCurves": ECDH_CURVES });
+    }
     if https && origin_pull {
-        spec["tls"] = json!({ "clientValidation": { "caCertificateRefs": [{ "group": "", "kind": "ConfigMap", "name": ORIGIN_PULL_SECRET }] } });
+        spec["tls"]["clientValidation"] = json!({ "caCertificateRefs": [{ "group": "", "kind": "ConfigMap", "name": ORIGIN_PULL_SECRET }] });
     }
     // TLS 1.3 only: every HTTPS filter chain changes, so every HTTPS
     // connection drains once when it's saved. 1.2 is Envoy Gateway's
@@ -1844,6 +2048,28 @@ pub fn cdn_client_policy_spec(
     spec["clientIPDetection"] = json!({ "xForwardedFor": { "trustedCIDRs": trusted } });
     spec["headers"] = visitor_headers(cdn_own_headers(cdn));
     spec
+}
+
+/// A client policy's spec as the release before wrote it, without the
+/// listener hardening: no key exchange groups ([`ECDH_CURVES`]), HTTP/2
+/// limits, path handling or underscore rule. That's what an install whose
+/// admission policy is older lists, until the cluster is refreshed. None
+/// when there's nothing to leave out (a port's policy, or one already so).
+pub fn client_policy_before_hardening(spec: &Value) -> Option<Value> {
+    let mut older = spec.clone();
+    let m = older.as_object_mut()?;
+    let mut changed = m.remove("http2").is_some();
+    changed |= m.remove("path").is_some();
+    if let Some(tls) = m.get_mut("tls").and_then(Value::as_object_mut) {
+        changed |= tls.remove("ecdhCurves").is_some();
+        if tls.is_empty() {
+            m.remove("tls");
+        }
+    }
+    if let Some(headers) = m.get_mut("headers").and_then(Value::as_object_mut) {
+        changed |= headers.remove("withUnderscoresAction").is_some();
+    }
+    changed.then_some(older)
 }
 
 /// Every client policy spec the agent may write (the admission policy's list).
@@ -1999,9 +2225,9 @@ pub fn cel_literal(v: &Value) -> String {
 // HTTPS listener. Tunnel domains' listeners trust X-Forwarded-For only from
 // the connector's pods (a client policy labelled [`TUNNEL_CDN`]).
 
-/// cloudflared 2026.10.7, as Pyo Cloud runs it, from Docker Hub by digest
+/// cloudflared 2026.12.0, as Pyo Cloud runs it, from Docker Hub by digest
 /// (deploy/mirrors.txt). Renovate keeps it current.
-pub const CLOUDFLARED_IMAGE: &str = "docker.io/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba";
+pub const CLOUDFLARED_IMAGE: &str = "docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254";
 /// The connector's Deployment, Secret and disruption budget in pyo-system.
 pub const TUNNEL_NAME: &str = "pyo-tunnel";
 /// The label on its pods (and the selector).
@@ -2455,30 +2681,35 @@ mod tests {
             .expect("the patch sets the shutdown manager")
     }
 
+    /// A controller's own defaults: Envoy's image, and its version (the
+    /// shutdown manager's tag when nothing names one). 0.51.0's chart ran
+    /// Envoy Gateway v1.9.3, this release's runs [`super::ENVOY_GATEWAY_VERSION`].
+    const OLD_CONTROLLER: (&str, &str) = ("docker.io/envoyproxy/envoy:distroless-v1.39.5", "v1.9.3");
+    const NEW_CONTROLLER: (&str, &str) = ("docker.io/envoyproxy/envoy:distroless-v1.39.6", super::ENVOY_GATEWAY_VERSION);
+
     /// The controller's settings, as the chart renders them: what the
-    /// values set, else the chart's own (Envoy Gateway v1.9.3's
-    /// `eg.default-envoy-gateway-config`: the shutdown manager runs the
-    /// controller's image, `docker.io/envoyproxy/gateway:<version>` when the
-    /// values name none).
-    fn chart_shutdown_manager(values: &serde_json::Value) -> String {
+    /// values set, else the chart's own (`eg.default-envoy-gateway-config`:
+    /// the shutdown manager runs the controller's image,
+    /// `docker.io/envoyproxy/gateway:<version>` when the values name none).
+    fn chart_shutdown_manager(values: &serde_json::Value, version: &str) -> String {
         let set = &values["config"]["envoyGateway"]["provider"]["kubernetes"]["shutdownManager"]["image"];
         if let Some(image) = set.as_str() {
             return image.to_owned();
         }
         match values["global"]["images"]["envoyGateway"]["image"].as_str() {
             Some(image) => image.to_owned(),
-            None => format!("docker.io/envoyproxy/gateway:{}", super::ENVOY_GATEWAY_VERSION),
+            None => format!("docker.io/envoyproxy/gateway:{version}"),
         }
     }
 
-    /// The images of the proxies' pods, as Envoy Gateway renders them from
+    /// The images of the proxies' pods, as a controller renders them from
     /// an EnvoyProxy and its own settings: the EnvoyProxy's when it sets
-    /// them, else Envoy Gateway's defaults.
-    fn rendered_images(spec: &serde_json::Value, chart: &serde_json::Value) -> (String, String) {
+    /// them, else the controller's defaults.
+    fn rendered_images(spec: &serde_json::Value, chart: &serde_json::Value, controller: (&str, &str)) -> (String, String) {
         let ds = &spec["provider"]["kubernetes"]["envoyDaemonSet"];
         let envoy = ds["container"]["image"]
             .as_str()
-            .unwrap_or("docker.io/envoyproxy/envoy:distroless-v1.39.5")
+            .unwrap_or(controller.0)
             .to_owned();
         let containers = ds["patch"]["value"]["spec"]["template"]["spec"]["containers"]
             .as_array()
@@ -2489,13 +2720,16 @@ mod tests {
             .find(|c| c["name"] == "shutdown-manager")
             .and_then(|c| c["image"].as_str())
             .map(str::to_owned)
-            .unwrap_or_else(|| chart_shutdown_manager(chart));
+            .unwrap_or_else(|| chart_shutdown_manager(chart, controller.1));
         (envoy, shutdown)
     }
 
     /// An update from 0.51.0 restarts the proxies once, whichever lands
     /// first: the new chart (connect.sh) or the new agent's EnvoyProxy.
     /// 0.51.0's EnvoyProxy set no image, and its chart's values none either.
+    /// Only a new controller whose own default Envoy moved changes Envoy
+    /// before the EnvoyProxy does: then that update restarts them twice
+    /// (RELEASING.md).
     #[test]
     fn an_update_restarts_the_proxies_once_whatever_lands_first() {
         let values = |text: &str| -> serde_json::Value { serde_norway::from_str(text).unwrap() };
@@ -2516,7 +2750,7 @@ mod tests {
                 .unwrap()
                 .remove("image");
 
-            let before = rendered_images(&old_proxy, &old_chart);
+            let before = rendered_images(&old_proxy, &old_chart, OLD_CONTROLLER);
             assert_eq!(
                 before,
                 (
@@ -2524,12 +2758,16 @@ mod tests {
                     "docker.io/envoyproxy/gateway:v1.9.3".to_owned()
                 )
             );
-            let after = rendered_images(&new_proxy, &new_chart);
+            let after = rendered_images(&new_proxy, &new_chart, NEW_CONTROLLER);
             assert_eq!(after, (super::ENVOY_IMAGE.to_owned(), super::ENVOY_GATEWAY_IMAGE.to_owned()));
-            // The chart first: nothing changes until the EnvoyProxy does.
-            assert_eq!(rendered_images(&old_proxy, &new_chart), before);
+            // The chart first: the shutdown manager stays until the
+            // EnvoyProxy changes it. Envoy only moves when the new
+            // controller's own default did.
+            let chart_first = rendered_images(&old_proxy, &new_chart, NEW_CONTROLLER);
+            assert_eq!(chart_first.1, before.1);
+            assert_eq!(chart_first.0 == before.0, NEW_CONTROLLER.0 == OLD_CONTROLLER.0);
             // The EnvoyProxy first: the chart changes nothing after it.
-            assert_eq!(rendered_images(&new_proxy, &old_chart), after);
+            assert_eq!(rendered_images(&new_proxy, &old_chart, OLD_CONTROLLER), after);
         }
     }
 
@@ -2603,6 +2841,31 @@ mod tests {
             assert_eq!(kept, [80, 443, 2222, 5353]);
             assert!(TAILNET_PORTS.iter().all(|t| !kept.contains(t)));
         }
+    }
+
+    /// Near the heap limit a proxy stops accepting connections. Pyo adds
+    /// only that one action, merged into Envoy Gateway's bootstrap: no
+    /// admin, listener, cluster or xDS settings of its own. The trigger is
+    /// the heap monitor Envoy Gateway writes from the memory limit, so the
+    /// limit stays set.
+    #[test]
+    fn proxies_stop_accepting_connections_near_their_heap_limit() {
+        for public in [true, false] {
+            let p = envoy_proxy("g", public);
+            assert_eq!(p["spec"]["bootstrap"], json!({ "type": "Merge", "value": OVERLOAD_BOOTSTRAP }));
+            let limit = &p["spec"]["provider"]["kubernetes"]["envoyDaemonSet"]["container"]["resources"]["limits"]["memory"];
+            assert_eq!(limit, "512Mi");
+        }
+        let merged: Value = serde_norway::from_str(OVERLOAD_BOOTSTRAP).unwrap();
+        assert_eq!(merged.as_object().unwrap().keys().collect::<Vec<_>>(), ["overload_manager"]);
+        assert_eq!(merged["overload_manager"].as_object().unwrap().len(), 1, "no monitors or refresh interval of its own");
+        assert_eq!(
+            merged["overload_manager"]["actions"],
+            json!([{
+                "name": "envoy.overload_actions.stop_accepting_connections",
+                "triggers": [{ "name": "envoy.resource_monitors.fixed_heap", "threshold": { "value": 0.98 } }],
+            }])
+        );
     }
 
     /// A server short of disk keeps its proxy, WAF and tailnet pod: the
@@ -3315,10 +3578,11 @@ mod tests {
     fn listener_settings_on_https_only() {
         let w = |http3, tls13| WebSettings { http3, tls13, ..Default::default() };
         let off = client_policy_spec(true, WebSettings::default());
-        assert!(off.get("http3").is_none() && off.get("tls").is_none(), "as before: {off}");
+        assert!(off.get("http3").is_none(), "as before: {off}");
+        assert_eq!(off["tls"], json!({ "ecdhCurves": ECDH_CURVES }), "the key exchange groups only");
         let on = client_policy_spec(true, w(true, true));
         assert_eq!(on["http3"], json!({}));
-        assert_eq!(on["tls"], json!({ "minVersion": "1.3" }));
+        assert_eq!(on["tls"], json!({ "ecdhCurves": ECDH_CURVES, "minVersion": "1.3" }));
         // Origin pull and TLS 1.3 together: one tls object.
         let both = client_policy_spec(true, WebSettings { origin_pull: true, tls13: true, ..Default::default() });
         assert_eq!(both["tls"]["minVersion"], "1.3");
@@ -3342,8 +3606,133 @@ mod tests {
         assert_eq!(cdn["tls"]["minVersion"], "1.3");
         // The tailnet's: the TLS minimum only.
         assert_eq!(tailnet_client_policy_for(false), tailnet_client_policy_spec());
-        assert_eq!(tailnet_client_policy_for(true)["tls"], json!({ "minVersion": "1.3" }));
+        assert_eq!(tailnet_client_policy_for(true)["tls"], json!({ "ecdhCurves": ECDH_CURVES, "minVersion": "1.3" }));
         assert!(tailnet_client_policy_for(true).get("http3").is_none());
+    }
+
+    /// Every client policy Pyo writes (the shared ones in each variant, a
+    /// CDN's and the tunnel's, the tailnet's) carries the HTTP/2 limits,
+    /// the path handling and the underscore rule, and on HTTPS the key
+    /// exchange groups, post-quantum first. Plain HTTP has no TLS settings.
+    #[test]
+    fn client_policies_carry_the_listener_hardening() {
+        assert_eq!(ECDH_CURVES, ["X25519MLKEM768", "X25519", "P-256"]);
+        assert_eq!(http2_limits(), json!({ "maxConcurrentStreams": 100, "initialStreamWindowSize": "64Ki", "initialConnectionWindowSize": "1Mi" }));
+        assert_eq!(path_settings(), json!({ "escapedSlashesAction": "UnescapeAndRedirect", "disableMergeSlashes": false }));
+        let mut https = client_policy_variants(true);
+        let w = WebSettings { origin_pull: true, proxy_protocol: true, http3: true, tls13: true };
+        for cdn in ["cloudflare", TUNNEL_CDN] {
+            https.push(cdn_client_policy_spec(cdn, "ns-web", &["h-1".into()], w, &["173.245.48.0/20".into()]));
+            https.push(cdn_client_policy_spec(cdn, "ns-web", &["h-1".into()], WebSettings::default(), &["173.245.48.0/20".into()]));
+        }
+        https.extend([tailnet_client_policy_for(false), tailnet_client_policy_for(true)]);
+        let http = client_policy_variants(false);
+        assert_eq!(https.len(), 16 + 4 + 2);
+        assert_eq!(http.len(), 2);
+        for (spec, on_https) in https.iter().map(|s| (s, true)).chain(http.iter().map(|s| (s, false))) {
+            assert_eq!(spec["http2"], http2_limits(), "{spec}");
+            assert_eq!(spec["path"], path_settings(), "{spec}");
+            assert_eq!(spec["headers"]["withUnderscoresAction"], UNDERSCORE_HEADERS, "{spec}");
+            if on_https {
+                assert_eq!(spec["tls"]["ecdhCurves"], json!(ECDH_CURVES), "{spec}");
+            } else {
+                assert!(spec.get("tls").is_none(), "{spec}");
+            }
+        }
+    }
+
+    /// An install not refreshed yet gets each client policy exactly as the
+    /// release before wrote it: the hardening left out, everything else as
+    /// it was, the visitor headers' removal included.
+    #[test]
+    fn client_policies_before_the_hardening_are_as_the_release_before_wrote_them() {
+        let internal = json!([{ "type": "Prefix", "value": "x-eg-internal-" }]);
+        // The release before's pyo-https with every setting on, and its pyo-http.
+        let https = client_policy_spec(true, WebSettings { origin_pull: true, proxy_protocol: true, http3: true, tls13: true });
+        assert_eq!(
+            client_policy_before_hardening(&https),
+            Some(json!({
+                "targetSelectors": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "matchLabels": { GATEWAY_LABEL: "https" } }],
+                "clientIPDetection": { "directSourceIP": {} },
+                "connection": { "bufferLimit": WAF_BODY_LIMIT, "maxAcceptPerSocketEvent": 1 },
+                "headers": { "earlyRequestHeaders": { "remove": OTHER_VISITOR_HEADERS, "removeOnMatch": internal } },
+                "timeout": { "http": { "streamIdleTimeout": STREAM_IDLE_TIMEOUT } },
+                "tls": { "clientValidation": { "caCertificateRefs": [{ "group": "", "kind": "ConfigMap", "name": ORIGIN_PULL_SECRET }] }, "minVersion": "1.3" },
+                "http3": {},
+                "proxyProtocol": { "optional": true },
+            }))
+        );
+        let all: Vec<&str> = CDN_VISITOR_HEADERS.iter().chain(OTHER_VISITOR_HEADERS.iter()).copied().collect();
+        assert_eq!(
+            client_policy_before_hardening(&client_policy_spec(false, WebSettings::default())),
+            Some(json!({
+                "targetSelectors": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "matchLabels": { GATEWAY_LABEL: "http" } }],
+                "clientIPDetection": { "directSourceIP": {} },
+                "connection": { "bufferLimit": WAF_BODY_LIMIT, "maxAcceptPerSocketEvent": 1 },
+                "headers": { "earlyRequestHeaders": { "remove": all, "removeOnMatch": internal } },
+                "timeout": { "http": { "streamIdleTimeout": STREAM_IDLE_TIMEOUT } },
+            }))
+        );
+        // HTTPS with nothing else in tls: no tls at all, as before.
+        let plain = client_policy_before_hardening(&client_policy_spec(true, WebSettings::default())).unwrap();
+        assert!(plain.get("tls").is_none(), "{plain}");
+        // The tailnet's, with and without the TLS minimum.
+        let tn = |tls13: bool| client_policy_before_hardening(&tailnet_client_policy_for(tls13)).unwrap();
+        let mut was = json!({
+            "targetRefs": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "name": TAILNET_GATEWAY }],
+            "headers": { "earlyRequestHeaders": { "remove": all, "removeOnMatch": internal } },
+        });
+        assert_eq!(tn(false), was);
+        was["tls"] = json!({ "minVersion": "1.3" });
+        assert_eq!(tn(true), was);
+        // A CDN's: its own headers still pass, the rest as pyo-https's.
+        let cdn = cdn_client_policy_spec("cloudflare", "ns-web", &["h-1".into()], WebSettings::default(), &["173.245.48.0/20".into()]);
+        let cdn_was = client_policy_before_hardening(&cdn).unwrap();
+        let mut headers = visitor_headers(cdn_own_headers("cloudflare"));
+        headers.as_object_mut().unwrap().remove("withUnderscoresAction");
+        assert_eq!(cdn_was["headers"], headers);
+        for k in ["http2", "path", "tls"] {
+            assert!(cdn_was.get(k).is_none(), "{k}");
+        }
+        // Every variant has a previous form, and that has nothing more to leave out.
+        for v in client_policy_variants(true).into_iter().chain(client_policy_variants(false)) {
+            let was = client_policy_before_hardening(&v).expect("a previous form");
+            assert_eq!(client_policy_before_hardening(&was), None);
+            assert!(!was.to_string().contains("ecdhCurves") && !was.to_string().contains("withUnderscoresAction"));
+        }
+        // A port's policy: nothing to leave out.
+        let port = json!({ "targetRefs": [{ "group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "ns-ports", "sectionName": "p-2222" }], "connection": { "maxAcceptPerSocketEvent": 1 } });
+        assert_eq!(client_policy_before_hardening(&port), None);
+    }
+
+    /// An install not refreshed yet gets the proxies' settings as the
+    /// release before wrote them: no bootstrap, and Envoy's and the
+    /// shutdown manager's images as the cluster has them, published or not.
+    #[test]
+    fn proxies_before_the_hardening_keep_their_images() {
+        let old_envoy = "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84";
+        let old_controller = "docker.io/envoyproxy/gateway:v1.9.3@sha256:192f";
+        for public in [true, false] {
+            let now = envoy_proxy("g", public);
+            let mut stored = now["spec"].clone();
+            stored.as_object_mut().unwrap().remove("bootstrap");
+            let ds = &mut stored["provider"]["kubernetes"]["envoyDaemonSet"];
+            ds["container"]["image"] = json!(old_envoy);
+            ds["patch"]["value"]["spec"]["template"]["spec"]["containers"][0]["image"] = json!(old_controller);
+            let older = envoy_proxy_as_stored(&now, &stored).unwrap();
+            assert_eq!(older["spec"], stored, "public {public}");
+            assert_eq!(older["metadata"], now["metadata"]);
+            // Written as an install from before the priority lists them.
+            let mut no_priority = stored.clone();
+            no_priority["provider"]["kubernetes"]["envoyDaemonSet"]["pod"].as_object_mut().unwrap().remove("priorityClassName");
+            assert_eq!(envoy_proxy_without_priority(&older).unwrap()["spec"], no_priority);
+            // One that set no images (0.51.0's): none.
+            let mut bare = stored.clone();
+            let ds = &mut bare["provider"]["kubernetes"]["envoyDaemonSet"];
+            ds["container"].as_object_mut().unwrap().remove("image");
+            ds["patch"]["value"]["spec"]["template"]["spec"]["containers"][0].as_object_mut().unwrap().remove("image");
+            assert_eq!(envoy_proxy_as_stored(&now, &bare).unwrap()["spec"], bare);
+        }
     }
 
     /// Compression: one list, each compressor with its type's own object
@@ -3544,8 +3933,9 @@ mod tests {
 
         for https in [false, true] {
             for spec in client_policy_variants(https) {
-                // Only the settings' headers: nothing else in them.
-                assert_eq!(spec["headers"].as_object().unwrap().len(), 1, "{spec}");
+                // Only the settings' headers and the underscore rule.
+                assert_eq!(spec["headers"].as_object().unwrap().len(), 2, "{spec}");
+                assert_eq!(spec["headers"]["withUnderscoresAction"], "DropHeader");
                 assert_eq!(spec["headers"]["earlyRequestHeaders"].as_object().unwrap().len(), 2);
                 // Envoy Gateway's own headers go on every listener.
                 assert_eq!(
@@ -3606,7 +3996,7 @@ mod tests {
         let cdn = cdn_client_policy_spec("cloudflare", "ns-web", &["h-1".into()], WebSettings::default(), &["173.245.48.0/20".into()]);
         assert_eq!(cdn["timeout"]["http"]["streamIdleTimeout"], "1h");
         let policy = crate::rbac::admission("w", "g")[0].to_string();
-        assert!(policy.contains("'proxyProtocol', 'timeout', 'http3']"));
+        assert!(policy.contains("'proxyProtocol', 'timeout', 'http3', 'http2', 'path']"));
         // A request's own limit: 5 minutes unless the service sets one, 0 is none.
         assert_eq!(request_timeout(None), "300s");
         assert_eq!(request_timeout(Some(0)), "0s");

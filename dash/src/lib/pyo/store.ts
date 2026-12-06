@@ -1522,6 +1522,14 @@ export const api = {
   setDatabaseExtensions(id: string, extensions: string[]) {
     return attempt<{ restarts: boolean }>("setDatabaseExtensions", { id, extensions });
   },
+  /** Restart a running database (owners and admins). `effect`: what it does to connections. */
+  restartDatabase(id: string) {
+    return attempt<{ effect: string }>("restartDatabase", { id });
+  },
+  /** A Postgres database whose setup failed (status reason "SetupFailed"), made again. */
+  retryDatabaseSetup(id: string) {
+    return attempt("retryDatabaseSetup", { id });
+  },
   setDatabaseBackups(
     id: string,
     input: { enabled: boolean; retentionDays?: number; hour?: number; schedule?: "daily" | "weekly"; keep?: number },

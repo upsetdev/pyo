@@ -243,6 +243,13 @@ pub async fn apply(client: &Client, spec: &DatabaseSpec) -> anyhow::Result<Strin
     // Others beside it (the backup storage's keys), labelled the same so
     // deleting the database deletes them.
     for extra in &spec.secrets {
+        // An import's dump: from Pyo's API, or from Pyo Storage with a
+        // presigned URL made here (storage.rs).
+        let mut data = std::collections::BTreeMap::new();
+        for e in &extra.env {
+            let v = crate::storage::presigned_dump(client, &with_api_url(&e.value)).await?;
+            data.insert(e.key.clone(), ByteString(v.into_bytes()));
+        }
         let s = Secret {
             metadata: kube::core::ObjectMeta {
                 name: Some(extra.name.clone()),
@@ -251,18 +258,7 @@ pub async fn apply(client: &Client, spec: &DatabaseSpec) -> anyhow::Result<Strin
                 ..Default::default()
             },
             type_: Some("Opaque".into()),
-            data: Some(
-                extra
-                    .env
-                    .iter()
-                    .map(|e| {
-                        (
-                            e.key.clone(),
-                            ByteString(with_api_url(&e.value).into_bytes()),
-                        )
-                    })
-                    .collect(),
-            ),
+            data: Some(data),
             ..Default::default()
         };
         secrets.patch(&extra.name, &pp, &Patch::Apply(&s)).await?;
@@ -477,12 +473,15 @@ pub async fn logs(
         };
         match pods_api.logs(&pod, &lp).await {
             Ok(out) => lines.extend(out.lines().map(|l| log_line(&pod, l))),
-            Err(e) => lines.push(LogLine {
-                at: pyo_proto::now_ms(),
-                level: "warn".into(),
-                source: pod.clone(),
-                message: format!("No output yet: {e}"),
-            }),
+            Err(e) => {
+                tracing::warn!(%pod, namespace = %ns, error = %e, "couldn't read a pod's output");
+                lines.push(LogLine {
+                    at: pyo_proto::now_ms(),
+                    level: "warn".into(),
+                    source: pod.clone(),
+                    message: crate::pods::log_error(&e.to_string(), crate::pods::node_of(p)),
+                })
+            }
         }
     }
     lines.sort_by_key(|l| l.at);

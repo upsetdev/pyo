@@ -203,7 +203,7 @@ function SandboxPage() {
         </Panel>
       ) : tab === "terminal" ? (
         <Panel>
-          <SandboxTerminal sandbox={x} autoStart />
+          <SandboxTerminal key={x.id} sandbox={x} autoStart />
         </Panel>
       ) : tab === "files" ? (
         <Panel>

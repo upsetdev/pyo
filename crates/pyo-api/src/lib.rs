@@ -92,6 +92,7 @@ use pyo_sigstore as sigstore;
 mod sites;
 mod snapshot;
 mod source_uploads;
+mod storage;
 mod tailscale;
 mod traffic_paths;
 mod teambackup;

@@ -7,17 +7,25 @@ import { parseLocation } from "~/lib/pyo/location";
 import { Flag } from "~/components/ui/Flag";
 import {
   ArrowRightIcon,
+  ChartLineUpIcon,
   CheckIcon,
+  GlobeSimpleIcon,
+  HardDrivesIcon,
+  InfoIcon,
   MagnifyingGlassIcon,
   PlusIcon,
+  RocketLaunchIcon,
+  StackIcon,
 } from "@phosphor-icons/react";
+import { Footnotes, Group, GroupedPage, Row, Section, Stat } from "~/components/ui/Grouped";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { useState } from "react";
-import { DeploymentList } from "~/components/pyo/lists";
+import { deployStatus } from "~/components/pyo/lists";
+import { AddToAgent } from "~/components/pyo/AgentSetup";
+import { ProjectCard } from "~/components/pyo/ProjectCard";
 import { FirstRunChecklist } from "~/components/pyo/FirstRunChecklist";
 import { RemoteAccessNote } from "~/components/pyo/RemoteAccess";
 import { DomainStatus } from "~/components/pyo/DomainState";
-import { ProjectCard } from "~/components/pyo/ProjectCard";
 import {
   ClusterStatusBadge,
   NodeStatusBadge,
@@ -41,6 +49,7 @@ import {
   clustersIn,
   clusterSummary,
   currentTeam,
+  deploymentPath,
   deploymentsWhere,
   projectsIn,
   projectStats,
@@ -109,307 +118,199 @@ function OverviewPage() {
       { total: 0, ready: 0 },
     );
 
+  const viewAll = (href: string, label: string) => (
+    <AppLink href={href} className="block transition-colors hover:bg-accent/40">
+      <Row icon={ArrowRightIcon} title={<span className="text-muted-foreground">{label}</span>} />
+    </AppLink>
+  );
   return (
-    <Page>
+    <GroupedPage
+      wide
+      title={ws.name}
+      actions={
+        <>
+          <AddToAgent />
+          <ButtonLink href="/projects/new" size="xs" variant="secondary">
+            <PlusIcon size={12} weight="bold" /> New project
+          </ButtonLink>
+        </>
+      }
+    >
       <RemoteAccessNote />
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-[24px] font-semibold tracking-tight">
-            {ws.name}
-          </h1>
-          {/* Problems live in the Issues section; this line is the at-a-glance state. */}
-          <p className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-muted-foreground">
-            <span className="inline-flex items-center gap-2">
-              <Dot tone={running < apps.length ? "warning" : "success"} />
-              <span>
-                <span className="text-foreground">{running}</span> of{" "}
-                {plural(apps.length, "service")} running
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <Dot tone={nodes.ready < nodes.total ? "warning" : "success"} />
-              <span>
-                <span className="text-foreground">{nodes.ready}</span> of{" "}
-                {plural(nodes.total, "server")} online
-              </span>
-            </span>
-            {lastDeploy ? (
-              <span>
-                Last deploy{" "}
-                <span className="text-foreground">
-                  {timeAgo(lastDeploy.createdAt)}
-                </span>
-              </span>
-            ) : null}
-          </p>
-        </div>
-        <ButtonLink href="/projects/new" size="sm" variant="secondary">
-          <PlusIcon size={13} weight="bold" /> New project
-        </ButtonLink>
+      <FirstRunChecklist s={s} />
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat
+          icon={StackIcon}
+          value={`${running} of ${apps.length}`}
+          label={apps.length === 1 ? "service running" : "services running"}
+          tone={<Dot tone={running < apps.length ? "warning" : "success"} />}
+        />
+        <Stat
+          icon={HardDrivesIcon}
+          value={`${nodes.ready} of ${nodes.total}`}
+          label={nodes.total === 1 ? "server online" : "servers online"}
+          tone={<Dot tone={nodes.ready < nodes.total ? "warning" : "success"} />}
+        />
+        <Stat
+          icon={RocketLaunchIcon}
+          value={lastDeploy ? timeAgo(lastDeploy.createdAt) : "None yet"}
+          label={
+            lastDeploy
+              ? `Last deploy · ${apps.find((a) => a.id === lastDeploy.serviceId)?.name ?? "deleted service"}`
+              : "Last deploy"
+          }
+        />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="min-w-0 space-y-5">
-          <Layered
-            id="projects-h"
-            title={
-              <span className="inline-flex items-center gap-2">
-                Projects
-                {projects.length ? (
-                  <span className="rounded-full bg-foreground/[0.06] px-1.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
-                    {projects.length}
-                  </span>
-                ) : null}
-              </span>
-            }
-            bare
-            footer={
-              !ql && projects.length > shown.length ? (
-                <AppLink
-                  href="/projects"
-                  className="group inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-foreground"
-                >
-                  View all {projects.length} projects
-                  <ArrowRightIcon
-                    size={12}
-                    className="transition-transform group-hover:translate-x-0.5"
-                  />
-                </AppLink>
-              ) : ql && shown.length ? (
-                <span>
-                  {plural(shown.length, "project")} match
-                  {shown.length === 1 ? "es" : ""} “{query.trim()}”
-                </span>
-              ) : !ql && projects.length ? (
-                <AppLink
-                  href="/projects"
-                  className="group inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-foreground"
-                >
-                  Open Projects
-                  <ArrowRightIcon
-                    size={12}
-                    className="transition-transform group-hover:translate-x-0.5"
-                  />
-                </AppLink>
-              ) : undefined
-            }
-          >
-            {projects.length > 1 ? (
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                placeholder="Search projects…"
-                shortcut="/"
-                className="mb-1.5 [&_input]:rounded-[10px] [&_input]:pl-9 [&_svg]:left-3.5"
-                label="Search projects"
-              />
-            ) : null}
-            {shown.length ? (
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {shown.map(({ p, st }) => (
-                  <ProjectCard key={p.id} p={p} st={st} />
-                ))}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center rounded-[14px] border border-dashed border-card-border bg-card px-6 py-12 text-center">
-                <span className="flex h-10 w-10 items-center justify-center rounded-full border border-border text-muted-foreground">
-                  {ql ? (
-                    <MagnifyingGlassIcon size={17} />
-                  ) : (
-                    <ProjectIcon size={17} />
-                  )}
-                </span>
-                <p className="mt-3 text-[13.5px] font-medium">
-                  {ql
-                    ? `No projects match “${query.trim()}”`
-                    : "No projects yet"}
-                </p>
-                <p className="mt-1 text-[12.5px] text-muted-foreground">
-                  {ql
-                    ? "Try another name or domain."
-                    : "Group the services you deploy."}
-                </p>
-                {ql ? (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    className="mt-4"
-                    onClick={() => setQuery("")}
-                  >
-                    Clear search
+      <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-7">
+      <Section
+        label={`Projects · ${projects.length}`}
+        icon={ProjectIcon}
+        actions={
+          projects.length > 1 ? (
+            <SearchInput
+              value={query}
+              onChange={setQuery}
+              placeholder="Search"
+              shortcut="/"
+              label="Search projects"
+              className="w-44"
+            />
+          ) : null
+        }
+      >
+        {shown.length ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {shown.map(({ p, st }) => (
+              <ProjectCard key={p.id} p={p} st={st} />
+            ))}
+          </div>
+        ) : (
+          <Group>
+            <Row
+              icon={ql ? MagnifyingGlassIcon : ProjectIcon}
+              title={ql ? `No projects match “${query.trim()}”` : "No projects yet"}
+              right={
+                ql ? (
+                  <Button size="xs" variant="secondary" onClick={() => setQuery("")}>
+                    Clear
                   </Button>
-                ) : (
-                  <ButtonLink href="/projects/new" size="xs" className="mt-4">
-                    <PlusIcon size={12} weight="bold" /> New project
-                  </ButtonLink>
-                )}
-              </div>
-            )}
-          </Layered>
-        </div>
+                ) : null
+              }
+            />
+          </Group>
+        )}
+        {!ql && projects.length > shown.length ? (
+          <AppLink
+            href="/projects"
+            className="group inline-flex items-center gap-1 px-1 text-[12px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            View all {projects.length} projects
+            <ArrowRightIcon size={12} className="transition-transform group-hover:translate-x-0.5" />
+          </AppLink>
+        ) : null}
+      </Section>
 
-        <aside className="space-y-5">
-          <FirstRunChecklist s={s} />
-          <Layered id="deploys-h" title="Recent deployments" bare>
-            <DeploymentList deployments={deployments} s={s} />
-          </Layered>
-          {domains.length ? (
-            <Layered
-              id="domains-h"
-              title="Domains"
-              bare
-              footer={
-                <span className="flex items-center justify-between gap-2">
-                  <span>{plural(domains.length, "domain")}</span>
-                  <AppLink
-                    href="/domains"
-                    className="group inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-foreground"
-                  >
-                    View all domains
-                    <ArrowRightIcon
-                      size={12}
-                      className="transition-transform group-hover:translate-x-0.5"
-                    />
-                  </AppLink>
-                </span>
-              }
-            >
-              <ul className="overflow-hidden rounded-[14px] border border-card-border bg-card">
-                {domains.slice(0, 5).map(({ d, a }, i) => (
-                  <li
-                    key={`${a.id}:${d.id}`}
-                    className={`flex items-center justify-between gap-3 px-4 py-2.5 ${i ? "border-t border-border" : ""}`}
-                  >
-                    <span className="min-w-0">
-                      <AppLink
-                        href={servicePath(a.id, "domains")}
-                        className="block truncate font-mono text-[12.5px] text-foreground hover:text-primary"
-                      >
-                        {shownPath(d)}
-                      </AppLink>
-                      <span className="block truncate text-[11.5px] text-muted-foreground">
-                        {a.name}
-                      </span>
+        </div>
+        <aside className="min-w-0 space-y-7">
+      <Section label="Recent deployments" icon={RocketLaunchIcon}>
+        <Group>
+          {deployments.length ? (
+            deployments.map((d) => {
+              const app = apps.find((a) => a.id === d.serviceId);
+              const status = deployStatus(d.status);
+              const ref = d.source.type === "git" ? d.source.branch : d.revisionLabel;
+              return (
+                <AppLink key={d.id} href={deploymentPath(d.id)} className="block transition-colors hover:bg-accent/40">
+                  <Row
+                    iconNode={<Dot tone={status.tone} className="h-2 w-2" />}
+                    title={app?.name ?? "Deleted service"}
+                    subtitle={
+                      <>
+                        <span className={status.tone === "danger" ? "text-destructive" : ""}>{status.label}</span>
+                        {ref ? ` · ${ref}` : ""}
+                      </>
+                    }
+                    right={<span className="text-[12px] text-muted-foreground">{timeAgo(d.createdAt)}</span>}
+                  />
+                </AppLink>
+              );
+            })
+          ) : (
+            <Row icon={RocketLaunchIcon} title="No deployments yet" />
+          )}
+        </Group>
+      </Section>
+
+      {domains.length ? (
+        <Section label={`Domains · ${domains.length}`} icon={GlobeSimpleIcon}>
+          <Group>
+            {domains.slice(0, 5).map(({ d, a }) => (
+              <AppLink
+                key={`${a.id}:${d.id}`}
+                href={servicePath(a.id, "domains")}
+                className="block transition-colors hover:bg-accent/40"
+              >
+                <Row
+                  icon={GlobeSimpleIcon}
+                  title={<span className="font-mono text-[12.5px]">{shownPath(d)}</span>}
+                  subtitle={a.name}
+                  right={
+                    <span className="text-[12px]">
+                      <DomainStatus d={d} certs={s.certificates} notDeployed={!a.currentDeploymentId} />
                     </span>
-                    <span className="shrink-0 text-[12px]">
-                      <DomainStatus
-                        d={d}
-                        certs={s.certificates}
-                        notDeployed={!a.currentDeploymentId}
-                      />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </Layered>
-          ) : null}
-          {clusters.length ? (
-            <Layered
-              id="servers-h"
-              title="Clusters"
-              bare
-              footer={
-                <span className="flex items-center justify-between gap-2">
-                  <span>
-                    {nodes.ready} of {plural(nodes.total, "server")} online
-                  </span>
-                  <AppLink
-                    href="/clusters"
-                    className="group inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-foreground"
+                  }
+                />
+              </AppLink>
+            ))}
+            {domains.length > 5 ? viewAll("/domains", `View all ${domains.length} domains`) : null}
+          </Group>
+        </Section>
+      ) : null}
+
+      {clusters.map((c) => {
+        const servers = s.servers.filter((n) => n.clusterId === c.id);
+        return (
+          <Section key={c.id} label={c.name} icon={HardDrivesIcon} actions={<ClusterStatusBadge status={c.status} />}>
+            <Group>
+              {servers.length ? (
+                servers.map((n) => (
+                  <Link
+                    key={n.id}
+                    to="/$team/clusters/$clusterId/$serverId"
+                    params={{ team: currentSlug(), clusterId: c.name, serverId: n.name }}
+                    className="block transition-colors hover:bg-accent/40"
                   >
-                    View clusters
-                    <ArrowRightIcon
-                      size={12}
-                      className="transition-transform group-hover:translate-x-0.5"
+                    <Row
+                      iconNode={<Flag country={parseLocation(n.location ?? c.location).country} size={16} />}
+                      bareIcon
+                      title={n.name}
+                      subtitle={n.location ?? c.location ?? undefined}
+                      right={
+                        <span className="text-[12px]">
+                          <NodeStatusBadge status={n.status} schedulable={n.schedulable} maintenance={n.maintenance} />
+                        </span>
+                      }
                     />
-                  </AppLink>
-                </span>
-              }
-            >
-              <ServersGlance s={s} clusters={clusters} />
-            </Layered>
-          ) : null}
+                  </Link>
+                ))
+              ) : (
+                <Row icon={HardDrivesIcon} title="No servers yet" />
+              )}
+            </Group>
+          </Section>
+        );
+      })}
+
         </aside>
       </div>
 
       {s.observabilitySettings.enabled ? (
-        <Pulse
-          team={ws.id}
-          hasSites={apps.some((a) =>
-            a.domains.some((d) => d.status === "active"),
-          )}
-        />
+        <Pulse team={ws.id} hasSites={apps.some((a) => a.domains.some((d) => d.status === "active"))} />
       ) : null}
-    </Page>
-  );
-}
-
-/** Each cluster's servers and whether they're up: cluster status beside its name, server status beside each. */
-function ServersGlance({
-  s,
-  clusters,
-}: {
-  s: ReturnType<typeof usePyo>;
-  clusters: Cluster[];
-}) {
-  return (
-    <div className="overflow-hidden rounded-[14px] border border-card-border bg-card">
-      {clusters.map((c, i) => {
-        const nodes = s.servers.filter((n) => n.clusterId === c.id);
-        return (
-          <div key={c.id} className={i ? "border-t border-border" : ""}>
-            <div className="flex items-center justify-between gap-3 bg-muted/30 px-4 py-2">
-              <span className="inline-flex min-w-0 items-center gap-2 text-[12px] font-medium text-muted-foreground">
-                <span className="truncate">{c.name}</span>
-              </span>
-              <span className="shrink-0 text-[12px]">
-                <ClusterStatusBadge status={c.status} />
-              </span>
-            </div>
-            {nodes.length ? (
-              <ul className="list-rows">
-                {nodes.map((n) => (
-                  <li key={n.id}>
-                    <Link
-                      to="/$team/clusters/$clusterId/$serverId"
-                      params={{
-                        team: currentSlug(),
-                        clusterId: c.name,
-                        serverId: n.name,
-                      }}
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-accent/40"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <Flag
-                          country={
-                            parseLocation(n.location ?? c.location).country
-                          }
-                          size={14}
-                        />
-                        <span className="truncate text-[13px] font-medium">
-                          {n.name}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[12px]">
-                        <NodeStatusBadge
-                          status={n.status}
-                          schedulable={n.schedulable}
-                          maintenance={n.maintenance}
-                        />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="px-4 py-2.5 text-[12.5px] text-muted-foreground">
-                No servers yet
-              </p>
-            )}
-          </div>
-        );
-      })}
-    </div>
+    </GroupedPage>
   );
 }
 
@@ -516,34 +417,23 @@ function Pulse({ team, hasSites }: { team: string; hasSites: boolean }) {
   ];
 
   return (
-    <Layered
-      id="pulse-h"
-      title="Analytics"
-      bare
-      footer={
-        <span className="flex items-center justify-between gap-2">
-          <span>Traffic over the last 7 days, usage over 24 hours.</span>
-          <AppLink
-            href="/observability/analytics"
-            className="group inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-foreground"
-          >
-            View analytics
-            <ArrowRightIcon
-              size={12}
-              className="transition-transform group-hover:translate-x-0.5"
-            />
-          </AppLink>
-        </span>
+    <Section
+      label="Analytics"
+      icon={ChartLineUpIcon}
+      actions={
+        <AppLink href="/observability/analytics" className="text-[12px] text-muted-foreground hover:text-foreground">
+          View analytics
+        </AppLink>
       }
     >
-      <div className="grid grid-cols-2 overflow-hidden rounded-[14px] border border-card-border bg-card lg:grid-cols-4">
+      <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-muted lg:grid-cols-4">
         {tiles.map((t, i) => (
           <Link
             key={t.label}
             to="/$team/observability/analytics"
             params={{ team: currentSlug() }}
             search={t.server ? { view: "server" } : {}}
-            className={`group flex min-w-0 flex-col gap-2 overflow-hidden border-border px-4 py-4 transition-colors hover:bg-accent/40 ${i % 2 === 0 ? "border-r" : ""} ${i < 2 ? "border-b lg:border-b-0" : ""} lg:border-r lg:last:border-r-0`}
+            className={`group flex min-w-0 flex-col gap-2 overflow-hidden border-divider px-4 py-4 transition-colors hover:bg-accent/40 ${i % 2 === 0 ? "border-r" : ""} ${i < 2 ? "border-b lg:border-b-0" : ""} lg:border-r lg:last:border-r-0`}
           >
             <span className="flex items-baseline justify-between gap-2 text-[12.5px]">
               <span className="font-medium text-muted-foreground">
@@ -590,7 +480,8 @@ function Pulse({ team, hasSites }: { team: string; hasSites: boolean }) {
           </Link>
         ))}
       </div>
-    </Layered>
+      <Footnotes items={[{ icon: InfoIcon, text: "Traffic over the last 7 days, usage over 24 hours." }]} />
+    </Section>
   );
 }
 

@@ -1,25 +1,37 @@
 import {
+  ArrowRightIcon,
+  BrowserIcon,
+  CalendarBlankIcon,
+  CheckCircleIcon,
+  DesktopIcon,
+  HashIcon,
+  LightningIcon,
+  MapPinIcon,
+  TargetIcon,
+  UserIcon,
+  XCircleIcon,
+  ClockIcon,
+  CursorClickIcon,
   DownloadSimpleIcon,
+  GearSixIcon,
+  type Icon,
+  KeyIcon,
   ListMagnifyingGlassIcon,
+  LockSimpleIcon,
+  SparkleIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { Input, Select } from "~/components/ui/Field";
-import { ListSection } from "~/components/ui/Layered";
-import {
-  EmptyState,
-  ErrorState,
-  KeyValue,
-  Page,
-  PageHeader,
-  Panel,
-} from "~/components/ui/Panel";
-import { Table, Td, Th, Tr } from "~/components/ui/Table";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
+import { ErrorState } from "~/components/ui/Panel";
+import { CopyButton } from "~/components/ui/Table";
 import { audit, type AuditFilter, type AuditPage } from "~/lib/pyo/backend";
-import { dateTime, timeAgo } from "~/lib/pyo/format";
+import { byDay, clockTime } from "~/lib/pyo/days";
+import { dateTime } from "~/lib/pyo/format";
 import { usePyo } from "~/lib/pyo/store";
 import type { AuditEvent } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -54,6 +66,54 @@ const VIA: Record<AuditEvent["via"], string> = {
   mcp: "Assistant",
   system: "Pyo",
 };
+
+const VIA_ICONS: Record<AuditEvent["via"], Icon> = {
+  dashboard: BrowserIcon,
+  api: KeyIcon,
+  mcp: SparkleIcon,
+  system: GearSixIcon,
+};
+
+/** YYYY-MM-DD, `days` ago in this browser's time zone (0: today). */
+function daysAgo(days: number): string {
+  const d = new Date(Date.now() - days * 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** The When menu's ranges: each from a day until now. */
+const RANGES: { id: string; label: string; from: () => string }[] = [
+  { id: "any", label: "Any time", from: () => "" },
+  { id: "today", label: "Today", from: () => daysAgo(0) },
+  { id: "7", label: "Last 7 days", from: () => daysAgo(6) },
+  { id: "30", label: "Last 30 days", from: () => daysAgo(29) },
+  { id: "90", label: "Last 90 days", from: () => daysAgo(89) },
+];
+
+const shortDate = (s: string) =>
+  new Date(`${s}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+/** What the Person chip says. */
+function personLabel(person: string, people: { id: string; name: string; email: string }[]): string {
+  if (!person) return "Everyone";
+  if (person === "pyo") return "Pyo";
+  const p = people.find((x) => x.id === person);
+  return p ? p.name || p.email : "Someone";
+}
+
+/** What the When chip says: a range's name, or its dates. */
+function rangeLabel(from: string, to: string, custom: boolean): string {
+  if (!from && !to) return custom ? "Custom range" : "Any time";
+  const preset = !to && !custom ? RANGES.find((r) => r.from() === from) : undefined;
+  if (preset) return preset.label;
+  if (from && to) return `${shortDate(from)} – ${shortDate(to)}`;
+  return from ? `Since ${shortDate(from)}` : `Until ${shortDate(to)}`;
+}
+
+/** A date field of the custom range: no box of its own. The browser's
+ * calendar icon follows the theme (color-scheme on the root). */
+const DATE =
+  "w-[118px] bg-transparent text-foreground outline-none [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-50 hover:[&::-webkit-calendar-picker-indicator]:opacity-90";
+
 
 /** "Firefox on macOS", from a User-Agent. */
 function browserOf(ua: string): string {
@@ -101,6 +161,8 @@ function AuditLogPage() {
   const [kind, setKind] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  // The custom range's dates are showing (picked from the When menu).
+  const [custom, setCustom] = useState(false);
   const [page, setPage] = useState<AuditPage | null>(null);
   const [error, setError] = useState("");
   const [more, setMore] = useState(false);
@@ -142,230 +204,238 @@ function AuditLogPage() {
 
   if (!allowed)
     return (
-      <Page>
-        <PageHeader title="Audit log" />
-        <Panel>
-          <EmptyState
-            icon={ListMagnifyingGlassIcon}
-            title="For owners and admins"
-            description="Ask an owner or admin of this team."
-          />
-        </Panel>
-      </Page>
+      <GroupedPage title="Audit log">
+        <Group>
+          <Row icon={LockSimpleIcon} title="For owners and admins" subtitle="Ask an owner or admin of this team." />
+        </Group>
+      </GroupedPage>
     );
 
   const filtered = !!(person || kind || from || to);
+  const days = page ? byDay(page.events) : [];
   return (
-    <Page>
-      <PageHeader
-        title="Audit log"
-        description={
-          page
-            ? `Kept ${page.days} days.${page.ips === "none" ? " No addresses." : page.ips === "anonymized" ? " Addresses anonymized." : ""}`
-            : undefined
-        }
-        actions={
-          team ? (
-            <a
-              href={audit.csvHref(team.id, filter)}
-              download
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12.5px] font-medium transition-colors hover:bg-accent"
+    <GroupedPage
+      title="Audit log"
+      actions={
+        team ? (
+          <a
+            href={audit.csvHref(team.id, filter)}
+            download
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12px] font-medium transition-colors hover:bg-accent"
+          >
+            <DownloadSimpleIcon size={12} />
+            CSV
+          </a>
+        ) : null
+      }
+    >
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <FilterChip
+            icon={UserIcon}
+            label={personLabel(person, page?.people ?? [])}
+            active={!!person}
+            menuLabel="Person"
+            items={[
+              { value: "", label: "Everyone" },
+              ...(page?.people ?? []).map((p) => ({ value: p.id, label: p.name || p.email })),
+              { value: "pyo", label: "Pyo" },
+            ]}
+            value={person}
+            onChange={setPerson}
+          />
+          <FilterChip
+            icon={LightningIcon}
+            label={kind ? KINDS[kind] : "All actions"}
+            active={!!kind}
+            menuLabel="Action"
+            items={[{ value: "", label: "All actions" }, ...Object.entries(KINDS).map(([value, label]) => ({ value, label }))]}
+            value={kind}
+            onChange={setKind}
+          />
+          <FilterChip
+            icon={CalendarBlankIcon}
+            label={rangeLabel(from, to, custom)}
+            active={!!(from || to)}
+            menuLabel="When"
+            items={[
+              ...RANGES.map((r) => ({ value: r.id, label: r.label })),
+              { value: "custom", label: "Custom range…" },
+            ]}
+            value={custom ? "custom" : (RANGES.find((r) => r.from() === from && !to)?.id ?? (from || to ? "custom" : "any"))}
+            onChange={(id) => {
+              if (id === "custom") {
+                setCustom(true);
+                return;
+              }
+              const r = RANGES.find((x) => x.id === id);
+              setCustom(false);
+              setFrom(r ? r.from() : "");
+              setTo("");
+            }}
+          />
+          {filtered || custom ? (
+            <button
+              type="button"
+              onClick={() => {
+                setPerson("");
+                setKind("");
+                setFrom("");
+                setTo("");
+                setCustom(false);
+              }}
+              className="ml-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
             >
-              <DownloadSimpleIcon size={14} />
-              CSV
-            </a>
-          ) : null
-        }
-      />
-      <ListSection
-        toolbar={
-          <>
-            <div className="w-44">
-              <Select
-                value={person}
-                onChange={(e) => setPerson(e.target.value)}
-                aria-label="Person"
-                heading="Person"
-              >
-                <option value="">Everyone</option>
-                {page?.people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name || p.email}
-                  </option>
-                ))}
-                <option value="pyo">Pyo</option>
-              </Select>
-            </div>
-            <div className="w-48">
-              <Select
-                value={kind}
-                onChange={(e) => setKind(e.target.value)}
-                aria-label="Action"
-                heading="Action"
-              >
-                <option value="">All actions</option>
-                {Object.entries(KINDS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <Input
+              Clear
+            </button>
+          ) : null}
+        </div>
+        {custom ? (
+          <div className="inline-flex h-8 items-center gap-1.5 rounded-full bg-muted px-3 text-[12px]">
+            <input
               type="date"
               aria-label="From"
               value={from}
               max={to || undefined}
               onChange={(e) => setFrom(e.target.value)}
-              className="!w-auto"
+              className={DATE}
             />
-            <span className="text-[12px] text-muted-foreground">to</span>
-            <Input
+            <ArrowRightIcon size={11} className="shrink-0 text-muted-foreground" aria-hidden />
+            <input
               type="date"
               aria-label="To"
               value={to}
               min={from || undefined}
               onChange={(e) => setTo(e.target.value)}
-              className="!w-auto"
+              className={DATE}
             />
-          </>
-        }
-      >
-        <Panel>
-          {error ? (
-            <ErrorState title={error} onRetry={() => setTries((n) => n + 1)} />
-          ) : !page ? (
-            <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">
-              Loading…
-            </p>
-          ) : !page.events.length ? (
-            <EmptyState
-              icon={ListMagnifyingGlassIcon}
-              title={filtered ? "Nothing matches" : "Nothing yet"}
-              compact
-            />
-          ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <Th>When</Th>
-                  <Th>Person</Th>
-                  <Th>Action</Th>
-                  <Th>How</Th>
-                  <Th>From</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.events.map((e) => (
-                  <Tr key={e.id} onClick={() => setOpen(e)}>
-                    <Td className="whitespace-nowrap text-muted-foreground">
-                      <span title={dateTime(e.at)}>{timeAgo(e.at)}</span>
-                    </Td>
-                    <Td>
-                      <p className="max-w-[180px] truncate font-medium">
-                        {e.actor.name}
-                      </p>
-                      {e.actor.email ? (
-                        <p className="max-w-[180px] truncate text-[11.5px] text-muted-foreground">
-                          {e.actor.email}
-                        </p>
-                      ) : null}
-                    </Td>
-                    <Td>
-                      <span className="flex items-center gap-2">
-                        {e.outcome === "failed" ? (
-                          <Badge tone="danger">Failed</Badge>
-                        ) : null}
-                        <span className="line-clamp-2">{e.title}</span>
-                      </span>
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      {VIA[e.via]}
-                      {e.key ? (
-                        <p className="max-w-[140px] truncate text-[11.5px] text-muted-foreground">
-                          {e.key}
-                        </p>
-                      ) : null}
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      <span className="font-mono text-[11.5px]">
-                        {e.ip ?? ""}
-                      </span>
-                      <p className="text-[11.5px] text-muted-foreground">
-                        {browserOf(e.userAgent)}
-                      </p>
-                    </Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-          {page?.next ? (
-            <div className="flex justify-center border-t border-border px-4 py-3">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={more}
-                onClick={loadMore}
-              >
-                {more ? "Loading…" : "Load more"}
-              </Button>
-            </div>
-          ) : null}
-        </Panel>
-      </ListSection>
+          </div>
+        ) : null}
+      </div>
+      {error ? (
+        <Group>
+          <ErrorState title={error} onRetry={() => setTries((n) => n + 1)} />
+        </Group>
+      ) : !page ? (
+        <Group>
+          <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">Loading…</p>
+        </Group>
+      ) : !page.events.length ? (
+        <Group>
+          <Row icon={ListMagnifyingGlassIcon} title={filtered ? "Nothing matches" : "Nothing yet"} />
+        </Group>
+      ) : (
+        days.map(([label, events]) => (
+          <Section key={label} label={label}>
+            <Group>
+              {events.map((e) => (
+                <Row
+                  key={e.id}
+                  icon={VIA_ICONS[e.via]}
+                  title={
+                    <span className="flex items-center gap-2">
+                      {e.outcome === "failed" ? <Badge tone="danger">Failed</Badge> : null}
+                      <span className="truncate">{e.title}</span>
+                    </span>
+                  }
+                  subtitle={[e.actor.name, e.key ? `${VIA[e.via]} · ${e.key}` : VIA[e.via], e.ip, browserOf(e.userAgent)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  right={
+                    <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
+                      {clockTime(e.at)}
+                    </span>
+                  }
+                  onClick={() => setOpen(e)}
+                />
+              ))}
+            </Group>
+          </Section>
+        ))
+      )}
+      {page?.next ? (
+        <div className="flex justify-center">
+          <Button size="xs" variant="secondary" disabled={more} onClick={loadMore}>
+            {more ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      ) : null}
+      {page ? (
+        <Footnotes
+          items={[
+            {
+              icon: ClockIcon,
+              text: `Kept ${page.days} days.${page.ips === "none" ? " Addresses aren't kept." : page.ips === "anonymized" ? " Addresses are anonymized." : ""}`,
+            },
+            { icon: CursorClickIcon, text: "Select an entry to see all its details." },
+          ]}
+        />
+      ) : null}
       <Sheet
         open={!!open}
         onClose={() => setOpen(null)}
         title={open?.title ?? ""}
         description={open ? dateTime(open.at) : undefined}
+        bare
       >
         {open ? (
-          <div className="-mx-5 -mt-4">
-            <KeyValue
-              items={[
-                [
-                  "Action",
-                  <span className="font-mono text-[11.5px]">{open.action}</span>,
-                ],
-                [
-                  "Result",
-                  open.outcome === "failed" ? (
-                    <Badge tone="danger">Failed</Badge>
-                  ) : (
-                    <Badge tone="success">Done</Badge>
-                  ),
-                ],
-                [
-                  "Person",
-                  open.actor.email
-                    ? `${open.actor.name} · ${open.actor.email}`
-                    : open.actor.name,
-                ],
-                ["How", open.key ? `${VIA[open.via]} · ${open.key}` : VIA[open.via]],
-                ...(open.target.label
-                  ? [["Target", open.target.label] as [string, string]]
-                  : []),
-                ["Address", open.ip ?? "Not kept"],
-                ...(open.userAgent
-                  ? [
-                      [
-                        "Browser",
-                        <span className="break-all text-[11.5px]">
-                          {open.userAgent}
-                        </span>,
-                      ] as [string, ReactNode],
-                    ]
-                  : []),
-                [
-                  "Entry ID",
-                  <span className="font-mono text-[11.5px]">{open.id}</span>,
-                ],
-              ]}
-            />
-          </div>
+          <>
+            <Section label="What">
+              <Group>
+                <Row
+                  iconNode={
+                    open.outcome === "failed" ? (
+                      <XCircleIcon size={15} weight="fill" className="text-destructive" />
+                    ) : (
+                      <CheckCircleIcon size={15} weight="fill" className="text-success" />
+                    )
+                  }
+                  title={open.outcome === "failed" ? "Failed" : "Done"}
+                  subtitle="Result"
+                />
+                <Row
+                  icon={LightningIcon}
+                  title={<span className="font-mono text-[12px]">{open.action}</span>}
+                  subtitle="Action"
+                />
+                {open.target.label ? <Row icon={TargetIcon} title={open.target.label} subtitle="Target" /> : null}
+              </Group>
+            </Section>
+            <Section label="Who">
+              <Group>
+                <Row icon={UserIcon} title={open.actor.name} subtitle={open.actor.email || "Person"} />
+                <Row icon={VIA_ICONS[open.via]} title={VIA[open.via]} subtitle={open.key ? `Key ${open.key}` : "How"} />
+              </Group>
+            </Section>
+            <Section label="From">
+              <Group>
+                <Row
+                  icon={MapPinIcon}
+                  title={open.ip ? <span className="font-mono text-[12px]">{open.ip}</span> : "Not kept"}
+                  subtitle="Address"
+                />
+                {open.userAgent ? (
+                  <Row icon={DesktopIcon} title={browserOf(open.userAgent)} subtitle="Browser">
+                    <p className="break-all pl-11 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                      {open.userAgent}
+                    </p>
+                  </Row>
+                ) : null}
+              </Group>
+            </Section>
+            <Section>
+              <Group>
+                <Row
+                  icon={HashIcon}
+                  title={<span className="font-mono text-[12px]">{open.id}</span>}
+                  subtitle="Entry ID"
+                  right={<CopyButton value={open.id} label="Copy entry ID" />}
+                />
+              </Group>
+            </Section>
+          </>
         ) : null}
       </Sheet>
-    </Page>
+    </GroupedPage>
   );
 }

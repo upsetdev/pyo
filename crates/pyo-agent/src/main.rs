@@ -43,6 +43,7 @@ mod runs;
 mod scope;
 mod sites;
 mod sitestore;
+mod storage;
 mod tailnet;
 mod tags;
 mod tailscale;
@@ -250,6 +251,8 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(sites::renew_login(agent.clone()));
         // The static sites' store, where the cluster has one (sitestore.rs).
         tokio::spawn(sitestore::keeper(agent.clone()));
+        // Pyo Storage, once the cluster has it (storage.rs).
+        tokio::spawn(storage::keeper(agent.clone()));
         // Vector's data goes to Pyo through this agent (relay.rs).
         tokio::spawn(relay::serve(agent.clone()));
         // The door of the cluster's own registry (registrydoor.rs): not on
@@ -622,7 +625,7 @@ async fn run_command(agent: Agent, envelope: CommandEnvelope) {
             namespace,
             admin,
             password,
-        } => backup::setup(&agent, &namespace, &admin, &password).await,
+        } => boxed(backup::setup(&agent, &namespace, &admin, &password)).await,
         Command::UpgradePyo(spec) => upgrade::start(&agent, *spec).await,
         Command::TailscaleSetup {
             token,
@@ -703,6 +706,15 @@ async fn run_command(agent: Agent, envelope: CommandEnvelope) {
     }
 }
 
+/// A command's work, boxed as `Send` where it's called: rustc can't always
+/// prove the big match of commands `Send` for every lifetime on its own
+/// ("implementation of `Send` is not general enough").
+pub fn boxed<'a>(
+    f: impl std::future::Future<Output = CommandResult> + Send + 'a,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = CommandResult> + Send + 'a>> {
+    Box::pin(f)
+}
+
 pub fn ok(message: &str) -> CommandResult {
     CommandResult {
         ok: true,
@@ -780,6 +792,9 @@ fn command_kind(c: &Command) -> &'static str {
         Command::TunnelSet { .. } => "tunnel_set",
         Command::TunnelRemove {} => "tunnel_remove",
         Command::CheckDatabaseImport(_) => "check_database_import",
+        Command::MoveSiteFiles {} => "move_site_files",
+        Command::ImportFile(_) => "import_file",
+        Command::DeleteImportFile { .. } => "delete_import_file",
         Command::ListSnapshots(_) => "list_snapshots",
         Command::ForgetSnapshot(_) => "forget_snapshot",
         Command::RestoreVolume(_) => "restore_volume",

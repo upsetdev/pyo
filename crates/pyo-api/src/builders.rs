@@ -29,8 +29,9 @@ use crate::{
 /// EnsureBuilder); builders on an older one get it re-sent. 2: unprivileged,
 /// read-only pyo-builder. 3: BuildKit started on demand. 4: a key of its
 /// own from the agent (agent_auth.rs), a token only to push to Pyo's door.
-/// 5: BuildKit's memory limit.
-pub const CLUSTER_BUILDER_SPEC: i32 = 5;
+/// 5: BuildKit's memory limit. 6: pyo-builder told that limit, to say it
+/// when a build runs out of memory.
+pub const CLUSTER_BUILDER_SPEC: i32 = 6;
 
 /// BuildKit's memory request and limit for every cluster builder
 /// (`PYO_BUILDKIT_MEMORY_REQUEST`, `PYO_BUILDKIT_MEMORY_LIMIT`, like
@@ -233,6 +234,18 @@ async fn poll(
             job.site_on_cluster = job.upload_site
                 && crate::sites::store_on_cluster()
                 && on_deploys_cluster(&s.db, &b.id, &job.deployment_id).await?;
+            // Into Pyo Storage, or the old store while its files haven't
+            // moved (storage.rs).
+            if job.site_on_cluster {
+                let mut tx = s.db.begin().await?;
+                let deploy_cluster: String =
+                    sqlx::query_scalar("SELECT cluster_id FROM pyo.deployments WHERE id = $1")
+                        .bind(&job.deployment_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                job.site_storage = crate::storage::site_storage(&mut tx, &deploy_cluster).await?;
+                tx.commit().await?;
+            }
             crate::git::prepare_build(&s, &mut job).await;
             return Ok(Json(Some(job)));
         }

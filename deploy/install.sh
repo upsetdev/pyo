@@ -7,6 +7,8 @@
 # Options (or environment variables):
 #   --version X   a release instead of the latest (PYO_VERSION)
 #   --yes         don't ask before an update that has notices (PYO_YES=1)
+#   --allow-rc    let --version name a release candidate, like 0.2.0-rc.1,
+#                 for test machines only (PYO_ALLOW_RC=1)
 #   PYO_TELEMETRY=off  don't count this install at api.pyo.dev, and start
 #                      Pyo with anonymous usage counts off
 #
@@ -35,6 +37,7 @@ defaults() {
   SOURCE=${PYO_UPDATE_SOURCE:-https://api.github.com/repos/upsetdev/pyo}
   VERSION=${PYO_VERSION:-}
   YES=${PYO_YES:-}
+  ALLOW_RC=${PYO_ALLOW_RC:-}
   TELEMETRY=${PYO_TELEMETRY:-}
   WORK=""
   UNINSTALL="" PURGE="" KEEP_K3S="" REMOVE_K3S="" DRY_RUN=""
@@ -196,14 +199,15 @@ parse_args() {
       --version) VERSION="${2:-}"; shift 2 ;;
       --version=*) VERSION="${1#*=}"; shift ;;
       --yes | -y) YES=1; shift ;;
+      --allow-rc) ALLOW_RC=1; shift ;;
       --uninstall) UNINSTALL=1; shift ;;
       --purge) PURGE=1; shift ;;
       --keep-k3s) KEEP_K3S=1; shift ;;
       --remove-k3s) REMOVE_K3S=1; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
       -h | --help)
-        sed -n '2,20p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true
-        echo "Usage: install.sh [--version X] [--yes]"
+        sed -n '2,23p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true
+        echo "Usage: install.sh [--version X [--allow-rc]] [--yes]"
         echo "       install.sh --uninstall [--purge] [--keep-k3s | --remove-k3s] [--dry-run] [--yes] [--version X]"
         exit 0
         ;;
@@ -212,6 +216,9 @@ parse_args() {
   done
   VERSION=${VERSION#v}
   if [ -n "$VERSION" ] && ! valid_version "$VERSION"; then
+    if [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+      fail "$VERSION is a release candidate. To install it on a test machine, add --allow-rc."
+    fi
     fail "\"$VERSION\" isn't a release version, like 0.1.0."
   fi
   if [ -z "$UNINSTALL" ] && [ -n "$PURGE$KEEP_K3S$REMOVE_K3S$DRY_RUN" ]; then
@@ -222,16 +229,35 @@ parse_args() {
   fi
 }
 
-valid_version() { [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+# A release version like 0.1.0, or with --allow-rc a release candidate
+# like 0.1.0-rc.1.
+valid_version() {
+  [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    { [ -n "${ALLOW_RC:-}" ] && [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; }
+}
 
-# a >= b, for versions like 0.1.0.
-version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]; }
+# A version as sort -V orders it: a release candidate before its release
+# (0.1.0-rc.2 is 0.1.0.2, 0.1.0 is 0.1.0.999999).
+version_key() {
+  case $1 in
+    *-rc.*) echo "${1%%-rc.*}.${1##*-rc.}" ;;
+    *) echo "$1.999999" ;;
+  esac
+}
+
+# a >= b, for versions like 0.1.0 or 0.1.0-rc.1.
+version_ge() {
+  local a b
+  a=$(version_key "$1")
+  b=$(version_key "$2")
+  [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n1)" = "$b" ]
+}
 
 # Root, or again with sudo. Piped from curl there's no file to run again, so
 # the script travels as its functions plus the settings it sets outside them
 # (SETTINGS, which CI checks against the script). sudo clears the
 # environment, so every PYO_* variable goes along too.
-SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG REGISTRIES_FILE REGISTRIES_CHANGED REGISTRY_DOWN COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
+SETTINGS="K3S_UNIT K3S_MEMORY_CONFIG K3S_MEMORY_CHANGED K3S_TAILNET_CONFIG TAILSCALED_DROP_IN REGISTRIES_FILE REGISTRIES_CHANGED REGISTRY_DOWN COSIGN_VERSION COSIGN_SHA256_AMD64 RELEASE_SIGNER RELEASE_ISSUER RELEASE_COPIES"
 become_root() {
   [ "$(id -u)" = 0 ] && return 0
   command -v sudo >/dev/null || fail "Run this as root (there's no sudo)."
@@ -241,7 +267,7 @@ become_root() {
   # shellcheck disable=SC2086 # a list of names
   settings=$(declare -p SETTINGS $SETTINGS)
   # shellcheck disable=SC2016 # expanded by the new shell
-  exec sudo env "${keep[@]}" PYO_VERSION="$VERSION" PYO_YES="$YES" PYO_UPDATE_SOURCE="$SOURCE" PYO_TELEMETRY="$TELEMETRY" \
+  exec sudo env "${keep[@]}" PYO_VERSION="$VERSION" PYO_YES="$YES" PYO_ALLOW_RC="$ALLOW_RC" PYO_UPDATE_SOURCE="$SOURCE" PYO_TELEMETRY="$TELEMETRY" \
     bash -c "$settings; $(declare -f); main \"\$@\"" install.sh "$@"
 }
 
@@ -670,9 +696,23 @@ k3s_pin() { sed -n "/^  \"k3s\": {/,/^  }/s/^    \"$1\": \"\([^\"]*\)\",*\$/\1/p
 # Tailscale's, in their own drop-in. With names, the Kubernetes API's
 # certificate names them too. Succeeds when it wrote something new.
 K3S_TAILNET_CONFIG=${K3S_TAILNET_CONFIG:-/etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml}
+# tailscaled's drop-in, written each time: a tailscaled restart (an
+# update) makes tailscale0 anew, and flannel, which runs over it, loses
+# its routes to the other servers until k3s restarts. So k3s restarts
+# after tailscaled starts, when k3s runs. tailscaled keeps /run/tailscale
+# while it restarts, so the tailnet pods' mount of it keeps the socket.
+TAILSCALED_DROP_IN=${TAILSCALED_DROP_IN:-/etc/systemd/system/tailscaled.service.d/pyo-k3s.conf}
 k3s_tailnet_config() { # IP [NAME...]
-  local ip=$1 new n
+  local ip=$1 new n unit
   shift
+  unit=$(printf '%s\n' '# Managed by Pyo: k3s restarts with tailscaled, which keeps its socket folder.' '[Service]' \
+    'RuntimeDirectoryPreserve=yes' \
+    "ExecStartPost=-/bin/sh -c 'systemctl try-restart --no-block k3s.service k3s-agent.service'")
+  if [ "$(cat "$TAILSCALED_DROP_IN" 2>/dev/null)" != "$unit" ]; then
+    mkdir -p "$(dirname "$TAILSCALED_DROP_IN")"
+    printf '%s\n' "$unit" > "$TAILSCALED_DROP_IN"
+    ${SYSTEMCTL:-systemctl} daemon-reload 2>/dev/null || true
+  fi
   new=$(
     printf 'node-ip: "%s"\nflannel-iface: tailscale0\n' "$ip"
     if [ $# -gt 0 ]; then
@@ -2334,7 +2374,7 @@ uninstall_pyo() {
     say "Uninstalling k3s"
     act /usr/local/bin/k3s-uninstall.sh >/dev/null 2>&1
     # What small_machine set up for it.
-    act rm -f /etc/systemd/system/k3s.service.d/pyo-memory.conf /run/pyo-k3s.env /etc/rancher/k3s/config.yaml.d/50-pyo-memory.yaml /etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml
+    act rm -f /etc/systemd/system/k3s.service.d/pyo-memory.conf /run/pyo-k3s.env /etc/rancher/k3s/config.yaml.d/50-pyo-memory.yaml /etc/rancher/k3s/config.yaml.d/40-pyo-tailnet.yaml /etc/systemd/system/tailscaled.service.d/pyo-k3s.conf
     if [ -e /etc/systemd/system/pyo-zram.service ]; then
       act systemctl disable --now pyo-zram.service >/dev/null 2>&1 || true
       act rm -f /etc/systemd/system/pyo-zram.service

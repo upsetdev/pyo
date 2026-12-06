@@ -706,7 +706,8 @@ export type ClusterGpu = {
 };
 
 export type ServerRoleKind = "control-plane" | "etcd" | "worker";
-export type ServerStatus = "ready" | "not_ready" | "unknown";
+/** "unreachable": up, but the cluster's control plane can't reach it. */
+export type ServerStatus = "ready" | "not_ready" | "unknown" | "unreachable";
 
 export type ClusterServer = {
   id: ID;
@@ -1400,6 +1401,8 @@ export type Database = {
   status: {
     phase?: "Creating" | "Ready" | "Degraded" | "Failed" | string;
     message?: string;
+    /** Why it can't go on: "SetupFailed" (Retry setup starts it over) or "Unschedulable". */
+    reason?: string;
     instances?: number;
     readyInstances?: number;
     primary?: string;
@@ -2170,12 +2173,21 @@ export type AnalyticsSummary = {
   latency: { p50: number; p95: number; p99: number };
   statusCodes: { code: "2xx" | "3xx" | "4xx" | "5xx"; count: number }[];
   topPaths: { path: string; requests: number }[];
+  /** Paths by 5xx answers. Counted by agents from 0.54 on. */
+  errorPaths?: { host: string; path: string; errors: number }[];
+  /** By page views. Counted by agents from 0.54 on. */
+  operatingSystems?: { label: string; views: number }[];
+  /** As sent, cut to 200 characters. By requests. */
+  userAgents?: { label: string; requests: number }[];
+  /** As the team keeps addresses (`ipMode`). By requests. */
+  ips?: { ip: string; requests: number }[];
+  ipMode?: "none" | "anonymized" | "full";
   /** By page views. */
   referrers: { source: string; views: number }[];
   /** By requests; "??" when unknown. */
   countries: { code: string; requests: number }[];
   /** Page views per full URL as requested (query string kept, sensitive values redacted). */
-  pages: { url: string; path: string; views: number }[];
+  pages: { host: string; url: string; path: string; views: number }[];
   pageviews: number;
   devices: { label: string; views: number }[];
   browsers: { label: string; views: number }[];

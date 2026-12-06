@@ -42,6 +42,16 @@ pub fn retryable(e: &anyhow::Error) -> bool {
     }
 }
 
+/// An upload's part that failed for good: after retries, the upload broke
+/// off. Pyo's own refusal (a file it won't take) is shown as it is.
+pub fn broke_off(e: anyhow::Error) -> anyhow::Error {
+    if retryable(&e) {
+        e.context("The upload broke off. Try again.")
+    } else {
+        e
+    }
+}
+
 pub struct Api {
     pub base: String,
     token: String,
@@ -281,6 +291,23 @@ impl State {
             "{base}/{}/deployments/{deployment_id}",
             t.and_then(|t| t["slug"].as_str()).unwrap_or("")
         )
+    }
+}
+
+#[cfg(test)]
+mod broke_off_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_is_shown_as_pyo_says_it() {
+        let refused = anyhow::Error::new(Refused {
+            status: 422,
+            message: "The file isn't a custom-format dump (pg_dump -Fc).".into(),
+        });
+        assert_eq!(format!("{:#}", broke_off(refused)), "The file isn't a custom-format dump (pg_dump -Fc).");
+        // Pyo not reached, or a passing problem: the upload broke off.
+        let gone = broke_off(anyhow!("connection reset"));
+        assert!(format!("{gone:#}").starts_with("The upload broke off. Try again."));
     }
 }
 

@@ -1,24 +1,25 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { Segmented } from "~/components/ui/Field";
 import {
+  ArrowsLeftRightIcon,
   CopyIcon,
+  GlobeSimpleIcon,
+  HashIcon,
   ListBulletsIcon,
   PauseIcon,
   PlayIcon,
-  XIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import { Layered, TOOLBAR } from "~/components/ui/Layered";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { Select } from "~/components/ui/Field";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Group } from "~/components/ui/Grouped";
 import {
   EmptyState,
   ErrorState,
   Metric,
   MetricStrip,
-  Panel,
   Skeleton,
 } from "~/components/ui/Panel";
 import { ZoomButton, Zoomable } from "~/components/ui/Zoom";
@@ -142,13 +143,13 @@ function LogsPage() {
 
   if (!on)
     return (
-      <Panel>
+      <Group>
         <ObservabilityOff />
-      </Panel>
+      </Group>
     );
   if (!sites.length)
     return (
-      <Panel>
+      <Group>
         <EmptyState
           icon={ListBulletsIcon}
           title="No websites yet"
@@ -159,102 +160,68 @@ function LogsPage() {
             </ButtonLink>
           }
         />
-      </Panel>
+      </Group>
     );
 
   return (
-    <div className="space-y-6">
-      <Layered bare>
-        <div className={TOOLBAR.replace("mb-1.5 ", "")}>
-          {sites.length > 1 ? (
-            <div className="w-[calc(50%-3px)] sm:w-48">
-              <Select
-                value={site}
-                onChange={(e) =>
-                  setFilter({
-                    site: e.target.value === "all" ? undefined : e.target.value,
-                  })
-                }
-                aria-label="Website"
-                heading="Website"
-              >
-                <option value="all">All websites</option>
-                {sites.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.host}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          ) : null}
-          <div className="w-[calc(50%-3px)] sm:w-32">
-            <Select
-              value={search.status ?? "all"}
-              onChange={(e) =>
-                setFilter({
-                  status:
-                    e.target.value === "all"
-                      ? undefined
-                      : (e.target.value as "2xx"),
-                })
-              }
-              aria-label="Status"
-              heading="Status"
-            >
-              <option value="all">Any status</option>
-              {["2xx", "3xx", "4xx", "5xx"].map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="w-[calc(50%-3px)] sm:w-32">
-            <Select
-              value={search.method ?? "all"}
-              onChange={(e) =>
-                setFilter({
-                  method: e.target.value === "all" ? undefined : e.target.value,
-                })
-              }
-              aria-label="Method"
-              heading="Method"
-            >
-              <option value="all">Any method</option>
-              {METHODS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {filtered ? (
-            <button
-              type="button"
-              onClick={() => {
-                setText("");
-                setFilter({
-                  site: undefined,
-                  range: undefined,
-                  status: undefined,
-                  method: undefined,
-                  q: undefined,
-                });
-              }}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground"
-            >
-              <XIcon size={12} weight="bold" /> Reset
-            </button>
-          ) : null}
-          <Segmented
-            label="Time range"
-            className="shrink-0 sm:ml-auto"
-            value={range}
-            onChange={(r) => setFilter({ range: r === "24h" ? undefined : r })}
-            options={RANGES.map((r) => ({ value: r, label: r }))}
+    <div className="space-y-7">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {sites.length > 1 ? (
+          <FilterChip
+            icon={GlobeSimpleIcon}
+            label={sites.find((x) => x.id === site)?.host ?? "All websites"}
+            active={site !== "all"}
+            menuLabel="Website"
+            items={[{ value: "all", label: "All websites" }, ...sites.map((x) => ({ value: x.id, label: x.host }))]}
+            value={site}
+            onChange={(v) => setFilter({ site: v === "all" ? undefined : v })}
           />
-        </div>
-      </Layered>
+        ) : null}
+        <FilterChip
+          icon={HashIcon}
+          label={search.status ?? "Any status"}
+          active={!!search.status}
+          menuLabel="Status"
+          items={[{ value: "all", label: "Any status" }, ...["2xx", "3xx", "4xx", "5xx"].map((c) => ({ value: c, label: c }))]}
+          value={search.status ?? "all"}
+          onChange={(v) => setFilter({ status: v === "all" ? undefined : (v as "2xx") })}
+        />
+        <FilterChip
+          icon={ArrowsLeftRightIcon}
+          label={search.method ?? "Any method"}
+          active={!!search.method}
+          menuLabel="Method"
+          items={[{ value: "all", label: "Any method" }, ...METHODS.map((m) => ({ value: m, label: m }))]}
+          value={search.method ?? "all"}
+          onChange={(v) => setFilter({ method: v === "all" ? undefined : v })}
+        />
+        {filtered ? (
+          <button
+            type="button"
+            onClick={() => {
+              setText("");
+              setFilter({
+                site: undefined,
+                range: undefined,
+                status: undefined,
+                method: undefined,
+                q: undefined,
+              });
+            }}
+            className="ml-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            Clear
+          </button>
+        ) : null}
+        <Segmented
+          label="Time range"
+          size="xs"
+          className="shrink-0 sm:ml-auto"
+          value={range}
+          onChange={(r) => setFilter({ range: r === "24h" ? undefined : r })}
+          options={RANGES.map((r) => ({ value: r, label: r }))}
+        />
+      </div>
 
       {!data && q.status === "loading" ? (
         <div className="space-y-6">
@@ -262,13 +229,13 @@ function LogsPage() {
           <Skeleton className="h-[480px] rounded-xl" />
         </div>
       ) : !data && q.status === "error" ? (
-        <Panel>
+        <Group>
           <ErrorState
             title="Couldn't load logs"
             description={q.error}
             onRetry={q.retry}
           />
-        </Panel>
+        </Group>
       ) : (
         <>
           <Summary s={data?.summary ?? null} />
@@ -451,14 +418,14 @@ function Tail({
   };
 
   return (
-    <Panel>
+    <div className="overflow-hidden rounded-xl bg-muted">
       <Zoomable
         zoomed={zoomed}
         onClose={() => setZoomed(false)}
         label="Logs"
       >
         <div className={zoomed ? "flex min-h-0 flex-1 flex-col" : ""}>
-          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-2.5">
             <SearchInput
               value={search}
               onChange={onSearch}
@@ -598,7 +565,7 @@ function Tail({
               </p>
             )}
           </div>
-          <div className="flex items-center gap-3 border-t border-border px-4 py-2">
+          <div className="flex items-center gap-3 border-t border-divider px-4 py-2">
             <p className="text-[11.5px] text-muted-foreground">
               {lines.length} {lines.length === 1 ? "event" : "events"}. Click a
               status or host to filter, a line for details.
@@ -607,6 +574,6 @@ function Tail({
           </div>
         </div>
       </Zoomable>
-    </Panel>
+    </div>
   );
 }

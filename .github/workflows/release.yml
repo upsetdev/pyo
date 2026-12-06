@@ -238,28 +238,29 @@ jobs:
         image: [pyo, agent, builder, flows, waf, geoip, db-controller, kv, static]
         # `name` is the image's flat name (deploy/pyo-images.json; the
         # test scripts/image-names.test.ts keeps them the same). Its old
-        # nested name is `repo`, or `image` without one.
+        # nested name is `repo`, or `image` without one. `key` is its key
+        # in release.json: the scans name it pyo/<key>.
         # Pyo's Postgres, one image per version, from one Dockerfile.
         # One repository, tagged <version>-<release>: CloudNativePG reads
         # the version from the tag.
         include:
           # The Rust images: one Dockerfile with a target each.
-          - { image: pyo, name: pyo, file: pyo, target: pyo, rust: true }
-          - { image: agent, name: pyo-agent, file: pyo, target: agent, rust: true }
-          - { image: builder, name: pyo-builder, file: pyo, target: builder, rust: true }
-          - { image: flows, name: pyo-flows, file: pyo, target: flows, rust: true }
-          - { image: db-controller, name: pyo-db-controller, file: pyo, target: db-controller, rust: true }
-          - { image: kv, name: pyo-kv, file: pyo, target: kv, rust: true }
-          - { image: static, name: pyo-static, file: pyo, target: static, rust: true }
-          - { image: waf, name: pyo-waf }
-          - { image: geoip, name: pyo-geoip }
-          - { image: postgres-16, name: pyo-postgres, repo: postgres, tag: "16-", file: postgres, context: deploy/images, args: PG_MAJOR=16 }
-          - { image: postgres-17, name: pyo-postgres, repo: postgres, tag: "17-", file: postgres, context: deploy/images, args: PG_MAJOR=17 }
-          - { image: postgres-18, name: pyo-postgres, repo: postgres, tag: "18-", file: postgres, context: deploy/images, args: PG_MAJOR=18 }
+          - { image: pyo, key: pyo, name: pyo, file: pyo, target: pyo, rust: true }
+          - { image: agent, key: agent, name: pyo-agent, file: pyo, target: agent, rust: true }
+          - { image: builder, key: builder, name: pyo-builder, file: pyo, target: builder, rust: true }
+          - { image: flows, key: flows, name: pyo-flows, file: pyo, target: flows, rust: true }
+          - { image: db-controller, key: dbController, name: pyo-db-controller, file: pyo, target: db-controller, rust: true }
+          - { image: kv, key: kv, name: pyo-kv, file: pyo, target: kv, rust: true }
+          - { image: static, key: static, name: pyo-static, file: pyo, target: static, rust: true }
+          - { image: waf, key: waf, name: pyo-waf }
+          - { image: geoip, key: geoip, name: pyo-geoip }
+          - { image: postgres-16, key: postgres16, name: pyo-postgres, repo: postgres, tag: "16-", file: postgres, context: deploy/images, args: PG_MAJOR=16 }
+          - { image: postgres-17, key: postgres17, name: pyo-postgres, repo: postgres, tag: "17-", file: postgres, context: deploy/images, args: PG_MAJOR=17 }
+          - { image: postgres-18, key: postgres18, name: pyo-postgres, repo: postgres, tag: "18-", file: postgres, context: deploy/images, args: PG_MAJOR=18 }
           # MySQL's operator and backup image: MOCO, patched
           # (deploy/images/moco), one Dockerfile with a target each.
-          - { image: mysql-operator, name: pyo-mysql-operator, file: moco/moco, context: deploy/images/moco, target: operator }
-          - { image: mysql-backup, name: pyo-mysql-backup, file: moco/moco, context: deploy/images/moco, target: backup }
+          - { image: mysql-operator, key: mysqlOperator, name: pyo-mysql-operator, file: moco/moco, context: deploy/images/moco, target: operator }
+          - { image: mysql-backup, key: mysqlBackup, name: pyo-mysql-backup, file: moco/moco, context: deploy/images/moco, target: backup }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -317,8 +318,9 @@ jobs:
       # into the runner's Docker first (amd64), and the push below takes
       # its layers from the same builder's cache. A CRITICAL CVE that has
       # a fix stops the release. HIGH ones are reported in the job's
-      # summary and in code scanning. .trivyignore lists the CVEs checked
-      # and found not to apply.
+      # summary and in code scanning. The image's file in .trivyignore.d
+      # (pyo/<key>, .github/scripts/trivy-ignore-file.sh) lists the CVEs
+      # checked and found not to apply to it.
       - name: Build for the scan
         if: steps.tag.outputs.published == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -338,7 +340,8 @@ jobs:
         id: scan
         env:
           IMAGE: pyo-scan/${{ matrix.image }}:${{ needs.verify.outputs.version }}
-        run: .github/scripts/trivy-scan.sh image "$IMAGE" trivy
+          KEY: pyo/${{ matrix.key }}
+        run: .github/scripts/trivy-scan.sh image "$IMAGE" trivy "$KEY"
       - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: trivy.sarif
@@ -347,9 +350,10 @@ jobs:
         if: steps.scan.outputs.critical != '0'
         env:
           IMAGE: ${{ matrix.image }}
+          KEY: pyo/${{ matrix.key }}
           CRITICAL: ${{ steps.scan.outputs.critical }}
         run: |
-          echo "::error::$IMAGE has $CRITICAL CRITICAL CVEs with a fix (see the job's summary). Take the fixed versions and tag a new release, or add a CVE that doesn't apply to .trivyignore with the reason."
+          echo "::error::$IMAGE has $CRITICAL CRITICAL CVEs with a fix (see the job's summary). Take the fixed versions and tag a new release, or add a CVE that doesn't apply to $(.github/scripts/trivy-ignore-file.sh "$KEY") with the reason."
           exit 1
       - name: Build and push
         id: build

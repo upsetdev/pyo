@@ -19,8 +19,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source-path=SCRIPTDIR source=firecracker.env
 . "$here/firecracker.env"
 
-KERNEL_VERSION=6.1.192
-KERNEL_SHA256=1e88e317e20dbc79a2cb9e3d9667e908b262d12e76eb66eed894c5460eb87fca
+# 6.1.193 or later: 6.1.192 crashes in ext4's block allocator
+# (ext4_mb_load_buddy_gfp) under fsync load on disks of 8 GB and up.
+KERNEL_VERSION=6.1.193
+KERNEL_SHA256=e47276bbbc8aa191c5421ff2f6e0da87e25073042bc242e4afb1e53ab4ddcd80
 # Firecracker's guest configs at $FC_VERSION (resources/guest_configs).
 CONFIG_X86_64_SHA256=153ca1b40f3312bfb40b7587b471ea548a915f98f480f0d0892a1537957a2147
 CONFIG_AARCH64_SHA256=5c73202d00b5591ad987d9f808208a318e317fd32dbc17de613c5a93fabe2939

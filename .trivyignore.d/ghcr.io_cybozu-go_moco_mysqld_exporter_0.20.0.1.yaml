@@ -1,0 +1,18 @@
+# ghcr.io/cybozu-go/moco/mysqld_exporter:0.20.0.1: mysqld_exporter, the metrics sidecar in each MySQL pod (pyo-proto moco.yaml). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-78661
+    paths: ["mysqld_exporter"]
+    statement: "In golang.org/x/net/html, which mysqld_exporter doesn't link."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["mysqld_exporter"]
+    statement: "In golang.org/x/net/http2's client and server. mysqld_exporter links only the package's init, and serves HTTP through Go 1.27.3's own HTTP/2, which has the fix."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56854
+    paths: ["mysqld_exporter"]
+    statement: "In golang.org/x/crypto/ssh's server, which mysqld_exporter doesn't link."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56851
+    paths: ["mysqld_exporter"]
+    statement: "In golang.org/x/text/secure/precis, which mysqld_exporter doesn't link."
+    expired_at: 2027-01-31
