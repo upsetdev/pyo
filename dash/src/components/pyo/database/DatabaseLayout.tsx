@@ -128,7 +128,6 @@ function DatabaseLayout({ section }: { section: DbSection }) {
                         label: "Import…",
                         icon: <DownloadSimpleIcon size={14} />,
                         disabled: importing(d) || d.state !== "active" || !!d.restoredFrom,
-                        hint: "Into an empty database",
                         href: `/import?engine=${d.engine}&into=${d.id}`,
                       },
                     ]
@@ -137,7 +136,6 @@ function DatabaseLayout({ section }: { section: DbSection }) {
                   label: "Restart…",
                   icon: <ArrowClockwiseIcon size={14} />,
                   disabled: d.state !== "active" || importing(d) || (d.status?.phase !== "Ready" && d.status?.phase !== "Degraded"),
-                  hint: "While it runs",
                   onSelect: () => setRestartOpen(true),
                 },
               ]}
