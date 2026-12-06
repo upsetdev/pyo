@@ -8,7 +8,7 @@ export const Route = createFileRoute("/_app/_settings/github")({
   // ?github=: back from creating the app on GitHub.
   validateSearch: z.object({ github: z.string().optional().catch(undefined) }),
   component: () => (
-    <SettingsSection description="The GitHub App for every team. Each team connects its own accounts in Integrations.">
+    <SettingsSection>
       <ManagedOr
         forAdmin
         title="GitHub is managed for you"

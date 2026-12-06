@@ -5,7 +5,7 @@ import { SettingsSection } from "../_settings";
 
 export const Route = createFileRoute("/_app/_settings/email")({
   component: () => (
-    <SettingsSection description="How Pyo sends invites and notifications.">
+    <SettingsSection>
       <ManagedOr
         forAdmin
         title="Email is managed for you"
