@@ -274,7 +274,7 @@ function JoinForm({
                     onClick={() => setConfirming(true)}
                   >
                     {creating
-                      ? "Creating…"
+                      ? "Creating"
                       : price
                         ? `Create for ${price}/mo`
                         : "Pick a server type"}

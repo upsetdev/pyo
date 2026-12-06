@@ -1,9 +1,11 @@
 import {
   ArrowSquareOutIcon,
+  CircleHalfIcon,
   CubeIcon,
   DotsThreeIcon,
   HardDrivesIcon,
   MonitorIcon,
+  PackageIcon,
   PauseIcon,
   PlayIcon,
   TerminalWindowIcon,
@@ -28,8 +30,8 @@ import {
 } from "~/components/pyo/sandbox/common";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Select } from "~/components/ui/Field";
-import { ListSection } from "~/components/ui/Layered";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
 import { NewButton } from "~/components/ui/NewButton";
 import {
@@ -41,7 +43,7 @@ import {
   PageHeader,
   Panel,
 } from "~/components/ui/Panel";
-import { SearchInput, Table, Td, Th, Tr } from "~/components/ui/Table";
+import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { plural, timeAgo } from "~/lib/pyo/format";
 import { currentSlug } from "~/lib/pyo/paths";
@@ -174,37 +176,40 @@ function SandboxesPage() {
           />
         </Panel>
       ) : (
-        <ListSection
-          toolbar={
-            <>
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                shortcut="/"
-                placeholder={`Search ${plural(all.length, "sandbox", "sandboxes")}…`}
-                className="min-w-0 flex-1 basis-full sm:basis-0"
-              />
-              <div className="w-40 sm:w-44">
-                <Select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Status" heading="Status">
-                  <option value="live">Live ({live.length})</option>
-                  <option value="running">Running</option>
-                  <option value="paused">Paused</option>
-                  <option value="ended">Ended</option>
-                </Select>
-              </div>
-              <div className="w-40 sm:w-44">
-                <Select value={template} onChange={(e) => setTemplate(e.target.value)} aria-label="Template" heading="Template">
-                  <option value="">All templates</option>
-                  {templates.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </>
-          }
-        >
+        <div className="space-y-2">
+          <FilterBar
+            search={{ value: query, onChange: setQuery, label: "Search sandboxes by name or ID", shortcut: "/" }}
+            filtering={!!query.trim() || filter !== "live" || !!template}
+            count={`${shown.length} of ${plural(all.length, "sandbox", "sandboxes")}`}
+            onClear={() => {
+              setQuery("");
+              setFilter("live");
+              setTemplate("");
+            }}
+          >
+            {/* No "all" choice: it shows the chosen status, in blue off the default. */}
+            <FilterChip
+              icon={CircleHalfIcon}
+              menuLabel="Status"
+              label={{ live: "Live", running: "Running", paused: "Paused", ended: "Ended" }[filter]}
+              active={filter !== "live"}
+              items={[
+                { value: "live", label: `Live (${live.length})` },
+                { value: "running", label: "Running" },
+                { value: "paused", label: "Paused" },
+                { value: "ended", label: "Ended" },
+              ]}
+              value={filter}
+              onChange={(v) => setFilter(v as Filter)}
+            />
+            <FilterChip
+              icon={PackageIcon}
+              name="Template"
+              items={[{ value: "", label: "All templates" }, ...templates.map((t) => ({ value: t, label: t }))]}
+              value={template}
+              onChange={setTemplate}
+            />
+          </FilterBar>
           <Panel>
             <SandboxTable
               rows={shown}
@@ -214,7 +219,7 @@ function SandboxesPage() {
               onDelete={setDeleting}
             />
           </Panel>
-        </ListSection>
+        </div>
       )}
       <ConfirmDialog
         open={!!deleting}

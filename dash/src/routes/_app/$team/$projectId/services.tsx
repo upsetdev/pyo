@@ -2,6 +2,7 @@ import { PlusIcon } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { SearchableServiceTable } from "~/components/pyo/tables";
 import { ButtonLink } from "~/components/ui/Button";
+import { ListSection } from "~/components/ui/Layered";
 import { EmptyState, Panel } from "~/components/ui/Panel";
 import { listedServices, usePyo, projectIdOf } from "~/lib/pyo/store";
 
@@ -14,10 +15,9 @@ function ProjectServices() {
   const s = usePyo();
   const apps = listedServices(s).filter((a) => a.projectId === projectId);
   return (
-    <Panel
+    <ListSection
       title="Services"
-
-      actions={
+      action={
         <ButtonLink
           href={`/deploy/new?project=${projectId}`}
           size="xs"
@@ -30,15 +30,17 @@ function ProjectServices() {
       {apps.length ? (
         <SearchableServiceTable apps={apps} s={s} />
       ) : (
-        <EmptyState
-          title="No services yet"
-          action={
-            <ButtonLink href={`/deploy/new?project=${projectId}`} size="sm">
-              New deploy
-            </ButtonLink>
-          }
-        />
+        <Panel>
+          <EmptyState
+            title="No services yet"
+            action={
+              <ButtonLink href={`/deploy/new?project=${projectId}`} size="sm">
+                New deploy
+              </ButtonLink>
+            }
+          />
+        </Panel>
       )}
-    </Panel>
+    </ListSection>
   );
 }

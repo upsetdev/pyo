@@ -19,11 +19,11 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { Layered, TOOLBAR, useInLayer } from "~/components/ui/Layered";
-import { Select } from "~/components/ui/Select";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Layered, useInLayer } from "~/components/ui/Layered";
 import { KeyValue, NoMatches } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
-import { cpu, mem } from "~/lib/pyo/format";
+import { cpu, mem, plural } from "~/lib/pyo/format";
 import {
   categoryLabel,
   GALLERY_TEMPLATES as TEMPLATES,
@@ -154,32 +154,25 @@ export function TemplateGallery({
   };
 
   const body = (
-    <div className="space-y-3">
+    <div className="space-y-2">
       {header}
-      <div className={TOOLBAR_ROW}>
-        <SearchInput
-          value={q}
-          onChange={setQ}
-          placeholder={`Search ${TEMPLATES.length} templates`}
-          className="min-w-0 flex-1"
-          label="Search templates"
-        />
+      <FilterBar
+        search={{ value: q, onChange: setQ, label: "Search templates" }}
+        filtering={!!q.trim() || cat !== "all"}
+        count={`${filtered.length} of ${plural(TEMPLATES.length, "template")}`}
+        onClear={clear}
+      >
         {/* The page has the category list beside it; narrow, a menu. */}
-        <div className={`w-40 sm:w-48 ${simple ? "" : "md:hidden"}`}>
-          <Select
+        <div className={simple ? "" : "md:hidden"}>
+          <FilterChip
+            icon={SquaresFourIcon}
+            name="Category"
+            items={categories.map((c) => ({ value: c.value, label: c.label }))}
             value={cat}
-            onChange={(e) => setCat(e.target.value as typeof cat)}
-            aria-label="Category"
-            heading="Category"
-          >
-            {categories.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
+            onChange={(v) => setCat(v as typeof cat)}
+          />
         </div>
-      </div>
+      </FilterBar>
 
       {browsing && !simple && recent.length ? (
         <div className="flex flex-wrap items-center gap-2 px-1.5">
@@ -317,8 +310,6 @@ function CategoryNav({
     </nav>
   );
 }
-
-const TOOLBAR_ROW = TOOLBAR.replace("mb-1.5 ", "");
 
 /** Configuration preview from the template definition. */
 export function TemplatePreview({

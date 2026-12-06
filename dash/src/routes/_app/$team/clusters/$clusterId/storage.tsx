@@ -1,4 +1,4 @@
-import { TrashIcon } from "@phosphor-icons/react";
+import { HardDriveIcon, QuestionIcon, StackIcon, TrashIcon } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { VolumeTable } from "~/components/pyo/tables";
@@ -22,8 +22,8 @@ export const Route = createFileRoute("/_app/$team/clusters/$clusterId/storage")(
       const c = clusterByRef(s, clusterId);
       if (!c) return null;
       return (
-        <div className="space-y-4">
-          <Panel title="Storage classes">
+        <div className="space-y-7">
+          <Panel title={<><StackIcon size={14} weight="fill" className="shrink-0" />Storage classes</>}>
             <Table>
               <thead>
                 <tr>
@@ -83,7 +83,7 @@ function ClusterVolumes({ clusterId }: { clusterId: string }) {
   return (
     <>
       <Panel
-        title="Volumes"
+        title={<><HardDriveIcon size={14} weight="fill" className="shrink-0" />Volumes</>}
         actions={
           detached ? (
             <span className="text-[12px] text-muted-foreground">
@@ -95,7 +95,7 @@ function ClusterVolumes({ clusterId }: { clusterId: string }) {
         <VolumeTable s={s} volumes={volumes} showCluster={false} showProject />
       </Panel>
       {strays.length ? (
-        <Panel title="Not in Pyo">
+        <Panel title={<><QuestionIcon size={14} weight="fill" className="shrink-0" />Not in Pyo</>}>
           <Table>
             <thead>
               <tr>

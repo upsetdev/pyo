@@ -1,4 +1,3 @@
-import { ListSection } from "~/components/ui/Layered";
 import {
   CheckCircleIcon,
   DotsThreeIcon,
@@ -6,6 +5,7 @@ import {
   PauseCircleIcon,
   PlayCircleIcon,
   MapPinIcon,
+  StackIcon,
   TrashIcon,
   WrenchIcon,
 } from "@phosphor-icons/react";
@@ -25,19 +25,20 @@ import { Tags } from "~/components/ui/TagInput";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Select } from "~/components/ui/Field";
+import { Field, Input, Segmented, Select } from "~/components/ui/Field";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
 import { EmptyState, Meter, Panel } from "~/components/ui/Panel";
 import { GroupedPage } from "~/components/ui/Grouped";
 import {
   RouteTabs,
-  SearchInput,
   Table,
   Td,
   Th,
   Tr,
 } from "~/components/ui/Table";
-import { cpu, gpuProblem, gpuReason, gpuText, mem } from "~/lib/pyo/format";
+import { cpu, gpuProblem, gpuReason, gpuText, mem, plural } from "~/lib/pyo/format";
 import {
   api,
   type PyoState,
@@ -609,6 +610,8 @@ function systemRows(workloads: Workload[]): Workload[] {
   return [...rows.values()];
 }
 
+const KINDS = ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"];
+
 export function WorkloadTable({
   workloads,
   s,
@@ -622,7 +625,11 @@ export function WorkloadTable({
   const [kind, setKind] = useState("all");
   const [scope, setScope] = useState<"services" | "system">("services");
   const system = scope === "system";
-  const query = q.toLowerCase();
+  const query = q.trim().toLowerCase();
+  // What this view lists before the search and the kind narrow it.
+  const total = system
+    ? systemRows(workloads.filter((w) => w.system)).length
+    : workloads.filter((w) => !w.system).length;
   const rows = (
     system
       ? systemRows(workloads.filter((w) => w.system)).filter(
@@ -639,46 +646,45 @@ export function WorkloadTable({
       a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name),
   );
   return (
-    <ListSection
-      toolbar={
-        <>
-          <SearchInput
-            value={q}
-            onChange={setQ}
-            placeholder={system ? "Search…" : "Search by name or project…"}
-            className="min-w-0 flex-1 basis-full sm:basis-0"
+    <div className="space-y-2">
+      <FilterBar
+        search={{
+          value: q,
+          onChange: setQ,
+          label: system ? "Search system workloads" : "Search workloads by name or project",
+        }}
+        filtering={!!query || (!system && kind !== "all")}
+        count={`${rows.length} of ${plural(total, "workload")}`}
+        onClear={() => {
+          setQ("");
+          setKind("all");
+        }}
+        right={
+          <Segmented
+            label="Show"
+            size="toolbar"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "services", label: "Services" },
+              { value: "system", label: "System" },
+            ]}
           />
-          {system ? null : (
-            <div className="w-36 sm:w-44">
-              <Select
-                value={kind}
-                onChange={(e) => setKind(e.target.value)}
-                aria-label="Kind"
-                heading="Kind"
-              >
-                <option value="all">All kinds</option>
-                {["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"].map(
-                  (k) => (
-                    <option key={k}>{k}</option>
-                  ),
-                )}
-              </Select>
-            </div>
-          )}
-          <div className="w-36 sm:w-44">
-            <Select
-              value={scope}
-              onChange={(e) => setScope(e.target.value as typeof scope)}
-              aria-label="Show"
-              heading="Show"
-            >
-              <option value="services">Services</option>
-              <option value="system">System</option>
-            </Select>
-          </div>
-        </>
-      }
-    >
+        }
+      >
+        {system ? null : (
+          <FilterChip
+            icon={StackIcon}
+            name="Kind"
+            items={[
+              { value: "all", label: "All kinds" },
+              ...KINDS.map((k) => ({ value: k, label: k })),
+            ]}
+            value={kind}
+            onChange={setKind}
+          />
+        )}
+      </FilterBar>
       <Panel>
         {rows.length ? (
           <Table>
@@ -762,10 +768,10 @@ export function WorkloadTable({
         ) : (
           <EmptyState
             compact
-            title={q || kind !== "all" ? "No workloads match" : system ? "No system workloads" : "No services yet"}
+            title={query || (!system && kind !== "all") ? "No workloads match" : system ? "No system workloads" : "No services yet"}
           />
         )}
       </Panel>
-    </ListSection>
+    </div>
   );
 }

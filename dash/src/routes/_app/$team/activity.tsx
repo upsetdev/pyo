@@ -27,12 +27,13 @@ import { activityLink } from "~/components/pyo/widgets";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
-import { CopyButton, SearchInput } from "~/components/ui/Table";
+import { CopyButton } from "~/components/ui/Table";
 import { byDay, clockTime } from "~/lib/pyo/days";
-import { dateTime } from "~/lib/pyo/format";
+import { dateTime, plural } from "~/lib/pyo/format";
 import { activityIn, projectsIn, usePyo } from "~/lib/pyo/store";
 import type { ActivityEvent } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
@@ -89,97 +90,89 @@ function ActivityPage() {
   const filtered = !!(q || group !== "all" || status !== "all" || project !== "all");
 
   return (
-    <GroupedPage
-      title="Activity"
-      actions={<SearchInput value={q} onChange={setQ} placeholder="Search" label="Search events or people" className="w-48" />}
-    >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <FilterChip
-          icon={StackIcon}
-          label={GROUPS[group]?.label ?? "All types"}
-          active={group !== "all"}
-          menuLabel="Type"
-          items={[{ value: "all", label: "All types" }, ...Object.entries(GROUPS).map(([value, g]) => ({ value, label: g.label }))]}
-          value={group}
-          onChange={setGroup}
-        />
-        <FilterChip
-          icon={CheckCircleIcon}
-          label={STATUSES[status as ActivityEvent["status"]] ?? "Any status"}
-          active={status !== "all"}
-          menuLabel="Status"
-          items={[{ value: "all", label: "Any status" }, ...Object.entries(STATUSES).map(([value, label]) => ({ value, label }))]}
-          value={status}
-          onChange={setStatus}
-        />
-        {projects.length ? (
-          <FilterChip
-            icon={ProjectIcon}
-            label={projects.find((p) => p.id === project)?.name ?? "All projects"}
-            active={project !== "all"}
-            menuLabel="Project"
-            items={[{ value: "all", label: "All projects" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
-            value={project}
-            onChange={setProject}
-          />
-        ) : null}
-        {filtered ? (
-          <button
-            type="button"
-            onClick={() => {
+    <GroupedPage title="Activity">
+      <div className="space-y-2">
+        {all.length ? (
+          <FilterBar
+            search={{ value: q, onChange: setQ, label: "Search events or people" }}
+            filtering={filtered}
+            count={`${events.length} of ${plural(all.length, "event")}`}
+            onClear={() => {
               setQ("");
               setGroup("all");
               setStatus("all");
               setProject("all");
             }}
-            className="ml-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            Clear
-          </button>
+            <FilterChip
+              icon={StackIcon}
+              name="Type"
+              items={[{ value: "all", label: "All types" }, ...Object.entries(GROUPS).map(([value, g]) => ({ value, label: g.label }))]}
+              value={group}
+              onChange={setGroup}
+            />
+            <FilterChip
+              icon={CheckCircleIcon}
+              name="Status"
+              items={[{ value: "all", label: "Any status" }, ...Object.entries(STATUSES).map(([value, label]) => ({ value, label }))]}
+              value={status}
+              onChange={setStatus}
+            />
+            {projects.length ? (
+              <FilterChip
+                icon={ProjectIcon}
+                name="Project"
+                items={[{ value: "all", label: "All projects" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+                value={project}
+                onChange={setProject}
+              />
+            ) : null}
+          </FilterBar>
         ) : null}
+        {shown.length ? (
+          <div className="space-y-7">
+            {byDay(shown).map(([label, list]) => (
+              <Section key={label} label={label}>
+                <Group>
+                  {list.map((e) => (
+                    <Row
+                      key={e.id}
+                      icon={iconOf(e)}
+                      title={
+                        <span className="flex items-center gap-2">
+                          {e.status === "failure" ? (
+                            <Badge tone="danger">Failed</Badge>
+                          ) : e.status === "warning" ? (
+                            <Badge tone="warning">Warning</Badge>
+                          ) : null}
+                          <span className="truncate">{e.title}</span>
+                        </span>
+                      }
+                      subtitle={
+                        <LabelRow>
+                          {[e.actor.name, e.target.label]
+                            .filter(Boolean)
+                            .map((x, i) => (i ? <Badge key={i}>{x}</Badge> : <span key={i}>{x}</span>))}
+                        </LabelRow>
+                      }
+                      right={
+                        <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
+                          {clockTime(e.at)}
+                        </span>
+                      }
+                      onClick={() => setOpen(e)}
+                    />
+                  ))}
+                </Group>
+              </Section>
+            ))}
+          </div>
+        ) : (
+          <Group>
+            <Row icon={ClockCounterClockwiseIcon} title={all.length ? "No events match" : "Nothing yet"} />
+          </Group>
+        )}
       </div>
-
-      {shown.length ? (
-        byDay(shown).map(([label, list]) => (
-          <Section key={label} label={label}>
-            <Group>
-              {list.map((e) => (
-                <Row
-                  key={e.id}
-                  icon={iconOf(e)}
-                  title={
-                    <span className="flex items-center gap-2">
-                      {e.status === "failure" ? (
-                        <Badge tone="danger">Failed</Badge>
-                      ) : e.status === "warning" ? (
-                        <Badge tone="warning">Warning</Badge>
-                      ) : null}
-                      <span className="truncate">{e.title}</span>
-                    </span>
-                  }
-                  subtitle={
-                    <LabelRow>
-                      {[e.actor.name, e.target.label]
-                        .filter(Boolean)
-                        .map((x, i) => (i ? <Badge key={i}>{x}</Badge> : <span key={i}>{x}</span>))}
-                    </LabelRow>
-                  }
-                  right={
-                    <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
-                      {clockTime(e.at)}
-                    </span>
-                  }
-                  onClick={() => setOpen(e)}
-                />
-              ))}
-            </Group>
-          </Section>
-        ))
-      ) : (
-        <Group>
-          <Row icon={ClockCounterClockwiseIcon} title={all.length ? "No events match" : "Nothing yet"} />
-        </Group>
-      )}
 
       <Footnotes
         items={[

@@ -1,3 +1,4 @@
+import { GlobeIcon, PlugsIcon, SignpostIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Layered } from "~/components/ui/Layered";
 import { Badge, LabelRow, Status } from "~/components/ui/Badge";
@@ -33,10 +34,9 @@ export function ClusterNetworking({
   const routes = apps.flatMap((a) => a.domains.map((d) => ({ a, d })));
   const lb = c.capabilities.loadBalancer;
   return (
-    <div className="space-y-4">
-      {titled ? (
-        <h2 className="pt-2 text-[15px] font-semibold">{c.name}</h2>
-      ) : null}
+    <div className={titled ? "space-y-3" : undefined}>
+      {titled ? <h2 className="px-1 text-[15px] font-semibold tracking-tight">{c.name}</h2> : null}
+      <div className="space-y-7">
       <Layered bare>
         <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
           {(
@@ -102,7 +102,7 @@ export function ClusterNetworking({
         </div>
       </Layered>
       <ClusterPreviewDomain cluster={c} />
-      <Panel title="HTTP routes">
+      <Panel title={<><SignpostIcon size={14} weight="fill" className="shrink-0" />HTTP routes</>}>
         {routes.length ? (
           <Table>
             <thead>
@@ -137,9 +137,10 @@ export function ClusterNetworking({
           <EmptyState compact title="No HTTP routes" />
         )}
       </Panel>
-      <Panel title="Ports">
+      <Panel title={<><PlugsIcon size={14} weight="fill" className="shrink-0" />Ports</>}>
         <EndpointTable apps={apps} s={s} />
       </Panel>
+      </div>
     </div>
   );
 }
@@ -160,7 +161,7 @@ export function ClusterPreviewDomain({ cluster: c }: { cluster: Cluster }) {
   const valid = HOSTNAME.test(typed);
   const cert = pd?.certificate;
   return (
-    <Panel title="Preview domain">
+    <Panel title={<><GlobeIcon size={14} weight="fill" className="shrink-0" />Preview domain</>}>
       {pd ? (
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -256,7 +257,7 @@ export function ClusterPreviewDomain({ cluster: c }: { cluster: Cluster }) {
               variant="secondary"
               disabled={!admin || !valid || busy}
             >
-              {busy ? "Saving…" : "Save"}
+              Save
             </Button>
           </div>
           <p className="text-[12px] text-muted-foreground">

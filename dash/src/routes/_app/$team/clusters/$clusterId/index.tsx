@@ -1,7 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { useState } from "react";
-import { ArrowsClockwiseIcon, GraphicsCardIcon } from "@phosphor-icons/react";
+import {
+  ArrowsClockwiseIcon,
+  ChartLineUpIcon,
+  ClockCounterClockwiseIcon,
+  ClockIcon,
+  GraphicsCardIcon,
+} from "@phosphor-icons/react";
 import { ClusterCommandDialog } from "~/components/pyo/AgentInstall";
 import { Badge, LabelRow, Facts } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
@@ -9,8 +15,9 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ActivityRows } from "~/components/pyo/widgets";
 import { PlaceFlags } from "~/components/ui/Flag";
-import { Select } from "~/components/ui/Field";
-import { Callout, Panel } from "~/components/ui/Panel";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Group, Section } from "~/components/ui/Grouped";
+import { Callout } from "~/components/ui/Panel";
 import { placesOf } from "~/lib/pyo/location";
 import { gpuSummary } from "~/lib/pyo/format";
 import { plural, portsTakenText } from "~/lib/pyo/format";
@@ -51,7 +58,7 @@ function ClusterOverview() {
     .filter((e) => e.clusterId === c.id)
     .slice(0, 8);
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <ClusterCommandDialog
         cluster={c}
         open={showCommand}
@@ -97,82 +104,74 @@ function ClusterOverview() {
         </Callout>
       ) : null}
 
-      <StatGrid cols="grid-cols-2 lg:grid-cols-4">
-        <StatTile
-          label="Servers online"
-          value={`${sum.readyServers}/${sum.servers}`}
-          sub={`${sum.controlPlane} main`}
-          tone={sum.readyServers < sum.servers ? "warning" : undefined}
-        />
-        <StatTile
-          label="Services"
-          value={services.length}
-          sub={`${running} running`}
-          tone={running < services.length ? "warning" : undefined}
-        />
-        <StatTile
-          label="Workloads"
-          value={sum.workloads}
-          sub={
-            <LabelRow>
-              {`${sum.unhealthyWorkloads} unhealthy`}
-              <Badge>{`${sum.pods} containers`}</Badge>
-            </LabelRow>
-          }
-          tone={sum.unhealthyWorkloads ? "warning" : undefined}
-        />
-        <StatTile
-          label={places.length === 1 ? "Region" : "Regions"}
-          value={
-            <span className="flex items-center gap-2">
-              <PlaceFlags places={places.map((p) => p.location)} size={26} />
-              {places.length > 1 ? places.length : null}
-            </span>
-          }
-          sub={plural(nodes.length, "server")}
-        />
-      </StatGrid>
-      {gpuSummary(nodes) ? (
-        <p className="-mt-5 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-          <GraphicsCardIcon size={14} aria-hidden />
-          GPUs:<Facts parts={gpuSummary(nodes)!} />
-          {nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0) ? (
-            <Badge>{`${nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0)} in use`}</Badge>
-          ) : null}
-        </p>
-      ) : null}
-
-      <section aria-labelledby="usage-h" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="usage-h" className="text-[15px] font-semibold">
-            Usage
-          </h2>
-          <div className="w-40 sm:w-44">
-            <Select
-              value={range}
-              onChange={(e) => setRange(e.target.value)}
-              aria-label="Time range"
-              heading="Time range"
-            >
-              {RANGES.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </div>
-        {c.status === "unreachable" ? (
-          <p className="text-[12.5px] text-muted-foreground">
-            No new samples while unreachable.
+      <div className="space-y-2">
+        <StatGrid cols="grid-cols-2 lg:grid-cols-4">
+          <StatTile
+            label="Servers online"
+            value={`${sum.readyServers}/${sum.servers}`}
+            sub={`${sum.controlPlane} main`}
+            tone={sum.readyServers < sum.servers ? "warning" : undefined}
+          />
+          <StatTile
+            label="Services"
+            value={services.length}
+            sub={`${running} running`}
+            tone={running < services.length ? "warning" : undefined}
+          />
+          <StatTile
+            label="Workloads"
+            value={sum.workloads}
+            sub={
+              <LabelRow>
+                {`${sum.unhealthyWorkloads} unhealthy`}
+                <Badge>{`${sum.pods} containers`}</Badge>
+              </LabelRow>
+            }
+            tone={sum.unhealthyWorkloads ? "warning" : undefined}
+          />
+          <StatTile
+            label={places.length === 1 ? "Region" : "Regions"}
+            value={
+              <span className="flex items-center gap-2">
+                <PlaceFlags places={places.map((p) => p.location)} size={26} />
+                {places.length > 1 ? places.length : null}
+              </span>
+            }
+            sub={plural(nodes.length, "server")}
+          />
+        </StatGrid>
+        {gpuSummary(nodes) ? (
+          <p className="flex items-center gap-1.5 px-1 text-[12.5px] text-muted-foreground">
+            <GraphicsCardIcon size={14} aria-hidden />
+            <Facts parts={gpuSummary(nodes)!} />
+            {nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0) ? (
+              <Badge>{`${nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0)} in use`}</Badge>
+            ) : null}
           </p>
         ) : null}
-        <ServerMetrics team={c.teamId} cluster={c.id} range={range} inCluster />
+      </div>
+
+      <section aria-labelledby="usage-h" className="space-y-2">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 px-1">
+          <h2 id="usage-h" className="flex items-center gap-2 text-[12.5px] font-medium text-muted-foreground">
+            <ChartLineUpIcon size={14} weight="fill" className="shrink-0" />
+            Usage
+          </h2>
+          <FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />
+        </div>
+        {c.status === "unreachable" ? (
+          <p className="px-1 text-[12.5px] text-muted-foreground">No new samples while unreachable.</p>
+        ) : null}
+        <div className="space-y-7">
+          <ServerMetrics team={c.teamId} cluster={c.id} range={range} inCluster />
+        </div>
       </section>
 
-      <Panel title="Recent events">
-        <ActivityRows events={events} emptyTitle="Nothing happened here yet" />
-      </Panel>
+      <Section label="Recent events" icon={ClockCounterClockwiseIcon}>
+        <Group>
+          <ActivityRows events={events} emptyTitle="Nothing happened here yet" />
+        </Group>
+      </Section>
     </div>
   );
 }

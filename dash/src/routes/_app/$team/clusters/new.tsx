@@ -350,7 +350,7 @@ function HetznerCluster({
                 disabled={!name || !!nameError || !price || !s.tailscale || busy || !!made}
                 onClick={() => setConfirming(true)}
               >
-                {busy ? "Creating…" : price ? `Create for ${price}/mo` : "Pick a server type"}
+                {busy ? "Creating" : price ? `Create for ${price}/mo` : "Pick a server type"}
               </Button>
               <ConfirmDialog
                 open={confirming}

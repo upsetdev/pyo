@@ -1,27 +1,21 @@
 import { Sparkline } from "~/components/charts/Charts";
-import { GlobeIcon, PlusIcon, SortAscendingIcon } from "@phosphor-icons/react";
+import { CircleHalfIcon, GlobeIcon, PlusIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DomainKind, DomainLock, DomainMark, DomainNote } from "~/components/pyo/DomainState";
 import { TimeAgo } from "~/components/pyo/common";
 import { AppLink } from "~/components/ui/AppLink";
 import { Badge, LabelRow, TitleCount } from "~/components/ui/Badge";
-import { FilterChip } from "~/components/ui/FilterChip";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip, SortChip } from "~/components/ui/FilterChip";
 import { GroupedPage } from "~/components/ui/Grouped";
 import { Button } from "~/components/ui/Button";
 import { AddDomainDialog } from "~/components/pyo/AddDomainDialog";
 import { EmptyState, Panel } from "~/components/ui/Panel";
-import {
-  FilterChips,
-  SearchInput,
-  Table,
-  Td,
-  Th,
-  Tr,
-} from "~/components/ui/Table";
+import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { onlyRedirects, redirectTarget } from "~/components/pyo/DomainRules";
 import { fetchDomainTraffic } from "~/lib/pyo/backend";
-import { compact } from "~/lib/pyo/format";
+import { compact, plural } from "~/lib/pyo/format";
 import { hostsOf } from "~/lib/pyo/hosts";
 import { currentSlug } from "~/lib/pyo/paths";
 import { useQuery } from "~/lib/pyo/query";
@@ -98,52 +92,37 @@ function Domains() {
       wide
       title={rows.length ? <TitleCount n={rows.length}>Domains</TitleCount> : "Domains"}
       actions={
-        <>
-          {rows.length ? (
-            <>
-              <SearchInput
-                size="toolbar"
-                value={q}
-                onChange={setQ}
-                shortcut="/"
-                placeholder="Search"
-                label="Search by domain, service or project"
-                className="w-48"
-              />
-              <FilterChip
-                icon={SortAscendingIcon}
-                label={SORTS[sort]}
-                active={false}
-                menuLabel="Sort by"
-                items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
-                value={sort}
-                onChange={(v) => setSort(v as typeof sort)}
-              />
-            </>
-          ) : null}
-          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
-            <PlusIcon size={13} weight="bold" /> Add domain
-          </Button>
-        </>
+        <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+          <PlusIcon size={13} weight="bold" /> Add domain
+        </Button>
       }
     >
       {rows.length ? (
         <div className="space-y-2">
-          {waiting ? (
-            <FilterChips
-              label="Show"
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { value: "all", label: "All", count: rows.length },
-                {
-                  value: "waiting",
-                  label: "Waiting for DNS",
-                  count: waiting,
-                },
-              ]}
-            />
-          ) : null}
+          <FilterBar
+            search={{ value: q, onChange: setQ, label: "Search by domain, service or project", shortcut: "/" }}
+            filtering={!!needle || filter !== "all"}
+            count={`${shown.length} of ${plural(rows.length, "domain")}`}
+            onClear={() => {
+              setQ("");
+              setFilter("all");
+            }}
+            right={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+          >
+            {waiting || filter !== "all" ? (
+              <FilterChip
+                icon={CircleHalfIcon}
+                name="Status"
+                label="Waiting for DNS"
+                items={[
+                  { value: "all", label: `All (${rows.length})` },
+                  { value: "waiting", label: `Waiting for DNS (${waiting})` },
+                ]}
+                value={filter}
+                onChange={(v) => setFilter(v as typeof filter)}
+              />
+            ) : null}
+          </FilterBar>
           <Panel>
             <Table fluid>
               <thead>

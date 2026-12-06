@@ -17,12 +17,12 @@ import { useState, type ReactNode } from "react";
 import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
 import { Layered } from "~/components/ui/Layered";
 import { EmptyState, NoMatches, Panel } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
-import { duration, timeAgo } from "~/lib/pyo/format";
+import { duration, plural, timeAgo } from "~/lib/pyo/format";
 import { isActive, STAGE_LABEL } from "~/lib/pyo/simulation";
 import {
   deploymentPath,
@@ -384,25 +384,28 @@ export function DeploymentsTable({
 
   return (
     <Layered bare title={title} action={action}>
-      {filters ? (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <SearchInput
-            value={q}
-            onChange={setQ}
-            placeholder={showService ? "Search by service, branch or ID" : "Search by branch or ID"}
-            label="Search deployments"
-            className="w-full sm:w-64"
-          />
+      {filters && deployments.length ? (
+        <FilterBar
+          search={{
+            value: q,
+            onChange: setQ,
+            label: showService ? "Search deployments by service, branch or ID" : "Search deployments by branch or ID",
+          }}
+          filtering={!!q.trim() || status !== "all"}
+          count={`${rows.length} of ${plural(deployments.length, "deployment")}`}
+          onClear={() => {
+            setQ("");
+            setStatus("all");
+          }}
+        >
           <FilterChip
             icon={CircleHalfIcon}
-            label={STATUS_LABELS[status]}
-            active={status !== "all"}
-            menuLabel="Status"
+            name="Status"
             items={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
             value={status}
             onChange={(v) => setStatus(v as StatusFilter)}
           />
-        </div>
+        </FilterBar>
       ) : null}
       {rows.length ? (
         <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">

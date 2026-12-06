@@ -25,10 +25,10 @@ import {
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Select } from "~/components/ui/Field";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { Menu, type MenuItem } from "~/components/ui/Menu";
-import { Callout, EmptyState } from "~/components/ui/Panel";
+import { Callout, EmptyState, Panel } from "~/components/ui/Panel";
 import {
-  SearchInput,
   sortBy,
   SortTh,
   Table,
@@ -37,7 +37,7 @@ import {
   Tr,
   type Sort,
 } from "~/components/ui/Table";
-import { DNS_LABEL, gib, timeAgo } from "~/lib/pyo/format";
+import { DNS_LABEL, gib, plural, timeAgo } from "~/lib/pyo/format";
 import {
   api,
   clustersIn,
@@ -755,20 +755,20 @@ export function SearchableServiceTable({
   const [q, setQ] = useState("");
   const filtered = apps.filter((a) => !q || a.name.includes(q.toLowerCase()));
   return (
-    <>
-      <div className="border-b border-border px-4 py-2.5">
-        <SearchInput
-          value={q}
-          onChange={setQ}
-          placeholder="Filter by name"
-          className="w-full sm:w-64"
-        />
-      </div>
-      {filtered.length ? (
-        <AppTable apps={filtered} s={s} showProject={showProject} />
-      ) : (
-        <EmptyState compact title="No services match" />
-      )}
-    </>
+    <div className="space-y-2">
+      <FilterBar
+        search={{ value: q, onChange: setQ, label: "Search services by name" }}
+        filtering={!!q}
+        count={`${filtered.length} of ${plural(apps.length, "service")}`}
+        onClear={() => setQ("")}
+      />
+      <Panel>
+        {filtered.length ? (
+          <AppTable apps={filtered} s={s} showProject={showProject} />
+        ) : (
+          <EmptyState compact title="No services match" />
+        )}
+      </Panel>
+    </div>
   );
 }
