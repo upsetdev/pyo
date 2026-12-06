@@ -399,7 +399,7 @@ async fn put(
                 let left = deadline.saturating_duration_since(Instant::now());
                 let Some(wait) = backoff(tries, left) else {
                     return Err(WriteFailed::Other(anyhow::anyhow!(
-                        "couldn't update {kind} {name} in {} minutes: {e}. The API server may be overloaded; this is tried again later",
+                        "couldn't update {kind} {name} in {} minutes: {e}. The API server may be overloaded. This is tried again later",
                         BUDGET.as_secs() / 60
                     )));
                 };
@@ -567,7 +567,7 @@ pub async fn refresh(
             Err(failed) => {
                 let why = match failed {
                     WriteFailed::Missing => {
-                        format!("this cluster has no admission policy for the agent; {RERUN}")
+                        format!("this cluster has no admission policy for the agent: {RERUN}")
                     }
                     WriteFailed::Refused(e) => format!("couldn't update {kind} {name}: {e}"),
                     WriteFailed::Other(e) => format!("{e:#}"),

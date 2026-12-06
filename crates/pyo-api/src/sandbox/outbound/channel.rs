@@ -468,7 +468,7 @@ async fn take(
             .bind(&ids)
             .execute(&mut *c)
             .await?;
-            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Commands can't be signed right now."))
+            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Pyo's signer couldn't sign the commands. They went back to the queue."))
         }
     }
 }
@@ -660,7 +660,7 @@ pub async fn sweep(db: &sqlx::PgPool) -> sqlx::Result<()> {
             AND coalesce(last_report_at, joined_at, created_at) < now() - make_interval(secs => $2)
           RETURNING id",
     )
-    .bind("No report from the server for a while.")
+    .bind("No report from the server for over 60 seconds.")
     .bind(super::super::runner::UNREACHABLE_SECS as f64)
     .fetch_all(db)
     .await?;

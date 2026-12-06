@@ -325,7 +325,7 @@ async fn run_check(s: &AppState, cluster_id: &str, check: ImportCheck) -> ApiRes
                 .await;
             return Err(ApiError::new(
                 StatusCode::GATEWAY_TIMEOUT,
-                "The cluster didn't finish checking in time. Is its agent connected?",
+                "The cluster didn't finish checking in time. Check that its agent is connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -644,7 +644,7 @@ async fn plan(
                 )
             } else {
                 format!(
-                    "Couldn't tell whether {} is empty. Is it running?",
+                    "Couldn't tell whether {} is empty. Check that it's running, then try again.",
                     into.name
                 )
             }));
@@ -1665,7 +1665,7 @@ struct ClusterStore {
 fn agent_gone() -> ApiError {
     ApiError::new(
         StatusCode::GATEWAY_TIMEOUT,
-        "The cluster's agent didn't answer. Is the server online? Try again.",
+        "The cluster's agent didn't answer. Check that the server is online, then try again.",
     )
 }
 
@@ -1985,7 +1985,7 @@ async fn on_cluster(
     if !crate::bundles::databases_current(tx, cluster_id).await? {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Pyo is updating databases on this cluster. Try again in a few minutes.",
+            "Pyo is updating databases on this cluster. Try again once the update finishes.",
         ));
     }
     Ok(())

@@ -88,7 +88,7 @@ impl NoServer {
             }
             NoServer::NoTemplate(t) => format!("No sandbox server has the template {t} yet."),
             NoServer::Full => {
-                "Every sandbox server is full. Try again soon, or add a server.".into()
+                "Every sandbox server is full. Try again once a sandbox ends, or add a server.".into()
             }
         }
     }

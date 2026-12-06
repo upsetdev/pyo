@@ -273,7 +273,7 @@ async fn mail_invite(
                 // The link's secret waits in the job sealed (when there's a key).
                 let sealed = invite.map(|t| s.sealer.seal(t).unwrap_or_else(|_| t.to_owned()));
                 crate::jobs::enqueue(&mut **tx, "email.invite", json!({ "teamId": team_id, "email": email, "role": role, "inviter": user.name, "hasAccount": invite.is_none(), "invite": sealed })).await?;
-                json!({ "ok": true, "emailed": false, "emailError": format!("The invite email didn't send ({}). Pyo keeps retrying.", smtp_error(&e)), "link": link })
+                json!({ "ok": true, "emailed": false, "emailError": format!("The invite email didn't send ({}). Pyo tries again up to 8 times over about an hour.", smtp_error(&e)), "link": link })
             }
         },
     )
@@ -626,7 +626,9 @@ fn client_id(id: &str, prefix: &str) -> ApiResult<()> {
     if valid_client_id(id, prefix) {
         Ok(())
     } else {
-        Err(ApiError::bad_request(format!("Invalid {prefix} id.")))
+        Err(ApiError::bad_request(format!(
+            "An id here is {prefix}_ and 4 to 40 lowercase letters, digits, dashes or underscores."
+        )))
     }
 }
 
@@ -1500,7 +1502,7 @@ async fn save_server_tags(
 /// one that the cluster is still deleting.
 fn name_taken_message(name: &str, deleting: bool) -> String {
     if deleting {
-        format!("{name} is still being deleted. Try again in a few seconds.")
+        format!("{name} is still being deleted. Try again once it's gone, or pick another name.")
     } else {
         format!("This project already has a service called {name}.")
     }
@@ -1537,7 +1539,7 @@ fn require_location(location: &str) -> ApiResult<String> {
         return Ok(l);
     }
     if city.chars().count() > 80 {
-        return Err(ApiError::bad_request("The city name is too long."));
+        return Err(ApiError::bad_request("A city name is 80 characters at most."));
     }
     let cc = cc.to_ascii_uppercase();
     Ok(if city.is_empty() {
@@ -1742,7 +1744,7 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
     if spec["workloadKind"] == json!("CronJob") {
         check_schedule(spec["schedule"].as_str().unwrap_or(""))?;
         if spec["command"].as_str().is_some_and(|c| c.len() > 4096) {
-            return Err(ApiError::bad_request("That command is too long."));
+            return Err(ApiError::bad_request("A cron job's command is 4096 bytes at most."));
         }
         if spec["domains"].as_array().is_some_and(|d| !d.is_empty()) {
             return Err(ApiError::bad_request(
@@ -1769,7 +1771,7 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
     }
     if name.starts_with(pyo_proto::PUBLIC_SERVICE_PREFIX) {
         return Err(ApiError::bad_request(format!(
-            "Service names can't start with {}; Pyo uses those names itself.",
+            "Service names can't start with {}. Pyo uses those names itself.",
             pyo_proto::PUBLIC_SERVICE_PREFIX
         )));
     }
@@ -3879,7 +3881,7 @@ fn key_allows(user: &User, op: &Op) -> ApiResult<()> {
         }
         // A new team would be outside the key's teams.
         KeyAccess::Full if k.teams.is_some() && matches!(op, Op::CreateTeam { .. }) => Err(
-            ApiError::forbidden("This API key is limited to some teams, so it can't create teams."),
+            ApiError::forbidden("This API key works only in the teams picked for it, so it can't create teams."),
         ),
         _ => Ok(()),
     }
@@ -6587,7 +6589,7 @@ async fn apply(
                 (0, _) => format!("Deleted project {name}"),
                 (_, true) => format!("Deleted project {name} and its volumes"),
                 (_, false) => format!(
-                    "Deleted project {name}; kept its volumes {}",
+                    "Deleted project {name}. Kept its volumes {}",
                     volumes.join(", ")
                 ),
             };
@@ -10025,7 +10027,7 @@ pub async fn fetch_service_logs(
         if tokio::time::Instant::now() > deadline {
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster's agent didn't answer in time. Is it connected?",
+                "The cluster's agent didn't answer in time. Check that it's connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -10610,7 +10612,7 @@ pub(crate) async fn create_service(
 ) -> ApiResult<()> {
     let id = service["id"].as_str().unwrap_or("").to_owned();
     if !crate::ids::valid_client_id(&id, "svc") {
-        return Err(ApiError::bad_request("Invalid service id."));
+        return Err(ApiError::bad_request("A service id is svc_ and 4 to 40 lowercase letters, digits, dashes or underscores."));
     }
     if let Some(d) = deployment_id {
         client_id(d, "dpl")?;
@@ -11001,7 +11003,7 @@ mod op_name_tests {
     fn a_name_still_being_deleted_says_so() {
         assert_eq!(
             super::name_taken_message("web", true),
-            "web is still being deleted. Try again in a few seconds."
+            "web is still being deleted. Try again once it's gone, or pick another name."
         );
         assert_eq!(
             super::name_taken_message("web", false),

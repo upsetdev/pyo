@@ -254,11 +254,11 @@ async fn locate(client: &Client, node: &str, url: Option<&str>) -> anyhow::Resul
                 "Succeeded" => {
                     let out = pods.logs(&name, &LogParams::default()).await?;
                     return parse_trace(&out).ok_or_else(|| {
-                        anyhow::anyhow!("no public or Tailscale address found (no internet access from this server?)")
+                        anyhow::anyhow!("no public or Tailscale address found. Check that this server can reach the internet")
                     });
                 }
                 "Failed" => {
-                    anyhow::bail!("the lookup failed (no internet access from this server?)")
+                    anyhow::bail!("the lookup failed. Check that this server can reach the internet")
                 }
                 _ => {}
             }

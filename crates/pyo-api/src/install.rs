@@ -506,7 +506,7 @@ pub const GATEWAY_KEPT: &str = "This cluster's install is older than Pyo's. Pyo 
 /// refresh brought the admission policy and the image pins, and couldn't
 /// write those roles): shown with its "Update needed", and by the features
 /// that wait for them.
-pub const ROLES: &str = "This cluster's agent needs an update for some features. Run the command under Refresh this cluster in the cluster's settings.";
+pub const ROLES: &str = "This cluster's agent is missing roles that newer Pyo features need. Run the command under Refresh this cluster in the cluster's settings.";
 
 /// Whether the system bundles (the databases system, the WAF, Pyo Static)
 /// can be installed and updated on a cluster whose install is in `state`:

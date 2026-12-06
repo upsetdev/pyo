@@ -262,7 +262,7 @@ async fn run_upgrader(client: &Client, spec: &UpgradeSpec) -> anyhow::Result<Val
                     anyhow::bail!("The upgrader couldn't start, so nothing was changed. {PULL_LIMIT}");
                 }
                 anyhow::bail!(
-                    "The upgrader couldn't start ({why}), so nothing was changed. Can this cluster pull {}?",
+                    "The upgrader couldn't start ({why}), so nothing was changed. Check that this cluster can pull {}.",
                     spec.image
                 );
             }
@@ -335,7 +335,7 @@ fn pull_limit_hit(message: &str) -> bool {
 
 /// Docker Hub's pull limit, in plain words. Pyo's own images come from it
 /// only when ghcr.io fails (registries.yaml); the others always do.
-pub const PULL_LIMIT: &str = "Docker Hub's pull limit for this server's address is used up. Wait a while and try again, or add a Docker Hub login to the server's registries.yaml (see Pyo's install docs).";
+pub const PULL_LIMIT: &str = "Docker Hub's pull limit for this server's address is used up. Without a login, Docker Hub allows 100 pulls in 6 hours. Try again within 6 hours, or add a Docker Hub login to the server's registries.yaml (see Pyo's install docs).";
 
 /// A waiting container's reason and message, as the upgrader says it:
 /// Docker Hub's limit in plain words, anything else as Kubernetes says it.
@@ -584,7 +584,7 @@ fn prepare(objects: &[Value]) -> anyhow::Result<Vec<(ApiResource, String, Value)
         let ns = o["metadata"]["namespace"].as_str().unwrap_or(NS);
         if ns != NS {
             anyhow::bail!(
-                "the release has an object in namespace {ns}; the upgrader only changes {NS}"
+                "the release has an object in namespace {ns}, and the upgrader only changes {NS}"
             );
         }
         o["metadata"]["namespace"] = json!(NS);
@@ -662,7 +662,7 @@ pub async fn upgrade(client: &Client, release: &Release) -> Result<(), Failure> 
             };
             if let Err(e) = waited {
                 log(&format!(
-                    "{} {name} didn't become ready: {e}; putting back what was running",
+                    "{} {name} didn't become ready: {e}. Putting back what was running",
                     ar.kind
                 ));
                 let restored = restore(client, &saved).await;
@@ -936,7 +936,7 @@ mod tests {
     fn docker_hubs_pull_limit_is_said_plainly() {
         let hub = "failed to pull and unpack image \"docker.io/library/registry:3.1.2@sha256:82f6\": failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://registry-1.docker.io/v2/library/registry/manifests/sha256:82f6: 429 Too Many Requests - Server message: toomanyrequests: You have reached your unauthenticated pull rate limit. https://www.docker.com/increase-rate-limit";
         assert_eq!(waiting_reason("ErrImagePull".into(), Some(hub.into())), PULL_LIMIT);
-        assert!(PULL_LIMIT.contains("Wait a while") && PULL_LIMIT.contains("Docker Hub login"));
+        assert!(PULL_LIMIT.contains("6 hours") && PULL_LIMIT.contains("Docker Hub login"));
         assert!(!PULL_LIMIT.contains(';') && !PULL_LIMIT.contains(" - "));
         let gone = "failed to resolve reference \"ghcr.io/upsetdev/pyo-agent@sha256:00\": not found";
         assert_eq!(

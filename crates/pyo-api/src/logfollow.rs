@@ -220,7 +220,7 @@ async fn arrived(s: &AppState, id: &str, recv: oneshot::Receiver<WebSocket>) -> 
 /// The agent didn't dial back: the reader is told.
 async fn no_agent(mut reader: WebSocket) {
     let frame = LogFrame::Error {
-        message: "The cluster's agent didn't answer. Is the server online?".into(),
+        message: "The cluster's agent didn't answer. Check that the server is online, then try again.".into(),
     };
     let _ = reader
         .send(Message::text(

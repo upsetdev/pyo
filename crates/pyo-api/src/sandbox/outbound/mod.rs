@@ -103,7 +103,7 @@ pub fn tailnet_url(tailnet_name: &str) -> String {
 }
 
 /// Why commands can't be signed.
-pub const NO_SIGNER: &str = "Pyo can't sign commands for sandbox servers right now.";
+pub const NO_SIGNER: &str = "Pyo has no key to sign sandbox server commands. PYO_SECRET_KEY isn't set, or the key didn't load when the API started (its log says why).";
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -341,7 +341,7 @@ async fn place(
         };
     };
     if !crate::ids::valid_client_id(id, "sbs") {
-        return Err(ApiError::bad_request("Invalid sbs id."));
+        return Err(ApiError::bad_request("A sandbox server id is sbs_ and 4 to 40 lowercase letters, digits, dashes or underscores."));
     }
     // Whoever has the id, in any team: read outside the request's own.
     let has: Option<(Option<String>, bool, String)> = sqlx::query_as(
@@ -959,7 +959,7 @@ impl Refusal {
                 "This server isn't on your team's tailnet. Join it with the key in the command.".into()
             }
             Refusal::NotSeen => {
-                "Your tailnet doesn't list this server yet. Pyo checks again in a few seconds.".into()
+                "Your tailnet doesn't list this server yet. The server asks again every 5 seconds.".into()
             }
         }
     }

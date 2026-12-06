@@ -154,7 +154,7 @@ async fn start(
 async fn start_login(db: &PgPool, b: &StartBody) -> ApiResult<(String, String)> {
     if b.challenge.len() != 64 || !b.challenge.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(ApiError::bad_request(
-            "Invalid login request. Run pyo login again.",
+            "The login request's challenge isn't 64 hex characters. Run pyo login again.",
         ));
     }
     let days = cli_key_days(b.expires.as_deref())?;

@@ -165,7 +165,7 @@ pub async fn sync(agent: &crate::Agent, sync: FirewallSync) -> anyhow::Result<St
     }
     let done = match skipped {
         0 => format!("Firewall applied to {n} service(s)"),
-        _ => format!("Firewall applied to {n} service(s); {skipped} no longer here"),
+        _ => format!("Firewall applied to {n} service(s). Skipped {skipped} that are gone"),
     };
     if !failed.is_empty() {
         anyhow::bail!("{done}. It couldn't be applied to {}", failed.join(". "));
