@@ -224,7 +224,7 @@ function CloudSetup({ id, name }: { id: string; name: string }) {
           </p>
         )}
         {server && ready ? (
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
             <CheckCircleIcon size={16} weight="fill" className="text-success" />
             <span className="min-w-0 flex-1">
               <span className="font-medium">{server.name}</span> runs sandboxes.

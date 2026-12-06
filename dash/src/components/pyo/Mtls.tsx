@@ -253,7 +253,7 @@ function Affected({ clusterId }: { clusterId: string }) {
         Applies to {domains.length}{" "}
         {domains.length === 1 ? "domain" : "domains"}
       </p>
-      <ul className="max-h-32 list-rows [--row-min:0] overflow-y-auto rounded-lg border border-border">
+      <ul className="max-h-32 list-rows [--row-min:0] overflow-y-auto rounded-xl border border-frame-border bg-foreground/[0.04]">
         {domains.map((d) => (
           <li
             key={d.hostname}

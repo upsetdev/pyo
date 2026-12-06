@@ -226,7 +226,7 @@ function Lines({ items, tone }: { items: string[]; tone: "done" | "todo" | "plan
 function Diff({ lines }: { lines: string[] }) {
   if (!lines.length) return null;
   return (
-    <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-[11.5px] leading-5">
+    <pre className="max-h-56 overflow-auto rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2 font-mono text-[11.5px] leading-5">
       {lines.map((l, i) => (
         <div key={i} className={l.startsWith("+") ? "text-success" : "text-destructive"}>
           {l}
@@ -334,7 +334,7 @@ function PublicDashboard() {
   const onTailnet = !!s.tailscale?.dashboard;
   const locked = pd.possible && pd.open && !onTailnet;
   return (
-    <div className="rounded-lg border border-border px-3 py-2.5">
+    <div className="rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
       <Switch
         checked={pd.possible && pd.open}
         disabled={!pd.possible || locked}
@@ -439,7 +439,7 @@ function ClusterList({ ts, admin }: { ts: TeamTailscale; admin: boolean }) {
   if (!ts.clusters.length) return null;
   return (
     <DialogSection title="Clusters">
-      <ul className="list-rows rounded-lg border border-border">
+      <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
         {ts.clusters.map((row) => {
           const c = s.clusters.find((x) => x.id === row.id);
           if (!c) return null;
@@ -904,7 +904,7 @@ export function TailscaleDialog({ onClose }: { onClose: () => void }) {
         <ConsoleTodo ts={ts} />
         {host && installation?.suffix && (installation.dashboardName || installation.registryName || installation.sandboxesName) ? (
           <DialogSection title="Names on your tailnet">
-            <ul className="list-rows rounded-lg border border-border">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
               <NameRow kind="dashboard" label="Dashboard" />
               <NameRow kind="registry" label="Registry" />
               <NameRow kind="sandboxes" label="Sandboxes" />

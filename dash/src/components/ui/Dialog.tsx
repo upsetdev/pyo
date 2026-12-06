@@ -12,15 +12,18 @@ import { Button } from "./Button";
 // provides the top layer, focus containment, Escape to close and inert
 // background. Focus handling is below.
 //
-// Layered like the dashboard's sections (ui/Layered): title and buttons on
-// a tinted frame, the content on a card inside it. The frame's tint is laid
-// over the canvas color so the page doesn't show through.
+// Flat, like a page and a menu: one surface in the page's color with a
+// hairline edge. The title, then the content straight on it (fields, text,
+// or groups as in Grouped.tsx), then the buttons under a divider.
 
-const FRAME = "bg-muted";
-const CARD =
-  "min-h-0 flex-1 overflow-y-auto rounded-[14px] border border-card-border bg-card px-5 py-4 shadow-card";
+/** The popup's surface: the page's color, a hairline edge, the menus' shadow. */
+export const POPUP = "border border-card-border bg-canvas text-foreground shadow-pop outline-none";
+const HEADER = "flex items-start justify-between gap-4 px-5 pb-3 pt-4";
+/** Room on every side for a field's focus ring, which the scroll area would cut. */
+const BODY = "min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1";
+const FOOTER = "flex flex-wrap items-center justify-end gap-2 border-t border-divider px-5 py-3";
 const CLOSE =
-  "-mr-1 rounded-md p-1 text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
+  "-mr-1.5 -mt-0.5 rounded-md p-1 text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
 
 // On open, focus goes to the dialog itself, not into it: screen readers
 // announce it, Escape and the focus trap work, and the first Tab reaches
@@ -93,7 +96,7 @@ export function Dialog({
   width?: string;
   /** A full-screen sheet on phones. */
   fullOnPhone?: boolean;
-  /** Content that brings its own groups (Grouped.tsx): no card around it. */
+  /** Content made of groups (Grouped.tsx): the page's gap between them. */
   bare?: boolean;
 }) {
   const ref = useNativeDialog(open, onClose);
@@ -105,7 +108,7 @@ export function Dialog({
       tabIndex={-1}
       aria-labelledby="dialog-title"
       onClick={(e) => e.target === e.currentTarget && onClose()}
-      className={`m-auto w-[calc(100%-2rem)] ${width} overflow-visible rounded-[22px] outline-none border border-border-strong bg-muted p-0 text-foreground shadow-pop ${phone}`}
+      className={`m-auto w-[calc(100%-2rem)] ${width} overflow-visible rounded-2xl p-0 ${POPUP} ${phone}`}
     >
       {open ? (
         <Body
@@ -118,9 +121,9 @@ export function Dialog({
               : undefined
           }
           noValidate
-          className={`flex max-h-[85dvh] flex-col rounded-[21px] p-1.5 ${FRAME} ${fullOnPhone ? "max-sm:h-full max-sm:max-h-none max-sm:rounded-none" : ""}`}
+          className={`flex max-h-[85dvh] flex-col ${fullOnPhone ? "max-sm:h-full max-sm:max-h-none" : ""}`}
         >
-          <div className="flex items-start justify-between gap-4 px-3.5 pb-3 pt-2.5">
+          <div className={HEADER}>
             <div className="min-w-0">
               <h2
                 id="dialog-title"
@@ -143,18 +146,8 @@ export function Dialog({
               <XIcon size={15} />
             </button>
           </div>
-          {children ? (
-            bare ? (
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">{children}</div>
-            ) : (
-              <div className={CARD}>{children}</div>
-            )
-          ) : null}
-          {footer ? (
-            <div className="flex flex-wrap items-center justify-end gap-2 px-2 pb-1 pt-2.5">
-              {footer}
-            </div>
-          ) : null}
+          {children ? <div className={`${BODY} ${bare ? "space-y-5" : ""}`}>{children}</div> : null}
+          {footer ? <div className={FOOTER}>{footer}</div> : null}
         </Body>
       ) : null}
     </dialog>
@@ -176,7 +169,7 @@ export function Sheet({
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
-  /** Content that brings its own groups (Grouped.tsx): no card around it. */
+  /** Content made of groups (Grouped.tsx): the page's gap between them. */
   bare?: boolean;
 }) {
   const ref = useNativeDialog(open, onClose);
@@ -186,11 +179,11 @@ export function Sheet({
       tabIndex={-1}
       aria-labelledby="sheet-title"
       onClick={(e) => e.target === e.currentTarget && onClose()}
-      className="sheet fixed outline-none inset-y-0 left-auto right-0 m-0 h-dvh max-h-dvh w-full max-w-md border-l border-border-strong bg-canvas p-0 text-foreground shadow-pop"
+      className="sheet fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-dvh w-full max-w-md border-l border-card-border bg-canvas p-0 text-foreground shadow-pop outline-none"
     >
       {open ? (
-        <div className={`flex h-full flex-col p-1.5 ${FRAME}`}>
-          <div className="flex items-start justify-between gap-4 px-3.5 pb-3 pt-2.5">
+        <div className="flex h-full flex-col">
+          <div className={HEADER}>
             <div className="min-w-0">
               <h2
                 id="sheet-title"
@@ -213,16 +206,8 @@ export function Sheet({
               <XIcon size={15} />
             </button>
           </div>
-          {bare ? (
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-1 pb-2 pt-1">{children}</div>
-          ) : (
-            <div className={CARD}>{children}</div>
-          )}
-          {footer ? (
-            <div className="flex items-center justify-end gap-2 px-2 pb-1 pt-2.5">
-              {footer}
-            </div>
-          ) : null}
+          <div className={`${BODY} ${bare ? "space-y-5" : ""}`}>{children}</div>
+          {footer ? <div className={FOOTER}>{footer}</div> : null}
         </div>
       ) : null}
     </dialog>

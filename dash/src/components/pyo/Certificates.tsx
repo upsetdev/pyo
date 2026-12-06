@@ -452,7 +452,7 @@ export function PickCertificateDialog({
       }
     >
       {matching.length ? (
-        <ul className="list-rows overflow-hidden rounded-lg border border-border">
+        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
           {matching.map((c) => {
             const e = expiry(c);
             const current =

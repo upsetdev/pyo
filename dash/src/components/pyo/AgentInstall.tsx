@@ -18,7 +18,7 @@ export function agentInstallCommand(token: string) {
 /** A command to copy and run. */
 export function Command({ value }: { value: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3">
+    <div className="flex items-start gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] p-3">
       <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-foreground">
         {value}
       </code>

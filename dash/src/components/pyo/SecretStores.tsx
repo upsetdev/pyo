@@ -489,7 +489,7 @@ export function SecretImports({ app }: { app: Application }) {
           Read on each deploy. Variables above win.
         </p>
         {imports.length ? (
-          <ul className="list-rows rounded-lg border border-border">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
             {imports.map((i) => (
               <li
                 key={`${i.storeId}:${i.path}`}

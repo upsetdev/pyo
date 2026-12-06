@@ -208,7 +208,7 @@ export function RemoveServerDialog({
             </Callout>
           ) : null}
           {!c.blocked ? (
-            <ul className="list-rows rounded-lg border border-border">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
               <Row
                 label="Services that move"
                 value={c.moving.length ? names(c.moving) : "None"}

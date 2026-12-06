@@ -1,6 +1,7 @@
 import { CircleNotchIcon, XIcon } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { LogoTile } from "~/components/pyo/IntegrationDialog";
+import { POPUP } from "~/components/ui/Dialog";
 
 /** A payment provider's checkout in a dialog over the page, which shows
  * blurred behind it. Only the close button or Escape closes it, never a
@@ -52,9 +53,9 @@ export function PayDialog({
       ref={ref}
       tabIndex={-1}
       aria-labelledby="pay-title"
-      className="pay-dialog m-auto max-h-none w-[calc(100%-1.5rem)] max-w-[440px] overflow-visible rounded-[22px] border border-border-strong bg-muted p-0 text-foreground shadow-pop outline-none"
+      className={`pay-dialog m-auto max-h-none w-[calc(100%-1.5rem)] max-w-[440px] overflow-visible rounded-2xl p-0 ${POPUP}`}
     >
-      <div className="flex flex-col rounded-[21px] bg-muted p-1.5">
+      <div className="flex flex-col p-1.5">
         <div className="flex items-center justify-between gap-4 px-3.5 pb-2.5 pt-2">
           <h2 id="pay-title" className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
             <LogoTile icon={icon} size="sm" />
@@ -69,7 +70,7 @@ export function PayDialog({
             <XIcon size={15} />
           </button>
         </div>
-        <div className="relative h-[min(680px,calc(100dvh-5.5rem))] overflow-hidden rounded-[14px] border border-card-border bg-white shadow-card">
+        <div className="relative h-[min(680px,calc(100dvh-5.5rem))] overflow-hidden rounded-xl border border-frame-border bg-white">
           <CircleNotchIcon
             size={18}
             aria-hidden

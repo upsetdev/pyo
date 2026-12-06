@@ -508,7 +508,7 @@ export function TryIt({ rule, action, me }: { rule: TestRule; action: WafAction;
   const hit = rule.conditions.length ? matches(rule, { method, host: "", uri: path || "/", headers: { "user-agent": ua }, client: ip.trim(), country }) : false;
   const act = actionOf(action);
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
+    <div className="space-y-3 rounded-xl border border-frame-border bg-foreground/[0.04] p-3">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px]">
         <Input aria-label="Test path" mono value={path} onChange={(e) => setPath(e.target.value)} placeholder="/path?query" />
         <Select aria-label="Test method" value={method} onChange={(e) => setMethod(e.target.value)}>

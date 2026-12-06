@@ -71,7 +71,7 @@ export function Zoomable({
             >
               <div
                 ref={overlay}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-card-border bg-card shadow-2xl"
+                className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-card-border bg-canvas shadow-pop"
               />
             </div>,
             document.body,

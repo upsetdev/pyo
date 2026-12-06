@@ -46,7 +46,7 @@ export function LiveCommand({
     <div className="space-y-2">
       <div
         aria-busy={stale}
-        className={`flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 transition-opacity ${stale ? "pointer-events-none opacity-45" : ""}`}
+        className={`flex items-start gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] p-3 transition-opacity ${stale ? "pointer-events-none opacity-45" : ""}`}
       >
         <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11.5px] leading-[18px] text-foreground">
           {command}

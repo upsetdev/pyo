@@ -392,7 +392,7 @@ function RecoveryCodesDialog({
         </Button>
       }
     >
-      <ol className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-lg border border-border bg-muted/30 px-4 py-3 font-mono text-[13px]">
+      <ol className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-xl border border-frame-border bg-foreground/[0.04] px-4 py-3 font-mono text-[13px]">
         {codes?.map((c) => (
           <li key={c}>{c}</li>
         ))}
