@@ -30,6 +30,25 @@ const dotClass: Record<Tone, string> = {
   progress: "bg-primary text-primary dark:bg-info dark:text-info animate-pulse-dot",
 };
 
+/**
+ * Main text followed by its facts as small labels, instead of "a · b · c":
+ * put the text first, then a <Badge> per fact. Wraps onto a second line
+ * when narrow.
+ */
+export function LabelRow({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span className={`inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${className}`}>
+      {children}
+    </span>
+  );
+}
+
 /** A title with its count as a label beside it: "MySQL" then a "1" badge. */
 export function TitleCount({
   children,
