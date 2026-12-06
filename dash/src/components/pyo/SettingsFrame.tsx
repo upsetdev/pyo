@@ -95,7 +95,7 @@ export function SettingsFrame({
         </div>
       )}
       <div
-        className={`grid min-w-0 items-start gap-7 xl:grid-cols-[minmax(0,680px)_minmax(0,1fr)] ${list ? "max-md:hidden" : ""}`}
+        className={`grid min-w-0 items-start gap-7 ${prompts.length ? "min-[1400px]:grid-cols-[minmax(0,1fr)_280px]" : ""} ${list ? "max-md:hidden" : ""}`}
       >
         <div className="min-w-0 max-w-[680px] space-y-7">{children}</div>
         <AgentPrompts prompts={prompts} />
