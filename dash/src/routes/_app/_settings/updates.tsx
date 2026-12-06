@@ -8,7 +8,6 @@ export const Route = createFileRoute("/_app/_settings/updates")({
     <SettingsSection>
       <ManagedOr
         title="Updates are managed for you"
-        description="Always up to date."
       >
         <UpdatesSection />
       </ManagedOr>
