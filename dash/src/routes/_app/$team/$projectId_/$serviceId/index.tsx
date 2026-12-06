@@ -39,7 +39,7 @@ import { ConnectionsCard, hasPublicPorts } from "~/components/pyo/ConnectionsCar
 import { useState, type ReactNode } from "react";
 import { previousVersion, RollbackDialog, TRIGGER_LABEL } from "~/components/pyo/DeploymentsTable";
 import { deployStatus } from "~/components/pyo/lists";
-import { DeploymentStatusBadge, Dot } from "~/components/ui/Badge";
+import { DeploymentStatusBadge, Dot, Badge } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Meter, Skeleton } from "~/components/ui/Panel";
 import { StatusNote, type NoteTone } from "~/components/ui/StatusNote";
@@ -453,7 +453,7 @@ function Resources({ app, s }: { app: Application; s: PyoState }) {
             {volumes.map((v) => (
               <Usage
                 key={v.id}
-                label={`Storage · ${v.name}`}
+                label={<>Storage <Badge mono>{v.name}</Badge></>}
                 used={(v.usedGi ?? 0) * 1024}
                 max={v.sizeGi * 1024}
                 fmt={mem}
@@ -534,7 +534,7 @@ function Usage({
   max,
   fmt,
 }: {
-  label: string;
+  label: ReactNode;
   used: number;
   max: number;
   fmt: (v: number) => string;
@@ -542,7 +542,7 @@ function Usage({
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between text-[12.5px]">
-        <span className="text-muted-foreground">{label}</span>
+        <span className="inline-flex items-center gap-1.5 text-muted-foreground">{label}</span>
         <span className="tabular-nums">
           {fmt(used)}{" "}
           <span className="text-muted-foreground">/ {fmt(max)}</span>
