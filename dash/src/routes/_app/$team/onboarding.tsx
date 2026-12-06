@@ -100,7 +100,7 @@ function Onboarding() {
   const deployStep = needsBuilder ? 4 : 3;
 
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <div className="flex items-center justify-between">
         <Logo />
         <AppLink

@@ -36,7 +36,7 @@ type Engine = "postgres" | "mysql";
 function ImportPage() {
   const admin = useTeamAdmin();
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader title="Import a database" />
       {admin ? (
         <ImportForm />

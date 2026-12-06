@@ -38,7 +38,7 @@ export const Route = createFileRoute("/_app/$team/clusters/new")({
 
 function AddServers() {
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader
         title="Add cluster"
         description="Connect a server."

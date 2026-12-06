@@ -10,7 +10,7 @@ export const Route = createFileRoute("/_app/api-keys")({
   head: () => ({ meta: seo({ title: "API keys" }) }),
   component: () => (
     <AppShell>
-      <Page width="max-w-3xl">
+      <Page narrow>
         <PageHeader
           title="API keys"
           description="For scripts and CI. A key acts as you."

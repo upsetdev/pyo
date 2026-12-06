@@ -50,7 +50,7 @@ function SettingsLayout() {
       </GroupedPage>
     );
   return (
-    <Page width="max-w-4xl">
+    <Page>
       <div className="space-y-4">
         <PageHeader title={TITLES[pathname] ?? "Settings"} />
         {tabs}

@@ -87,7 +87,7 @@ const PLATFORMS: Record<Platform, { label: string; Mark: (p: { className?: strin
 function PlatformImportPage() {
   const admin = useTeamAdmin();
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <PageHeader title="Import from another platform" />
       {admin ? (
         <ImportFlow />

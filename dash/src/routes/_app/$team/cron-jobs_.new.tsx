@@ -17,7 +17,7 @@ function NewCronJobPage() {
   const back = () =>
     void navigate({ to: "/$team/cron-jobs", params: { team: currentSlug() } });
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader
         title="New cron job"
         description="Runs a command on a schedule."

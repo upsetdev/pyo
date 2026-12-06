@@ -1,6 +1,7 @@
 import { CheckCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Button } from "./Button";
+import { PageFrame } from "./Panel";
 
 // Grouped lists, as in a settings app: a page is a narrow column of
 // sections, each a small label over one rounded group of rows. A row is an
@@ -12,15 +13,6 @@ import { Button } from "./Button";
  * right. Settings and lists are one narrow column. `wide` is for pages
  * that lay their sections side by side (the overview, dashboards).
  */
-/** A page's frame: one of two widths, with the same padding everywhere. */
-export function PageFrame({ wide, children }: { wide?: boolean; children: ReactNode }) {
-  return (
-    <div className={`mx-auto w-full ${wide ? "max-w-[1120px]" : "max-w-[680px]"} px-4 pb-16 pt-8 md:px-6 md:pt-12`}>
-      {children}
-    </div>
-  );
-}
-
 export function GroupedPage({
   title,
   subtitle,

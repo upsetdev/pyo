@@ -9,6 +9,7 @@ import {
   TerminalWindowIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { Facts } from "~/components/ui/Badge";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -34,8 +35,8 @@ import { NewButton } from "~/components/ui/NewButton";
 import {
   EmptyState,
   ErrorState,
-  Metric,
-  MetricStrip,
+  
+  
   Page,
   PageHeader,
   Panel,
@@ -289,29 +290,29 @@ function Usage({
   const memoryUsed = connected.reduce((n, x) => n + (x.capacity?.memoryCommitted ?? 0), 0) / 2 ** 20;
   const offline = servers.filter((x) => x.state === "unreachable").length;
   return (
-    <MetricStrip cols="grid-cols-2 sm:grid-cols-5">
-      <Metric label="Running" value={running} />
-      <Metric label="Paused" value={paused} />
-      <Metric
+    <StatGrid cols="grid-cols-2 sm:grid-cols-5">
+      <StatTile label="Running" value={running} />
+      <StatTile label="Paused" value={paused} />
+      <StatTile
         label="Servers"
         value={`${connected.length} connected`}
         sub={offline ? `${offline} unreachable` : undefined}
       />
-      <Metric
+      <StatTile
         label="CPUs"
         value={`${cpusUsed} of ${cpus}`}
         sub={<Bar value={cpusUsed} max={cpus} />}
       />
-      <Metric
+      <StatTile
         label="Memory"
         value={`${gb(memoryUsed)} of ${gb(memoryMib)} GB`}
         sub={<Bar value={memoryUsed} max={memoryMib} />}
       />
-    </MetricStrip>
+    </StatGrid>
   );
 }
 
-/** A usage bar that fits in a Metric's line (a span, since the line is a <p>). */
+/** A usage bar that fits in a stat tile's line (a span, since the line is one). */
 function Bar({ value, max }: { value: number; max: number }) {
   const r = max > 0 ? Math.min(1, value / max) : 0;
   const color = r > 0.9 ? "bg-destructive" : r > 0.75 ? "bg-warning" : "bg-primary";

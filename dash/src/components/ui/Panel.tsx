@@ -11,6 +11,10 @@ import { Layered, useInLayer } from "./Layered";
 // Layout primitives. Panels are grouped sections: a small label over one
 // flat surface; content inside uses dividers, not more cards.
 
+/**
+ * An item's or page's header: its name at the size every page title has,
+ * a line under it, small facts (`meta`), and its actions on the right.
+ */
 export function PageHeader({
   title,
   description,
@@ -25,22 +29,22 @@ export function PageHeader({
   icon?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-      <div className="flex min-w-0 items-start gap-3">
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      <div className="flex min-w-0 items-center gap-3">
         {icon}
         <div className="min-w-0">
           {/* The extra room on the left keeps a title's hover background, which reaches past
               its text, from being cut. */}
-          <h1 className="-ml-2 truncate pl-2 text-[24px] font-semibold tracking-tight text-foreground">
+          <h1 className="-ml-2 truncate pl-2 text-[17px] font-semibold tracking-tight text-foreground">
             {title}
           </h1>
           {description ? (
-            <p className="mt-0.5 text-[13px] text-muted-foreground">
+            <p className="mt-0.5 text-[12.5px] text-muted-foreground">
               {description}
             </p>
           ) : null}
           {meta ? (
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-muted-foreground">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-muted-foreground">
               {meta}
             </div>
           ) : null}
@@ -53,19 +57,30 @@ export function PageHeader({
   );
 }
 
-export function Page({
-  children,
-  width = "max-w-6xl",
-}: {
-  children: ReactNode;
-  width?: string;
-}) {
+/** A page's frame: one of two widths, with the same padding everywhere. */
+export function PageFrame({ wide, children }: { wide?: boolean; children: ReactNode }) {
   return (
-    <div
-      className={`mx-auto w-full ${width} space-y-8 px-4 py-8 md:px-8 md:py-10`}
-    >
+    <div className={`mx-auto w-full ${wide ? "max-w-[1120px]" : "max-w-[680px]"} px-4 pb-16 pt-8 md:px-6 md:pt-12`}>
       {children}
     </div>
+  );
+}
+
+/**
+ * A page with its own header (PageHeader) and sections: wide for lists,
+ * data and items, `narrow` for forms.
+ */
+export function Page({
+  children,
+  narrow,
+}: {
+  children: ReactNode;
+  narrow?: boolean;
+}) {
+  return (
+    <PageFrame wide={!narrow}>
+      <div className="space-y-7">{children}</div>
+    </PageFrame>
   );
 }
 
@@ -240,56 +255,6 @@ export function Skeleton({ className = "" }: { className?: string }) {
       aria-hidden
       className={`animate-pulse rounded bg-foreground/[0.06] ${className}`}
     />
-  );
-}
-
-/** Compact metric for summary rows: label, value, optional context. */
-export function Metric({
-  label,
-  value,
-  sub,
-  tone,
-}: {
-  label: ReactNode;
-  value: ReactNode;
-  sub?: ReactNode;
-  tone?: "danger" | "warning" | "success";
-}) {
-  const color =
-    tone === "danger"
-      ? "text-destructive"
-      : tone === "warning"
-        ? "text-warning"
-        : tone === "success"
-          ? "text-success"
-          : "text-foreground";
-  return (
-    <div className="min-w-0 px-5 py-4">
-      <p className="truncate text-[12.5px] text-muted-foreground">{label}</p>
-      <p
-        className={`mt-1.5 text-[24px] font-semibold tabular-nums tracking-tight ${color}`}
-      >
-        {value}
-      </p>
-      {sub ? (
-        <p className="truncate text-[11.5px] text-muted-foreground">{sub}</p>
-      ) : null}
-    </div>
-  );
-}
-
-/** Row of metrics separated by dividers inside one panel. */
-export function MetricStrip({
-  children,
-  cols = "grid-cols-2 sm:grid-cols-4",
-}: {
-  children: ReactNode;
-  cols?: string;
-}) {
-  return (
-    <div className={`grid ${cols} gap-px overflow-hidden rounded-xl border border-frame-border bg-divider [&>*]:bg-muted`}>
-      {children}
-    </div>
   );
 }
 

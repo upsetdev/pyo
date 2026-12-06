@@ -32,7 +32,7 @@ import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
-import { EmptyState, Page } from "~/components/ui/Panel";
+import { EmptyState, Page, PageFrame } from "~/components/ui/Panel";
 import { ServiceIcon } from "~/components/pyo/common";
 import { Badge, Dot, LabelRow, serviceLabel, serviceTone } from "~/components/ui/Badge";
 import { StatusNote } from "~/components/ui/StatusNote";
@@ -128,7 +128,7 @@ function AppLayout() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-[1120px] px-4 pb-16 pt-8 md:px-6 md:pt-12">
+    <PageFrame wide>
       {/* Who it is and how it's doing on the left, what to do with it on the right
           (under it on a phone). */}
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
@@ -340,7 +340,7 @@ function AppLayout() {
           })
         }
       />
-    </div>
+    </PageFrame>
   );
 }
 

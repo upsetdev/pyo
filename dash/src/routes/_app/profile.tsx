@@ -42,7 +42,7 @@ function ProfilePage() {
 
   return (
     <AppShell>
-      <Page width="max-w-3xl">
+      <Page narrow>
         <PageHeader
           title="Profile"
           description="Your account and preferences."

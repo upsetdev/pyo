@@ -127,7 +127,7 @@ export function ComposeImport({ onBack }: { onBack: () => void }) {
 
   const picked = repos?.find((r) => r.fullName === repo);
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Back
@@ -309,7 +309,7 @@ function Preview({
     onChange({ ...plan, services: plan.services.map((s, j) => (j === i ? f(s) : s)) });
   const needsRepo = plan.services.filter((s) => s.source.type === "git" && !s.source.repoUrl);
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Change the file

@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatTab } from "~/components/ui/Stat";
 import { ChartLineIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import {
@@ -215,23 +216,19 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
     <div className="space-y-6">
       <Layered bare>
         <section aria-label="Database health" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
-          <div role="tablist" aria-label="Metric" className="grid grid-cols-2 border-b border-border sm:grid-cols-4">
+          <div role="tablist" aria-label="Metric" className="grid grid-cols-2 border-b border-divider sm:grid-cols-4">
             {tabs.map((x) => {
               const on = x.id === tab;
               return (
-                <button
+                <StatTab
                   key={x.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setTab(x.id)}
-                  className={`relative border-b border-r border-border px-4 py-4 text-left transition-colors last:border-r-0 sm:border-b-0 sm:px-6 sm:py-5 ${on ? "bg-accent/40" : "hover:bg-accent/20"}`}
-                >
-                  <span className="block text-[12.5px] font-medium text-muted-foreground">{x.label}</span>
-                  <span className="mt-1.5 block text-[22px] font-semibold tabular-nums tracking-tight sm:text-[26px]">{x.value}</span>
-                  <span className="block truncate text-[12px] tabular-nums text-muted-foreground">{x.sub}</span>
-                  {on ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" /> : null}
-                </button>
+                  selected={on}
+                  onSelect={() => setTab(x.id)}
+                  className="border-b border-r border-divider last:border-r-0 sm:border-b-0"
+                  label={x.label}
+                  value={x.value}
+                  sub={x.sub}
+                />
               );
             })}
           </div>

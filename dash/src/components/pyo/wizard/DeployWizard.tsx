@@ -537,7 +537,7 @@ function StartScreen({
   registries: { id: string; host: string }[];
 }) {
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <div className="flex flex-col items-center pt-4 text-center">
         <span className="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-primary shadow-sm">
           {cron ? (
@@ -770,7 +770,7 @@ function Configure({
   const toggle = (k: Collapsible) =>
     setOpen((o) => ({ ...o, [k]: !isOpen(k) }));
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack} className="-ml-3">
           <ArrowLeftIcon size={13} /> Back
