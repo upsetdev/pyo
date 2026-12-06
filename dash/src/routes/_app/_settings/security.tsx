@@ -114,6 +114,8 @@ function SecuritySettingsSection() {
   const saved = s.securitySettings ?? { requireTwoFactor: false, auditDays: 365 };
   const admin = !!s.user.isAdmin && !hosted;
   const mine = !!s.user.twoFactor?.enabled;
+  // A shorter pick deletes older entries, so it's saved with Save, not on change.
+  const [days, setDays] = useState(saved.auditDays);
   const note = hosted
     ? [{ icon: InfoIcon, text: "Pyo Cloud keeps the audit log a year. Its staff always use two-factor." }]
     : admin
@@ -157,13 +159,9 @@ function SecuritySettingsSection() {
               <Select
                 aria-label="Keep entries"
                 className="w-40"
-                value={String(hosted ? 365 : saved.auditDays)}
+                value={String(hosted ? 365 : days)}
                 disabled={!admin}
-                onChange={async (e) => {
-                  const auditDays = Number(e.target.value);
-                  if (await api.saveSecuritySettings({ ...saved, auditDays }))
-                    toast({ title: "Audit log retention saved" });
-                }}
+                onChange={(e) => setDays(Number(e.target.value))}
               >
                 {DAYS.map((n) => (
                   <option key={n} value={n}>
@@ -174,6 +172,15 @@ function SecuritySettingsSection() {
             }
           />
         </Group>
+        {admin && days !== saved.auditDays ? (
+          <SaveBar
+            onDiscard={() => setDays(saved.auditDays)}
+            onSave={async () => {
+              if (await api.saveSecuritySettings({ ...saved, auditDays: days }))
+                toast({ title: "Audit log retention saved" });
+            }}
+          />
+        ) : null}
         <Footnotes items={note} />
       </Section>
     </>
