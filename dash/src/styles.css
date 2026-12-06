@@ -60,7 +60,7 @@ html[data-boot-page] #boot .boot-page-any {
     --frame-border: 0 0% 11.8%; /* #1e1e1e: the soft frame's hairline, quieter than a card's */
     /* Fields: a surface a hair under the card, inset. They sit on the
        flat grey surfaces, so their fill sets them apart and the edge stays
-       light: 1.6:1 at rest, 2.4:1 on hover. */
+       light, a step darker on hover. */
     --field: 0 0% 4.7%; /* #0c0c0c */
     --field-shadow: inset 0 1px 1px 0 rgb(0 0 0 / 0.25);
     --input: 0 0% 22%; /* #383838 */
