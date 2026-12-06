@@ -9,7 +9,10 @@ import {
   instancesOf,
   maxReadReplicas,
   replicasValid,
+  SIZES,
 } from "~/components/pyo/Databases";
+import { LearnMore } from "~/components/ui/LearnMore";
+import { CopyButton } from "~/components/ui/Table";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import {
@@ -18,6 +21,7 @@ import {
   CpuIcon,
   GlobeSimpleIcon,
   HardDriveIcon,
+  RobotIcon,
   ShieldCheckIcon,
   TrashIcon,
   WarningIcon,
@@ -100,149 +104,154 @@ function Settings({ d }: { d: Database }) {
     setRest(d.rest);
   };
   return (
-    <div className="max-w-[680px] space-y-7">
-      <Section label="Resources" icon={CpuIcon}>
-        <Group>
-          <div className="space-y-5 px-3.5 py-3.5">
-            <AvailabilityField
-              engine={d.engine}
-              ha={ha}
-              replicas={replicas}
-              atLeast={d.engine === "mysql" ? d.instances : 1}
-              onChange={(h, r) => {
-                setHa(h);
-                setReplicas(r);
-              }}
-            />
-            <SizeFields
-              engine={d.engine}
-              size={size}
-              cpu={cpu}
-              mem={mem}
-              onChange={(v) => {
-                setSize(v.size);
-                setCpu(v.cpu);
-                setMem(v.mem);
-              }}
-            />
-          </div>
-          <Row
-            icon={HardDriveIcon}
-            title="Storage (GiB)"
-            subtitle={
-              storageError ? <span className="text-destructive">{storageError}</span> : "Per instance. Only grows."
-            }
-            right={
-              <Input
-                aria-label="Storage in GiB"
-                type="number"
-                min={d.storageGi}
-                max={1000}
-                className="!h-8 w-24 !text-[12.5px]"
-                value={storage}
-                onChange={(e) => setStorage(Number(e.target.value))}
-              />
-            }
-          />
-          {d.engine === "postgres" ? (
-            <Row
-              icon={ArrowsMergeIcon}
-              title="Connection pooler"
-              subtitle="Many service connections share a few database connections."
-              right={<Switch ariaLabel="Connection pooler" checked={pooler} onChange={setPooler} />}
-            />
-          ) : d.engine === "valkey" ? (
-            <Row
-              icon={GlobeSimpleIcon}
-              title="REST API"
-              subtitle="For serverless and edge code."
-              right={<Switch ariaLabel="REST API" checked={rest} onChange={setRest} />}
-            />
-          ) : null}
-          <div className="px-3.5 py-3">
-            <ResourceSummary
-              engine={d.engine}
-              cpu={custom ? cpu : (SIZE_SPECS[size]?.cpu ?? 0)}
-              mem={custom ? mem : (SIZE_SPECS[size]?.mem ?? 0)}
-              storageGi={storage}
-              instances={instances}
-              readReplicas={d.readReplicas?.instances ?? 0}
-              pooler={pooler}
-              rest={rest}
-            />
-          </div>
-        </Group>
-        {dirty ? (
-          <SaveBar
-            label={saving ? "Saving…" : "Save"}
-            disabled={!!storageError || !!sizeError || !replicasValid(d.engine, ha, replicas) || saving}
-            onDiscard={discard}
-            onSave={() => void save()}
-          />
-        ) : null}
-      </Section>
-      {maxReadReplicas(d.engine) ? <ReadReplicas d={d} /> : null}
-      <Section label="Danger zone" icon={WarningIcon} tone="danger">
-        <Group>
-          <Row
-            icon={ShieldCheckIcon}
-            title="Deletion protection"
-            subtitle="While on, it can't be deleted."
-            right={
-              <Switch
-                ariaLabel="Deletion protection"
-                checked={d.deletionProtection}
-                onChange={async (v) => {
-                  const r = await api.updateDatabase(d.id, { deletionProtection: v });
-                  if ("error" in r) toast({ tone: "error", title: "Not saved", description: r.error });
+    // Wide screens: the settings, and beside them how to change the same
+    // settings through an AI agent. Narrower: the agent part goes below.
+    <div className="grid items-start gap-7 xl:grid-cols-[minmax(0,680px)_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-7">
+        <Section label="Resources" icon={CpuIcon}>
+          <Group>
+            <div className="space-y-5 px-3.5 py-3.5">
+              <AvailabilityField
+                engine={d.engine}
+                ha={ha}
+                replicas={replicas}
+                atLeast={d.engine === "mysql" ? d.instances : 1}
+                onChange={(h, r) => {
+                  setHa(h);
+                  setReplicas(r);
                 }}
               />
-            }
-          />
-          <Row
-            icon={TrashIcon}
-            title="Delete database"
-            subtitle={
-              d.deletionProtection
-                ? "Turn deletion protection off first."
-                : d.connections.length
-                  ? "Disconnect its services first."
-                  : "Its data is deleted."
-            }
-            right={
-              <Button
-                variant="secondary"
-                size="sm"
-                className="text-destructive"
-                disabled={d.deletionProtection || d.connections.length > 0}
-                onClick={() => setDeleting(true)}
-              >
-                Delete
-              </Button>
-            }
-          />
-        </Group>
-      </Section>
-      <ConfirmDialog
-        open={deleting}
-        onClose={() => setDeleting(false)}
-        title={`Delete ${d.name}?`}
-        description={`Deletes the database ${d.name} and its data. This can't be undone.`}
-        confirmLabel="Delete database"
-        onConfirm={async () => {
-          const r = await api.deleteDatabase(d.id);
-          if ("error" in r)
-            return toast({
-              tone: "error",
-              title: "Not deleted",
-              description: r.error,
+              <SizeFields
+                engine={d.engine}
+                size={size}
+                cpu={cpu}
+                mem={mem}
+                onChange={(v) => {
+                  setSize(v.size);
+                  setCpu(v.cpu);
+                  setMem(v.mem);
+                }}
+              />
+            </div>
+            <Row
+              icon={HardDriveIcon}
+              title="Storage (GiB)"
+              subtitle={
+                storageError ? <span className="text-destructive">{storageError}</span> : "Per instance. Only grows."
+              }
+              right={
+                <Input
+                  aria-label="Storage in GiB"
+                  type="number"
+                  min={d.storageGi}
+                  max={1000}
+                  className="!h-8 w-24 !text-[12.5px]"
+                  value={storage}
+                  onChange={(e) => setStorage(Number(e.target.value))}
+                />
+              }
+            />
+            {d.engine === "postgres" ? (
+              <Row
+                icon={ArrowsMergeIcon}
+                title="Connection pooler"
+                subtitle="Many service connections share a few database connections."
+                right={<Switch ariaLabel="Connection pooler" checked={pooler} onChange={setPooler} />}
+              />
+            ) : d.engine === "valkey" ? (
+              <Row
+                icon={GlobeSimpleIcon}
+                title="REST API"
+                subtitle="For serverless and edge code."
+                right={<Switch ariaLabel="REST API" checked={rest} onChange={setRest} />}
+              />
+            ) : null}
+            <div className="px-3.5 py-3">
+              <ResourceSummary
+                engine={d.engine}
+                cpu={custom ? cpu : (SIZE_SPECS[size]?.cpu ?? 0)}
+                mem={custom ? mem : (SIZE_SPECS[size]?.mem ?? 0)}
+                storageGi={storage}
+                instances={instances}
+                readReplicas={d.readReplicas?.instances ?? 0}
+                pooler={pooler}
+                rest={rest}
+              />
+            </div>
+          </Group>
+          {dirty ? (
+            <SaveBar
+              label={saving ? "Saving…" : "Save"}
+              disabled={!!storageError || !!sizeError || !replicasValid(d.engine, ha, replicas) || saving}
+              onDiscard={discard}
+              onSave={() => void save()}
+            />
+          ) : null}
+        </Section>
+        {maxReadReplicas(d.engine) ? <ReadReplicas d={d} /> : null}
+        <Section label="Danger zone" icon={WarningIcon} tone="danger">
+          <Group>
+            <Row
+              icon={ShieldCheckIcon}
+              title="Deletion protection"
+              subtitle="While on, it can't be deleted."
+              right={
+                <Switch
+                  ariaLabel="Deletion protection"
+                  checked={d.deletionProtection}
+                  onChange={async (v) => {
+                    const r = await api.updateDatabase(d.id, { deletionProtection: v });
+                    if ("error" in r) toast({ tone: "error", title: "Not saved", description: r.error });
+                  }}
+                />
+              }
+            />
+            <Row
+              icon={TrashIcon}
+              title="Delete database"
+              subtitle={
+                d.deletionProtection
+                  ? "Turn deletion protection off first."
+                  : d.connections.length
+                    ? "Disconnect its services first."
+                    : "Its data is deleted."
+              }
+              right={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="text-destructive"
+                  disabled={d.deletionProtection || d.connections.length > 0}
+                  onClick={() => setDeleting(true)}
+                >
+                  Delete
+                </Button>
+              }
+            />
+          </Group>
+        </Section>
+        <ConfirmDialog
+          open={deleting}
+          onClose={() => setDeleting(false)}
+          title={`Delete ${d.name}?`}
+          description={`Deletes the database ${d.name} and its data. This can't be undone.`}
+          confirmLabel="Delete database"
+          onConfirm={async () => {
+            const r = await api.deleteDatabase(d.id);
+            if ("error" in r)
+              return toast({
+                tone: "error",
+                title: "Not deleted",
+                description: r.error,
+              });
+            toast({ title: `Deleting ${d.name}` });
+            void navigate({
+              href: teamPath(currentSlug(), `/${DB_SECTION[d.engine]}`),
             });
-          toast({ title: `Deleting ${d.name}` });
-          void navigate({
-            href: teamPath(currentSlug(), `/${DB_SECTION[d.engine]}`),
-          });
-        }}
-      />
+          }}
+        />
+      </div>
+      <AgentPrompts d={d} />
     </div>
   );
 }
@@ -305,5 +314,44 @@ function ReadReplicas({ d }: { d: Database }) {
         }}
       />
     </Section>
+  );
+}
+
+/**
+ * Example prompts that change this database's settings through an AI agent
+ * connected to Pyo's MCP server (its update_database tool). Each says the
+ * database's name, so the agent needs nothing else.
+ */
+function AgentPrompts({ d }: { d: Database }) {
+  const next = SIZES[SIZES.findIndex((x) => x.value === d.size) + 1] ?? SIZES[1];
+  const prompts = [
+    `Resize ${d.name} to ${next.label}.`,
+    d.instances > 1
+      ? d.engine === "mysql"
+        ? null
+        : `Turn off high availability for ${d.name}.`
+      : `Turn on high availability for ${d.name}.`,
+    `Grow ${d.name}'s storage to ${d.storageGi * 2} GiB.`,
+    maxReadReplicas(d.engine) ? `Add 1 read replica to ${d.name}.` : null,
+  ].filter((p): p is string => !!p);
+  return (
+    <div className="xl:sticky xl:top-20">
+      <Section label="With an AI agent" icon={RobotIcon}>
+        <Group>
+          <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">
+            An agent connected to Pyo's MCP server can change these settings. For example:
+          </p>
+          {prompts.map((p) => (
+            <div key={p} className="flex items-center gap-2 px-3.5 py-2.5">
+              <span className="min-w-0 flex-1 text-[12.5px]">{p}</span>
+              <CopyButton value={p} label="Copy prompt" />
+            </div>
+          ))}
+          <div className="px-3.5 py-2.5">
+            <LearnMore page="mcp" />
+          </div>
+        </Group>
+      </Section>
+    </div>
   );
 }
