@@ -2,8 +2,8 @@ import {
   BellIcon,
   ListIcon,
   PlusIcon,
-  SidebarSimpleIcon,
 } from "@phosphor-icons/react";
+import { SidebarIcon } from "./SidebarIcon";
 import { Logo } from "~/components/site/Logo";
 import { Button } from "~/components/ui/Button";
 import { NAV_GROUPS, NAV_ICON_WEIGHT, NAV_LABEL, navIconClass, navItemClass } from "./nav";
@@ -90,7 +90,7 @@ export function BootShell() {
               <ListIcon size={16} />
             </span>
             <span className="-ml-1.5 hidden h-8 w-8 items-center justify-center rounded-full text-muted-foreground lg:inline-flex">
-              <SidebarSimpleIcon size={16} />
+              <SidebarIcon />
             </span>
             <div className="min-w-0 flex-1" />
             <div className="flex shrink-0 items-center gap-3">
