@@ -786,7 +786,7 @@ enum DbCommand {
         /// Run the last failed import again, from the same source.
         #[arg(long, conflicts_with_all = ["from", "file"])]
         retry: bool,
-        /// The team (slug or id), when several have a database by that name.
+        /// The team (slug or id), when more than one has a database by that name.
         #[arg(long)]
         team: Option<String>,
         /// Start it and exit, without following it.
@@ -798,7 +798,7 @@ enum DbCommand {
     Restart {
         /// The database: its name or id.
         database: String,
-        /// The team (slug or id), when several have a database by that name.
+        /// The team (slug or id), when more than one has a database by that name.
         #[arg(long)]
         team: Option<String>,
     },
@@ -1024,7 +1024,7 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
                     ui::dim("This server has under 3.5 GB of memory: turning it off saves memory.")
                 );
             } else if v["small"].as_bool() == Some(false) && !on {
-                println!("{}", ui::dim("This server has enough memory for it now."));
+                println!("{}", ui::dim("This server has 3.5 GB of memory or more now, enough for it."));
             }
             Ok(())
         }

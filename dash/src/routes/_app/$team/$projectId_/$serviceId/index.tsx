@@ -690,7 +690,7 @@ function Attention({
       tone: "warning",
       icon: <WarningIcon size={15} />,
       title: "Running, but restarting",
-      body: `It has restarted ${restarts} times. The logs usually say why.`,
+      body: `It has restarted ${restarts} times. Check its logs for the cause.`,
       action: logs,
     };
 

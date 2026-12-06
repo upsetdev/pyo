@@ -79,7 +79,7 @@ function ConnectionRow({
                   r.problems.length
                     ? {
                         tone: "error",
-                        title: r.working === false ? "Not working" : "Works, with gaps",
+                        title: r.working === false ? "Not working" : "Works, with problems",
                         description: r.problems.join(" "),
                       }
                     : {

@@ -70,6 +70,6 @@ test("the agent and its install come first", () => {
     "Run the command under Refresh this cluster first.",
   );
   expect(agentBlock(c({ gatewaySettings: true, agentInstall: { state: "updating" } }))).toBe(
-    "This cluster is updating. Try again in a few minutes.",
+    "This cluster is updating. Try again when its update finishes.",
   );
 });

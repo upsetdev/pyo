@@ -497,12 +497,11 @@ function ManageDialog({
           </div>
         ) : null}
         <p className="text-[12.5px] text-muted-foreground">
-          Need another?{" "}
           <AppLink
             href="/mtls"
             className="font-medium text-primary hover:text-primary/80"
           >
-            Create a certificate
+            Create another certificate
           </AppLink>
         </p>
       </div>

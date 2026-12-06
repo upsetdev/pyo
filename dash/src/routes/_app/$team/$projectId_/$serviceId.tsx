@@ -548,7 +548,7 @@ function ScaleDialog({
               <>
                 Replicas are added when average CPU use goes above {targetCpu}%
                 of the {cpu(app.resources.cpuRequest)} each one requests, and
-                removed a few minutes after it drops. Now{" "}
+                removed once it stays below for 5 minutes. Now{" "}
                 {app.runtime.readyReplicas} of {live} ready.
               </>
             )

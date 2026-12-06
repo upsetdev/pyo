@@ -414,7 +414,7 @@ function BuilderStatus({
     tone = "danger";
     icon = <WarningCircleIcon size={15} />;
     title = "Not working";
-    body = `${b.statusMessage ?? "Something's wrong with this builder."} Last heartbeat ${seen}.`;
+    body = `${b.statusMessage ?? "It reported an error without a reason."} Last heartbeat ${seen}.`;
   } else if (b.status === "offline") {
     tone = "danger";
     icon = <WarningCircleIcon size={15} />;

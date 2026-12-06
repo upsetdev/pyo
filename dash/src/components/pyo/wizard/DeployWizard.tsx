@@ -923,7 +923,14 @@ function Configure({
             note={
               showProblems && (count || dbProblems.some(Boolean)) ? (
                 <p className="text-center text-[12.5px] text-destructive" role="alert">
-                  {count ? `Fix ${count} field${count === 1 ? "" : "s"} to deploy.` : dbProblems.find(Boolean)}
+                  {count ? (
+                    <LabelRow className="justify-center">
+                      {Object.values(all).flatMap((i) => Object.values(i))[0]}
+                      {count > 1 ? <Badge tone="danger">+{count - 1} more</Badge> : null}
+                    </LabelRow>
+                  ) : (
+                    dbProblems.find(Boolean)
+                  )}
                 </p>
               ) : (
                 <p className="text-center text-[12px] text-muted-foreground">

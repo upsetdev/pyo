@@ -52,7 +52,7 @@ export function ObservabilitySettingsSection() {
     small === true && enabled
       ? "This server has under 3.5 GB of memory. Turning observability off saves about 150 MB."
       : small === false && !enabled
-        ? "This server has enough memory for observability now."
+        ? "This server has 3.5 GB of memory or more now, enough for observability."
         : undefined;
   const note = admin
     ? undefined

@@ -206,7 +206,7 @@ export function TunnelSettings({
           {outdated ? (
             <p className="text-[12px] text-warning">
               {install?.state === "updating"
-                ? "This cluster is updating. Try again in a few minutes."
+                ? "This cluster is updating. Try again when its update finishes."
                 : "Run the command under Refresh this cluster first."}
             </p>
           ) : null}

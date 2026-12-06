@@ -139,7 +139,7 @@ export const OFF_TEAM_TAILNET = "Opens from devices on your team's tailnet.";
 export const OFF_TAILNET = "Can't reach the sandbox server. It answers only on your tailnet for now.";
 
 /** A server that joined without Tailscale didn't answer through Pyo. */
-export const SERVER_OFFLINE = "Can't reach the sandbox server. Is it online?";
+export const SERVER_OFFLINE = "Can't reach the sandbox server. Check that it's running and online.";
 
 /** Where a server without Tailscale shows instead of a tailnet name. */
 export const PROXIED = "Proxied";

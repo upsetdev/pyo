@@ -221,7 +221,7 @@ export function BackupHeatmap({
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-[9px] w-[9px] rounded-[2px] bg-warning/80" />{" "}
-            Some failed
+            Backed up and failed
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-[9px] w-[9px] rounded-[2px] bg-destructive/80" />{" "}

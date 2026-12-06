@@ -392,7 +392,7 @@ function PasteConflictDialog({
     <Dialog
       open={!!pending}
       onClose={onClose}
-      title="Some keys already exist"
+      title={dupes.length === 1 ? `${dupes[0].key} already exists` : `${dupes.length} keys already exist`}
       description="Checked keys are overwritten. The rest is added either way."
       footer={
         <>
@@ -956,7 +956,8 @@ export function GpuField({
         <p className="flex gap-1.5 text-[12px] leading-5 text-muted-foreground">
           <WarningIcon size={14} className="mt-0.5 shrink-0 text-warning" />
           <span>
-            Deploys cause brief downtime. No autoscaling. <LearnMore page="gpus" />
+            Each deploy stops a replica before its new one starts, so 1 replica means downtime. No
+            autoscaling. <LearnMore page="gpus" />
           </span>
         </p>
       ) : null}
