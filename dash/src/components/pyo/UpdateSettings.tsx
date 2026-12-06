@@ -1,11 +1,22 @@
-import { optionClass } from "~/components/ui/Field";
 import {
+  ArrowCircleUpIcon,
   ArrowClockwiseIcon,
   ArrowSquareOutIcon,
+  ArrowsClockwiseIcon,
+  BinocularsIcon,
+  CalendarDotsIcon,
+  ChartBarIcon,
   CheckCircleIcon,
   CircleNotchIcon,
+  ClockCounterClockwiseIcon,
+  ClockIcon,
   CloudArrowUpIcon,
   DatabaseIcon,
+  InfoIcon,
+  LockSimpleIcon,
+  MagnifyingGlassIcon,
+  PackageIcon,
+  TagIcon,
   WarningCircleIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
@@ -14,8 +25,9 @@ import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Link } from "@tanstack/react-router";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
-import { Field, Segmented, Select, Switch } from "~/components/ui/Field";
-import { Panel } from "~/components/ui/Panel";
+import { optionClass, Select, Switch } from "~/components/ui/Field";
+import { Footnotes, Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { StatusNote } from "~/components/ui/StatusNote";
 import { dateTime, timeAgo } from "~/lib/pyo/format";
 import { Markdown } from "~/lib/pyo/markdown";
@@ -71,23 +83,23 @@ export function UpdatesSection() {
   const [open, setOpen] = useState(false);
   if (!s.user.isAdmin || !u)
     return (
-      <Panel>
-        <p className="px-4 py-4 text-[13px] text-muted-foreground">
-          Only the installation's admin updates Pyo.
-        </p>
-      </Panel>
+      <Footnotes
+        items={[{ icon: LockSimpleIcon, text: "Only the installation's admin updates Pyo." }]}
+      />
     );
+  const { mode, days, hour } = u.settings;
   return (
-    <div className="space-y-4">
-      <VersionPanel u={u} onOpen={() => setOpen(true)} />
-      <ModeForm key={JSON.stringify(u.settings)} u={u} />
+    <>
+      <Version u={u} onOpen={() => setOpen(true)} />
+      <UpdateWindow key={JSON.stringify([mode, days, hour])} u={u} />
+      <ReleaseChecks u={u} />
       {u.history.length ? <History runs={u.history} /> : null}
       <UpdateDialog u={u} open={open} onClose={() => setOpen(false)} />
-    </div>
+    </>
   );
 }
 
-function VersionPanel({ u, onOpen }: { u: Updates; onOpen: () => void }) {
+function Version({ u, onOpen }: { u: Updates; onOpen: () => void }) {
   const [checking, setChecking] = useState(false);
   const check = async () => {
     setChecking(true);
@@ -103,74 +115,61 @@ function VersionPanel({ u, onOpen }: { u: Updates; onOpen: () => void }) {
   };
   const latest = u.latest?.version;
   return (
-    <Panel
-      title="Version"
+    <Section
+      label="Version"
+      icon={TagIcon}
       actions={
-        u.checksOffByEnv ? null : (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={check}
-            disabled={checking}
-          >
-            <ArrowClockwiseIcon
-              size={13}
-              className={checking ? "animate-spin" : ""}
-            />
+        u.checksOffByEnv ? undefined : (
+          <Button size="xs" variant="secondary" onClick={check} disabled={checking}>
+            <ArrowClockwiseIcon size={13} className={checking ? "animate-spin" : ""} />
             Check now
           </Button>
         )
       }
     >
-      <div className="space-y-3 px-4 py-3">
-        <dl className="grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
-          <div>
-            <dt className="text-[12px] text-muted-foreground">Running</dt>
-            <dd className="font-mono font-medium">{u.current}</dd>
-          </div>
-          <div>
-            <dt className="text-[12px] text-muted-foreground">Latest release</dt>
-            <dd className="font-mono font-medium">
-              {latest ? (
-                <a
-                  href={u.latest?.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 hover:text-primary"
-                >
-                  {latest}
-                  <ArrowSquareOutIcon size={12} aria-hidden />
-                </a>
-              ) : (
-                <span className="text-muted-foreground">Unknown</span>
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[12px] text-muted-foreground">Last checked</dt>
-            <dd>
-              {u.checksOffByEnv
-                ? "Off (PYO_UPDATE_CHECK)"
-                : !u.settings.check
-                  ? "Off"
-                  : u.checkedAt
-                    ? timeAgo(u.checkedAt)
-                    : "Not yet"}
-            </dd>
-          </div>
-        </dl>
-        {u.checkError ? (
-          <StatusNote
-            tone="warning"
-            icon={<WarningIcon size={15} />}
-            title="The last check didn't work"
-          >
-            {u.checkError}
-          </StatusNote>
-        ) : null}
-        <Status u={u} onOpen={onOpen} />
-      </div>
-    </Panel>
+      <StatGrid cols="grid-cols-1 sm:grid-cols-3">
+        <StatTile label="Running" value={u.current} />
+        <StatTile
+          label="Latest release"
+          value={
+            latest ? (
+              <a
+                href={u.latest?.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-primary"
+              >
+                {latest}
+                <ArrowSquareOutIcon size={13} aria-hidden />
+              </a>
+            ) : (
+              "Unknown"
+            )
+          }
+        />
+        <StatTile
+          label="Last checked"
+          value={
+            u.checksOffByEnv || !u.settings.check
+              ? "Off"
+              : u.checkedAt
+                ? timeAgo(u.checkedAt)
+                : "Not yet"
+          }
+          sub={u.checksOffByEnv ? "Set by PYO_UPDATE_CHECK" : undefined}
+        />
+      </StatGrid>
+      {u.checkError ? (
+        <StatusNote
+          tone="warning"
+          icon={<WarningIcon size={15} />}
+          title="The last check didn't work"
+        >
+          {u.checkError}
+        </StatusNote>
+      ) : null}
+      <Status u={u} onOpen={onOpen} />
+    </Section>
   );
 }
 
@@ -270,14 +269,18 @@ function windowText(s: UpdateSettings) {
   return `${days || "no day"} ${String(s.hour).padStart(2, "0")}:00 UTC`;
 }
 
-function ModeForm({ u }: { u: Updates }) {
-  const [f, setF] = useState<UpdateSettings>(u.settings);
+/** Manual or automatic, and the weekly window automatic updates run in. Saved together. */
+function UpdateWindow({ u }: { u: Updates }) {
+  const { mode, days, hour } = u.settings;
+  const saved = { mode, days, hour };
+  const [f, setF] = useState(saved);
   const [saving, setSaving] = useState(false);
-  const set = (p: Partial<UpdateSettings>) => setF((x) => ({ ...x, ...p }));
-  const dirty = JSON.stringify(f) !== JSON.stringify(u.settings);
+  const set = (p: Partial<typeof saved>) => setF((x) => ({ ...x, ...p }));
+  const dirty = JSON.stringify(f) !== JSON.stringify(saved);
+  const auto = f.mode === "auto";
   const save = async () => {
     setSaving(true);
-    const res = await api.saveUpdateSettings(f);
+    const res = await api.saveUpdateSettings({ ...u.settings, ...f });
     setSaving(false);
     if (res?.ok) toast({ title: "Saved" });
   };
@@ -288,140 +291,176 @@ function ModeForm({ u }: { u: Updates }) {
         : DAYS.map((x) => x.value).filter((x) => x === d || f.days.includes(x)),
     });
   return (
-    <Panel
-      title="How Pyo updates"
-      footer={
-        <div className="flex justify-end">
-          <Button
-            size="sm"
-            onClick={save}
-            disabled={!dirty || saving || (f.mode === "auto" && !f.days.length)}
-          >
-            Save
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-4 px-4 py-3">
-        <Field label="Updates">
-          {(p) => (
-            <Segmented
-              label="Updates"
+    <Section label="How Pyo updates" icon={ArrowsClockwiseIcon}>
+      <Group>
+        <Row
+          icon={ArrowCircleUpIcon}
+          title="Updates"
+          subtitle={auto ? "Applied in the window below." : "You choose when."}
+          right={
+            <Select
+              aria-label="Updates"
+              className="w-40"
               value={f.mode}
-              onChange={(mode) => set({ mode })}
-              options={[
-                { value: "manual", label: "Manual" },
-                { value: "auto", label: "Automatic" },
-              ]}
-              {...p}
-            />
-          )}
-        </Field>
-        <p className="-mt-2 text-[12.5px] text-muted-foreground">
-          {f.mode === "manual"
-            ? "You choose when."
-            : "Applied in the window below. A release waits for an admin when it must be started manually, needs another version first, or failed before."}
-        </p>
-        {f.mode === "auto" ? (
-          <div className="flex flex-wrap items-end gap-4">
-            <div>
-              <p className="mb-1.5 text-[12px] font-medium text-muted-foreground">
-                Days (UTC)
-              </p>
-              <div
-                role="group"
-                aria-label="Days"
-                className="flex flex-wrap gap-1"
-              >
-                {DAYS.map((d) => {
-                  const on = f.days.includes(d.value);
-                  return (
-                    <button
-                      key={d.value}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => toggleDay(d.value)}
-                      className={`${optionClass({ selected: on, pill: true })} h-7 px-2.5 text-[12px] font-medium ${on ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                    >
-                      {d.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <Field label="At (UTC)">
-              {(p) => (
-                <Select
-                  {...p}
-                  value={String(f.hour)}
-                  onChange={(e) => set({ hour: Number(e.target.value) })}
-                >
-                  {Array.from({ length: 24 }, (_, h) => (
-                    <option key={h} value={h}>
-                      {String(h).padStart(2, "0")}:00
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-          </div>
-        ) : null}
-        <Switch
-          checked={f.check && !u.checksOffByEnv}
-          disabled={u.checksOffByEnv}
-          onChange={(check) => set({ check })}
-          label="Look for new releases"
-          description={
-            u.checksOffByEnv
-              ? "Turned off for this installation with PYO_UPDATE_CHECK=off."
-              : "Every 6 hours, through api.pyo.dev or from GitHub."
+              onChange={(e) => set({ mode: e.target.value as UpdateSettings["mode"] })}
+            >
+              <option value="manual">Manual</option>
+              <option value="auto">Automatic</option>
+            </Select>
           }
         />
-        <Switch
-          checked={f.usage && f.check && !u.checksOffByEnv}
-          disabled={!f.check || u.checksOffByEnv}
-          onChange={(usage) => set({ usage })}
-          label="Send anonymous usage counts"
-          description="A random ID and Pyo's version, with each check. Nothing that names this server."
+        {auto ? (
+          <Row icon={CalendarDotsIcon} title="Days" subtitle="Days are in UTC.">
+            <div role="group" aria-label="Days" className="flex flex-wrap gap-1">
+              {DAYS.map((d) => {
+                const on = f.days.includes(d.value);
+                return (
+                  <button
+                    key={d.value}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleDay(d.value)}
+                    className={`${optionClass({ selected: on, pill: true })} h-7 px-2.5 text-[12px] font-medium ${on ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
+        ) : null}
+        {auto ? (
+          <Row
+            icon={ClockIcon}
+            title="Time"
+            subtitle="The window is this one hour, in UTC."
+            right={
+              <Select
+                aria-label="Time (UTC)"
+                className="w-40"
+                value={String(f.hour)}
+                onChange={(e) => set({ hour: Number(e.target.value) })}
+              >
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={h}>
+                    {String(h).padStart(2, "0")}:00
+                  </option>
+                ))}
+              </Select>
+            }
+          />
+        ) : null}
+      </Group>
+      {dirty ? (
+        <SaveBar
+          disabled={saving || (auto && !f.days.length)}
+          onDiscard={() => setF(saved)}
+          onSave={() => void save()}
         />
-      </div>
-    </Panel>
+      ) : null}
+      <Footnotes
+        items={
+          auto
+            ? [
+                ...(f.days.length ? [] : [{ icon: WarningIcon, text: "Pick at least one day." }]),
+                {
+                  icon: InfoIcon,
+                  text: "A release waits for an admin when it must be started manually, needs another version first, or failed before.",
+                },
+              ]
+            : []
+        }
+      />
+    </Section>
+  );
+}
+
+/** Looking for releases and the usage counts sent with each look. Each saves when changed. */
+function ReleaseChecks({ u }: { u: Updates }) {
+  const off = u.checksOffByEnv;
+  const save = async (change: Partial<UpdateSettings>, title: string) => {
+    const res = await api.saveUpdateSettings({ ...u.settings, ...change });
+    if (res?.ok) toast({ title });
+  };
+  return (
+    <Section label="Release checks" icon={MagnifyingGlassIcon}>
+      <Group>
+        <Row
+          icon={BinocularsIcon}
+          title="Look for new releases"
+          subtitle="Every 6 hours, through api.pyo.dev or from GitHub."
+          right={
+            <Switch
+              ariaLabel="Look for new releases"
+              checked={u.settings.check && !off}
+              disabled={off}
+              onChange={(check) =>
+                void save({ check }, check ? "Release checks on" : "Release checks off")
+              }
+            />
+          }
+        />
+        <Row
+          icon={ChartBarIcon}
+          title="Send anonymous usage counts"
+          subtitle="A random ID and Pyo's version, with each check."
+          right={
+            <Switch
+              ariaLabel="Send anonymous usage counts"
+              checked={u.settings.usage && u.settings.check && !off}
+              disabled={!u.settings.check || off}
+              onChange={(usage) =>
+                void save({ usage }, usage ? "Usage counts on" : "Usage counts off")
+              }
+            />
+          }
+        />
+      </Group>
+      <Footnotes
+        items={[
+          ...(off
+            ? [{ icon: LockSimpleIcon, text: "Turned off for this installation with PYO_UPDATE_CHECK=off." }]
+            : []),
+          { icon: InfoIcon, text: "Usage counts include nothing that names this server." },
+        ]}
+      />
+    </Section>
   );
 }
 
 function History({ runs }: { runs: UpdateRun[] }) {
   return (
-    <Panel title="Recent updates">
-      <ul className="list-rows">
+    <Section label="Recent updates" icon={ClockCounterClockwiseIcon}>
+      <Group>
         {runs.map((r) => (
-          <li key={r.id} className="flex items-start gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="font-mono font-medium">
+          <Row
+            key={r.id}
+            title={
+              <LabelRow>
+                <span className="font-mono">
                   {r.fromVersion}
                   <Arrow />
                   {r.version}
                 </span>
                 <Badge tone={RUN[r.status].tone}>{RUN[r.status].label}</Badge>
-                <LabelRow className="text-muted-foreground">
-                  {dateTime(r.createdAt)}
-                  <Badge>
-                    {r.trigger === "auto"
-                      ? "Automatic"
-                      : (r.startedBy ?? "An admin")}
-                  </Badge>
-                </LabelRow>
-              </p>
-              {r.message ? (
-                <p className="mt-0.5 text-[12px] text-muted-foreground">
-                  {r.message}
-                </p>
-              ) : null}
-            </div>
-          </li>
+              </LabelRow>
+            }
+            subtitle={
+              <LabelRow>
+                {dateTime(r.createdAt)}
+                <Badge>
+                  {r.trigger === "auto" ? "Automatic" : (r.startedBy ?? "An admin")}
+                </Badge>
+              </LabelRow>
+            }
+          >
+            {r.message ? (
+              <p className="break-words text-[12px] text-muted-foreground">{r.message}</p>
+            ) : null}
+          </Row>
         ))}
-      </ul>
-    </Panel>
+      </Group>
+    </Section>
   );
 }
 
@@ -455,6 +494,7 @@ export function UpdateDialog({
       open={open}
       onClose={onClose}
       width="max-w-2xl"
+      bare
       title={
         active
           ? `Updating to ${active.version}`
@@ -487,44 +527,41 @@ export function UpdateDialog({
         )
       }
     >
-      <div className="max-h-[60dvh] space-y-4 overflow-y-auto px-4 py-3 text-[13px]">
-        {active ? <Progress run={active} /> : null}
-        {latest?.beforeYouUpdate.length ? (
-          <section
-            aria-label="Before you update"
-            className="rounded-lg border border-warning/30 bg-warning/[0.07] px-3 py-2.5"
-          >
-            <p className="flex items-center gap-1.5 font-medium">
-              <WarningIcon size={15} className="text-warning" />
-              Before you update
-            </p>
-            <ul className="mt-1 list-disc space-y-1 pl-5 text-foreground/90">
-              {latest.beforeYouUpdate.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-        {!active && u.blockers.length ? (
-          <StatusNote
-            tone="danger"
-            icon={<WarningCircleIcon size={15} />}
-            title="This update can't start yet"
-          >
-            <ul className="list-disc space-y-1 pl-4">
-              {u.blockers.map((b) => (
-                <li key={b}>{b}</li>
-              ))}
-            </ul>
-          </StatusNote>
-        ) : null}
-        {!active && plan ? (
-          <section aria-label="What changes">
-            <h3 className="mb-1.5 text-[12px] font-medium text-muted-foreground">
-              What changes
-            </h3>
-            <ul className="list-rows rounded-lg border border-border">
-              <Row
+      {active ? <Progress run={active} /> : null}
+      {latest?.beforeYouUpdate.length ? (
+        <section
+          aria-label="Before you update"
+          className="rounded-lg border border-warning/30 bg-warning/[0.07] px-3 py-2.5 text-[13px] leading-5"
+        >
+          <p className="flex items-center gap-1.5 font-medium">
+            <WarningIcon size={15} className="text-warning" />
+            Before you update
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-foreground/90">
+            {latest.beforeYouUpdate.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {!active && u.blockers.length ? (
+        <StatusNote
+          tone="danger"
+          icon={<WarningCircleIcon size={15} />}
+          title="This update can't start yet"
+        >
+          <ul className="list-disc space-y-1 pl-4">
+            {u.blockers.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </StatusNote>
+      ) : null}
+      {!active && plan ? (
+        <Section label="What changes">
+          <Group>
+            <ul className={ROWS}>
+              <PlanRow
                 name="Pyo (dashboard, API and background workers)"
                 from={plan.pyo.from}
                 to={plan.pyo.to}
@@ -536,7 +573,7 @@ export function UpdateDialog({
                 }
               />
               {plan.agents.map((a) => (
-                <Row
+                <PlanRow
                   key={a.clusterId}
                   name={`Agent on ${a.name}${a.sameCluster ? " (Pyo's cluster)" : ""}`}
                   sub={a.team}
@@ -547,7 +584,7 @@ export function UpdateDialog({
                     !a.needed
                       ? undefined
                       : !a.online
-                        ? "Not reachable now: it's skipped, update it later."
+                        ? "Not reachable now, so it's skipped. Update it later."
                         : !a.canUpdate
                           ? "Can't update itself. Skipped, with steps to do it by hand."
                           : "Restarts on the new version. Services keep running."
@@ -556,7 +593,7 @@ export function UpdateDialog({
                 />
               ))}
               {plan.builders.map((b) => (
-                <Row
+                <PlanRow
                   key={b.id}
                   name={`Builder ${b.name}`}
                   sub={b.team}
@@ -571,21 +608,13 @@ export function UpdateDialog({
                 />
               ))}
               {plan.databasesRestart ? (
-                <li className="flex items-start gap-3 px-3 py-2.5">
-                  <WarningIcon
-                    size={15}
-                    className="mt-0.5 shrink-0 text-warning"
-                  />
-                  <p className="min-w-0 flex-1 font-medium">
-                    {DATABASES_RESTART}
-                  </p>
+                <li className={PLAN_ROW}>
+                  <WarningIcon size={15} className="mt-0.5 shrink-0 text-warning" />
+                  <p className="min-w-0 flex-1 font-medium">{DATABASES_RESTART}</p>
                 </li>
               ) : null}
-              <li className="flex items-start gap-3 px-3 py-2.5">
-                <DatabaseIcon
-                  size={15}
-                  className="mt-0.5 shrink-0 text-muted-foreground"
-                />
+              <li className={PLAN_ROW}>
+                <DatabaseIcon size={15} className="mt-0.5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">Database</p>
                   <p className="text-[12px] text-muted-foreground">
@@ -596,39 +625,46 @@ export function UpdateDialog({
                 </div>
               </li>
             </ul>
-            {plan.platformImages.length ? (
-              <p className="mt-1.5 text-[12px] text-muted-foreground">
-                Platform: {plan.platformImages.join(", ")}.
-              </p>
-            ) : null}
-          </section>
-        ) : null}
-        {!active ? <BackupHint u={u} /> : null}
-        {latest?.notes ? (
-          <section aria-label="Release notes">
-            <h3 className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-muted-foreground">
-              Release notes
-              <a
-                href={latest.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-normal hover:text-foreground"
-              >
-                On GitHub <ArrowSquareOutIcon size={12} aria-hidden />
-              </a>
-            </h3>
-            <Markdown
-              source={latest.notes}
-              className="max-h-64 overflow-y-auto break-words rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px] leading-5"
-            />
-          </section>
-        ) : null}
-      </div>
+          </Group>
+          <Footnotes
+            items={
+              plan.platformImages.length
+                ? [{ icon: PackageIcon, text: `Platform: ${plan.platformImages.join(", ")}.` }]
+                : []
+            }
+          />
+        </Section>
+      ) : null}
+      {!active ? <BackupHint u={u} /> : null}
+      {latest?.notes ? (
+        <Section
+          label="Release notes"
+          actions={
+            <a
+              href={latest.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
+            >
+              On GitHub <ArrowSquareOutIcon size={12} aria-hidden />
+            </a>
+          }
+        >
+          <Markdown
+            source={latest.notes}
+            className="max-h-64 overflow-y-auto break-words rounded-xl border border-frame-border bg-muted px-3.5 py-2.5 text-[12.5px] leading-5"
+          />
+        </Section>
+      ) : null}
     </Dialog>
   );
 }
 
-function Row({
+/** A list inside a Group: the same hairlines between its items. */
+const ROWS = "[&>*+*]:border-t [&>*+*]:border-divider";
+const PLAN_ROW = "flex items-start gap-3 px-3 py-2.5 text-[13px]";
+
+function PlanRow({
   name,
   sub,
   from,
@@ -646,7 +682,7 @@ function Row({
   warn?: boolean;
 }) {
   return (
-    <li className="flex items-start gap-3 px-3 py-2.5">
+    <li className={PLAN_ROW}>
       {needed ? (
         warn ? (
           <WarningIcon size={15} className="mt-0.5 shrink-0 text-warning" />
@@ -712,7 +748,7 @@ function BackupHint({ u }: { u: Updates }) {
       }
     >
       {old
-        ? "Back up first: database changes can't be undone."
+        ? "Back up first. Database changes can't be undone."
         : "Less than a day old. You can restore from it if the update fails."}
     </StatusNote>
   );
@@ -723,45 +759,56 @@ function Progress({ run }: { run: UpdateRun }) {
   const pyoDone = run.status !== "pyo";
   return (
     <section aria-label="Progress" aria-live="polite" className="space-y-2">
-      <ol className="space-y-1.5">
-        <Step
-          state={pyoDone ? "done" : "running"}
-          label={
-            <>
-              Pyo {run.fromVersion}
-              <Arrow />
-              {run.version}
-            </>
-          }
-          note={pyoDone ? undefined : (run.message ?? undefined)}
-        />
-        {run.status === "pyo" ? (
-          <Step state="waiting" label="Agents" />
-        ) : agents.length ? (
-          agents.map((a) => (
-            <Step
-              key={a.clusterId}
-              state={
-                a.state === "done"
-                  ? "done"
-                  : a.state === "failed" || a.state === "skipped"
-                    ? "failed"
-                    : a.state === "sent"
-                      ? "running"
-                      : "waiting"
-              }
-              label={`Agent on ${a.name}`}
-              note={a.message}
-            />
-          ))
-        ) : (
-          <Step state="running" label="Agents" />
-        )}
-      </ol>
-      <p className="text-[12px] text-muted-foreground">
-        You can close this. The update carries on, and{" "}
-        <MenuPath steps={["Settings", "Updates"]} /> shows how it went.
-      </p>
+      <Group>
+        <ol className={ROWS}>
+          <Step
+            state={pyoDone ? "done" : "running"}
+            label={
+              <>
+                Pyo {run.fromVersion}
+                <Arrow />
+                {run.version}
+              </>
+            }
+            note={pyoDone ? undefined : (run.message ?? undefined)}
+          />
+          {run.status === "pyo" ? (
+            <Step state="waiting" label="Agents" />
+          ) : agents.length ? (
+            agents.map((a) => (
+              <Step
+                key={a.clusterId}
+                state={
+                  a.state === "done"
+                    ? "done"
+                    : a.state === "failed" || a.state === "skipped"
+                      ? "failed"
+                      : a.state === "sent"
+                        ? "running"
+                        : "waiting"
+                }
+                label={`Agent on ${a.name}`}
+                note={a.message}
+              />
+            ))
+          ) : (
+            <Step state="running" label="Agents" />
+          )}
+        </ol>
+      </Group>
+      <Footnotes
+        items={[
+          {
+            icon: InfoIcon,
+            text: (
+              <>
+                You can close this. The update carries on, and{" "}
+                <MenuPath steps={["Settings", "Updates"]} /> shows how it went.
+              </>
+            ),
+          },
+        ]}
+      />
     </section>
   );
 }
@@ -782,7 +829,7 @@ function Step({
     failed: <WarningCircleIcon size={15} className="text-destructive" />,
   }[state];
   return (
-    <li className="flex items-start gap-2">
+    <li className="flex items-start gap-2.5 px-3 py-2.5 text-[13px]">
       <span className="mt-0.5 shrink-0">{icon}</span>
       <div className="min-w-0">
         <p className="font-medium">{label}</p>
