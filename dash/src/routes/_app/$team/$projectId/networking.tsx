@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { projectPrompts } from "~/components/pyo/AgentPrompts";
 import {
   projectSettingsNav,
   SettingsFrame,
@@ -13,8 +14,9 @@ import { listedServices, usePyo, servicePath, projectIdOf } from "~/lib/pyo/stor
 export const Route = createFileRoute("/_app/$team/$projectId/networking")({
   component: () => {
     const projectId = projectIdOf(Route.useParams());
+    const projectName = usePyo().projects.find((p) => p.id === projectId)?.name ?? "";
     return (
-      <SettingsFrame items={projectSettingsNav(projectId)}>
+      <SettingsFrame items={projectSettingsNav(projectId)} prompts={projectName ? projectPrompts(projectName) : []}>
         <ProjectNetworking />
       </SettingsFrame>
     );

@@ -11,8 +11,7 @@ import {
   replicasValid,
   SIZES,
 } from "~/components/pyo/Databases";
-import { LearnMore } from "~/components/ui/LearnMore";
-import { CopyButton } from "~/components/ui/Table";
+import { AgentPrompts } from "~/components/pyo/AgentPrompts";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import {
@@ -21,7 +20,6 @@ import {
   CpuIcon,
   GlobeSimpleIcon,
   HardDriveIcon,
-  RobotIcon,
   ShieldCheckIcon,
   TrashIcon,
   WarningIcon,
@@ -251,7 +249,7 @@ function Settings({ d }: { d: Database }) {
           }}
         />
       </div>
-      <AgentPrompts d={d} />
+      <AgentPrompts prompts={databasePrompts(d)} />
     </div>
   );
 }
@@ -318,13 +316,12 @@ function ReadReplicas({ d }: { d: Database }) {
 }
 
 /**
- * Example prompts that change this database's settings through an AI agent
- * connected to Pyo's MCP server (its update_database tool). Each says the
- * database's name, so the agent needs nothing else.
+ * Prompts that change this database's settings through an AI agent
+ * (Pyo's MCP tool update_database), with its name.
  */
-function AgentPrompts({ d }: { d: Database }) {
+function databasePrompts(d: Database) {
   const next = SIZES[SIZES.findIndex((x) => x.value === d.size) + 1] ?? SIZES[1];
-  const prompts = [
+  return [
     `Resize ${d.name} to ${next.label}.`,
     d.instances > 1
       ? d.engine === "mysql"
@@ -334,24 +331,4 @@ function AgentPrompts({ d }: { d: Database }) {
     `Grow ${d.name}'s storage to ${d.storageGi * 2} GiB.`,
     maxReadReplicas(d.engine) ? `Add 1 read replica to ${d.name}.` : null,
   ].filter((p): p is string => !!p);
-  return (
-    <div className="xl:sticky xl:top-20">
-      <Section label="With an AI agent" icon={RobotIcon}>
-        <Group>
-          <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">
-            An agent connected to Pyo's MCP server can change these settings. For example:
-          </p>
-          {prompts.map((p) => (
-            <div key={p} className="flex items-center gap-2 px-3.5 py-2.5">
-              <span className="min-w-0 flex-1 text-[12.5px]">{p}</span>
-              <CopyButton value={p} label="Copy prompt" />
-            </div>
-          ))}
-          <div className="px-3.5 py-2.5">
-            <LearnMore page="mcp" />
-          </div>
-        </Group>
-      </Section>
-    </div>
-  );
 }
