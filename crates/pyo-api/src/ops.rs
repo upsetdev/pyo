@@ -7720,7 +7720,7 @@ async fn apply(
                             .fetch_one(&mut **tx)
                             .await?;
                     let found = if resolved.is_empty() {
-                        Err("It doesn't resolve yet.".to_owned())
+                        Err(crate::traffic::NO_ADDRESS.to_owned())
                     } else {
                         Ok(resolved.clone())
                     };
