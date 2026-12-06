@@ -238,7 +238,7 @@ export function Skeleton({ className = "" }: { className?: string }) {
   return (
     <div
       aria-hidden
-      className={`animate-pulse rounded bg-muted ${className}`}
+      className={`animate-pulse rounded bg-foreground/[0.06] ${className}`}
     />
   );
 }

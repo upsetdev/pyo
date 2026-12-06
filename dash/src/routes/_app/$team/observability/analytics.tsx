@@ -21,7 +21,6 @@ import { ButtonLink } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { MenuPath } from "~/components/ui/MenuPath";
 import { Segmented } from "~/components/ui/Field";
-import { Tabs } from "~/components/ui/Tabs";
 import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
@@ -176,11 +175,10 @@ function AnalyticsPage() {
       Clear
     </button>
   ) : null;
-  // The page's two sections: underline tabs, above their own filters.
   const viewSwitch = (
-    <Tabs
-      variant="underline"
+    <Segmented
       label="Analytics view"
+      size="xs"
       value={view}
       onChange={(v) =>
         setFilter({
@@ -188,7 +186,7 @@ function AnalyticsPage() {
           range: undefined,
         })
       }
-      items={[
+      options={[
         {
           value: "web",
           label: (
@@ -210,6 +208,7 @@ function AnalyticsPage() {
   );
   const bar = (controls: ReactNode) => (
     <div className="flex flex-wrap items-center gap-1.5">
+      {viewSwitch}
       {controls}
       {reset}
       {rangePicker}
@@ -224,7 +223,6 @@ function AnalyticsPage() {
     );
   return (
     <div className="space-y-7">
-      {viewSwitch}
       {view === "server" ? (
         <>
           {bar(

@@ -20,7 +20,7 @@ const markCurrent = `(function(){var p="/"+location.pathname.split("/").slice(2)
  * nothing moves when it takes over. Only what depends on data is a placeholder.
  */
 export function BootShell() {
-  const bar = "rounded-md bg-muted/70";
+  const bar = BAR;
   return (
     <div className="boot-app h-full bg-sidebar">
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col">
@@ -104,17 +104,51 @@ export function BootShell() {
               <div className="h-8 w-8 animate-pulse rounded-full bg-muted" />
             </div>
           </div>
-          <div className="boot-page-any mx-auto w-full max-w-6xl animate-pulse space-y-3 px-4 py-8 md:px-8">
-            <div className={`h-7 w-48 ${bar}`} />
-            <div className={`h-4 w-72 ${bar} opacity-60`} />
-            <div className="grid gap-4 pt-5 sm:grid-cols-3">
-              <div className="h-28 rounded-xl border border-frame-border bg-muted" />
-              <div className="h-28 rounded-xl border border-frame-border bg-muted" />
-              <div className="h-28 rounded-xl border border-frame-border bg-muted" />
-            </div>
-            <div className="h-64 rounded-xl border border-frame-border bg-muted" />
-          </div>
+          <GroupedPageBoot />
           <ClusterSettingsBoot />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A text placeholder: a tint that shows on the page and on grey surfaces. */
+const BAR = "rounded-md bg-foreground/[0.06]";
+const SURFACE = "rounded-xl border border-frame-border bg-muted";
+
+/**
+ * Any other page, as GroupedPage draws it (wide): the title and subtitle,
+ * a strip of four numbers, then a section of divided rows.
+ */
+function GroupedPageBoot() {
+  return (
+    <div className="boot-page-any mx-auto w-full max-w-[1120px] animate-pulse px-4 pb-16 pt-8 md:px-6 md:pt-12">
+      <div className="mb-6 flex min-h-8 flex-col justify-center gap-1.5">
+        <div className={`h-[18px] w-44 ${BAR}`} />
+        <div className={`h-3.5 w-72 max-w-full ${BAR}`} />
+      </div>
+      <div className="space-y-7">
+        <div className={`grid grid-cols-2 gap-px overflow-hidden bg-divider lg:grid-cols-4 ${SURFACE}`}>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="space-y-2.5 bg-muted px-4 py-3.5">
+              <div className={`h-3 w-16 ${BAR}`} />
+              <div className={`h-5 w-12 ${BAR}`} />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-2">
+          <div className="flex min-h-6 items-center px-1">
+            <div className={`h-3.5 w-24 ${BAR}`} />
+          </div>
+          <div className={`overflow-hidden [&>*+*]:border-t [&>*+*]:border-divider ${SURFACE}`}>
+            {["w-40", "w-52", "w-32", "w-44", "w-36"].map((w, i) => (
+              <div key={i} className="flex h-[52px] items-center gap-3 px-3.5">
+                <div className={`h-8 w-8 shrink-0 rounded-lg ${BAR}`} />
+                <div className={`h-3.5 ${w} ${BAR}`} />
+                <div className={`ml-auto h-3.5 w-16 ${BAR}`} />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>
@@ -126,9 +160,9 @@ function BootCard({ title, body }: { title: string; body: string }) {
   return (
     <div className="space-y-2">
       <div className="flex min-h-6 items-center px-1">
-        <div className={`h-3.5 ${title} rounded-md bg-muted-foreground/15`} />
+        <div className={`h-3.5 ${title} ${BAR}`} />
       </div>
-      <div className={`${body} rounded-xl border border-frame-border bg-muted`} />
+      <div className={`${body} ${SURFACE}`} />
     </div>
   );
 }
@@ -140,7 +174,7 @@ function BootCard({ title, body }: { title: string; body: string }) {
  * close to a typical cluster's.
  */
 function ClusterSettingsBoot() {
-  const bar = "rounded-md bg-muted/70";
+  const bar = BAR;
   return (
     <div className="boot-page-cluster-settings mx-auto w-full max-w-6xl animate-pulse space-y-8 px-4 py-8 md:px-8 md:py-10">
       <div className="space-y-4">
@@ -150,8 +184,8 @@ function ClusterSettingsBoot() {
             <div className={`h-4 w-80 max-w-full ${bar} opacity-60`} />
           </div>
           <div className="flex gap-2">
-            <div className="h-8 w-28 rounded-lg border border-border bg-card" />
-            <div className="h-8 w-44 rounded-lg border border-border bg-card" />
+            <div className="h-8 w-28 rounded-full border border-input bg-card" />
+            <div className="h-8 w-44 rounded-full border border-input bg-card" />
           </div>
         </div>
         <div className="flex h-9 items-center gap-6 border-b border-border">
