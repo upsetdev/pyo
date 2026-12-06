@@ -1,16 +1,16 @@
 import { Sparkline } from "~/components/charts/Charts";
-import { ListSection } from "~/components/ui/Layered";
-import { GlobeIcon, PlusIcon } from "@phosphor-icons/react";
+import { GlobeIcon, PlusIcon, SortAscendingIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DomainKind, DomainLock, DomainMark, DomainNote } from "~/components/pyo/DomainState";
 import { TimeAgo } from "~/components/pyo/common";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge, LabelRow } from "~/components/ui/Badge";
+import { Badge, LabelRow, TitleCount } from "~/components/ui/Badge";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { GroupedPage } from "~/components/ui/Grouped";
 import { Button } from "~/components/ui/Button";
 import { AddDomainDialog } from "~/components/pyo/AddDomainDialog";
-import { Select } from "~/components/ui/Field";
-import { EmptyState, Page, PageHeader, Panel } from "~/components/ui/Panel";
+import { EmptyState, Panel } from "~/components/ui/Panel";
 import {
   FilterChips,
   SearchInput,
@@ -32,6 +32,13 @@ import { seo } from "~/lib/seo";
 // Every hostname the team serves, a row each, with where it goes and its
 // requests over the last day. Opening one shows its routes, redirects and
 // headers. Add one here (picking its service) or on the service.
+const SORTS = {
+  domain: "Domain",
+  newest: "Newest first",
+  service: "Service",
+  attention: "Needs attention",
+} as const;
+
 export const Route = createFileRoute("/_app/$team/domains")({
   head: () => ({ meta: seo({ title: "Domains" }) }),
   component: Domains,
@@ -87,57 +94,54 @@ function Domains() {
     );
 
   return (
-    <Page>
-      <PageHeader
-        title="Domains"
-        actions={
-          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
-            <PlusIcon size={13} weight="bold" /> Add domain
-          </Button>
-        }
-      />
-      {rows.length ? (
-        <ListSection
-          toolbar={
+    <GroupedPage
+      wide
+      title={rows.length ? <TitleCount n={rows.length}>Domains</TitleCount> : "Domains"}
+      actions={
+        <>
+          {rows.length ? (
             <>
               <SearchInput
                 value={q}
                 onChange={setQ}
-                placeholder="Search by domain, service or project…"
-                className="min-w-0 flex-1 basis-full sm:basis-0"
+                shortcut="/"
+                placeholder="Search"
+                label="Search by domain, service or project"
+                className="w-48"
               />
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as typeof sort)}
-                  aria-label="Sort domains"
-                  heading="Sort by"
-                >
-                  <option value="domain">Domain</option>
-                  <option value="newest">Newest first</option>
-                  <option value="service">Service</option>
-                  <option value="attention">Needs attention</option>
-                </Select>
-              </div>
+              <FilterChip
+                icon={SortAscendingIcon}
+                label={SORTS[sort]}
+                active={false}
+                menuLabel="Sort by"
+                items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
+                value={sort}
+                onChange={(v) => setSort(v as typeof sort)}
+              />
             </>
-          }
-        >
+          ) : null}
+          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+            <PlusIcon size={13} weight="bold" /> Add domain
+          </Button>
+        </>
+      }
+    >
+      {rows.length ? (
+        <div className="space-y-2">
           {waiting ? (
-            <div className="-mt-1">
-              <FilterChips
-                label="Show"
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  { value: "all", label: "All", count: rows.length },
-                  {
-                    value: "waiting",
-                    label: "Waiting for DNS",
-                    count: waiting,
-                  },
-                ]}
-              />
-            </div>
+            <FilterChips
+              label="Show"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: "all", label: "All", count: rows.length },
+                {
+                  value: "waiting",
+                  label: "Waiting for DNS",
+                  count: waiting,
+                },
+              ]}
+            />
           ) : null}
           <Panel>
             <Table fluid>
@@ -218,7 +222,7 @@ function Domains() {
               </tbody>
             </Table>
           </Panel>
-        </ListSection>
+        </div>
       ) : (
         <Panel>
           <EmptyState
@@ -234,7 +238,7 @@ function Domains() {
         </Panel>
       )}
       <AddDomainDialog open={adding} onClose={() => setAdding(false)} />
-    </Page>
+    </GroupedPage>
   );
 }
 
