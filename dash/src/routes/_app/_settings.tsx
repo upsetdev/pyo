@@ -111,7 +111,7 @@ function InstallationSettings() {
                     />
                   ) : null}
                   {active ? (
-                    <span className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-foreground" />
+                    <span className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-primary" />
                   ) : null}
                 </Link>
               );

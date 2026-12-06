@@ -230,7 +230,7 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
                   <span className="block text-[12.5px] font-medium text-muted-foreground">{x.label}</span>
                   <span className="mt-1.5 block text-[22px] font-semibold tabular-nums tracking-tight sm:text-[26px]">{x.value}</span>
                   <span className="block truncate text-[12px] tabular-nums text-muted-foreground">{x.sub}</span>
-                  {on ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" /> : null}
+                  {on ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" /> : null}
                 </button>
               );
             })}
