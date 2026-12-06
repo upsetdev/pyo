@@ -15,6 +15,7 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ActivityRows } from "~/components/pyo/widgets";
 import { PlaceFlags } from "~/components/ui/Flag";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
 import { Callout } from "~/components/ui/Panel";
@@ -151,21 +152,18 @@ function ClusterOverview() {
         ) : null}
       </div>
 
-      <section aria-labelledby="usage-h" className="space-y-2">
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 px-1">
-          <h2 id="usage-h" className="flex items-center gap-2 text-[12.5px] font-medium text-muted-foreground">
-            <ChartLineUpIcon size={14} weight="fill" className="shrink-0" />
-            Usage
-          </h2>
+      <Section label="Usage" icon={ChartLineUpIcon}>
+        {/* Where every list has its filters: a bar above what it changes, starting on the left. */}
+        <FilterBar>
           <FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />
-        </div>
+        </FilterBar>
         {c.status === "unreachable" ? (
           <p className="px-1 text-[12.5px] text-muted-foreground">No new samples while unreachable.</p>
         ) : null}
         <div className="space-y-7">
           <ServerMetrics team={c.teamId} cluster={c.id} range={range} inCluster />
         </div>
-      </section>
+      </Section>
 
       <Section label="Recent events" icon={ClockCounterClockwiseIcon}>
         <Group>

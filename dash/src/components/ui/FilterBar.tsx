@@ -39,7 +39,7 @@ export function FilterBar({
 }) {
   const shown = filtering && count;
   return (
-    <div className="flex flex-wrap items-center gap-1.5" role="search">
+    <div className="flex flex-wrap items-center gap-1.5" role={search ? "search" : undefined}>
       {search ? (
         <SearchInput
           size="toolbar"
