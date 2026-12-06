@@ -35,8 +35,8 @@ import {
   TitleCount,
 } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { Page, Skeleton } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
 import { Sparkline } from "~/components/charts/Charts";
 import { projectSubtitle } from "~/components/pyo/ProjectCard";
 import {
@@ -162,22 +162,15 @@ function OverviewPage() {
 
       <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-7">
-      <Section
-        label={<TitleCount n={projects.length}>Projects</TitleCount>}
-        icon={ProjectIcon}
-        actions={
-          projects.length > 1 ? (
-            <SearchInput
-              value={query}
-              onChange={setQuery}
-              placeholder="Search"
-              shortcut="/"
-              label="Search projects"
-              className="w-44"
-            />
-          ) : null
-        }
-      >
+      <Section label={<TitleCount n={projects.length}>Projects</TitleCount>} icon={ProjectIcon}>
+        {projects.length > 1 ? (
+          <FilterBar
+            search={{ value: query, onChange: setQuery, label: "Search projects", shortcut: "/" }}
+            filtering={!!ql}
+            count={`${shown.length} of ${plural(projects.length, "project")}`}
+            onClear={() => setQuery("")}
+          />
+        ) : null}
         {shown.length ? (
           <div className="grid gap-2 sm:grid-cols-2">
             {shown.map(({ p, st }) => (

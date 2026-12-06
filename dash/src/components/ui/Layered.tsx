@@ -84,18 +84,16 @@ export function Layered({
 }
 
 /**
- * A list page's body: the toolbar (search, filters, view), then the
- * content's own surface, table or grid.
+ * A list page's body under its title: a FilterBar, then the content's own
+ * surface, table or grid.
  */
 export function ListSection({
-  toolbar,
   title,
   action,
   footer,
   id,
   children,
 }: {
-  toolbar?: ReactNode;
   title?: ReactNode;
   action?: ReactNode;
   footer?: ReactNode;
@@ -104,15 +102,10 @@ export function ListSection({
 }) {
   return (
     <Layered bare id={id} title={title} action={action} footer={footer}>
-      {toolbar ? <div className={TOOLBAR}>{toolbar}</div> : null}
       {children}
     </Layered>
   );
 }
-
-/** Controls in a list's toolbar: the fields' 36px height, radius and surface. */
-export const TOOLBAR =
-  "mb-1.5 flex flex-wrap items-center gap-1.5 [&_input[type=search]]:rounded-[10px] [&_input[type=search]]:pl-9 [&_svg.absolute]:left-3.5";
 
 /** A count beside a section title. */
 export function Count({ n, tone }: { n: number; tone?: "danger" }) {

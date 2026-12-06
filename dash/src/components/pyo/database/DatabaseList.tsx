@@ -14,9 +14,9 @@ import { CARD_HOVER } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
 import { Badge, Dot, LabelRow, TitleCount, Facts } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { Group, GroupedPage } from "~/components/ui/Grouped";
 import { EmptyState, NoMatches } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
 import { plural } from "~/lib/pyo/format";
 import { DB_SECTION, databaseHref, usePyo } from "~/lib/pyo/store";
 import type { Database } from "~/lib/pyo/types";
@@ -56,25 +56,21 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
       wide
       title={all.length ? <TitleCount n={all.length}>{title}</TitleCount> : title}
       actions={
-        <>
-          {all.length > 1 ? (
-            <SearchInput
-              value={query}
-              onChange={setQuery}
-              shortcut="/"
-              placeholder="Search"
-              label="Search databases"
-              className="w-48"
-            />
-          ) : null}
-          <ButtonLink href={newHref} size="sm" variant="secondary">
-            <PlusIcon size={13} weight="bold" /> New database
-          </ButtonLink>
-        </>
+        <ButtonLink href={newHref} size="sm" variant="secondary">
+          <PlusIcon size={13} weight="bold" /> New database
+        </ButtonLink>
       }
     >
       {all.length ? (
-        <>
+        <div className="space-y-2">
+          {all.length > 1 ? (
+            <FilterBar
+              search={{ value: query, onChange: setQuery, label: "Search databases", shortcut: "/" }}
+              filtering={!!query.trim()}
+              count={`${rows.length} of ${plural(all.length, "database")}`}
+              onClear={() => setQuery("")}
+            />
+          ) : null}
           {rows.length ? (
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {rows.map((d) => (
@@ -88,7 +84,7 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
               onClear={() => setQuery("")}
             />
           )}
-        </>
+        </div>
       ) : (
         <Group>
           <EmptyState

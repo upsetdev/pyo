@@ -27,9 +27,10 @@ import { useHosted } from "~/components/pyo/Managed";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
 import { Badge, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { Footnotes, Group, GroupedPage, Row, Section } from "~/components/ui/Grouped";
 import { NoMatches } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
+import { plural } from "~/lib/pyo/format";
 import { seo } from "~/lib/seo";
 import {
   cloudflareIn,
@@ -86,9 +87,6 @@ type Integration = Omit<IntegrationCardProps, "status" | "action" | "highlight">
   canSetUp: boolean;
   dialog: (onClose: () => void) => ReactNode;
 };
-
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`;
 
 /** Repositories the team's services deploy from, through a connection. */
 function reposLinked(s: PyoState, linked: (src: { installationId?: number; gitConnectionId?: string }) => boolean) {
@@ -319,60 +317,66 @@ function Integrations() {
     ([, xs]) => xs.length,
   );
   return (
-    <GroupedPage
-      title="Integrations"
-      actions={
-        <SearchInput
-          value={q}
-          onChange={(v) => {
-            setQ(v);
-            setFilter("all");
+    <GroupedPage title="Integrations">
+      <div className="space-y-2">
+        <FilterBar
+          search={{
+            value: q,
+            onChange: (v) => {
+              setQ(v);
+              setFilter("all");
+            },
+            label: "Search integrations",
           }}
-          placeholder="Search"
-          label="Search integrations"
-          className="w-44"
-        />
-      }
-    >
-      {sections.length ? (
-        sections.map(([category, xs]) => (
-          <Section key={category} label={category} icon={CATEGORY_ICONS[category]}>
-            <Group>
-              {xs.map((x) => {
-                const c = card(x);
-                return (
-                  <div
-                    key={x.id}
-                    id={x.id}
-                    className={`scroll-mt-24 transition-colors duration-700 ${c.highlight ? "bg-primary/10" : ""}`}
-                  >
-                    <Row
-                      iconNode={x.icon}
-                      title={x.name}
-                      subtitle={x.connected && c.detail ? c.detail : x.description}
-                      right={
-                        <>
-                          {x.connected ? <Badge tone={c.status.tone}>{c.status.label}</Badge> : null}
-                          {c.action}
-                        </>
-                      }
-                    />
-                  </div>
-                );
-              })}
-            </Group>
-          </Section>
-        ))
-      ) : (
-        <NoMatches
-          query={q}
-          what="integrations"
+          filtering={!!needle || filter !== "all"}
+          count={`${shown.length} of ${plural(cards.length, "integration")}`}
           onClear={() => {
             setQ("");
             setFilter("all");
           }}
         />
-      )}
+        {sections.length ? (
+          <div className="space-y-7">
+            {sections.map(([category, xs]) => (
+              <Section key={category} label={category} icon={CATEGORY_ICONS[category]}>
+                <Group>
+                  {xs.map((x) => {
+                    const c = card(x);
+                    return (
+                      <div
+                        key={x.id}
+                        id={x.id}
+                        className={`scroll-mt-24 transition-colors duration-700 ${c.highlight ? "bg-primary/10" : ""}`}
+                      >
+                        <Row
+                          iconNode={x.icon}
+                          title={x.name}
+                          subtitle={x.connected && c.detail ? c.detail : x.description}
+                          right={
+                            <>
+                              {x.connected ? <Badge tone={c.status.tone}>{c.status.label}</Badge> : null}
+                              {c.action}
+                            </>
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </Group>
+              </Section>
+            ))}
+          </div>
+        ) : (
+          <NoMatches
+            query={q}
+            what="integrations"
+            onClear={() => {
+              setQ("");
+              setFilter("all");
+            }}
+          />
+        )}
+      </div>
       <Footnotes
         items={[{ icon: PlugsConnectedIcon, text: `${connectedN} connected, ${all.length - connectedN} more available.` }]}
       />
