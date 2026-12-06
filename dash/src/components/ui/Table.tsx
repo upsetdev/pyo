@@ -49,7 +49,7 @@ export function Th({
   return (
     <th
       scope="col"
-      className={`h-10 whitespace-nowrap border-b border-card-border bg-muted/60 px-3 text-[11.5px] font-medium text-muted-foreground first:pl-4 last:pr-4 ${className}`}
+      className={`h-10 whitespace-nowrap border-b border-divider px-3 text-[11.5px] font-medium text-muted-foreground first:pl-4 last:pr-4 ${className}`}
       {...props}
     >
       {children}
