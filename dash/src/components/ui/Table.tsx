@@ -217,6 +217,7 @@ export function SearchInput({
   label,
   shortcut,
   size = "base",
+  bare = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -227,6 +228,8 @@ export function SearchInput({
   shortcut?: string;
   /** "toolbar": 32px, beside small buttons in a page header. */
   size?: "base" | "toolbar";
+  /** No edge or fill of its own: on a FilterBar's strip, which is its field. */
+  bare?: boolean;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -272,7 +275,11 @@ export function SearchInput({
         aria-label={label ?? placeholder}
         aria-keyshortcuts={shortcut}
         // No browser clear button: ours, and Escape.
-        className={`${size === "toolbar" ? "h-8 text-[12.5px]" : "h-9 text-[13px]"} w-full rounded-full pl-8 placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${value ? "pr-8" : shortcut ? "pr-10" : "pr-3"}`}
+        className={`${size === "toolbar" ? "h-8 text-[12.5px]" : "h-9 text-[13px]"} w-full rounded-full pl-8 placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${
+          bare
+            ? "bg-transparent text-foreground outline-none focus-visible:bg-foreground/[0.05] focus-visible:outline-none"
+            : fieldState
+        } ${value ? "pr-8" : shortcut ? "pr-10" : "pr-3"}`}
       />
       {value ? (
         <button

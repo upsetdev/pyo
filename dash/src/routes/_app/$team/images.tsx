@@ -150,30 +150,31 @@ function Images() {
         </Panel>
       ) : rows.length ? (
         <div className="space-y-2">
-          <FilterBar
-            search={{ value: q, onChange: setQ, label: "Search images by name or service" }}
-            filtering={!!needle || filter !== "all"}
-            count={`${shown.length} of ${plural(rows.length, "image")}`}
-            onClear={() => {
-              setQ("");
-              setFilter("all");
-            }}
-            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
-          >
-            <FilterChip
-              icon={PackageIcon}
-              name="Source"
-              label={filter === "built" ? "Built by Pyo" : "From registries"}
-              items={[
-                { value: "all", label: `All images (${rows.length})` },
-                { value: "built", label: `Built by Pyo (${built})` },
-                { value: "pulled", label: `From registries (${rows.length - built})` },
-              ]}
-              value={filter}
-              onChange={(v) => setFilter(v as typeof filter)}
-            />
-          </FilterBar>
           <Panel>
+            <FilterBar
+              attached
+              search={{ value: q, onChange: setQ, label: "Search images by name or service" }}
+              filtering={!!needle || filter !== "all"}
+              count={`${shown.length} of ${plural(rows.length, "image")}`}
+              onClear={() => {
+                setQ("");
+                setFilter("all");
+              }}
+              sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            >
+              <FilterChip
+                icon={PackageIcon}
+                name="Source"
+                label={filter === "built" ? "Built by Pyo" : "From registries"}
+                items={[
+                  { value: "all", label: `All images (${rows.length})` },
+                  { value: "built", label: `Built by Pyo (${built})` },
+                  { value: "pulled", label: `From registries (${rows.length - built})` },
+                ]}
+                value={filter}
+                onChange={(v) => setFilter(v as typeof filter)}
+              />
+            </FilterBar>
             <Table>
               <thead>
                 <tr>

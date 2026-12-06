@@ -177,40 +177,41 @@ function SandboxesPage() {
         </Panel>
       ) : (
         <div className="space-y-2">
-          <FilterBar
-            search={{ value: query, onChange: setQuery, label: "Search sandboxes by name or ID", shortcut: "/" }}
-            filtering={!!query.trim() || filter !== "live" || !!template}
-            count={`${shown.length} of ${plural(all.length, "sandbox", "sandboxes")}`}
-            onClear={() => {
-              setQuery("");
-              setFilter("live");
-              setTemplate("");
-            }}
-          >
-            {/* No "all" choice: it shows the chosen status, in blue off the default. */}
-            <FilterChip
-              icon={CircleHalfIcon}
-              menuLabel="Status"
-              label={{ live: "Live", running: "Running", paused: "Paused", ended: "Ended" }[filter]}
-              active={filter !== "live"}
-              items={[
-                { value: "live", label: `Live (${live.length})` },
-                { value: "running", label: "Running" },
-                { value: "paused", label: "Paused" },
-                { value: "ended", label: "Ended" },
-              ]}
-              value={filter}
-              onChange={(v) => setFilter(v as Filter)}
-            />
-            <FilterChip
-              icon={PackageIcon}
-              name="Template"
-              items={[{ value: "", label: "All templates" }, ...templates.map((t) => ({ value: t, label: t }))]}
-              value={template}
-              onChange={setTemplate}
-            />
-          </FilterBar>
           <Panel>
+            <FilterBar
+              attached
+              search={{ value: query, onChange: setQuery, label: "Search sandboxes by name or ID", shortcut: "/" }}
+              filtering={!!query.trim() || filter !== "live" || !!template}
+              count={`${shown.length} of ${plural(all.length, "sandbox", "sandboxes")}`}
+              onClear={() => {
+                setQuery("");
+                setFilter("live");
+                setTemplate("");
+              }}
+            >
+              {/* No "all" choice: it shows the chosen status, in blue off the default. */}
+              <FilterChip
+                icon={CircleHalfIcon}
+                menuLabel="Status"
+                label={{ live: "Live", running: "Running", paused: "Paused", ended: "Ended" }[filter]}
+                active={filter !== "live"}
+                items={[
+                  { value: "live", label: `Live (${live.length})` },
+                  { value: "running", label: "Running" },
+                  { value: "paused", label: "Paused" },
+                  { value: "ended", label: "Ended" },
+                ]}
+                value={filter}
+                onChange={(v) => setFilter(v as Filter)}
+              />
+              <FilterChip
+                icon={PackageIcon}
+                name="Template"
+                items={[{ value: "", label: "All templates" }, ...templates.map((t) => ({ value: t, label: t }))]}
+                value={template}
+                onChange={setTemplate}
+              />
+            </FilterBar>
             <SandboxTable
               rows={shown}
               templates={tq.status === "success" ? tq.data.templates : []}

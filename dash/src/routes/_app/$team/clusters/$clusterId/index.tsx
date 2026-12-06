@@ -15,7 +15,6 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ActivityRows } from "~/components/pyo/widgets";
 import { PlaceFlags } from "~/components/ui/Flag";
-import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
 import { Callout } from "~/components/ui/Panel";
@@ -152,11 +151,12 @@ function ClusterOverview() {
         ) : null}
       </div>
 
-      <Section label="Usage" icon={ChartLineUpIcon}>
-        {/* Where every list has its filters: a bar above what it changes, starting on the left. */}
-        <FilterBar>
-          <FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />
-        </FilterBar>
+      {/* With no search, the range sits where a list's filters do: the top right of what it changes. */}
+      <Section
+        label="Usage"
+        icon={ChartLineUpIcon}
+        actions={<FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />}
+      >
         {c.status === "unreachable" ? (
           <p className="px-1 text-[12.5px] text-muted-foreground">No new samples while unreachable.</p>
         ) : null}

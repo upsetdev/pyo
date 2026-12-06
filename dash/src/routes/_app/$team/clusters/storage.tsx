@@ -33,38 +33,39 @@ function StoragePage() {
   return (
     <InfraPage>
       <div className="space-y-2">
-        {all.length ? (
-          <FilterBar
-            filtering={!!cluster || attached !== "all"}
-            count={`${volumes.length} of ${plural(all.length, "volume")}`}
-            onClear={() => {
-              setCluster("");
-              setAttached("all");
-            }}
-          >
-            {clusters.length > 1 ? (
-              <FilterChip
-                icon={TreeStructureIcon}
-                name="Cluster"
-                items={[{ value: "", label: "All clusters" }, ...clusters.map((c) => ({ value: c.id, label: c.name }))]}
-                value={cluster}
-                onChange={setCluster}
-              />
-            ) : null}
-            <FilterChip
-              icon={PlugsConnectedIcon}
-              name="Attached"
-              items={[
-                { value: "all", label: "All volumes" },
-                { value: "attached", label: "To a service" },
-                { value: "detached", label: "Not attached" },
-              ]}
-              value={attached}
-              onChange={(v) => setAttached(v as Attached)}
-            />
-          </FilterBar>
-        ) : null}
         <Panel>
+          {all.length ? (
+            <FilterBar
+              attached
+              filtering={!!cluster || attached !== "all"}
+              count={`${volumes.length} of ${plural(all.length, "volume")}`}
+              onClear={() => {
+                setCluster("");
+                setAttached("all");
+              }}
+            >
+              {clusters.length > 1 ? (
+                <FilterChip
+                  icon={TreeStructureIcon}
+                  name="Cluster"
+                  items={[{ value: "", label: "All clusters" }, ...clusters.map((c) => ({ value: c.id, label: c.name }))]}
+                  value={cluster}
+                  onChange={setCluster}
+                />
+              ) : null}
+              <FilterChip
+                icon={PlugsConnectedIcon}
+                name="Attached"
+                items={[
+                  { value: "all", label: "All volumes" },
+                  { value: "attached", label: "To a service" },
+                  { value: "detached", label: "Not attached" },
+                ]}
+                value={attached}
+                onChange={(v) => setAttached(v as Attached)}
+              />
+            </FilterBar>
+          ) : null}
           {all.length && !volumes.length ? (
             <EmptyState compact title="No volumes match" />
           ) : (
