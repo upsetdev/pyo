@@ -3,7 +3,7 @@
 // restartDatabase), and delete it.
 
 import { newId } from "../../lib/api";
-import { deployCompose, redeploy } from "../../lib/deploy";
+import { deployCompose, redeploy, waitDeployed } from "../../lib/deploy";
 import { check, equal } from "../../lib/expect";
 import type { Ctx, Test } from "../../lib/types";
 import { waitFor } from "../../lib/wait";
@@ -39,9 +39,11 @@ export default {
     });
     await ctx.step("it's ready", () => waitReady(ctx, db, 15 * 60_000));
 
-    const project = await ctx.step("deploy a service with psql", () =>
-      deployCompose(ctx, ctx.name("pg-client"), `services:\n  client:\n    image: ${CLIENT_IMAGE}\n    command: ["sleep", "infinity"]\n`),
-    );
+    const project = await ctx.step("deploy a service with psql", async () => {
+      const p = await deployCompose(ctx, ctx.name("pg-client"), `services:\n  client:\n    image: ${CLIENT_IMAGE}\n    command: ["sleep", "infinity"]\n`);
+      await waitDeployed(ctx, p);
+      return p;
+    });
     const client = project!.services.client;
     await ctx.step("connect it, and deploy it again for the variables", async () => {
       await pyo.api.op({ op: "connectDatabase", id, serviceId: client });
