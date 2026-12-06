@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { Segmented } from "~/components/ui/Field";
 import {
   ArrowsLeftRightIcon,
@@ -19,8 +20,8 @@ import { Group } from "~/components/ui/Grouped";
 import {
   EmptyState,
   ErrorState,
-  Metric,
-  MetricStrip,
+  
+  
   Skeleton,
 } from "~/components/ui/Panel";
 import { ZoomButton, Zoomable } from "~/components/ui/Zoom";
@@ -283,14 +284,14 @@ function Summary({ s }: { s: AccessLogSummary | null }) {
   const errors = s.serverErrors + s.clientErrors;
   const rate = s.requests ? s.serverErrors / s.requests : 0;
   return (
-    <MetricStrip cols="grid-cols-2 lg:grid-cols-4">
-      <Metric
+    <StatGrid cols="grid-cols-2 lg:grid-cols-4">
+      <StatTile
         label="Requests"
         value={compact(s.requests)}
         sub={s.to ? `Up to ${clock(s.to)}` : "Counted each minute"}
       />
-      <Metric label="Bandwidth" value={bandwidth(s.bytes)} />
-      <Metric
+      <StatTile label="Bandwidth" value={bandwidth(s.bytes)} />
+      <StatTile
         label="Errors"
         value={compact(errors)}
         sub={
@@ -300,12 +301,12 @@ function Summary({ s }: { s: AccessLogSummary | null }) {
         }
         tone={rate > 0.05 ? "danger" : rate > 0.01 ? "warning" : undefined}
       />
-      <Metric
+      <StatTile
         label="Response time"
         value={`${s.p50} ms`}
         sub={`p95 ${s.p95} ms`}
       />
-    </MetricStrip>
+    </StatGrid>
   );
 }
 

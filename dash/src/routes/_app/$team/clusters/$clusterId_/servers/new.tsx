@@ -68,7 +68,7 @@ function AddServer() {
   // Keyed: picking another cluster starts its form afresh. On Pyo Cloud it
   // waits for the team's plan to cover a new server.
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader
         title="Add server"
         description="Join a server to a cluster."

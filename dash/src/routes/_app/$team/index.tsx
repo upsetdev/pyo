@@ -100,7 +100,7 @@ function OverviewPage() {
 
   if (!projects.length)
     return (
-      <Page width="max-w-3xl">
+      <Page narrow>
         <RemoteAccessNote />
         <GetStarted
           name={ws.name}

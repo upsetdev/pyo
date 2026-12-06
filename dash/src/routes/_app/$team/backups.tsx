@@ -11,6 +11,7 @@ import {
   ArrowCounterClockwiseIcon,
   GearSixIcon,
 } from "@phosphor-icons/react";
+import { StatCell } from "~/components/ui/Stat";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { AppLink } from "~/components/ui/AppLink";
@@ -46,7 +47,7 @@ export const Route = createFileRoute("/_app/$team/backups")({
   },
   head: () => ({ meta: seo({ title: "Backups" }) }),
   component: () => (
-    <Page width="max-w-4xl">
+    <Page>
       <Backups />
     </Page>
   ),
@@ -287,17 +288,9 @@ function Overview({ tb, canRun }: { tb: TeamBackups; canRun: boolean }) {
         ) : undefined
       }
     >
-      <div className="grid grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-4 [&>*]:bg-card">
+      <div className="grid grid-cols-2 gap-px border-b border-divider bg-divider sm:grid-cols-4 [&>*]:bg-muted">
         {tiles.map((t) => (
-          <div key={t.label} className="min-w-0 px-4 py-3.5">
-            <p className="text-[12px] text-muted-foreground">{t.label}</p>
-            <p className="mt-1 truncate text-[20px] font-semibold tracking-tight tabular-nums">
-              {t.value}
-            </p>
-            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
-              {t.note}
-            </p>
-          </div>
+          <StatCell key={t.label} label={t.label} value={t.value} sub={t.note} />
         ))}
       </div>
       <div className="px-4 py-4">

@@ -176,12 +176,12 @@ function BootCard({ title, body }: { title: string; body: string }) {
 function ClusterSettingsBoot() {
   const bar = BAR;
   return (
-    <div className="boot-page-cluster-settings mx-auto w-full max-w-6xl animate-pulse space-y-8 px-4 py-8 md:px-8 md:py-10">
+    <div className="boot-page-cluster-settings mx-auto w-full max-w-[1120px] animate-pulse space-y-7 px-4 pb-16 pt-8 md:px-6 md:pt-12">
       <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <div className="space-y-3 pt-1">
-            <div className={`h-7 w-56 ${bar}`} />
-            <div className={`h-4 w-80 max-w-full ${bar} opacity-60`} />
+          <div className="space-y-2">
+            <div className={`h-[18px] w-56 ${bar}`} />
+            <div className={`h-3.5 w-80 max-w-full ${bar} opacity-60`} />
           </div>
           <div className="flex gap-2">
             <div className="h-8 w-28 rounded-full border border-input bg-card" />

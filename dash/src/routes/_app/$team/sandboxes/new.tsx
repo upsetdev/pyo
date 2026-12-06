@@ -230,7 +230,7 @@ function NewSandboxForm() {
     !!limits && !!inUse && (inUse.cpus + cpus > limits.maxCpus || inUse.memoryMib + mib > limits.maxMemoryMib);
 
   return (
-    <Page width="max-w-5xl">
+    <Page>
       <PageHeader title="New sandbox" />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Panel>

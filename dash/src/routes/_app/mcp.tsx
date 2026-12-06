@@ -9,7 +9,7 @@ export const Route = createFileRoute("/_app/mcp")({
   head: () => ({ meta: seo({ title: "MCP" }) }),
   component: () => (
     <AppShell>
-      <Page width="max-w-3xl">
+      <Page narrow>
         <PageHeader
           title="MCP"
           description="Let AI assistants use Pyo as you."

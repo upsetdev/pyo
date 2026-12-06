@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatCell } from "~/components/ui/Stat";
 import { useRef, useState, type ReactNode } from "react";
 import { BarList, Legend, TimeSeriesChart, type Series } from "~/components/charts/Charts";
 import { TimeAgo } from "~/components/pyo/common";
@@ -191,12 +192,11 @@ function Analytics({ app }: { app: Application }) {
     .slice(0, 25);
 
   const stat = (label: string, value: number) => (
-    <div className="whitespace-nowrap px-4 py-3">
-      <span className="block text-[12px] text-muted-foreground">{label}</span>
-      <span className="mt-0.5 block text-[20px] font-semibold tabular-nums tracking-tight">
-        {loading ? <Skeleton className="mt-1 h-6 w-14" /> : compact(value)}
-      </span>
-    </div>
+    <StatCell
+      className="whitespace-nowrap"
+      label={label}
+      value={loading ? <Skeleton className="h-6 w-14" /> : compact(value)}
+    />
   );
 
   return (

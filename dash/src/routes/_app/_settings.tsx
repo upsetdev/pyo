@@ -77,7 +77,7 @@ function InstallationSettings() {
   const updateAvailable = useUpdateAvailable();
   return (
     <AppShell>
-      <Page width="max-w-3xl">
+      <Page narrow>
         <div className="space-y-4">
           <PageHeader
             title="Settings"

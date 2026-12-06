@@ -1,5 +1,4 @@
 import { NodeHistory } from "~/components/pyo/NodeHistory";
-import { PageFrame } from "~/components/ui/Grouped";
 import { StatGrid, StatTile } from "~/components/ui/Stat";
 import {
   CheckCircleIcon,
@@ -37,6 +36,7 @@ import {
   Page,
   PageHeader,
   Panel,
+  PageFrame,
 } from "~/components/ui/Panel";
 import { dateTime, gpuReason, gpuText } from "~/lib/pyo/format";
 import {

@@ -89,7 +89,7 @@ function TemplatesPage() {
 
   const templates = q.status === "success" ? pyosFirst(q.data.templates) : [];
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <PageHeader title="Sandbox templates" description="What sandboxes start from." />
       {q.status === "error" ? (
         <Panel>

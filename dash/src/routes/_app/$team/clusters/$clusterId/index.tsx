@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { useState } from "react";
 import { ArrowsClockwiseIcon, GraphicsCardIcon } from "@phosphor-icons/react";
 import { ClusterCommandDialog } from "~/components/pyo/AgentInstall";
@@ -9,7 +10,7 @@ import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ActivityRows } from "~/components/pyo/widgets";
 import { PlaceFlags } from "~/components/ui/Flag";
 import { Select } from "~/components/ui/Field";
-import { Callout, Metric, MetricStrip, Panel } from "~/components/ui/Panel";
+import { Callout, Panel } from "~/components/ui/Panel";
 import { placesOf } from "~/lib/pyo/location";
 import { gpuSummary } from "~/lib/pyo/format";
 import { plural, portsTakenText } from "~/lib/pyo/format";
@@ -96,20 +97,20 @@ function ClusterOverview() {
         </Callout>
       ) : null}
 
-      <MetricStrip cols="grid-cols-2 lg:grid-cols-4">
-        <Metric
+      <StatGrid cols="grid-cols-2 lg:grid-cols-4">
+        <StatTile
           label="Servers online"
           value={`${sum.readyServers}/${sum.servers}`}
           sub={`${sum.controlPlane} main`}
           tone={sum.readyServers < sum.servers ? "warning" : undefined}
         />
-        <Metric
+        <StatTile
           label="Services"
           value={services.length}
           sub={`${running} running`}
           tone={running < services.length ? "warning" : undefined}
         />
-        <Metric
+        <StatTile
           label="Workloads"
           value={sum.workloads}
           sub={
@@ -120,7 +121,7 @@ function ClusterOverview() {
           }
           tone={sum.unhealthyWorkloads ? "warning" : undefined}
         />
-        <Metric
+        <StatTile
           label={places.length === 1 ? "Region" : "Regions"}
           value={
             <span className="flex items-center gap-2">
@@ -130,7 +131,7 @@ function ClusterOverview() {
           }
           sub={plural(nodes.length, "server")}
         />
-      </MetricStrip>
+      </StatGrid>
       {gpuSummary(nodes) ? (
         <p className="-mt-5 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
           <GraphicsCardIcon size={14} aria-hidden />

@@ -2,8 +2,9 @@ import type { ReactNode } from "react";
 import { AppLink } from "./AppLink";
 
 // One look for every number at a glance: a small label, the number, and an
-// optional line under it. StatTile stands alone in a StatGrid. StatTab is
-// the same tile as a tab that picks what a chart under it shows.
+// optional line under it. StatTile stands alone in a StatGrid. StatCell is
+// the same inside a surface. StatTab is a cell as a tab that picks what a
+// chart under it shows.
 
 const LABEL = "truncate text-[12px] text-muted-foreground";
 const VALUE = "text-[20px] font-semibold leading-7 tabular-nums tracking-tight";
@@ -66,6 +67,15 @@ export function StatTile({
     </AppLink>
   ) : (
     <div className={cls}>{body}</div>
+  );
+}
+
+/** The same number as a cell of a strip inside a surface (no edge of its own). */
+export function StatCell({ className = "", ...stat }: StatProps & { className?: string }) {
+  return (
+    <div className={`flex min-w-0 flex-col px-4 py-3.5 ${className}`}>
+      <StatBody {...stat} />
+    </div>
   );
 }
 

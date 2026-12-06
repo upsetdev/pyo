@@ -14,7 +14,7 @@ function TemplatesPage() {
   const s = usePyo();
   const navigate = useNavigate();
   return (
-    <Page width="max-w-7xl">
+    <Page>
       <PageHeader title="Service templates" description="Ready-to-run services." />
       <TemplateGallery
         recentIds={s.recentTemplateIds}
