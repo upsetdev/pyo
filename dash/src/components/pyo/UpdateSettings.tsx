@@ -10,7 +10,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Link } from "@tanstack/react-router";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
@@ -403,12 +403,14 @@ function History({ runs }: { runs: UpdateRun[] }) {
                   {r.version}
                 </span>
                 <Badge tone={RUN[r.status].tone}>{RUN[r.status].label}</Badge>
-                <span className="text-muted-foreground">
-                  {dateTime(r.createdAt)} ·{" "}
-                  {r.trigger === "auto"
-                    ? "Automatic"
-                    : (r.startedBy ?? "An admin")}
-                </span>
+                <LabelRow className="text-muted-foreground">
+                  {dateTime(r.createdAt)}
+                  <Badge>
+                    {r.trigger === "auto"
+                      ? "Automatic"
+                      : (r.startedBy ?? "An admin")}
+                  </Badge>
+                </LabelRow>
               </p>
               {r.message ? (
                 <p className="mt-0.5 text-[12px] text-muted-foreground">
@@ -656,10 +658,10 @@ function Row({
       )}
       <div className="min-w-0 flex-1">
         <p className="font-medium">
-          {name}
-          {sub ? (
-            <span className="font-normal text-muted-foreground"> · {sub}</span>
-          ) : null}
+          <LabelRow>
+            {name}
+            {sub ? <Badge>{sub}</Badge> : null}
+          </LabelRow>
         </p>
         {note ? (
           <p className="text-[12px] text-muted-foreground">{note}</p>

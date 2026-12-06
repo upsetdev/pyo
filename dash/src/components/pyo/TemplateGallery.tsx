@@ -16,6 +16,7 @@ import {
   LockSimpleIcon,
 } from "@phosphor-icons/react";
 import { useMemo, useState, type ReactNode } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
 import { Layered, TOOLBAR, useInLayer } from "~/components/ui/Layered";
@@ -386,11 +387,17 @@ export function TemplatePreview({
                 ["Replicas", t.replicas],
                 [
                   "Requests",
-                  `${cpu(t.resources.cpuRequest)} · ${mem(t.resources.memoryRequest)}`,
+                  <LabelRow>
+                    {cpu(t.resources.cpuRequest)}
+                    <Badge>{mem(t.resources.memoryRequest)}</Badge>
+                  </LabelRow>,
                 ],
                 [
                   "Limits",
-                  `${cpu(t.resources.cpuLimit)} · ${mem(t.resources.memoryLimit)}`,
+                  <LabelRow>
+                    {cpu(t.resources.cpuLimit)}
+                    <Badge>{mem(t.resources.memoryLimit)}</Badge>
+                  </LabelRow>,
                 ],
                 [
                   "Storage",

@@ -20,7 +20,7 @@ import {
 import { RemoveServerDialog } from "./RemoveServer";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useState, type ReactNode } from "react";
-import { Dot, downLabel, type Tone, WorkloadStatusBadge } from "~/components/ui/Badge";
+import { Badge, Dot, downLabel, LabelRow, type Tone, WorkloadStatusBadge } from "~/components/ui/Badge";
 import { Tags } from "~/components/ui/TagInput";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { Button } from "~/components/ui/Button";
@@ -417,7 +417,8 @@ export function ServerTable({
             const notes: ReactNode[] = [
               serverRole(n) ? <ServerRole node={n} /> : null,
               builds(n) && !n.builder ? "Builder" : null,
-              `${n.capacity.cpu} CPU · ${n.capacity.memoryGi} GB`,
+              `${n.capacity.cpu} CPU`,
+              `${n.capacity.memoryGi} GB`,
               n.gpuDedicated ? "GPU only" : null,
             ].filter(Boolean);
             return (
@@ -453,19 +454,26 @@ export function ServerTable({
                     ) : null}
                     <Tags tags={n.tags} className="shrink-0" />
                   </div>
-                  <p className="truncate pl-[18px] text-[12px] text-muted-foreground">
-                    <span className="sm:hidden">{locationLabel(region)} · </span>
-                    {notes.map((x, i) => (
-                      <Fragment key={i}>
-                        {i ? " · " : null}
-                        {x}
-                      </Fragment>
-                    ))}
-                    {n.gpus ? (
-                      <span className="lg:hidden">
-                        {` · ${n.gpusUsed ?? 0} of ${n.gpus} GPUs in use`}
-                      </span>
-                    ) : null}
+                  <p className="mt-0.5 pl-[18px] text-[12px] text-muted-foreground">
+                    {/* Phones lead with the region; from sm up the first note leads. */}
+                    <LabelRow>
+                      <span className="sm:hidden">{locationLabel(region)}</span>
+                      {notes.map((x, i) =>
+                        i ? (
+                          <Badge key={i}>{x}</Badge>
+                        ) : (
+                          <Fragment key={i}>
+                            <Badge className="sm:hidden">{x}</Badge>
+                            <span className="hidden sm:inline">{x}</span>
+                          </Fragment>
+                        ),
+                      )}
+                      {n.gpus ? (
+                        <Badge className="lg:hidden">
+                          {`${n.gpusUsed ?? 0} of ${n.gpus} GPUs in use`}
+                        </Badge>
+                      ) : null}
+                    </LabelRow>
                   </p>
                 </Td>
                 <Td className="hidden sm:table-cell">
@@ -729,7 +737,7 @@ export function WorkloadTable({
                     {system ? null : (
                       <Td>
                         {w.serviceId ? (
-                          <span>
+                          <LabelRow>
                             <Link
                               to="/$team/$projectId/$serviceId"
                               params={{
@@ -740,13 +748,8 @@ export function WorkloadTable({
                             >
                               {w.name}
                             </Link>
-                            {project ? (
-                              <span className="text-muted-foreground">
-                                {" "}
-                                · {project.name}
-                              </span>
-                            ) : null}
-                          </span>
+                            {project ? <Badge>{project.name}</Badge> : null}
+                          </LabelRow>
                         ) : (
                           <span className="text-muted-foreground">Unmanaged</span>
                         )}

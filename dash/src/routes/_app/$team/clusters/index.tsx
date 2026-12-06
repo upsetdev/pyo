@@ -26,9 +26,12 @@ import {
   useNodeActions,
 } from "~/components/pyo/infra";
 import {
+  Badge,
   clusterLabel,
   clusterTone,
   Dot,
+  LabelRow,
+  Facts,
 } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Menu } from "~/components/ui/Menu";
@@ -59,12 +62,12 @@ const COLS_GPU =
 type Filter = "all" | "attention" | "gpu";
 const SORTS = { name: "Name", servers: "Most servers", workloads: "Most workloads" } as const;
 
-/** A cluster's GPUs for its header: "2 GPUs · 1 free". */
-function clusterGpus(servers: ClusterServer[]) {
+/** A cluster's GPUs for its header: "2 GPUs" and "1 free". */
+function clusterGpus(servers: ClusterServer[]): [string, string?] | null {
   const total = servers.reduce((t, n) => t + (n.gpus ?? 0), 0);
   const used = servers.reduce((t, n) => t + (n.gpusUsed ?? 0), 0);
-  if (!total) return servers.some((n) => n.gpuStatus) ? "Not ready" : null;
-  return `${total} GPU${total === 1 ? "" : "s"} · ${Math.max(0, total - used)} free`;
+  if (!total) return servers.some((n) => n.gpuStatus) ? ["Not ready"] : null;
+  return [`${total} GPU${total === 1 ? "" : "s"}`, `${Math.max(0, total - used)} free`];
 }
 
 function Usage({
@@ -164,15 +167,20 @@ function ServersPage() {
       actions={add()}
       description={
         clusters.length
-          ? `${plural(allServers.length, "server")} in ${plural(clusters.length, "cluster")} · ${
-              !allServers.length
-                ? clusters.some((c) => c.status === "pending")
-                  ? "connecting"
-                  : "no servers yet"
-                : offline
-                  ? `${offline} offline`
-                  : "all online"
-            }`
+          ? (
+              <LabelRow>
+                {`${plural(allServers.length, "server")} in ${plural(clusters.length, "cluster")}`}
+                <Badge>
+                  {!allServers.length
+                    ? clusters.some((c) => c.status === "pending")
+                      ? "connecting"
+                      : "no servers yet"
+                    : offline
+                      ? `${offline} offline`
+                      : "all online"}
+                </Badge>
+              </LabelRow>
+            )
           : undefined
       }
     >
@@ -265,14 +273,18 @@ function ServersPage() {
                           ) : null}
                           <TunnelBadge c={c} />
                         </h2>
-                        <p className="truncate text-[12.5px] text-muted-foreground">
-                          {placesOf(c, s.servers).length > 1
-                            ? `${placesOf(c, s.servers).length} regions`
-                            : locationLabel(
-                                placesOf(c, s.servers)[0].location,
-                              )}{" "}
-                          · k3s {c.version.replace(/\+k3s\d+$/, "")} ·{" "}
-                          {plural(sum.workloads, "workload")}
+                        <p className="text-[12.5px] text-muted-foreground">
+                          <LabelRow>
+                            <span className="truncate">
+                              {placesOf(c, s.servers).length > 1
+                                ? `${placesOf(c, s.servers).length} regions`
+                                : locationLabel(
+                                    placesOf(c, s.servers)[0].location,
+                                  )}
+                            </span>
+                            <Badge>k3s {c.version.replace(/\+k3s\d+$/, "")}</Badge>
+                            <Badge>{plural(sum.workloads, "workload")}</Badge>
+                          </LabelRow>
                         </p>
                       </div>
                       <div className="hidden md:block">
@@ -300,8 +312,18 @@ function ServersPage() {
                           <p className="mb-1 text-[11px] font-medium text-muted-foreground">
                             GPU
                           </p>
-                          <p className="truncate text-[12px] tabular-nums text-muted-foreground">
-                            {clusterGpus(serversOf(s, c.id)) ?? "—"}
+                          <p className="text-[12px] tabular-nums text-muted-foreground">
+                            {(() => {
+                              const g = clusterGpus(serversOf(s, c.id));
+                              return g ? (
+                                <LabelRow>
+                                  <span className="truncate">{g[0]}</span>
+                                  {g[1] ? <Badge>{g[1]}</Badge> : null}
+                                </LabelRow>
+                              ) : (
+                                "—"
+                              );
+                            })()}
                           </p>
                         </div>
                       ) : null}
@@ -343,7 +365,7 @@ function ServersPage() {
                                 ) : null}
                                 <Tags tags={n.tags} className="shrink-0" />
                               </div>
-                              <p className="flex min-w-0 items-center gap-1.5 truncate pl-[18px] text-[12px] text-muted-foreground">
+                              <p className="flex min-w-0 items-center gap-1.5 pl-[18px] text-[12px] text-muted-foreground">
                                 <Flag
                                   country={
                                     parseLocation(n.location ?? c.location)
@@ -351,22 +373,22 @@ function ServersPage() {
                                   }
                                   size={13}
                                 />
-                                {locationLabel(n.location ?? c.location)} ·{" "}
-                                {serverRole(n) ? (
-                                  <>
-                                    <ServerRole node={n} /> ·{" "}
-                                  </>
-                                ) : null}
-                                <span className="font-mono text-[11.5px]">
-                                  {n.internalIP}
-                                </span>{" "}
-                                · {n.capacity.cpu} CPU · {n.capacity.memoryGi}{" "}
-                                GB
-                                {gpuText(n) ? (
-                                  <span className="md:hidden">
-                                    {` · ${gpuText(n)}`}
+                                <LabelRow>
+                                  <span className="truncate">
+                                    {locationLabel(n.location ?? c.location)}
                                   </span>
-                                ) : null}
+                                  {serverRole(n) ? (
+                                    <Badge>
+                                      <ServerRole node={n} />
+                                    </Badge>
+                                  ) : null}
+                                  <Badge mono>{n.internalIP}</Badge>
+                                  <Badge>{n.capacity.cpu} CPU</Badge>
+                                  <Badge>{n.capacity.memoryGi} GB</Badge>
+                                  {gpuText(n) ? (
+                                    <Badge className="md:hidden">{gpuText(n)}</Badge>
+                                  ) : null}
+                                </LabelRow>
                               </p>
                             </div>
                             <div className="hidden md:block">
@@ -385,7 +407,7 @@ function ServersPage() {
                             </div>
                             {gpuServers ? (
                               <div className="hidden truncate text-[12px] tabular-nums text-muted-foreground md:block">
-                                {gpuCell(n) ?? "—"}
+                                {gpuCell(n) ? <Facts parts={gpuCell(n)!} /> : "—"}
                               </div>
                             ) : null}
                             <div className="relative z-10 justify-self-end">
@@ -480,14 +502,24 @@ function ClusterCard({
             <TunnelBadge c={c} className="ml-2 align-middle" />
             <Tags tags={c.tags} className="ml-2 align-middle font-normal" />
           </h3>
-          <p className="truncate text-[13px] text-muted-foreground">
-            {plural(sum.servers, "server")} · {plural(sum.workloads, "workload")}
+          <p className="text-[13px] text-muted-foreground">
+            <LabelRow>
+              <span className="truncate">{plural(sum.servers, "server")}</span>
+              <Badge>{plural(sum.workloads, "workload")}</Badge>
+            </LabelRow>
           </p>
           {clusterGpus(serversOf(s, c.id)) ? (
-            <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
-              <GraphicsCardIcon size={12} aria-hidden />
-              {clusterGpus(serversOf(s, c.id))}
-            </span>
+            <LabelRow className="mt-1.5">
+              <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
+                <GraphicsCardIcon size={12} aria-hidden />
+                {clusterGpus(serversOf(s, c.id))?.[0]}
+              </span>
+              {clusterGpus(serversOf(s, c.id))?.[1] ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
+                  {clusterGpus(serversOf(s, c.id))?.[1]}
+                </span>
+              ) : null}
+            </LabelRow>
           ) : null}
         </div>
         <div className="relative z-10 -mr-2 -mt-1.5">

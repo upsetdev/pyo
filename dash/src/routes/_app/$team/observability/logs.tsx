@@ -12,6 +12,7 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group } from "~/components/ui/Grouped";
@@ -292,7 +293,11 @@ function Summary({ s }: { s: AccessLogSummary | null }) {
       <Metric
         label="Errors"
         value={compact(errors)}
-        sub={`${compact(s.serverErrors)} 5xx · ${compact(s.clientErrors)} 4xx`}
+        sub={
+          <LabelRow>
+            {compact(s.serverErrors)} 5xx<Badge>{compact(s.clientErrors)} 4xx</Badge>
+          </LabelRow>
+        }
         tone={rate > 0.05 ? "danger" : rate > 0.01 ? "warning" : undefined}
       />
       <Metric

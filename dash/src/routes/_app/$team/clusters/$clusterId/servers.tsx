@@ -1,4 +1,5 @@
 import { GraphicsCardIcon } from "@phosphor-icons/react";
+import { Facts } from "~/components/ui/Badge";
 import { createFileRoute } from "@tanstack/react-router";
 import { ServerTable } from "~/components/pyo/infra";
 import { Panel } from "~/components/ui/Panel";
@@ -17,7 +18,7 @@ export const Route = createFileRoute("/_app/$team/clusters/$clusterId/servers")(
           {gpus ? (
             <p className="flex items-center gap-1.5 px-1 text-[12.5px] text-muted-foreground">
               <GraphicsCardIcon size={14} aria-hidden />
-              {gpus}
+              <Facts parts={gpus} />
             </p>
           ) : null}
           <Panel>

@@ -5,7 +5,7 @@ import {
   GlobeSimpleIcon,
   HardDrivesIcon,
 } from "@phosphor-icons/react";
-import { Badge as Label } from "~/components/ui/Badge";
+import { Badge as Label, LabelRow } from "~/components/ui/Badge";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { Dialog } from "~/components/ui/Dialog";
@@ -745,9 +745,12 @@ function Canvas({ t, tail, height }: { t: ServiceTraffic; tail: Map<string, Insi
                             body: (
                               <span className="block space-y-0.5">
                                 <span className="block font-mono text-[11.5px]">{x.name}</span>
-                                <span className="flex items-center gap-1.5 text-muted-foreground">
-                                  <Dot tone={x.ready ? "ok" : "warn"} /> {x.ready ? "Healthy" : "Starting or not ready"} · on {x.server || "an unknown server"}
-                                </span>
+                                <LabelRow className="text-muted-foreground">
+                                  <span className="flex items-center gap-1.5">
+                                    <Dot tone={x.ready ? "ok" : "warn"} /> {x.ready ? "Healthy" : "Starting or not ready"}
+                                  </span>
+                                  <Label>on {x.server || "an unknown server"}</Label>
+                                </LabelRow>
                               </span>
                             ),
                           })

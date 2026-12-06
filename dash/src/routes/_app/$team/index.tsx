@@ -29,7 +29,9 @@ import { DomainStatus } from "~/components/pyo/DomainState";
 import {
   ClusterStatusBadge,
   NodeStatusBadge,
+  Badge,
   Dot,
+  LabelRow,
   TitleCount,
 } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
@@ -157,9 +159,14 @@ function OverviewPage() {
           icon={RocketLaunchIcon}
           value={lastDeploy ? timeAgo(lastDeploy.createdAt) : "None yet"}
           label={
-            lastDeploy
-              ? `Last deploy · ${apps.find((a) => a.id === lastDeploy.serviceId)?.name ?? "deleted service"}`
-              : "Last deploy"
+            lastDeploy ? (
+              <LabelRow>
+                Last deploy
+                <Badge>{apps.find((a) => a.id === lastDeploy.serviceId)?.name ?? "deleted service"}</Badge>
+              </LabelRow>
+            ) : (
+              "Last deploy"
+            )
           }
         />
       </div>
@@ -229,10 +236,10 @@ function OverviewPage() {
                     iconNode={<Dot tone={status.tone} className="h-2 w-2" />}
                     title={app?.name ?? "Deleted service"}
                     subtitle={
-                      <>
+                      <LabelRow>
                         <span className={status.tone === "danger" ? "text-destructive" : ""}>{status.label}</span>
-                        {ref ? ` · ${ref}` : ""}
-                      </>
+                        {ref ? <Badge>{ref}</Badge> : null}
+                      </LabelRow>
                     }
                     right={<span className="text-[12px] text-muted-foreground">{timeAgo(d.createdAt)}</span>}
                   />

@@ -1,6 +1,7 @@
 import { GlobeHemisphereEastIcon } from "@phosphor-icons/react";
 import { useMemo } from "react";
 import { countryName, locationLabel, parseLocation } from "~/lib/pyo/location";
+import { Badge, LabelRow } from "./Badge";
 import { Select } from "./Field";
 import { Tooltip } from "./Tooltip";
 
@@ -47,9 +48,14 @@ export function PlaceFlags({
           <span key={loc} className={i ? "-ml-1" : ""}>
             <Tooltip
               content={
-                detail
-                  ? `${locationLabel(loc)} · ${detail}`
-                  : locationLabel(loc)
+                detail ? (
+                  <LabelRow>
+                    {locationLabel(loc)}
+                    <Badge>{detail}</Badge>
+                  </LabelRow>
+                ) : (
+                  locationLabel(loc)
+                )
               }
             >
               <span

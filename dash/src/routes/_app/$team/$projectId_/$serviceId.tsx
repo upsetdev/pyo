@@ -34,7 +34,7 @@ import { Field, Stepper, Switch } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
 import { EmptyState, Page } from "~/components/ui/Panel";
 import { ServiceIcon } from "~/components/pyo/common";
-import { Dot, serviceLabel, serviceTone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, serviceLabel, serviceTone } from "~/components/ui/Badge";
 import { StatusNote } from "~/components/ui/StatusNote";
 import {
   deploymentPath,
@@ -115,6 +115,17 @@ function AppLayout() {
   const tabs = routeTabs(serviceTabs(app), base).map((tab) =>
     tab.to === `${base}/deployments` && deployments ? { ...tab, count: deployments } : tab,
   );
+  const projectLink = project ? (
+    <Link
+      to="/$team/$projectId"
+      params={{ team: currentSlug(), ...projectParams(project.id) }}
+      className="hover:text-foreground"
+    >
+      {project.name}
+    </Link>
+  ) : (
+    "Deleted project"
+  );
 
   return (
     <div className="mx-auto w-full max-w-[1120px] px-4 pb-16 pt-8 md:px-6 md:pt-12">
@@ -147,30 +158,22 @@ function AppLayout() {
             <span className="inline-flex items-center gap-2 text-foreground">
               <Dot tone={serviceTone[app.status]} /> {serviceLabel[app.status]}
             </span>
-            <span className="min-w-0">
+            <LabelRow>
               {parent ? (
                 <>
-                  Preview of{" "}
-                  <AppLink href={servicePath(parent.id, "previews")} className="hover:text-foreground">
-                    {parent.name}
-                  </AppLink>{" "}
-                  ·{" "}
+                  <span>
+                    Preview of{" "}
+                    <AppLink href={servicePath(parent.id, "previews")} className="hover:text-foreground">
+                      {parent.name}
+                    </AppLink>
+                  </span>
+                  <Badge>{projectLink}</Badge>
                 </>
-              ) : null}
-              {project ? (
-                <Link
-                  to="/$team/$projectId"
-                  params={{ team: currentSlug(), ...projectParams(project.id) }}
-                  className="hover:text-foreground"
-                >
-                  {project.name}
-                </Link>
               ) : (
-                "Deleted project"
+                projectLink
               )}
               {cluster ? (
-                <>
-                  {" · "}
+                <Badge>
                   <Link
                     to="/$team/clusters/$clusterId"
                     params={{ team: currentSlug(), clusterId: cluster.name }}
@@ -178,9 +181,9 @@ function AppLayout() {
                   >
                     {cluster.name}
                   </Link>
-                </>
+                </Badge>
               ) : null}
-            </span>
+            </LabelRow>
             {live ? <span>Deployed {timeAgo(live.finishedAt ?? live.createdAt)}</span> : null}
           </p>
         </div>

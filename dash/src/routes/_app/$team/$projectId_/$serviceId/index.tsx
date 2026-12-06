@@ -39,7 +39,7 @@ import { ConnectionsCard, hasPublicPorts } from "~/components/pyo/ConnectionsCar
 import { useState, type ReactNode } from "react";
 import { previousVersion, RollbackDialog, TRIGGER_LABEL } from "~/components/pyo/DeploymentsTable";
 import { deployStatus } from "~/components/pyo/lists";
-import { DeploymentStatusBadge, Dot, Badge } from "~/components/ui/Badge";
+import { DeploymentStatusBadge, Dot, Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Meter, Skeleton } from "~/components/ui/Panel";
 import { StatusNote, type NoteTone } from "~/components/ui/StatusNote";
@@ -175,24 +175,21 @@ function Production({
       }
       action={
         current ? (
-          <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <LabelRow className="text-[12px] text-muted-foreground">
             <AppLink href={deploymentPath(current.id)} className="transition-colors hover:text-foreground">
               Build logs
             </AppLink>
             {previous ? (
-              <>
-                <span aria-hidden>·</span>
-                <button
-                  type="button"
-                  onClick={() => onRollback(previous)}
-                  title={`Go back to ${previous.revisionLabel || previous.id}, deployed ${timeAgo(previous.createdAt)}`}
-                  className="transition-colors hover:text-foreground"
-                >
-                  Rollback
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => onRollback(previous)}
+                title={`Go back to ${previous.revisionLabel || previous.id}, deployed ${timeAgo(previous.createdAt)}`}
+                className="transition-colors hover:text-foreground"
+              >
+                Rollback
+              </button>
             ) : null}
-          </span>
+          </LabelRow>
         ) : null
       }
     >
@@ -299,13 +296,16 @@ function Production({
                   />
                 ))}
               </span>
-              <span className="tabular-nums">
-                {ready}{" "}
-                <span className="text-muted-foreground">
-                  of {want} ready
-                  {app.autoscale ? ` · autoscaling ${app.autoscale.min}–${app.autoscale.max}` : ""}
+              <LabelRow className="tabular-nums">
+                <span>
+                  {ready} <span className="text-muted-foreground">of {want} ready</span>
                 </span>
-              </span>
+                {app.autoscale ? (
+                  <Badge>
+                    autoscaling {app.autoscale.min}–{app.autoscale.max}
+                  </Badge>
+                ) : null}
+              </LabelRow>
             </DetailRow>
           )}
           {cron || app.runtime.static || app.healthCheck.type === "none" ? null : (
@@ -378,13 +378,18 @@ function RecentDeployments({ app, deployments }: { app: Application; deployments
               >
                 <Dot tone={st.tone} className="h-2 w-2" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">
-                    {TRIGGER_LABEL[d.trigger]}
-                    {what ? ` · ${what}` : ""}
+                  <span className="block text-[13px] font-medium">
+                    <LabelRow>
+                      <span className="truncate">{TRIGGER_LABEL[d.trigger]}</span>
+                      {what ? <Badge>{what}</Badge> : null}
+                    </LabelRow>
                   </span>
-                  <span className="block truncate text-[12px] text-muted-foreground">
-                    <span className={st.tone === "danger" ? "text-destructive" : ""}>{st.label}</span> · {d.actor} ·{" "}
-                    {timeAgo(d.createdAt)}
+                  <span className="mt-0.5 block text-[12px] text-muted-foreground">
+                    <LabelRow>
+                      <span className={`truncate ${st.tone === "danger" ? "text-destructive" : ""}`}>{st.label}</span>
+                      <Badge>{d.actor}</Badge>
+                      <Badge>{timeAgo(d.createdAt)}</Badge>
+                    </LabelRow>
                   </span>
                 </span>
                 <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">
@@ -461,17 +466,22 @@ function Resources({ app, s }: { app: Application; s: PyoState }) {
             ))}
           </div>
           <DetailRow icon={SlidersHorizontalIcon} label="Per replica">
-            {cpu(app.resources.cpuLimit)} · {mem(app.resources.memoryLimit)}
+            <LabelRow>
+              {cpu(app.resources.cpuLimit)}
+              <Badge>{mem(app.resources.memoryLimit)}</Badge>
+            </LabelRow>
           </DetailRow>
           <DetailRow icon={ArrowsDownUpIcon} label="Network">
             <span className="tabular-nums">
               {app.runtime.netRxBps == null && app.runtime.netTxBps == null ? (
                 "—"
               ) : (
-                <>
-                  {rate(app.runtime.netRxBps)} <span className="text-muted-foreground">in</span> ·{" "}
-                  {rate(app.runtime.netTxBps)} <span className="text-muted-foreground">out</span>
-                </>
+                <LabelRow>
+                  <span>
+                    {rate(app.runtime.netRxBps)} <span className="text-muted-foreground">in</span>
+                  </span>
+                  <Badge>{rate(app.runtime.netTxBps)} out</Badge>
+                </LabelRow>
               )}
             </span>
           </DetailRow>

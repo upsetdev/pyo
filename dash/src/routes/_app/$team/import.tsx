@@ -5,6 +5,7 @@ import { z } from "zod";
 import { DumpField, UrlField, fileSize, resolveSource, sourceReady, useUploadSignal, type SourceInput } from "~/components/pyo/database/Import";
 import { NameAndCluster, NoCluster, SizeAndAvailability, useDatabaseDraft, useTeamAdmin } from "~/components/pyo/database/NewDatabase";
 import { ENGINE_ICON, ENGINE_LABEL, GroupLabel, SIZES } from "~/components/pyo/Databases";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Field, Segmented, Select } from "~/components/ui/Field";
 import { Callout, EmptyState, Page, PageHeader, Panel } from "~/components/ui/Panel";
@@ -124,7 +125,8 @@ function ImportForm() {
     }
   };
 
-  const sizeText = `${SIZES.find((x) => x.value === f.size)?.label ?? "Custom"} · ${f.ha ? `${f.replicas + 1} instances` : "Single server"}`;
+  const sizeLabel = SIZES.find((x) => x.value === f.size)?.label ?? "Custom";
+  const instancesText = f.ha ? `${f.replicas + 1} instances` : "Single server";
 
   return (
     <Panel>
@@ -202,8 +204,11 @@ function ImportForm() {
                 className="flex items-center gap-1.5 rounded-md text-[12.5px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <CaretDownIcon size={12} weight="bold" className={`transition-transform ${showOptions ? "" : "-rotate-90"}`} />
-                Options
-                <span className="font-normal">· {sizeText}</span>
+                <LabelRow>
+                  Options
+                  <Badge>{sizeLabel}</Badge>
+                  <Badge>{instancesText}</Badge>
+                </LabelRow>
               </button>
               {showOptions ? (
                 <div className="space-y-5">
@@ -277,7 +282,14 @@ function CheckResult({ engine, result }: { engine: Engine; result: ImportChecked
       <div className="min-w-0">
         <p className="font-medium text-foreground">Ready to import</p>
         <p className="text-muted-foreground">
-          {[version ? `${ENGINE_LABEL[engine]} ${version}` : "", size ? fileSize(size) : ""].filter(Boolean).join(" · ") || "Connected."}
+          {version || size ? (
+            <LabelRow>
+              {version ? `${ENGINE_LABEL[engine]} ${version}` : fileSize(size!)}
+              {version && size ? <Badge>{fileSize(size)}</Badge> : null}
+            </LabelRow>
+          ) : (
+            "Connected."
+          )}
           {on.length ? ` Turns on ${on.join(", ")}.` : ""}
         </p>
       </div>

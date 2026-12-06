@@ -9,6 +9,7 @@ import {
   TerminalWindowIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
+import { Facts } from "~/components/ui/Badge";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { CloudProgress } from "~/components/pyo/Hetzner";
@@ -48,7 +49,7 @@ import {
   ended,
   NEEDS_UPDATE,
   sandboxApi,
-  sizeLabel,
+  sizeParts,
   timeLeft,
   type Sandbox,
   type SandboxTemplate,
@@ -381,7 +382,7 @@ function SandboxTable({
                 <p className="text-[12px] text-muted-foreground">{NEEDS_UPDATE}</p>
               ) : null}
             </Td>
-            <Td className="tabular-nums text-muted-foreground">{sizeLabel(x.cpus, x.memoryMib)}</Td>
+            <Td className="tabular-nums text-muted-foreground"><Facts parts={sizeParts(x.cpus, x.memoryMib)} /></Td>
             <Td className="text-muted-foreground">{timeAgo(x.createdAt, now)}</Td>
             <Td className="tabular-nums text-muted-foreground">
               {ended(x) ? "—" : x.expiresAt === null ? "No limit" : (timeLeft(x.expiresAt, now) ?? "Ending")}

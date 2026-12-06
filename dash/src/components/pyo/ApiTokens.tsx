@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { fetchMcpCalls, type McpCall } from "~/lib/pyo/backend";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented } from "~/components/ui/Field";
@@ -67,13 +68,13 @@ const EXPIRY = [
 type Expiry = (typeof EXPIRY)[number]["value"];
 
 /** "expires in 12 days", "expired" or "never expires"; amber within a week. */
-function keyExpiry(t: ApiToken, now = Date.now()) {
-  if (!t.expiresAt) return { text: "never expires", tone: "" };
+function keyExpiry(t: ApiToken, now = Date.now()): { text: string; tone: Tone } {
+  if (!t.expiresAt) return { text: "never expires", tone: "neutral" };
   const left = Math.ceil((t.expiresAt - now) / 86_400_000);
-  if (left <= 0) return { text: "expired", tone: "text-destructive" };
+  if (left <= 0) return { text: "expired", tone: "danger" };
   return {
     text: `expires in ${left} day${left === 1 ? "" : "s"}`,
-    tone: left <= 7 ? "text-warning" : "",
+    tone: left <= 7 ? "warning" : "neutral",
   };
 }
 
@@ -96,8 +97,10 @@ export function ApiTokensPanel() {
   const [expiry, setExpiry] = useState<Expiry>("90");
   const teamName = (id: string) =>
     s.teams.find((t) => t.id === id)?.name ?? "a team you left";
-  const scope = (t: ApiToken) =>
-    `${ACCESS.find((a) => a.value === t.access)?.label ?? t.access} · ${t.teamIds ? t.teamIds.map(teamName).join(", ") : "All teams"}`;
+  const scope = (t: ApiToken) => [
+    ACCESS.find((a) => a.value === t.access)?.label ?? t.access,
+    t.teamIds ? t.teamIds.map(teamName).join(", ") : "All teams",
+  ];
   const key = fresh ?? "<your key>";
   const example = `curl ${baseUrl(s.email?.publicUrl)}/api/v1/state \\\n  -H "Authorization: Bearer ${key}"`;
   const cli = `export PYO_URL=${baseUrl(s.email?.publicUrl)}\nexport PYO_API_KEY=${key}\npyo whoami`;
@@ -111,14 +114,20 @@ export function ApiTokensPanel() {
               <KeyIcon size={15} className="shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium">{t.name}</p>
-                <p className="truncate text-[12px] text-muted-foreground">
-                  <span className="font-mono">{t.prefix}…</span> · {scope(t)} ·
-                  created {timeAgo(t.createdAt)} ·{" "}
-                  {t.lastUsedAt
-                    ? `used ${timeAgo(t.lastUsedAt)}`
-                    : "never used"}{" "}
-                  ·{" "}
-                  <span className={keyExpiry(t).tone}>{keyExpiry(t).text}</span>
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                  <LabelRow>
+                    <span className="font-mono">{t.prefix}…</span>
+                    {scope(t).map((x, i) => (
+                      <Badge key={i}>{x}</Badge>
+                    ))}
+                    <Badge>created {timeAgo(t.createdAt)}</Badge>
+                    <Badge>
+                      {t.lastUsedAt
+                        ? `used ${timeAgo(t.lastUsedAt)}`
+                        : "never used"}
+                    </Badge>
+                    <Badge tone={keyExpiry(t).tone}>{keyExpiry(t).text}</Badge>
+                  </LabelRow>
                 </p>
               </div>
               <Button
@@ -301,13 +310,17 @@ export function AssistantsPanel() {
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-medium">{g.client}</p>
-                  <p className="truncate text-[12px] text-muted-foreground">
-                    {ACCESS.find((a) => a.value === (g.access ?? "full"))
-                      ?.label ?? "Full"}{" "}
-                    · connected {timeAgo(g.createdAt)} ·{" "}
-                    {g.lastUsedAt
-                      ? `used ${timeAgo(g.lastUsedAt)}`
-                      : "not used yet"}
+                  <p className="mt-0.5 text-[12px] text-muted-foreground">
+                    <LabelRow>
+                      {ACCESS.find((a) => a.value === (g.access ?? "full"))
+                        ?.label ?? "Full"}
+                      <Badge>connected {timeAgo(g.createdAt)}</Badge>
+                      <Badge>
+                        {g.lastUsedAt
+                          ? `used ${timeAgo(g.lastUsedAt)}`
+                          : "not used yet"}
+                      </Badge>
+                    </LabelRow>
                   </p>
                 </div>
                 <Button
@@ -356,16 +369,15 @@ function callTarget(
     typeof args[k] === "string" ? (args[k] as string) : "";
   const id = str("service_id");
   const app = id && s.services.find((a) => a.id === id);
-  return [
-    app ? app.name : id,
-    str("deployment_id"),
-    str("name"),
-    str("image"),
-    str("hostname"),
-    typeof args.replicas === "number" ? `${args.replicas} replicas` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const parts: [text: string, mono: boolean][] = [
+    [app ? app.name : id, !app],
+    [str("deployment_id"), true],
+    [str("name"), false],
+    [str("image"), true],
+    [str("hostname"), true],
+    [typeof args.replicas === "number" ? `${args.replicas} replicas` : "", false],
+  ];
+  return parts.filter(([text]) => text);
 }
 
 /** What assistants did over MCP, newest first. */
@@ -414,11 +426,15 @@ export function McpActivityPanel() {
                   />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px]">
-                    <span className="font-medium">{toolLabel(c.tool)}</span>
-                    {target ? (
-                      <span className="text-muted-foreground"> · {target}</span>
-                    ) : null}
+                  <p className="text-[13px]">
+                    <LabelRow>
+                      <span className="font-medium">{toolLabel(c.tool)}</span>
+                      {target.map(([text, mono], i) => (
+                        <Badge key={i} mono={mono}>
+                          {text}
+                        </Badge>
+                      ))}
+                    </LabelRow>
                   </p>
                   {c.error ? (
                     <p className="mt-0.5 text-[12px] text-destructive">
@@ -427,7 +443,10 @@ export function McpActivityPanel() {
                   ) : null}
                 </div>
                 <span className="shrink-0 text-right text-[12px] text-muted-foreground">
-                  {c.client} · {timeAgo(c.createdAt)}
+                  <LabelRow className="justify-end">
+                    {c.client}
+                    <Badge>{timeAgo(c.createdAt)}</Badge>
+                  </LabelRow>
                   <span className="block font-mono text-[11px] text-muted-foreground/70">
                     {c.durationMs < 1000
                       ? `${c.durationMs} ms`

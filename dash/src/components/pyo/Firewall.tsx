@@ -1,5 +1,6 @@
 import { ArrowDownIcon, ArrowUpIcon, DotsThreeIcon, PencilSimpleIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Select, Switch } from "~/components/ui/Field";
@@ -335,8 +336,14 @@ const fieldOf = (r: Rule): FwField =>
 
 /** "If country is not in Germany" for one rule, with flags. */
 function FwSummary({ rule }: { rule: FirewallRule }) {
-  const limit = rule.action === "rateLimit" && rule.requests ? `· ${rule.requests.toLocaleString()} requests ${perLabel(rule.per)}` : "";
-  if (!rule.sources.length) return <span>Any client {limit}</span>;
+  const limit = rule.action === "rateLimit" && rule.requests ? `${rule.requests.toLocaleString()} requests ${perLabel(rule.per)}` : "";
+  if (!rule.sources.length)
+    return (
+      <LabelRow>
+        Any client
+        {limit ? <Badge>{limit}</Badge> : null}
+      </LabelRow>
+    );
   const countries = rule.sources.some(isCountry);
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -357,7 +364,7 @@ function FwSummary({ rule }: { rule: FirewallRule }) {
         );
       })}
       {rule.sources.length > 6 ? <span>and {rule.sources.length - 6} more</span> : null}
-      {limit ? <span>{limit}</span> : null}
+      {limit ? <Badge>{limit}</Badge> : null}
     </span>
   );
 }

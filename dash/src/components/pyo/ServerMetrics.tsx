@@ -2,14 +2,14 @@ import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/Observabi
 import { ArrowsInSimpleIcon, CpuIcon, HardDrivesIcon, StackIcon } from "@phosphor-icons/react";
 import { Group, Section } from "~/components/ui/Grouped";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Legend,
   SERIES,
   Sparkline,
   TimeSeriesChart,
 } from "~/components/charts/Charts";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import {
   fetchMetrics,
@@ -145,7 +145,7 @@ function Loaded({
     return rx.map((v, i) => (v == null && tx[i] == null ? null : (v ?? 0) + (tx[i] ?? 0)));
   };
 
-  const tabs: { id: Metric; label: string; value: string; sub: string }[] = [
+  const tabs: { id: Metric; label: string; value: string; sub: ReactNode }[] = [
     {
       id: "cpu",
       label: "CPU",
@@ -170,7 +170,14 @@ function Loaded({
       id: "network",
       label: "Network",
       value: netNodes.length ? rate(rxNow + txNow) : "—",
-      sub: netNodes.length ? `${rate(rxNow)} in · ${rate(txNow)} out` : "Not reported yet",
+      sub: netNodes.length ? (
+        <LabelRow>
+          {rate(rxNow)} in
+          <Badge>{rate(txNow)} out</Badge>
+        </LabelRow>
+      ) : (
+        "Not reported yet"
+      ),
     },
     {
       id: "pods",

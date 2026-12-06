@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { DomainKind, DomainLock, DomainMark, DomainNote } from "~/components/pyo/DomainState";
 import { TimeAgo } from "~/components/pyo/common";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { AddDomainDialog } from "~/components/pyo/AddDomainDialog";
 import { Select } from "~/components/ui/Field";
@@ -257,7 +258,7 @@ function RoutedTo({ d, a, project, services }: Row) {
       </span>
     );
   return (
-    <>
+    <LabelRow>
       <AppLink
         href={servicePath(a.id)}
         onClick={(e) => e.stopPropagation()}
@@ -265,10 +266,8 @@ function RoutedTo({ d, a, project, services }: Row) {
       >
         {a.name}
       </AppLink>
-      {project ? (
-        <span className="text-muted-foreground"> · {project.name}</span>
-      ) : null}
-    </>
+      {project ? <Badge>{project.name}</Badge> : null}
+    </LabelRow>
   );
 }
 

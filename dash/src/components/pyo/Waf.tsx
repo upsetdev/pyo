@@ -10,7 +10,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { Badge, Status } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { Input, Segmented, Select, Switch } from "~/components/ui/Field";
@@ -203,10 +203,17 @@ function HitsStat({ status, blocked, logged }: { status: "loading" | "success" |
       {status === "loading" ? (
         <Skeleton className="inline-block h-3 w-28 align-middle" />
       ) : (
-        <>
-          <span className="tabular-nums text-foreground">{compact(blocked)}</span> blocked ·{" "}
-          <span className="tabular-nums text-foreground">{compact(logged)}</span> logged · 24h
-        </>
+        <LabelRow>
+          <span>
+            <span className="tabular-nums text-foreground">{compact(blocked)}</span> blocked
+          </span>
+          <Badge>
+            <span>
+              <span className="tabular-nums text-foreground">{compact(logged)}</span> logged
+            </span>
+          </Badge>
+          <Badge>24h</Badge>
+        </LabelRow>
       )}
     </a>
   );

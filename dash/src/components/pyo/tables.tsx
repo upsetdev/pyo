@@ -18,6 +18,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   ServiceStatusBadge,
   Badge,
+  LabelRow,
   Status,
   type Tone,
 } from "~/components/ui/Badge";
@@ -131,9 +132,11 @@ export function AppTable({
                   <div className="min-w-0">
                     <EntityLink to={servicePath(a.id)}>{a.name}</EntityLink>
                     <p className="text-[11.5px] text-muted-foreground">
-                      {a.kind === "service" ? "Template" : "Custom"} ·{" "}
-                      {a.workloadKind}
-                      {showProject && project ? ` · ${project.name}` : ""}
+                      <LabelRow>
+                        {a.kind === "service" ? "Template" : "Custom"}
+                        <Badge>{a.workloadKind}</Badge>
+                        {showProject && project ? <Badge>{project.name}</Badge> : null}
+                      </LabelRow>
                     </p>
                   </div>
                 </div>
@@ -410,12 +413,11 @@ export function VolumeTable({
                   {v.name}
                 </p>
                 <p className="mt-0.5 text-[12px] leading-[18px] text-muted-foreground">
-                  {details.map((d, i) => (
-                    <span key={i}>
-                      {i ? " · " : ""}
-                      {d}
-                    </span>
-                  ))}
+                  <LabelRow>
+                    {details.map((d, i) =>
+                      i ? <Badge key={i}>{d}</Badge> : <span key={i}>{d}</span>,
+                    )}
+                  </LabelRow>
                 </p>
               </div>
               <div className="col-start-2 row-start-1 justify-self-end @xl:col-start-5">

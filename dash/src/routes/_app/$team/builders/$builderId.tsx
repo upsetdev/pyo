@@ -14,7 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { DeploymentStatusBadge, Dot } from "~/components/ui/Badge";
+import { Badge, DeploymentStatusBadge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
@@ -90,10 +90,14 @@ function BuilderPage() {
             </span>
           </h1>
           <p className="mt-1 text-[13px] text-muted-foreground">
-            {b.kind === "cluster"
-              ? "Builder in a cluster"
-              : "Builder on a build-only server"}{" "}
-            · {builderWhere(b, cluster?.name)}
+            <LabelRow>
+              {b.kind === "cluster"
+                ? "Builder in a cluster"
+                : "Builder on a build-only server"}
+              {builderWhere(b, cluster?.name).map((p) => (
+                <Badge key={p}>{p}</Badge>
+              ))}
+            </LabelRow>
           </p>
         </div>
         <Menu
@@ -203,7 +207,10 @@ function BuilderPage() {
           </Field>
           <Field label="Capacity">
             {b.info.cpus ? (
-              `${b.info.cpus} CPU · ${b.info.memoryGi} GB`
+              <LabelRow>
+                {`${b.info.cpus} CPU`}
+                <Badge>{`${b.info.memoryGi} GB`}</Badge>
+              </LabelRow>
             ) : (
               <span className="text-muted-foreground">Not reported yet</span>
             )}
@@ -213,13 +220,10 @@ function BuilderPage() {
           </Field>
           <Field label="Added">{timeAgo(b.createdAt)}</Field>
           <Field label="Builds">
-            {builds.length} {builds.length === 1 ? "build" : "builds"}
-            {builds.length ? (
-              <span className="text-muted-foreground">
-                {" "}
-                · {pctOk(builds)} succeeded
-              </span>
-            ) : null}
+            <LabelRow>
+              {builds.length} {builds.length === 1 ? "build" : "builds"}
+              {builds.length ? <Badge>{pctOk(builds)} succeeded</Badge> : null}
+            </LabelRow>
           </Field>
         </section>
       </Layered>
@@ -233,9 +237,9 @@ function BuilderPage() {
                 (d.source.type === "git" || d.source.type === "upload") &&
                 d.source.buildpackLanguage
                   ? d.source.builder === "railpack"
-                    ? `${d.source.buildpackLanguage} · zero config`
-                    : buildFileOf(d.source.buildpackLanguage)
-                  : null;
+                    ? [d.source.buildpackLanguage, "zero config"]
+                    : [buildFileOf(d.source.buildpackLanguage)]
+                  : [];
               return (
                 <li key={d.id}>
                   <AppLink
@@ -254,11 +258,11 @@ function BuilderPage() {
                           {d.revisionLabel}
                         </span>
                       ) : null}
-                      {how ? (
-                        <span className="ml-2 rounded-md bg-muted px-1.5 py-px text-[11.5px] text-muted-foreground">
-                          {how}
+                      {how.map((x) => (
+                        <span key={x} className="ml-2 rounded-md bg-muted px-1.5 py-px text-[11.5px] text-muted-foreground">
+                          {x}
                         </span>
-                      ) : null}
+                      ))}
                     </span>
                     <span className="hidden w-16 shrink-0 text-right text-[12.5px] tabular-nums text-muted-foreground sm:block">
                       {isActive(d.status)

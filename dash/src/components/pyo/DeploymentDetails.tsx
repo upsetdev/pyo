@@ -35,7 +35,7 @@ import {
   useDeploymentActions,
 } from "~/components/pyo/DeploymentsTable";
 import { imageRefLabel, SourceMark } from "~/components/pyo/ProjectCard";
-import { uploadText } from "~/components/pyo/common";
+import { UploadText } from "~/components/pyo/common";
 import {
   LogLines,
   WrapSwitch,
@@ -46,6 +46,7 @@ import { stripAnsi } from "~/lib/pyo/ansi";
 import { ZoomButton, Zoomable } from "~/components/ui/Zoom";
 import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { Menu } from "~/components/ui/Menu";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { EmptyState, Page } from "~/components/ui/Panel";
 import { DetailRow, Group, GroupedPage } from "~/components/ui/Grouped";
 import { StatusNote, type NoteTone } from "~/components/ui/StatusNote";
@@ -209,13 +210,10 @@ export function DeploymentDetails({
   const line = (
     <span className="flex flex-col items-start gap-y-0.5 text-[12.5px] text-muted-foreground sm:flex-row sm:items-center sm:gap-x-2">
       <Source d={d} />
-      <span aria-hidden className="hidden shrink-0 sm:inline">
-        ·
-      </span>
-      <span className="inline-flex shrink-0 items-center gap-1.5">
-        {TRIGGER_LABEL[d.trigger]} by <DeployActor name={d.actor} size={16} />{" "}
+      <Badge>
+        {TRIGGER_LABEL[d.trigger]} by <DeployActor name={d.actor} size={14} />{" "}
         {timeAgo(d.createdAt)}
-      </span>
+      </Badge>
     </span>
   );
   const actionsBar = (
@@ -367,6 +365,19 @@ const FIX: Record<string, { label: string; tab: string }> = {
   Unschedulable: { label: "Edit resources", tab: "resources" },
 };
 
+/** What the builder built from: the language and "zero config" for Railpack, or the build file. */
+function BuildChips({ language, railpack }: { language: string; railpack: boolean }) {
+  const chip = "shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-px text-[11.5px]";
+  return railpack ? (
+    <>
+      <span className={chip}>{language}</span>
+      <span className={chip}>zero config</span>
+    </>
+  ) : (
+    <span className={chip}>{buildFileOf(language)}</span>
+  );
+}
+
 function Source({ d }: { d: Deployment }) {
   const src = d.source;
   if (src.type === "git") {
@@ -388,16 +399,14 @@ function Source({ d }: { d: Deployment }) {
         {/* How the builder built it: the repo's Dockerfile or Containerfile, or what Railpack detected. */}
         {src.buildpackLanguage ? (
           <span
-            className="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-px text-[11.5px]"
+            className="inline-flex shrink-0 items-center gap-1.5"
             title={
               src.builder === "railpack"
                 ? "No Dockerfile, so Railpack detected how to build it"
                 : `Built with the repository's ${buildFileOf(src.buildpackLanguage)}`
             }
           >
-            {src.builder === "railpack"
-              ? `${src.buildpackLanguage} · zero config`
-              : buildFileOf(src.buildpackLanguage)}
+            <BuildChips language={src.buildpackLanguage} railpack={src.builder === "railpack"} />
           </span>
         ) : null}
       </span>
@@ -407,18 +416,14 @@ function Source({ d }: { d: Deployment }) {
     return (
       <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
         <SourceMark source={src} />
-        <span className="truncate">{uploadText(src)}</span>
+        <UploadText source={src} />
         {d.revisionLabel ? (
           <span className="shrink-0 font-mono text-[12px]">
             {d.revisionLabel}
           </span>
         ) : null}
         {src.buildpackLanguage ? (
-          <span className="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-px text-[11.5px]">
-            {src.builder === "railpack"
-              ? `${src.buildpackLanguage} · zero config`
-              : buildFileOf(src.buildpackLanguage)}
-          </span>
+          <BuildChips language={src.buildpackLanguage} railpack={src.builder === "railpack"} />
         ) : null}
       </span>
     );
@@ -475,7 +480,12 @@ function StatusCard({
     tone = "progress";
     icon = <CircleNotchIcon size={15} className="animate-spin" />;
     title = "Rolling back…";
-    body = `${d.failure?.message ? `${d.failure.message} ` : ""}Putting the previous version back · ${took} so far.`;
+    body = (
+      <LabelRow>
+        {`${d.failure?.message ? `${d.failure.message} ` : ""}Putting the previous version back`}
+        <Badge>{took} so far</Badge>
+      </LabelRow>
+    );
   } else if (isActive(d.status)) {
     const phases = PHASES.filter((p) =>
       p.stages.some((st) => d.stages.some((x) => x.stage === st)),
@@ -487,7 +497,12 @@ function StatusCard({
     tone = "progress";
     icon = <CircleNotchIcon size={15} className="animate-spin" />;
     title = `${STAGE_LABEL[d.status as DeploymentStage]}…`;
-    body = `Step ${at + 1} of ${phases.length}: ${phases[at]?.label ?? "Deploy"} · ${took} so far.`;
+    body = (
+      <LabelRow>
+        {`Step ${at + 1} of ${phases.length}: ${phases[at]?.label ?? "Deploy"}`}
+        <Badge>{took} so far</Badge>
+      </LabelRow>
+    );
   } else if (d.status === "succeeded" && current) {
     tone = "success";
     icon = <CheckCircleIcon size={15} />;
@@ -663,7 +678,8 @@ function MoreDetails({ d }: { d: Deployment }) {
                 {d.config.replicas}
               </DetailRow>
               <DetailRow icon={CpuIcon} label="Resources">
-                {cpu(d.config.resources.cpuRequest)} CPU · {mem(d.config.resources.memoryRequest)}
+                {cpu(d.config.resources.cpuRequest)} CPU
+                <Badge>{mem(d.config.resources.memoryRequest)}</Badge>
               </DetailRow>
               <DetailRow icon={BracketsCurlyIcon} label="Environment">
                 {d.config.envKeys.length ? (

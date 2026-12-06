@@ -16,6 +16,7 @@ import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import { TimeSeriesChart } from "~/components/charts/Charts";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
+import { Badge } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { MenuPath } from "~/components/ui/MenuPath";
@@ -242,11 +243,12 @@ function AnalyticsPage() {
                 <span className="font-medium text-foreground">
                   {clusters[0].name}
                 </span>
-                ·{" "}
-                {plural(
-                  s.servers.filter((n) => n.clusterId === clusters[0].id).length,
-                  "server",
-                )}
+                <Badge>
+                  {plural(
+                    s.servers.filter((n) => n.clusterId === clusters[0].id).length,
+                    "server",
+                  )}
+                </Badge>
               </span>
             ) : null,
           )}

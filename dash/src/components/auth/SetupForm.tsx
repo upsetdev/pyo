@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { site } from "~/config/site";
 import { auth } from "~/lib/pyo/backend";
 import { Alert } from "../ui/Alert";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "../ui/Button";
 import { inputClass, labelClass } from "./AuthForm";
 
@@ -75,11 +76,10 @@ export function SetupForm() {
         </div>
         <div>
           <label htmlFor="password" className={labelClass}>
-            New password
-            <span className="font-normal text-muted-foreground">
-              {" "}
-              · 10+ characters
-            </span>
+            <LabelRow>
+              New password
+              <Badge>10+ characters</Badge>
+            </LabelRow>
           </label>
           <input
             id="password"

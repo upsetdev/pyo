@@ -14,7 +14,7 @@ import {
 import { copyIdItem } from "~/components/pyo/copyId";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { FilterChip } from "~/components/ui/FilterChip";
@@ -38,7 +38,7 @@ import type { Deployment } from "~/lib/pyo/types";
 import { getTemplate } from "~/lib/pyo/templates";
 import { deployStatus } from "./lists";
 import { imageLabel, SourceMark } from "./ProjectCard";
-import { uploadText } from "./common";
+import { UploadText } from "./common";
 import { teamPath, currentSlug } from "~/lib/pyo/paths";
 
 export const TRIGGER_LABEL: Record<Deployment["trigger"], string> = {
@@ -232,15 +232,19 @@ function VersionRow({
               on {d.source.branch}
             </span>
           ) : d.source.type === "upload" ? (
-            <span className="truncate text-muted-foreground">
-              {uploadText(d.source)}
+            <span className="min-w-0 text-muted-foreground">
+              <UploadText source={d.source} />
             </span>
           ) : null}
         </p>
-        <p className="truncate text-[12px] text-muted-foreground">
-          <span className="font-mono">{d.id}</span> · {TRIGGER_LABEL[d.trigger]}{" "}
-          by <DeployActor name={d.actor} size={14} /> ·{" "}
-          {timeAgo(d.finishedAt ?? d.createdAt)}
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
+          <LabelRow>
+            <span className="truncate font-mono">{d.id}</span>
+            <Badge>
+              {TRIGGER_LABEL[d.trigger]} by <DeployActor name={d.actor} size={14} />
+            </Badge>
+            <Badge>{timeAgo(d.finishedAt ?? d.createdAt)}</Badge>
+          </LabelRow>
         </p>
       </div>
     </div>
@@ -471,7 +475,7 @@ export function DeploymentsTable({
                         <SourceMark source={d.source} />
                         <span className="truncate">
                           {d.source.type === "upload"
-                            ? uploadText(d.source)
+                            ? <UploadText source={d.source} />
                             : d.source.image
                             ? imageLabel(d.source.image)
                             : d.source.type === "template"
@@ -523,7 +527,7 @@ export function DeploymentsTable({
                   >
                     {st.label}
                   </span>
-                  · {timeAgo(d.createdAt)}
+                  <Badge>{timeAgo(d.createdAt)}</Badge>
                 </p>
               </li>
             );

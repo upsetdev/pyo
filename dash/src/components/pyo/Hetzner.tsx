@@ -16,7 +16,7 @@ import {
   Summary,
 } from "~/components/pyo/IntegrationDialog";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, SecretInput, Select, Textarea } from "~/components/ui/Field";
@@ -203,8 +203,16 @@ function TokenField({
 }
 
 /** One line about a server Pyo made. */
-const serverMeta = (s: PyoState, c: CloudServer) =>
-  `${c.sandboxServerId ? "Sandbox server" : (s.clusters.find((x) => x.id === c.clusterId)?.name ?? "Cluster removed")} · ${c.serverType} · ${c.location} · ${money(c.currency, c.monthly)}/mo`;
+const serverMeta = (s: PyoState, c: CloudServer) => (
+  <LabelRow>
+    <span className="truncate">
+      {c.sandboxServerId ? "Sandbox server" : (s.clusters.find((x) => x.id === c.clusterId)?.name ?? "Cluster removed")}
+    </span>
+    <Badge>{c.serverType}</Badge>
+    <Badge>{c.location}</Badge>
+    <Badge>{money(c.currency, c.monthly)}/mo</Badge>
+  </LabelRow>
+);
 
 /** What deleting a server Pyo made does, with the cost that stops. */
 const deleteText = (server: CloudServer) =>
@@ -250,7 +258,7 @@ export function HetznerDialog({ onClose }: { onClose: () => void }) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[12.5px] font-medium">{c.name}</p>
-                <p className="truncate text-[11.5px] text-muted-foreground">{serverMeta(s, c)}</p>
+                <p className="text-[11.5px] text-muted-foreground">{serverMeta(s, c)}</p>
                 {c.error ? <p className="text-[11.5px] text-destructive">{c.error}</p> : null}
               </div>
               <CloudStateBadge state={c.state} />
@@ -454,10 +462,13 @@ export function CloudServerFields({
                   className={`grid w-full grid-cols-[5rem_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left text-[12.5px] ${picked ? "bg-primary/10" : "hover:bg-muted/50"} disabled:cursor-not-allowed disabled:opacity-50`}
                 >
                   <span className="font-mono font-medium">{t.name}</span>
-                  <span className="text-muted-foreground">
-                    {t.cores} vCPU · {t.memoryGb} GB · {t.diskGb} GB disk · {t.architecture}
-                    {!t.supported ? " · Arm isn't supported" : !usable ? " · unavailable here" : ""}
-                  </span>
+                  <LabelRow className="text-muted-foreground">
+                    {t.cores} vCPU
+                    <Badge>{t.memoryGb} GB</Badge>
+                    <Badge>{t.diskGb} GB disk</Badge>
+                    <Badge>{t.architecture}</Badge>
+                    {!t.supported ? <Badge>Arm isn't supported</Badge> : !usable ? <Badge>unavailable here</Badge> : null}
+                  </LabelRow>
                   {t.cpuType === "dedicated" ? <Badge>Dedicated</Badge> : null}
                   <span className="font-medium tabular-nums">
                     {money(options.currency, t.prices[value.location])}/mo

@@ -172,18 +172,18 @@ export function gpuText(n: {
   return null;
 }
 
-/** A cluster's GPU support, in a few words. */
-export function clusterGpuText(
+/** A cluster's GPU support, in a few words: the first part, then its facts. */
+export function clusterGpuParts(
   g:
     | { servers: number; total: number; used?: number; devicePlugin: string }
     | null
     | undefined,
 ) {
-  if (!g?.servers) return "None";
+  if (!g?.servers) return ["None"];
   const servers = `${g.servers} server${g.servers === 1 ? "" : "s"}`;
   if (g.devicePlugin !== "ready")
-    return `${servers} · NVIDIA device plugin ${g.devicePlugin}`;
-  return `${g.total} NVIDIA GPU${g.total === 1 ? "" : "s"} on ${servers}, ${g.total - (g.used ?? 0)} free`;
+    return [servers, `NVIDIA device plugin ${g.devicePlugin}`];
+  return [`${g.total} NVIDIA GPU${g.total === 1 ? "" : "s"} on ${servers}, ${g.total - (g.used ?? 0)} free`];
 }
 
 /** "NVIDIA GeForce RTX 4090" -> "RTX 4090", for tight spots. */
@@ -214,9 +214,9 @@ export function gpuCell(n: {
 }) {
   if (!n.gpuStatus) return null;
   const problem = gpuProblem(n);
-  if (problem) return problem.replace(/^GPU: /, "");
-  if (!n.gpus) return `${gpuModelShort(n.gpuModel)} · starting`;
-  return `${n.gpus} × ${gpuModelShort(n.gpuModel)} · ${n.gpusUsed ?? 0} in use`;
+  if (problem) return [problem.replace(/^GPU: /, "")];
+  if (!n.gpus) return [gpuModelShort(n.gpuModel), "starting"];
+  return [`${n.gpus} × ${gpuModelShort(n.gpuModel)}`, `${n.gpusUsed ?? 0} in use`];
 }
 
 /** What's missing for a server's GPU, and how to fix it; null when ready. */
@@ -235,7 +235,7 @@ export function gpuReason(n: { gpuStatus?: string }) {
   }
 }
 
-/** A cluster's GPUs in one line: "2 GPUs · 1 free · RTX 4090, A100". */
+/** A cluster's GPUs as parts: "2 GPUs", "1 free", "RTX 4090, A100". */
 export function gpuSummary(
   nodes: { gpus?: number; gpusUsed?: number; gpuModel?: string; gpuStatus?: string }[],
 ) {
@@ -252,7 +252,7 @@ export function gpuSummary(
     `${total} GPU${total === 1 ? "" : "s"}`,
     `${Math.max(0, total - used)} free`,
     ...(models.length ? [models.join(", ")] : []),
-  ].join(" · ");
+  ];
 }
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

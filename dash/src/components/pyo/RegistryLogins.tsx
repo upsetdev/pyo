@@ -10,7 +10,7 @@ import {
 } from "~/components/pyo/IntegrationDialog";
 import { AppLink } from "~/components/ui/AppLink";
 import { registryIcon } from "~/components/pyo/ProjectCard";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Field, Input, SecretInput, Select } from "~/components/ui/Field";
 import { timeAgo } from "~/lib/pyo/format";
@@ -60,7 +60,12 @@ function LoginRow({ l }: { l: RegistryLogin }) {
     <DialogRow
       icon={icon ? <BrandMark icon={icon} size={15} /> : <PackageIcon size={15} />}
       title={p?.name ?? l.host}
-      meta={`${l.username} · ${l.lastUsedAt ? `used ${timeAgo(l.lastUsedAt)}` : "not used yet"}`}
+      meta={
+        <LabelRow>
+          <span className="truncate">{l.username}</span>
+          <Badge>{l.lastUsedAt ? `used ${timeAgo(l.lastUsedAt)}` : "not used yet"}</Badge>
+        </LabelRow>
+      }
       badge={l.verified ? <Badge tone="success">Logged in</Badge> : <Badge>Not checked</Badge>}
       actions={
         confirming ? null : (

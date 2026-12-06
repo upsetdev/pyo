@@ -5,7 +5,7 @@ import {
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Select, Switch } from "~/components/ui/Field";
@@ -242,10 +242,20 @@ export function BackupForm({
           >
             <span className="min-w-0">
               <span className="block text-[13px] font-medium">Destination</span>
-              <span className="block truncate text-[12px] text-muted-foreground">
-                {f.destination === "s3"
-                  ? `S3-compatible · ${f.bucket || "no bucket yet"} at ${f.endpoint.replace(/^https?:\/\//, "")}`
-                  : "This server · Pyo's backup store (default)"}
+              <span className="mt-0.5 block text-[12px] text-muted-foreground">
+                {f.destination === "s3" ? (
+                  <LabelRow>
+                    <span className="truncate">S3-compatible</span>
+                    <Badge>
+                      {f.bucket || "no bucket yet"} at {f.endpoint.replace(/^https?:\/\//, "")}
+                    </Badge>
+                  </LabelRow>
+                ) : (
+                  <LabelRow>
+                    <span className="truncate">This server</span>
+                    <Badge>Pyo's backup store (default)</Badge>
+                  </LabelRow>
+                )}
               </span>
             </span>
             <span className="shrink-0 text-[12.5px] font-medium text-muted-foreground">
@@ -473,12 +483,18 @@ function History({ runs }: { runs: ControlBackupRun[] }) {
                       {r.trigger === "manual" ? "Manual" : "Scheduled"}
                     </span>
                   </p>
-                  <p className="truncate text-[12px] text-muted-foreground">
-                    {r.status === "failed"
-                      ? r.error
-                      : r.objectKey
-                        ? `${size(r.sizeBytes)} · ${r.tables} tables · ${r.objectKey}`
-                        : "Waiting for the worker…"}
+                  <p className={`text-[12px] text-muted-foreground ${r.status !== "failed" && r.objectKey ? "mt-0.5" : "truncate"}`}>
+                    {r.status === "failed" ? (
+                      r.error
+                    ) : r.objectKey ? (
+                      <LabelRow>
+                        {size(r.sizeBytes)}
+                        <Badge>{r.tables} tables</Badge>
+                        <Badge mono>{r.objectKey}</Badge>
+                      </LabelRow>
+                    ) : (
+                      "Waiting for the worker…"
+                    )}
                   </p>
                 </div>
               </li>

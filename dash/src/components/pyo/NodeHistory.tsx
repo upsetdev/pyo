@@ -1,5 +1,6 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { SERIES, TimeSeriesChart, type Series } from "~/components/charts/Charts";
 import { Select } from "~/components/ui/Field";
 import { ErrorState, Panel, Skeleton } from "~/components/ui/Panel";
@@ -86,7 +87,7 @@ function Loaded({ e, times, tab, setTab }: { e: MetricsEntity; times: number[]; 
   const rx = nicHere ? e.nicRxBps : e.netRxBps;
   const tx = nicHere ? e.nicTxBps : e.netTxBps;
   const disk = latest(e.diskUsedGi);
-  const tabs: { id: Tab; label: string; value: string; sub: string }[] = [
+  const tabs: { id: Tab; label: string; value: string; sub: ReactNode }[] = [
     { id: "cpu", label: "CPU", value: latest(e.cpu) == null ? "—" : pct((latest(e.cpu) as number) / (e.cpuCapacity || 1)), sub: `${e.cpuCapacity} cores` },
     {
       id: "memory",
@@ -100,9 +101,21 @@ function Loaded({ e, times, tab, setTab }: { e: MetricsEntity; times: number[]; 
       value: disk == null || !e.diskCapacityGi ? "—" : pct(disk / e.diskCapacityGi),
       sub: disk == null || !e.diskCapacityGi ? "Not reported" : `${Math.round(disk)} of ${Math.round(e.diskCapacityGi)} GB`,
     },
-    { id: "network", label: "Network", value: rate(latest(rx)), sub: `in · ${rate(latest(tx))} out` },
+    { id: "network", label: "Network", value: rate(latest(rx)), sub: (
+        <LabelRow>
+          in
+          <Badge>{rate(latest(tx))} out</Badge>
+        </LabelRow>
+      ),
+    },
     { id: "load", label: "Load", value: latest(e.load1) == null ? "—" : (latest(e.load1) as number).toFixed(2), sub: "1-minute average" },
-    { id: "io", label: "Disk I/O", value: rate(latest(e.diskReadBps)), sub: `read · ${rate(latest(e.diskWriteBps))} write` },
+    { id: "io", label: "Disk I/O", value: rate(latest(e.diskReadBps)), sub: (
+        <LabelRow>
+          read
+          <Badge>{rate(latest(e.diskWriteBps))} write</Badge>
+        </LabelRow>
+      ),
+    },
   ];
   const lines: Record<Tab, { series: Series[]; format: (v: number) => string; max?: number }> = {
     cpu: { series: [{ key: "cpu", label: "CPU", color: SERIES[0], values: ratio(e.cpu, e.cpuCapacity) }], format: (v) => pct(v), max: 1 },

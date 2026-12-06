@@ -2,6 +2,7 @@ import { ArrowSquareOutIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { BrandMark, GITHUB_LOGO } from "~/components/pyo/common";
 import { useHosted } from "~/components/pyo/Managed";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input } from "~/components/ui/Field";
@@ -166,14 +167,21 @@ export function GithubAppRow() {
               rel="noreferrer"
               className="hover:text-primary"
             >
-              GitHub App · {app.slug}
+              <LabelRow>
+                GitHub App<Badge mono>{app.slug}</Badge>
+              </LabelRow>
             </a>
           </p>
           <p className="text-[12px] text-muted-foreground">
-            For every team · owned by {app.owner} ·{" "}
-            {app.webhookActive
-              ? "pushes by webhook"
-              : "pushes checked every minute"}
+            <LabelRow>
+              For every team
+              <Badge>owned by {app.owner}</Badge>
+              <Badge>
+                {app.webhookActive
+                  ? "pushes by webhook"
+                  : "pushes checked every minute"}
+              </Badge>
+            </LabelRow>
           </p>
         </div>
         <Button

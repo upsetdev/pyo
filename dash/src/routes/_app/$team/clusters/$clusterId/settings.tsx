@@ -17,12 +17,12 @@ import {
 } from "~/components/pyo/Managed";
 import { ClusterTraffic, ClusterTrafficMode } from "~/components/pyo/TrafficMode";
 import { ClusterGateway } from "~/components/pyo/Gateway";
-import { Badge, ClusterStatusBadge } from "~/components/ui/Badge";
+import { Badge, ClusterStatusBadge, Facts } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input } from "~/components/ui/Field";
 import { KeyValue, Panel } from "~/components/ui/Panel";
-import { clusterGpuText, dateTime, timeAgo } from "~/lib/pyo/format";
+import { clusterGpuParts, dateTime, timeAgo } from "~/lib/pyo/format";
 import { DNS_LABEL } from "~/lib/pyo/format";
 import { api, clusterByRef, clustersIn, listedServices, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
@@ -254,7 +254,7 @@ function ClusterSettings({ c }: { c: Cluster }) {
               "Metrics server",
               c.capabilities.metricsServer ? "Installed" : "Missing",
             ],
-            ["GPUs", clusterGpuText(c.capabilities.gpu)],
+            ["GPUs", <Facts key="gpus" parts={clusterGpuParts(c.capabilities.gpu)} />],
             ["Registered", dateTime(c.createdAt)],
           ]}
         />

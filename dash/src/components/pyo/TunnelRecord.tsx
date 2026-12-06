@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BrandMark, CLOUDFLARE_LOGO } from "~/components/pyo/common";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Switch } from "~/components/ui/Field";
@@ -277,24 +278,28 @@ function RecordLine({ app, d, noSwitchBack }: RecordLineProps) {
     <>
       <p className={lineClass}>
         <BrandMark icon={CLOUDFLARE_LOGO} size={12} />
-        Via Tunnel ·
-        <span className="font-mono" title={r.content}>
-          {r.type} {shortTarget(r.content)}
-        </span>
-        {r.error ? <span className="text-destructive">· {r.error}</span> : null}
-        {wildcard && !kept.length ? null : kept.length && !admin ? (
-          <span>· An owner or admin can switch it back.</span>
-        ) : (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="-my-1"
-            disabled={busy}
-            onClick={() => setConfirming(true)}
-          >
-            Switch back
-          </Button>
-        )}
+        <LabelRow>
+          Via Tunnel
+          <Badge mono>
+            <span title={r.content}>
+              {r.type} {shortTarget(r.content)}
+            </span>
+          </Badge>
+          {r.error ? <Badge tone="danger">{r.error}</Badge> : null}
+          {wildcard && !kept.length ? null : kept.length && !admin ? (
+            <Badge>An owner or admin can switch it back.</Badge>
+          ) : (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="-my-1"
+              disabled={busy}
+              onClick={() => setConfirming(true)}
+            >
+              Switch back
+            </Button>
+          )}
+        </LabelRow>
       </p>
       <SwitchBackDialog
         app={app}
