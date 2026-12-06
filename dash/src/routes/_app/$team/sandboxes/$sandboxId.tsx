@@ -115,7 +115,7 @@ function SandboxPage() {
   if (q.status === "loading")
     return (
       <Page>
-        <PageHeader title={sandboxId} />
+        <PageHeader item title={sandboxId} />
       </Page>
     );
 
@@ -133,6 +133,7 @@ function SandboxPage() {
   return (
     <Page>
       <PageHeader
+        item
         icon={
           <Tooltip content={<TemplateTip template={template} />}>
             <TemplateMark template={template} size="lg" className="mt-1" />

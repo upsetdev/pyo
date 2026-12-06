@@ -180,7 +180,7 @@ function ClusterSettingsBoot() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="space-y-2">
-            <div className={`h-[18px] w-56 ${bar}`} />
+            <div className={`h-7 w-56 ${bar}`} />
             <div className={`h-3.5 w-80 max-w-full ${bar} opacity-60`} />
           </div>
           <div className="flex gap-2">

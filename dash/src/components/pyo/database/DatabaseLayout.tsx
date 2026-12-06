@@ -97,9 +97,10 @@ function DatabaseLayout({ section }: { section: DbSection }) {
   return (
     <GroupedPage
       wide
+      item
       title={
         <span className="flex items-center gap-2.5">
-          <IconTile icon={ENGINE_ICON[d.engine]} size="sm" />
+          <IconTile icon={ENGINE_ICON[d.engine]} size="md" />
           {d.name}
           <Status tone={st.tone} label={<LabelRow>{st.label}<SetupTime d={d} /></LabelRow>} className="text-[12.5px] font-normal" />
         </span>
