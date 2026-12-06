@@ -381,7 +381,7 @@ export function LastDeploy({
  * template and cluster cards.
  */
 export const CARD_HOVER =
-  "hover:border-border-strong hover:shadow-[0_10px_24px_-14px_rgb(0_0_0/0.35)] dark:hover:bg-secondary/70 dark:hover:shadow-[0_10px_24px_-12px_rgb(0_0_0/0.8)]";
+  "hover:border-input-hover hover:shadow-[0_10px_24px_-14px_rgb(0_0_0/0.35)] dark:hover:bg-secondary/70 dark:hover:shadow-[0_10px_24px_-12px_rgb(0_0_0/0.8)]";
 const CARD = `group/card relative flex flex-col rounded-[14px] border border-card-border bg-card p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`;
 
 /** Requests over the last 24 hours, for projects with a live domain. */

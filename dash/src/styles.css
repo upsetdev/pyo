@@ -55,7 +55,7 @@ html[data-boot-page] #boot .boot-page-any {
        fields 2.3:1 at rest and 3:1+ on hover, focus a solid ring. */
     --border: 0 0% 14.2%; /* #242424: 1.24:1 on a card, quiet */
     --border-strong: 0 0% 25.8%; /* #424242: 1.9:1 */
-    --card-border: 0 0% 20%; /* #333333: card edges, 1.52:1, crisper than dividers */
+    --card-border: 0 0% 22%; /* #383838: card edges, the same as fields and buttons */
     --divider: 0 0% 15.7%; /* #282828: rows in a list, 1.32:1 on a card */
     --frame-border: 0 0% 11.8%; /* #1e1e1e: the soft frame's hairline, quieter than a card's */
     /* Fields: a surface a hair under the card, inset. They sit on the
@@ -108,7 +108,7 @@ html[data-boot-page] #boot .boot-page-any {
     --info: 222 100% 50%;
     --border: 0 0% 90%; /* #e5e5e5: 1.27:1 on a card, quiet */
     --border-strong: 0 0% 80%; /* #cccccc: 1.6:1, popovers and outlines */
-    --card-border: 0 0% 86.5%; /* #dddddd: card edges, 1.36:1 */
+    --card-border: 0 0% 82%; /* #d1d1d1: card edges, the same as fields and buttons */
     --divider: 0 0% 91.5%; /* #e9e9e9: rows in a list, 1.22:1 on a card */
     --frame-border: 0 0% 92%; /* #ebebeb: the soft frame's hairline */
     --field: 0 0% 100%;
@@ -156,7 +156,7 @@ html[data-boot-page] #boot .boot-page-any {
       --info: 222 100% 50%;
       --border: 0 0% 90%; /* #e5e5e5: 1.27:1 on a card, quiet */
       --border-strong: 0 0% 80%; /* #cccccc: 1.6:1, popovers and outlines */
-    --card-border: 0 0% 86.5%; /* #dddddd: card edges, 1.36:1 */
+    --card-border: 0 0% 82%; /* #d1d1d1: card edges, the same as fields and buttons */
     --divider: 0 0% 91.5%; /* #e9e9e9: rows in a list, 1.22:1 on a card */
     --frame-border: 0 0% 92%; /* #ebebeb: the soft frame's hairline */
     --field: 0 0% 100%;
