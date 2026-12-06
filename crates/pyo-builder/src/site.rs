@@ -93,6 +93,10 @@ pub fn files(root: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
             } else {
                 (p.clone(), meta.is_dir())
             };
+            // Hidden folders (.git) aren't served: not even walked.
+            if is_dir && !served_name(&e.file_name().to_string_lossy()) {
+                continue;
+            }
             if is_dir {
                 // A link to a folder inside it is already walked.
                 if !meta.file_type().is_symlink() {
@@ -109,11 +113,30 @@ pub fn files(root: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
+            if !served(&rel) {
+                continue;
+            }
             out.push((rel, real));
         }
     }
     out.sort();
     Ok(out)
+}
+
+/// Files of the folder that aren't the site's own: Railpack's Caddyfile
+/// and Pyo's settings file at the top, and hidden files anywhere (.env,
+/// .git), as most static hosts do. `.well-known` stays (ACME, app links).
+fn served(rel: &str) -> bool {
+    const NOT_AT_TOP: [&str; 4] = ["Caddyfile", "pyo.jsonc", "pyo.json", "pyo.toml"];
+    if NOT_AT_TOP.contains(&rel) {
+        return false;
+    }
+    rel.split('/').all(served_name)
+}
+
+/// A file or folder name that's served: not hidden, or `.well-known`.
+fn served_name(name: &str) -> bool {
+    !name.starts_with('.') || name == ".well-known"
 }
 
 fn sha256_file(p: &Path) -> std::io::Result<(String, u64)> {
@@ -473,6 +496,31 @@ mod tests {
         assert_eq!(seen.len(), 5);
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_files_and_hidden_files_arent_served() {
+        let root = tmp("served");
+        std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+        std::fs::create_dir_all(root.join(".well-known")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        for f in [
+            "index.html",
+            "Caddyfile",
+            "pyo.jsonc",
+            ".env",
+            ".git/config",
+            ".git/objects/ab",
+            ".well-known/security.txt",
+            "docs/Caddyfile",
+            "docs/.secret",
+        ] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let got: Vec<String> = files(&root).unwrap().into_iter().map(|(p, _)| p).collect();
+        // A Caddyfile below the top is a page like any other.
+        assert_eq!(got, [".well-known/security.txt", "docs/Caddyfile", "index.html"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
