@@ -1900,6 +1900,13 @@ install_settings() {
   fi
 }
 
+# release.json for the upgrader in $2, from $1. The upgrader takes only
+# release versions, so a release candidate's goes with its numbers alone,
+# as the release workflow checks it.
+upgrader_release() {
+  sed -E 's/^(  "version": "[0-9]+\.[0-9]+\.[0-9]+)-rc\.[0-9]+(",?)$/\1\2/' "$1" >"$2"
+}
+
 # The release's upgrader, as the agent runs it for dashboard updates (the
 # objects match upgrade.rs's upgrader_rbac and run_upgrader). $1: a fresh
 # install.
@@ -1916,7 +1923,8 @@ YAML
   first_sign_in
   [ -z "$fresh" ] || install_settings
   bootstrap_key kc
-  kc -n "$NS" create configmap "$name" --from-file=release.json="$WORK/release.json" >/dev/null
+  upgrader_release "$WORK/release.json" "$WORK/upgrader-release.json"
+  kc -n "$NS" create configmap "$name" --from-file=release.json="$WORK/upgrader-release.json" >/dev/null
   # >>> pyo:upgrader-rbac (upgrade.rs's upgrader_rbac, as JSON; cargo test compares them)
   kc apply --server-side --force-conflicts --field-manager=pyo -f - >/dev/null <<'JSON'
 {"apiVersion": "v1", "kind": "List", "items": [

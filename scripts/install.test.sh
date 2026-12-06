@@ -837,6 +837,19 @@ check "--allow-rc takes only -rc.N" "$out" "isn't a release version" has
 out=$( (version_ge 0.54.0 0.54.0-rc.2 && version_ge 0.54.0-rc.2 0.54.0-rc.1 && version_ge 0.54.0-rc.1 0.53.9 &&
   version_ge 0.54.0-rc.10 0.54.0-rc.9 && ! version_ge 0.54.0-rc.9 0.54.0 && ! version_ge 0.53.9 0.54.0-rc.1 && echo ordered) 2>&1 || true)
 check "versions: a release candidate comes before its release" "$out" "^ordered$" has
+# The upgrader takes only release versions: a candidate's release.json
+# goes to it with the version's numbers alone, and the rest unchanged.
+rj=$(mktemp -d)
+printf '{\n  "version": "0.54.0-rc.1",\n  "minFrom": "0.53.0-rc.2",\n  "images": {\n    "pyo": "x"\n  }\n}\n' >"$rj/in.json"
+upgrader_release "$rj/in.json" "$rj/out.json"
+out=$(cat "$rj/out.json")
+check "upgrader: a candidate's version goes as its release's" "$out" '^  "version": "0\.54\.0",$' has
+check "upgrader: other fields stay" "$out" '^  "minFrom": "0\.53\.0-rc\.2",$' has
+printf '{\n  "version": "0.54.0",\n  "images": {}\n}\n' >"$rj/in.json"
+upgrader_release "$rj/in.json" "$rj/out.json"
+out=$(cmp -s "$rj/in.json" "$rj/out.json" && echo same)
+check "upgrader: a release's release.json is unchanged" "$out" "^same$" has
+rm -rf "$rj"
 
 [ "$failed" = 0 ] && echo "install.sh: all checks passed"
 exit "$failed"

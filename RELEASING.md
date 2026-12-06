@@ -719,7 +719,8 @@ pre-release, never as latest. So installations, `install.sh`, `pyo
 upgrade` and pyo.dev don't see it, and pyo.dev isn't rebuilt. Its
 `release.json` keeps the `-rc.N` version. The upgrader's check reads a
 copy with the version's numbers alone, since installations never take
-a release candidate. A failed candidate isn't fixed in place: tag the next
+a release candidate. `install.sh --allow-rc` hands the upgrader the same
+copy. A failed candidate isn't fixed in place: tag the next
 `-rc.N`.
 
 Its `connect.sh` comes from the pre-release's own assets, not pyo.dev:
