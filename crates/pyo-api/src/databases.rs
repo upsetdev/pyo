@@ -1078,7 +1078,7 @@ pub async fn create(
     c: Create,
 ) -> ApiResult<Value> {
     if !crate::ids::valid_client_id(&c.id, "mdb") {
-        return Err(bad("Invalid database id."));
+        return Err(bad("A database id is mdb_ and 4 to 40 lowercase letters, digits, dashes or underscores."));
     }
     require_role(tx, user, &c.team_id, Role::Developer).await?;
     crate::util::require_dns_label(&c.name, "Database name")?;
@@ -1135,7 +1135,7 @@ pub async fn create(
     match taken.as_deref() {
         Some("deleting") => {
             return Err(ApiError::conflict(format!(
-                "{} is still being deleted. Try again in a few seconds.",
+                "{} is still being deleted. Try again once it's gone, or pick another name.",
                 c.name
             )));
         }

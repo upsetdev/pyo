@@ -667,7 +667,7 @@ impl Fetch {
                 {
                     let mut seg = url
                         .path_segments_mut()
-                        .map_err(|_| ApiError::bad_request("That address can't be used."))?;
+                        .map_err(|_| ApiError::bad_request("That address can't take a path. Use an https:// URL."))?;
                     seg.pop_if_empty();
                     seg.extend(p.split('/').filter(|x| !x.is_empty()));
                 }
@@ -817,7 +817,7 @@ impl Fetch {
             return Err(upstream(match p.official_api() {
                 Some(_) => format!("{} has nothing at {what}.", p.label()),
                 None => format!(
-                    "{host} has nothing at {what}. Is this the address of {}?",
+                    "{host} has nothing at {what}. Check that this is the address of your {}.",
                     p.label()
                 ),
             }));
@@ -849,7 +849,7 @@ impl Fetch {
             upstream(match p.official_api() {
                 Some(_) => format!("{} didn't answer with JSON.", p.label()),
                 None => format!(
-                    "{host} didn't answer with JSON. Is this the address of {}?",
+                    "{host} didn't answer with JSON. Check that this is the address of your {}.",
                     p.label()
                 ),
             })

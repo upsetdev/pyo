@@ -214,7 +214,7 @@ async fn upload_job(
         )),
         None => Err(ApiError::new(
             StatusCode::GONE,
-            "This build isn't running any more (cancelled?).",
+            "This build isn't running any more: it finished, failed or was cancelled.",
         )),
     }
 }

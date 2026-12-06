@@ -168,7 +168,7 @@ pub async fn add(
         if tokio::time::Instant::now() > deadline {
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster didn't finish checking the database in time. Is its agent connected?",
+                "The cluster didn't finish checking the database in time. Check that its agent is connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;

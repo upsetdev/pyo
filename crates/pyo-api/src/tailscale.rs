@@ -479,7 +479,7 @@ async fn ask_as(
             if !r.ok {
                 return Err(ApiError::bad_request(
                     r.message
-                        .unwrap_or_else(|| "The cluster's agent couldn't do it.".into()),
+                        .unwrap_or_else(|| "The cluster's agent couldn't do it. Its log has the details.".into()),
                 ));
             }
             return Ok((id, r));
@@ -488,7 +488,7 @@ async fn ask_as(
             abandon(&s.db, &id).await;
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster's agent didn't answer in time. Is it connected?",
+                "The cluster's agent didn't answer in time. Check that it's connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -844,7 +844,7 @@ pub(crate) fn settled(
                     c["error"] = json!(
                         r.reason
                             .clone()
-                            .unwrap_or_else(|| "Couldn't delete it.".into())
+                            .unwrap_or_else(|| "Couldn't delete it from the tailnet.".into())
                     );
                     Some(c)
                 }

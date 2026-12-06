@@ -23,7 +23,7 @@ pub const INSTALL_FIRST: &str = "Run the command under Refresh this cluster in t
 
 /// Said while the cluster's install is being brought up to date, by its
 /// agent or by the server Pyo runs on: there's no command to run.
-pub const INSTALL_UPDATING: &str = "This cluster is updating. Try again in a few minutes.";
+pub const INSTALL_UPDATING: &str = "This cluster is updating. Try again when its update finishes.";
 
 fn bad(m: impl Into<String>) -> ApiError {
     ApiError::bad_request(m.into())

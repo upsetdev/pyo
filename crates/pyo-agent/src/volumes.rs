@@ -160,7 +160,7 @@ pub async fn restore(client: &kube::Client, spec: RestoreSpec) -> CommandResult 
     }
     match (restored, started) {
         (Ok(()), Ok(())) if !up => crate::ok(&format!(
-            "Restored; {} is still starting",
+            "Restored. {} is still starting",
             stopped.map(|(s, _)| s.name).unwrap_or_default()
         )),
         (Ok(()), Ok(())) => crate::ok("Restored"),

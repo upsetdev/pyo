@@ -115,7 +115,7 @@ pub async fn logs(
         if tokio::time::Instant::now() > deadline {
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster's agent didn't answer in time. Is it connected?",
+                "The cluster's agent didn't answer in time. Check that it's connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;

@@ -95,7 +95,7 @@ impl From<sqlx::Error> for ApiError {
         tracing::error!(error = %e, "database error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Something went wrong on our side.",
+            "Pyo hit an internal error and logged it. Try again. If it fails again, the API's log has the details.",
         )
     }
 }
@@ -105,7 +105,7 @@ impl From<anyhow::Error> for ApiError {
         tracing::error!(error = %e, "internal error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Something went wrong on our side.",
+            "Pyo hit an internal error and logged it. Try again. If it fails again, the API's log has the details.",
         )
     }
 }
@@ -150,7 +150,7 @@ fn query_message(text: &str) -> String {
     if let Some(value) = quoted("unknown variant `") {
         return format!("\"{value}\" isn't a value this parameter takes.");
     }
-    "A parameter in the address isn't valid.".to_owned()
+    "A query parameter has a value Pyo can't read. Check its type.".to_owned()
 }
 
 /// Axum's `Json`, with a body it can't read as a plain 400 the dashboard
@@ -241,7 +241,7 @@ fn json_message(text: &str) -> String {
     if text.contains("length limit") {
         return "The body is too large.".to_owned();
     }
-    "The body isn't valid.".to_owned()
+    "Pyo can't read the body. Send JSON with the fields this endpoint takes.".to_owned()
 }
 
 #[cfg(test)]
@@ -262,7 +262,7 @@ mod tests {
         );
         assert_eq!(
             query_message("Failed to deserialize query string: invalid digit found in string"),
-            "A parameter in the address isn't valid."
+            "A query parameter has a value Pyo can't read. Check its type."
         );
     }
 

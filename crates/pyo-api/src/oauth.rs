@@ -636,7 +636,7 @@ async fn approve(
     let p = &b.params;
     let client = checked(&s, &headers, p).await?;
     let mut url = reqwest::Url::parse(&p.redirect_uri)
-        .map_err(|_| ApiError::bad_request("Invalid redirect URI."))?;
+        .map_err(|_| ApiError::bad_request("The redirect URI isn't a valid URL."))?;
     let code = if b.allow {
         if is_document(&p.client_id) {
             remember_client(&s.db, &p.client_id, &client).await?;
