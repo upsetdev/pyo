@@ -131,7 +131,6 @@ function ServerPage() {
     <PageFrame wide>
       <div className="space-y-7">
         <PageHeader
-          item
           icon={<IconTile icon={HardDrivesIcon} size="lg" />}
           title={
             <span className="flex items-center gap-2.5">

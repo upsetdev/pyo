@@ -97,7 +97,6 @@ function DatabaseLayout({ section }: { section: DbSection }) {
   return (
     <GroupedPage
       wide
-      item
       title={
         <span className="flex items-center gap-2.5">
           <IconTile icon={ENGINE_ICON[d.engine]} size="md" />

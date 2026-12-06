@@ -41,7 +41,6 @@ function ClusterLayout() {
     <Page>
       <div className="space-y-4">
         <PageHeader
-          item
           title={
             <span className="flex items-center gap-2.5">
               {c.name}
