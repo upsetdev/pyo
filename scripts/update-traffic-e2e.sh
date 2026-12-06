@@ -314,7 +314,9 @@ install_pyo() {
 set -euo pipefail
 curl -fsSL --proto '=https' --max-time 120 -o install.sh "$1"
 [ "$(sha256sum install.sh | cut -d' ' -f1)" = "$2" ] || { echo "install.sh isn't the one release.json lists."; exit 1; }
-sudo env PYO_TELEMETRY=off bash install.sh --version "$3" --yes </dev/null
+allow=""
+case $3 in *-rc.*) allow=--allow-rc ;; esac
+sudo env PYO_TELEMETRY=off bash install.sh --version "$3" $allow --yes </dev/null
 SH
 }
 
