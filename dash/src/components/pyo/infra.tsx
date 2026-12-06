@@ -659,19 +659,17 @@ export function WorkloadTable({
           setQ("");
           setKind("all");
         }}
-        right={
-          <Segmented
-            label="Show"
-            size="toolbar"
-            value={scope}
-            onChange={setScope}
-            options={[
-              { value: "services", label: "Services" },
-              { value: "system", label: "System" },
-            ]}
-          />
-        }
       >
+        <Segmented
+          label="Show"
+          size="toolbar"
+          value={scope}
+          onChange={setScope}
+          options={[
+            { value: "services", label: "Services" },
+            { value: "system", label: "System" },
+          ]}
+        />
         {system ? null : (
           <FilterChip
             icon={StackIcon}

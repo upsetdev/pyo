@@ -169,12 +169,8 @@ function ServersPage() {
               setQ("");
               setFilter("all");
             }}
-            right={
-              <>
-                <SortChip value={sort} onChange={setSort} options={SORTS} />
-                <ViewToggle value={view} onChange={setView} />
-              </>
-            }
+            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            right={<ViewToggle value={view} onChange={setView} />}
           >
             {attention || gpuServers || filter !== "all" ? (
               <FilterChip

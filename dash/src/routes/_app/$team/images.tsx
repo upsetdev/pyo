@@ -158,7 +158,7 @@ function Images() {
               setQ("");
               setFilter("all");
             }}
-            right={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
           >
             <FilterChip
               icon={PackageIcon}
