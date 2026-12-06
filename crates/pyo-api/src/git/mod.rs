@@ -797,7 +797,7 @@ fn repo_arg(conn: &Connection, repo: &str) -> ApiResult<String> {
     params(BranchesQuery),
     responses(
         (status = 200, description = "`branches`: each with `name`, `commit`, `default` and `protected`.", body = Object),
-        (status = 400, description = "A missing or invalid field.", body = crate::error::ErrorBody),
+        (status = 400, description = "A field is missing or has a value Pyo can't accept.", body = crate::error::ErrorBody),
         (status = 404, description = "No such team or connection, or you aren't in the team.", body = crate::error::ErrorBody),
         (status = 502, description = "The provider couldn't be reached or refused.", body = crate::error::ErrorBody),
     ),
@@ -845,7 +845,7 @@ pub(crate) struct BuildFileQuery {
     params(BuildFileQuery),
     responses(
         (status = 200, description = "`file`: the Dockerfile Pyo would use, or null when there's none.", body = Object),
-        (status = 400, description = "A missing or invalid field.", body = crate::error::ErrorBody),
+        (status = 400, description = "A field is missing or has a value Pyo can't accept.", body = crate::error::ErrorBody),
         (status = 404, description = "No such team or connection, or you aren't in the team.", body = crate::error::ErrorBody),
         (status = 502, description = "The provider couldn't be reached or refused.", body = crate::error::ErrorBody),
     ),

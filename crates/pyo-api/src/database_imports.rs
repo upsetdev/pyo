@@ -790,7 +790,7 @@ fn plan_json(p: &Plan) -> Value {
         (status = 200, description = "It can be imported: `source` (`version`, `sizeBytes`), and `extensions`: `turnedOn` (Pyo turns them on first) and `madeByImport`.", body = Object),
         (status = 400, description = "Why not: the URL, the source can't be reached or refuses the login, TLS, its version, an extension Pyo's Postgres doesn't have.", body = ErrorBody),
         (status = 409, description = "The database to import into isn't empty, or is importing.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub async fn check(
@@ -821,7 +821,7 @@ pub async fn check(
         (status = 400, description = "Why not (as `checkDatabaseImport`).", body = ErrorBody),
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can't make changes.", body = ErrorBody),
         (status = 409, description = "The database isn't empty or is importing, or the name is taken.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub async fn start(

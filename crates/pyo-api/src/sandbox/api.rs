@@ -146,8 +146,8 @@ pub(crate) async fn get_one(
 /// you) can use only one team. `server` runs it on that server only.
 ///
 /// A server that doesn't have Pyo's template `base` (or `desktop`) yet
-/// makes it first: the first sandbox from it there takes a minute or so
-/// longer, and later ones start at once.
+/// makes it first: the first sandbox from it there waits up to 4
+/// minutes longer, and later ones start at once.
 #[utoipa::path(post, path = "/sandboxes", operation_id = "createSandbox", tag = "Sandboxes",
     request_body(content = CreateSandbox),
     responses(
@@ -157,7 +157,7 @@ pub(crate) async fn get_one(
         (status = 404, description = "No such team, template, project or server.", body = ErrorBody),
         (status = 409, description = "No sandbox server can run it: none yet, none with the template, none with KVM for `isolation: vm`, or the servers need an update.", body = ErrorBody),
         (status = 502, description = "The server couldn't make `base` or `desktop`. The error says why.", body = ErrorBody),
-        (status = 503, description = "Every sandbox server is full or down, the server asked for has no room, or `base` or `desktop` is still being made there. Try again soon.", body = ErrorBody),
+        (status = 503, description = "Every sandbox server is full or down, the server asked for has no room, or `base` or `desktop` is still being made there. Try again once a sandbox ends or the template is made.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("sandboxes"))))]
 pub(crate) async fn create(
