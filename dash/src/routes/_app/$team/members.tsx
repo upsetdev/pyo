@@ -10,6 +10,7 @@ import {
   UserPlusIcon,
   UsersThreeIcon,
 } from "@phosphor-icons/react";
+import { TitleCount } from "~/components/ui/Badge";
 import { createFileRoute } from "@tanstack/react-router";
 import { UserAvatar } from "~/components/ui/UserAvatar";
 import { useState } from "react";
@@ -162,14 +163,14 @@ function Members() {
         </Button>
       }
     >
-      <Section label={`Active · ${active.length}`} icon={UsersThreeIcon}>
+      <Section label={<TitleCount n={active.length}>Active</TitleCount>} icon={UsersThreeIcon}>
         <Group>{active.map(memberRow)}</Group>
         {owners === 1 ? (
           <Footnotes items={[{ icon: CrownIcon, text: "A team always keeps one owner, so the last owner's role can't change." }]} />
         ) : null}
       </Section>
       {invited.length ? (
-        <Section label={`Invited · ${invited.length}`} icon={EnvelopeSimpleIcon}>
+        <Section label={<TitleCount n={invited.length}>Invited</TitleCount>} icon={EnvelopeSimpleIcon}>
           <Group>{invited.map(memberRow)}</Group>
         </Section>
       ) : null}

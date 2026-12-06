@@ -11,7 +11,7 @@ import {
 } from "~/components/pyo/Databases";
 import { CARD_HOVER } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge, Dot } from "~/components/ui/Badge";
+import { Badge, Dot, TitleCount } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { Group, GroupedPage } from "~/components/ui/Grouped";
 import { EmptyState, NoMatches } from "~/components/ui/Panel";
@@ -53,7 +53,7 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
   return (
     <GroupedPage
       wide
-      title={all.length ? `${title} · ${all.length}` : title}
+      title={all.length ? <TitleCount n={all.length}>{title}</TitleCount> : title}
       actions={
         <>
           {all.length > 1 ? (

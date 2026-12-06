@@ -30,6 +30,7 @@ import {
   ClusterStatusBadge,
   NodeStatusBadge,
   Dot,
+  TitleCount,
 } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Page, Skeleton } from "~/components/ui/Panel";
@@ -166,7 +167,7 @@ function OverviewPage() {
       <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-7">
       <Section
-        label={`Projects · ${projects.length}`}
+        label={<TitleCount n={projects.length}>Projects</TitleCount>}
         icon={ProjectIcon}
         actions={
           projects.length > 1 ? (
@@ -245,7 +246,7 @@ function OverviewPage() {
       </Section>
 
       {domains.length ? (
-        <Section label={`Domains · ${domains.length}`} icon={GlobeSimpleIcon}>
+        <Section label={<TitleCount n={domains.length}>Domains</TitleCount>} icon={GlobeSimpleIcon}>
           <Group>
             {domains.slice(0, 5).map(({ d, a }) => (
               <AppLink
