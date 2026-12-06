@@ -29,6 +29,7 @@ export default {
           `${name} is deleted`,
           async () => {
             if (!(await db())) return true;
+            await pyo.api.op({ op: "updateDatabase", id, deletionProtection: false });
             await pyo.api.op({ op: "deleteDatabase", id });
             return false;
           },
@@ -39,8 +40,10 @@ export default {
     });
     await ctx.step("it's ready", () => waitReady(ctx, db, 15 * 60_000));
 
+    // The image exposes 5432, but the client only sleeps: no health check
+    // on a port nothing listens on.
     const project = await ctx.step("deploy a service with psql", async () => {
-      const p = await deployCompose(ctx, ctx.name("pg-client"), `services:\n  client:\n    image: ${CLIENT_IMAGE}\n    command: ["sleep", "infinity"]\n`);
+      const p = await deployCompose(ctx, ctx.name("pg-client"), `services:\n  client:\n    image: ${CLIENT_IMAGE}\n    command: ["sleep", "infinity"]\n    healthcheck:\n      disable: true\n`);
       await waitDeployed(ctx, p);
       return p;
     });
@@ -66,6 +69,8 @@ export default {
 
     await ctx.step("disconnect and delete it", async () => {
       await pyo.api.op({ op: "disconnectDatabase", id, serviceId: client });
+      // A new database has deletion protection on.
+      await pyo.api.op({ op: "updateDatabase", id, deletionProtection: false });
       await pyo.api.op({ op: "deleteDatabase", id });
       await waitFor(`${name} is gone`, async () => !(await db()), { timeoutMs: 5 * 60_000, log: ctx.log });
     });
