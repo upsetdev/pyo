@@ -56,9 +56,9 @@ import { Arrow } from "~/components/ui/Arrow";
 
 const LEVELS = [
   { value: 1, label: "Standard", hint: "" },
-  { value: 2, label: "Strict", hint: "Some false alarms." },
-  { value: 3, label: "Stricter", hint: "Expect exceptions." },
-  { value: 4, label: "Strictest", hint: "Many false alarms." },
+  { value: 2, label: "Aggressive", hint: "Some false alarms." },
+  { value: 3, label: "Very aggressive", hint: "Expect exceptions." },
+  { value: 4, label: "Maximum", hint: "Many false alarms." },
 ];
 
 const MODE_LABEL: Record<string, string> = { off: "Off", log: "Log only", block: "Block" };
@@ -244,9 +244,9 @@ function ServiceSettings({ app, disabled }: { app: Application; disabled: boolea
             ]}
           />
         </SettingRow>
-        <SettingRow label="Strictness" hint={LEVELS.find((l) => l.value === level)?.hint || "Few false alarms."}>
+        <SettingRow label="Aggressiveness" hint={LEVELS.find((l) => l.value === level)?.hint || "Few false alarms."}>
           <Select
-            aria-label="Strictness"
+            aria-label="Aggressiveness"
             className="w-[168px]"
             disabled={disabled || off}
             value={level}
