@@ -171,10 +171,10 @@ export function DialogRow({
   children?: ReactNode;
 }) {
   return (
-    <li className="space-y-3 px-5 py-3">
+    <li className="space-y-3 px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {icon ? (
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
             {icon}
           </span>
         ) : null}
@@ -190,9 +190,11 @@ export function DialogRow({
   );
 }
 
-/** Rows that run edge to edge in the dialog's card. */
+/** A dialog's rows as one group, like a page's (Grouped.tsx). */
 export function DialogRows({ children }: { children: ReactNode }) {
-  return <ul className="list-rows -mx-5 -my-4">{children}</ul>;
+  return (
+    <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">{children}</ul>
+  );
 }
 
 /**
@@ -242,7 +244,7 @@ export function ConfirmNote({
 /** What's connected, as label and value rows in a box. */
 export function Summary({ items }: { items: [ReactNode, ReactNode][] }) {
   return (
-    <dl className="list-rows rounded-lg border border-border [--row-min:0]">
+    <dl className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04] [--row-min:0]">
       {items.map(([k, v], i) => (
         <div key={i} className="flex items-center justify-between gap-4 px-3 py-2 text-[12.5px]">
           <dt className="shrink-0 text-muted-foreground">{k}</dt>
@@ -257,7 +259,7 @@ export function Summary({ items }: { items: [ReactNode, ReactNode][] }) {
 export function DialogSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-[12px] font-medium text-muted-foreground">{title}</h3>
+      <h3 className="px-1 text-[12.5px] font-medium text-muted-foreground">{title}</h3>
       {children}
     </section>
   );

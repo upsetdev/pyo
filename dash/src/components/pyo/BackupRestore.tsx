@@ -52,7 +52,7 @@ export function RestoreSteps({
           <span>Team owners and admins can reveal it.</span>
         )}
       </div>
-      <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11.5px] leading-5 text-foreground/85">
+      <pre className="overflow-x-auto rounded-xl border border-frame-border bg-foreground/[0.04] p-3 font-mono text-[11.5px] leading-5 text-foreground/85">
         {`export RESTIC_REPOSITORY='${repository}'
 ${
           volumeId

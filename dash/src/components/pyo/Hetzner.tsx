@@ -252,7 +252,7 @@ export function HetznerDialog({ onClose }: { onClose: () => void }) {
   ) : null;
   const serverList = servers.length ? (
     <DialogSection title="Servers Pyo made">
-      <ul className="list-rows rounded-lg border border-border">
+      <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
         {servers.map((c) => (
           <li key={c.id} className="space-y-2 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -448,7 +448,7 @@ export function CloudServerFields({
       </Field>
       <div className="space-y-1.5">
         <p className="text-[13px] font-medium">Server type</p>
-        <ul className="list-rows max-h-80 overflow-y-auto rounded-lg border border-border">
+        <ul className="list-rows max-h-80 overflow-y-auto rounded-xl border border-frame-border bg-foreground/[0.04]">
           {types.map((t) => {
             const usable = t.supported && t.available.includes(value.location);
             const picked = value.serverType === t.name;

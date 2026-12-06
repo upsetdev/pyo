@@ -86,7 +86,7 @@ export function DatabaseConnect() {
             <p className="text-[12.5px] text-muted-foreground">No other service of the team runs on this database's cluster.</p>
           )}
           {d.connections.length ? (
-            <ul className="list-rows rounded-lg border border-border">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
               {d.connections.map((c) => (
                 <li key={c.serviceId} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-[12.5px]">
                   <LabelRow>
@@ -156,7 +156,7 @@ export function DatabaseConnect() {
           {shown.map((v) => (
             <li key={v.key} className="space-y-1 px-4 py-3 text-[12.5px]">
               <p className="text-muted-foreground">{v.key}</p>
-              <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+              <div className="flex items-start gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2">
                 <code className={`min-w-0 flex-1 break-all text-[12px] ${CODE_CLASS}`}>
                   <Highlighted text={v.value} lang="value" />
                 </code>

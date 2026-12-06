@@ -453,7 +453,7 @@ export function AddDomainDialog({
           </Choices>
         )}
         {missing && cluster ? (
-          <p className="rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-[12.5px] text-muted-foreground">
+          <p className="rounded-xl border border-frame-border bg-foreground/[0.04] px-3.5 py-3 text-[12.5px] text-muted-foreground">
             {k === "tailnet" ? (
               cluster.tailscale ||
               (s.tailscale && s.tailscale.clusterId === cluster.id) ? (

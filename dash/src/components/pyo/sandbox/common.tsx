@@ -152,7 +152,7 @@ const TAILSCALE = "Set up Tailscale";
 /** Where a server stands with its join command: waiting for it to run, or joined. */
 function JoinStatus({ joining, joined }: { joining: Joining; joined: SandboxServer | undefined }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+    <div className="flex items-center gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
       {joined?.state === "ready" ? (
         <>
           <CheckCircleIcon size={16} weight="fill" className="text-success" />
@@ -204,7 +204,7 @@ export function JoinCommandView({
         </LiveCommand>
       )}
       {expired ? (
-        <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+        <div className="flex items-center gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
           <span className="text-muted-foreground">This command expired.</span>
           <Button size="xs" variant="secondary" className="ml-auto" disabled={busy} onClick={onAgain}>
             {busy ? "Getting…" : "Get a new command"}

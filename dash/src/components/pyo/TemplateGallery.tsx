@@ -368,7 +368,7 @@ export function TemplatePreview({
     >
       {t ? (
         <div className="space-y-5 text-[12.5px]">
-          <div className="-mx-5 border-y border-border">
+          <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
             <KeyValue
               items={[
                 [
