@@ -193,7 +193,7 @@ export function imagePage(image: string) {
 }
 
 const PILL =
-  "inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[12px] font-medium text-foreground/90";
+  "inline-flex max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.06] px-2.5 py-1 text-[12px] font-medium text-foreground/90";
 
 /** A rounded label, a link (above a card's own link) when it has somewhere to go. */
 export function Pill({
@@ -213,7 +213,7 @@ export function Pill({
       target="_blank"
       rel="noreferrer"
       title={title}
-      className={`${PILL} relative z-10 hover:bg-accent hover:text-foreground ${className}`}
+      className={`${PILL} relative z-10 hover:bg-foreground/[0.1] hover:text-foreground ${className}`}
     >
       {children}
     </a>
@@ -376,13 +376,11 @@ export function LastDeploy({
 }
 
 /**
- * A linked summary card. On hover the edge firms up, a soft shadow shows,
- * and (dark) the fill steps up. No transitions. Shared by project, service,
- * template and cluster cards.
+ * A linked summary card: a flat surface that steps darker on hover.
+ * Shared by project, service, template and cluster cards.
  */
-export const CARD_HOVER =
-  "hover:border-border-strong hover:shadow-[0_10px_24px_-14px_rgb(0_0_0/0.35)] dark:hover:bg-secondary/70 dark:hover:shadow-[0_10px_24px_-12px_rgb(0_0_0/0.8)]";
-const CARD = `group/card relative flex flex-col rounded-[14px] border border-card-border bg-card p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`;
+export const CARD_HOVER = "transition-colors hover:bg-accent";
+const CARD = `group/card relative flex flex-col rounded-xl bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`;
 
 /** Requests over the last 24 hours, for projects with a live domain. */
 export function ProjectTraffic({ p, st }: { p: Project; st: Stats }) {
@@ -844,7 +842,7 @@ export function ServiceStack({
   const more = apps.length - shown.length;
   const dims = size === "md" ? "h-8 w-8 -ml-1" : "h-7 w-7 -ml-2";
   const px = size === "md" ? 15 : 14;
-  const circle = `relative z-10 flex ${dims} items-center justify-center rounded-full border border-border bg-accent ring-2 ring-card dark:bg-popover transition-transform hover:z-20 hover:-translate-y-0.5 first:ml-0`;
+  const circle = `relative z-10 flex ${dims} items-center justify-center rounded-full border border-border bg-card ring-2 ring-muted dark:bg-popover transition-transform hover:z-20 hover:-translate-y-0.5 first:ml-0`;
   return (
     <span className="flex items-center">
       {shown.map((a) => {
@@ -893,7 +891,7 @@ export function ServiceLogo({ app }: { app: Application }) {
   return (
     <span
       aria-hidden
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-foreground/85"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground/85"
     >
       {m.brand ? (
         <BrandMark icon={m.brand} size={13} />

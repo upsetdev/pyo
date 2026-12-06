@@ -299,7 +299,7 @@ function StepRow({
   action?: ReactNode;
 }) {
   return (
-    <section className="flex items-center gap-3 rounded-[14px] border border-card-border bg-card px-5 py-3.5">
+    <section className="flex items-center gap-3 rounded-xl bg-muted px-5 py-3.5">
       <StepNumber n={n} done={done} />
       <h2
         className={`shrink-0 text-[14px] font-medium ${done ? "" : "text-muted-foreground"}`}

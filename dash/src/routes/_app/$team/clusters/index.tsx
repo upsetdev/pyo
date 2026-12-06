@@ -482,7 +482,7 @@ function ClusterCard({
   const sum = clusterSummary(s, c);
   const places = placesOf(c, s.servers);
   return (
-    <article className={`relative flex flex-col rounded-[14px] border border-card-border bg-card p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}>
+    <article className={`relative flex flex-col rounded-xl bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="truncate text-[14px] font-semibold">
@@ -510,12 +510,12 @@ function ClusterCard({
           </p>
           {clusterGpus(serversOf(s, c.id)) ? (
             <LabelRow className="mt-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
                 <GraphicsCardIcon size={12} aria-hidden />
                 {clusterGpus(serversOf(s, c.id))?.[0]}
               </span>
               {clusterGpus(serversOf(s, c.id))?.[1] ? (
-                <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
+                <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground">
                   {clusterGpus(serversOf(s, c.id))?.[1]}
                 </span>
               ) : null}

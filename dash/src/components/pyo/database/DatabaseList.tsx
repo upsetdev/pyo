@@ -117,12 +117,12 @@ function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
   const ready = d.status?.readyInstances ?? 0;
   return (
     <article
-      className={`group/card relative flex flex-col gap-4 rounded-[14px] border border-card-border bg-card p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}
+      className={`group/card relative flex flex-col gap-4 rounded-xl bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}
     >
       <div className="flex items-start gap-3">
         <span
           aria-hidden
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground"
         >
           <EngineIcon size={17} />
         </span>
