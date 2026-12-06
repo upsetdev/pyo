@@ -1,0 +1,18 @@
+# docker.io/timberio/vector:0.62.0-debian: Vector, for logs and figures (pyo-agent observability.rs). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: "OpenSSL's QUIC stack. Vector has its own OpenSSL built in and doesn't load the image's libssl."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: "OpenSSL's QUIC stack. Vector has its own OpenSSL built in and doesn't load the image's libssl."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124851
+    purls: ["pkg:deb/debian/libzstd1"]
+    statement: "In libzstd1, which Vector doesn't load: it has its own zstd built in."
+    expired_at: 2027-01-31
+  - id: CVE-2026-85091
+    purls: ["pkg:deb/debian/zlib1g"]
+    statement: "In zlib's gz* file functions. Vector uses only zlib's deflate and inflate."
+    expired_at: 2027-01-31

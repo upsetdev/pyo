@@ -1,0 +1,86 @@
+# pyo/sandboxDesktop: the sandbox template desktop (upsetdev/pyo-sandbox-images). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-140230
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140231
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140234
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140235
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140236
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140238
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140239
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140240
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140241
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140242
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140244
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140245
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140246
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140247
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140248
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140249
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140250
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140251
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140252
+    paths: ["**/node_modules/tar/package.json"]
+    statement: "node-tar in npm 11.21.3 (7.5.22) and pnpm 12.21.0's node-gyp (7.5.23), with no fixed npm release yet. npm and pnpm unpack the packages the sandbox's own user asks for, as root, and those packages' install scripts already run as root. A crafted tarball gets nothing more, and stays in a throwaway sandbox."
+    expired_at: 2027-01-31
+  - id: CVE-2026-17106
+    paths: ["usr/libexec/docker/cli-plugins/docker-buildx"]
+    statement: "moby/go-archive 0.2.0 in Docker Buildx 0.39.0 (still in 0.39.1). Buildx doesn't use its tar extraction since 0.37.0, per its maintainers (docker/buildx#4262)."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78661
+    paths: ["usr/libexec/docker/cli-plugins/docker-compose"]
+    statement: "golang.org/x/net 0.60.0 in Docker Compose 5.7.1 (still in 5.8.1). Quadratic time parsing HTML: at worst it slows the compose CLI in the sandbox it runs in."
+    expired_at: 2027-01-31

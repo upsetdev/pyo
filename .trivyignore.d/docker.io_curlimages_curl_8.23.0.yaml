@@ -1,0 +1,78 @@
+# docker.io/curlimages/curl:8.23.0: curl for a server's public address check (pyo-agent locate.rs). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Pyo's curl commands don't use --http3, so OpenSSL's QUIC never runs."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Pyo's curl commands don't use --http3, so OpenSSL's QUIC never runs."
+    expired_at: 2027-01-31
+  - id: CVE-2026-107364
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112315
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112316
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112317
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112318
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112319
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112320
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112321
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112322
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-112323
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-118380
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-119079
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-40355
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-40356
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-71199
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-71200
+    purls: ["pkg:apk/alpine/krb5", "pkg:apk/alpine/krb5-libs"]
+    statement: "In MIT krb5's KDC, kadmind and NegoEx acceptor. curl uses only krb5's GSSAPI client, and the image has no NegoEx mechanism in /etc/gss/mech."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140044
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: "In busybox-extras-openrc's httpd service. The image doesn't boot OpenRC or run busybox httpd."
+    expired_at: 2027-01-31

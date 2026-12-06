@@ -46,7 +46,7 @@ use crate::MANAGER;
 
 const NS: &str = "pyo-system";
 /// curl, from Docker Hub by digest (deploy/mirrors.txt).
-const IMAGE: &str = "docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69";
+const IMAGE: &str = "docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93";
 /// Where a server asks for its public address (see the module's notes).
 const LOOKUP: &str = "https://cloudflare.com/cdn-cgi/trace";
 const LOOKUP_ENV: &str = "PYO_PUBLIC_IP_LOOKUP";

@@ -40,21 +40,21 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 
 | Image | Version | Digest | Used for |
 |---|---|---|---|
-| [`docker.io/library/registry`](https://hub.docker.com/_/registry) | `3.1.2` | `sha256:82f6ff4a7f98…` | Pyo's own registry |
-| [`docker.io/alpine/socat`](https://hub.docker.com/r/alpine/socat) | `1.8.1.3` | `sha256:5aa280c6fc5b…` | The port forward to Pyo's registry |
+| [`docker.io/library/registry`](https://hub.docker.com/_/registry) | `3.1.3` | `sha256:29172d09b5bc…` | Pyo's own registry |
+| [`docker.io/alpine/socat`](https://hub.docker.com/r/alpine/socat) | `1.8.1.3` | `sha256:0e7fa20211db…` | The port forward to Pyo's registry |
 | [`docker.io/moby/buildkit`](https://hub.docker.com/r/moby/buildkit) | `v0.35.1` | `sha256:baf6138eb8c3…` | Builds |
-| [`docker.io/library/postgres`](https://hub.docker.com/_/postgres) | `18.6-alpine` | `sha256:9ba53c7d41ea…` | Pyo's database, and pg_dump for backups |
-| [`docker.io/clickhouse/clickhouse-server`](https://hub.docker.com/r/clickhouse/clickhouse-server) | `26.8.36.3` | `sha256:d426d2f612e1…` | Analytics |
+| [`docker.io/library/postgres`](https://hub.docker.com/_/postgres) | `18.7-alpine` | `sha256:0115267ab5a5…` | Pyo's database, and pg_dump for backups |
+| [`docker.io/clickhouse/clickhouse-server`](https://hub.docker.com/r/clickhouse/clickhouse-server) | `26.8.41.14` | `sha256:4fcc05a5642c…` | Analytics |
 | [`docker.io/dxflrs/garage`](https://hub.docker.com/r/dxflrs/garage) | `v2.5.0` | `sha256:677e5b758e44…` | The backup store, and the store for static sites' files on clusters of a Pyo without one |
-| [`docker.io/timberio/vector`](https://hub.docker.com/r/timberio/vector) | `0.60.0-debian` | `sha256:3ccb4bbd36e3…` | Logs and figures |
-| [`docker.io/curlimages/curl`](https://hub.docker.com/r/curlimages/curl) | `8.11.1` | `sha256:c1fe1679c34d…` | A server's public address check |
-| [`docker.io/cloudflare/cloudflared`](https://hub.docker.com/r/cloudflare/cloudflared) | `2026.10.7` | `sha256:4955524aeaa3…` | The Cloudflare Tunnel connector |
-| [`docker.io/restic/restic`](https://hub.docker.com/r/restic/restic) | `0.17.3` | `sha256:8f5a62b422a2…` | Volume backups |
-| [`docker.io/library/mysql`](https://hub.docker.com/_/mysql) | `8.4` | `sha256:8c233bad33d5…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
+| [`docker.io/timberio/vector`](https://hub.docker.com/r/timberio/vector) | `0.62.0-debian` | `sha256:6266b1d35c84…` | Logs and figures |
+| [`docker.io/curlimages/curl`](https://hub.docker.com/r/curlimages/curl) | `8.23.0` | `sha256:3fb7e13e5d17…` | A server's public address check |
+| [`docker.io/cloudflare/cloudflared`](https://hub.docker.com/r/cloudflare/cloudflared) | `2026.12.0` | `sha256:cfe98613e211…` | The Cloudflare Tunnel connector |
+| [`docker.io/restic/restic`](https://hub.docker.com/r/restic/restic) | `0.20.0` | `sha256:93999df80d4a…` | Volume backups |
+| [`docker.io/library/mysql`](https://hub.docker.com/_/mysql) | `8.4` | `sha256:dda33f32f0a2…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
 | [`docker.io/library/mariadb`](https://hub.docker.com/_/mariadb) | `11.8` | `sha256:e1d5495f4456…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
 | [`docker.io/library/mongo`](https://hub.docker.com/_/mongo) | `8.0` | `sha256:479e85ced54f…` | Client tools to back up services' own MySQL, MariaDB and MongoDB |
-| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.0` | `sha256:fcb69dfef815…` | KV databases, by Valkey version |
-| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.1` | `sha256:5032c4dd7abe…` | KV databases, by Valkey version |
+| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.0` | `sha256:3a1994e6054d…` | KV databases, by Valkey version |
+| [`docker.io/valkey/valkey`](https://hub.docker.com/r/valkey/valkey) | `8.1` | `sha256:834e588e42f3…` | KV databases, by Valkey version |
 | [`docker.io/valkey/valkey-bundle`](https://hub.docker.com/r/valkey/valkey-bundle) | `8.1.12` | `sha256:ca9d1c30a6b3…` | KV databases with modules: Valkey 8.1 |
 | [`docker.io/envoyproxy/gateway-helm`](https://hub.docker.com/r/envoyproxy/gateway-helm) | `v1.9.4` | `sha256:34ea35e4e799…` | Pyo Gateway: Envoy Gateway's Helm chart |
 | [`docker.io/envoyproxy/gateway`](https://hub.docker.com/r/envoyproxy/gateway) | `v1.9.4` | `sha256:defcc385af09…` | Pyo Gateway: Envoy Gateway's controller |

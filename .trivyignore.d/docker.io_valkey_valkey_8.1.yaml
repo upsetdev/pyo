@@ -1,0 +1,6 @@
+# docker.io/valkey/valkey:8.1: Valkey 8.1, for KV databases (pyo-db-controller). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-124851
+    purls: ["pkg:deb/debian/libzstd1"]
+    statement: "In libzstd1's decompression, which Valkey reaches only through OpenSSL's TLS certificate compression. Pyo runs Valkey without TLS."
+    expired_at: 2027-01-31

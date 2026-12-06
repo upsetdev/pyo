@@ -128,7 +128,8 @@ The release's text lists the changes since the previous release (see
 Each image is scanned with Trivy before it's pushed or signed. A CRITICAL
 CVE that has a fix stops the release. HIGH ones are listed in the job's
 summary and in code scanning. A CVE checked and found not to apply goes in
-`.trivyignore`, with the reason.
+that image's file in `.trivyignore.d`, with the reason (see
+[CVEs that don't apply](#cves-that-dont-apply)).
 
 Don't move or reuse a tag. If a release is bad, publish the next version.
 
@@ -163,9 +164,10 @@ What asks for one:
 1. Fix it on `dev`: merge Renovate's pull request, or bump the dependency
    or the image's digest. Name the commit `fix(security): ...` or give it
    a `Security: GHSA-...` footer, so the release notes list it under
-   Security Fixes. A CVE that doesn't apply goes in `.trivyignore`
-   (images and lockfiles) or in `deny.toml` and `.cargo/audit.toml` (Rust
-   advisories), with the reason.
+   Security Fixes. A CVE that doesn't apply goes in the image's or the
+   lockfiles' file in `.trivyignore.d` (see
+   [CVEs that don't apply](#cves-that-dont-apply)) or in `deny.toml` and
+   `.cargo/audit.toml` (Rust advisories), with the reason.
 2. Make the branch from the last release tag:
 
    ```bash
@@ -251,6 +253,31 @@ once" when a database runs an image the release changes (compared from
 `release.json`'s images and `databasePins`), and each database's restart
 is written to its team's activity ("Restarting the database main for an
 update").
+
+### CVEs that don't apply
+
+A CVE that Trivy reports but that was checked and found not to apply goes
+in the scanned target's own file in `.trivyignore.d`. A CVE ignored for
+one image still shows for every other image.
+
+- One file per target, named by the key the scans give it, with every
+  character other than a letter, digit, `.` or `-` turned into `_`
+  (`.github/scripts/trivy-ignore-file.sh`):
+  - Pyo's own images: `pyo/` and the image's key in `release.json`
+    (`pyo/kv` → `pyo_kv.yaml`, `pyo/sandboxBase` → `pyo_sandboxBase.yaml`)
+  - a third-party image: the image without its digest
+    (`docker.io/valkey/valkey:8.1` → `docker.io_valkey_valkey_8.1.yaml`).
+    A new tag is a new key, so its ignores are checked again
+  - CI's lockfile scan: `lockfiles` → `lockfiles.yaml`
+- Each file is Trivy's YAML ignore format, with a first-line comment naming
+  the target. Each entry has the CVE's `id`, a `statement` saying why it
+  doesn't apply, and `expired_at` when it waits for an upstream fix. Narrow
+  it with `paths` (the file in the image, as Trivy reports it) or `purls`
+  where the CVE could also show elsewhere in the image.
+- `.github/scripts/trivy-scan.sh` passes the target's file to Trivy. A
+  target without a file ignores nothing. There is no list for every target.
+- `scripts/trivy-ignores.test.ts` checks each file's name and format, and
+  that each one belongs to an image Pyo still scans.
 
 ## Release notes
 

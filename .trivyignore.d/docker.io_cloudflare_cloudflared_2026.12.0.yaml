@@ -1,0 +1,10 @@
+# docker.io/cloudflare/cloudflared:2026.12.0: the Cloudflare Tunnel connector (pyo-proto system.rs). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: "OpenSSL's QUIC stack. cloudflared is a Go binary that doesn't load OpenSSL: its TLS is Go's and its QUIC is quic-go."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:deb/debian/libssl3t64", "pkg:deb/debian/openssl", "pkg:deb/debian/openssl-provider-legacy"]
+    statement: "OpenSSL's QUIC stack. cloudflared is a Go binary that doesn't load OpenSSL: its TLS is Go's and its QUIC is quic-go."
+    expired_at: 2027-01-31

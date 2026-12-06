@@ -39,6 +39,13 @@ test("release.yml builds each image the list has, under its flat name", () => {
   // One Postgres image per key.
   const postgres = own.find((i) => i.placeholder === "postgres")!;
   expect(built.filter((b) => b.name === "pyo-postgres").length).toBe(postgres.keys.length);
+  // `key` is the image's key in release.json: the scans name it pyo/<key>
+  // (its file in .trivyignore.d). One image, one key.
+  const keys = (built as { name: string; key?: string }[]).map((b) => b.key);
+  expect(new Set(keys).size).toBe(built.length);
+  for (const b of built as { name: string; key: string }[]) {
+    expect(own.find((i) => i.name === b.name)!.keys).toContain(b.key);
+  }
 });
 
 // CI's development images (dev-images.yml) are release.yml's images, by

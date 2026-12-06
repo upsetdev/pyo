@@ -1,0 +1,146 @@
+# docker.io/library/postgres:18.7-alpine: Pyo's database, and pg_dump for backups (platform.yaml, pyo-proto db_tools_image). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Postgres and its clients use TLS over TCP only."
+    expired_at: 2027-01-31
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libcrypto3", "pkg:apk/alpine/libssl3"]
+    statement: "OpenSSL's QUIC stack. Postgres and its clients use TLS over TCP only."
+    expired_at: 2027-01-31
+  - id: CVE-2026-140044
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: "In busybox-extras-openrc's httpd service. The image doesn't boot OpenRC or run busybox httpd."
+    expired_at: 2027-01-31
+  - id: CVE-2026-11979
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's xmlcatalog shell, which the image doesn't run."
+    expired_at: 2027-01-31
+  - id: CVE-2026-86138
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's parser, which Postgres reaches only through XML values and functions. Pyo's database has none, and pg_dump doesn't parse XML."
+    expired_at: 2027-01-31
+  - id: CVE-2026-86139
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's parser, which Postgres reaches only through XML values and functions. Pyo's database has none, and pg_dump doesn't parse XML."
+    expired_at: 2027-01-31
+  - id: CVE-2026-86140
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's parser, which Postgres reaches only through XML values and functions. Pyo's database has none, and pg_dump doesn't parse XML."
+    expired_at: 2027-01-31
+  - id: CVE-2026-86142
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's parser, which Postgres reaches only through XML values and functions. Pyo's database has none, and pg_dump doesn't parse XML."
+    expired_at: 2027-01-31
+  - id: CVE-2026-86143
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's parser, which Postgres reaches only through XML values and functions. Pyo's database has none, and pg_dump doesn't parse XML."
+    expired_at: 2027-01-31
+  - id: CVE-2026-86144
+    purls: ["pkg:apk/alpine/libxml2"]
+    statement: "In libxml2's parser, which Postgres reaches only through XML values and functions. Pyo's database has none, and pg_dump doesn't parse XML."
+    expired_at: 2027-01-31
+  - id: CVE-2025-61726
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2025-61729
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2025-68121
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-111943
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-25679
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-27145
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32280
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32281
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-32283
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33811
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33814
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-33818
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39820
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39821
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39822
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-39836
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-42499
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-42504
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56853
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56858
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56859
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56860
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-56862
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78667
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31
+  - id: CVE-2026-97031
+    paths: ["usr/local/bin/gosu"]
+    statement: "In the Go 1.24.6 standard library of gosu, which never runs here: Pyo's database starts as uid 70, and docker-entrypoint.sh calls gosu only as root. Pyo's backup jobs replace the entrypoint with their own command."
+    expired_at: 2027-01-31

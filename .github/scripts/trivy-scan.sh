@@ -6,13 +6,18 @@
 # step outputs `critical` and `high`: how many CVEs of each.
 #
 # It never fails because of what it finds. The workflow decides.
-# .trivyignore lists CVEs checked and found not to apply.
 #
-#   trivy-scan.sh image <ref> <out>
-#   trivy-scan.sh fs <dir> <out>
+# <key> names what's scanned, as the scans name it (trivy-ignore-file.sh):
+# its file in .trivyignore.d lists the CVEs checked and found not to apply
+# to it. Without one, nothing is ignored. There is no ignore list for
+# every target.
+#
+#   trivy-scan.sh image <ref> <out> <key>
+#   trivy-scan.sh fs <dir> <out> <key>
 set -euo pipefail
 
-kind=$1 target=$2 out=$3
+[ $# -eq 4 ] || { echo "usage: trivy-scan.sh image|fs <target> <out> <key>" >&2; exit 2; }
+kind=$1 target=$2 out=$3 key=$4
 case "$kind" in
   image) args=() ;;
   # bun.lock's dev dependencies too: they run in CI and on our machines.
@@ -20,11 +25,21 @@ case "$kind" in
   *) echo "trivy-scan.sh: image or fs, not $kind" >&2; exit 2 ;;
 esac
 
+root=$(cd "$(dirname "$0")/../.." && pwd)
+ignore=$("$root/.github/scripts/trivy-ignore-file.sh" "$key")
+if [ -f "$root/$ignore" ]; then
+  echo "$key: ignoring the CVEs listed in $ignore."
+  ignore=$root/$ignore
+else
+  # Not Trivy's default, .trivyignore in the working directory.
+  ignore=/dev/null
+fi
+
 # 15 minutes, not Trivy's 5: a big image, or a slow pull from the
 # registry, takes longer. A scan that fails all the same runs once more.
 scan() {
   trivy "$kind" --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --timeout 15m \
-    "${args[@]}" --format json --output "$out.json" "$target"
+    --ignorefile "$ignore" "${args[@]}" --format json --output "$out.json" "$target"
 }
 scan || { echo "The scan of $target failed. Trying once more." >&2; scan; }
 trivy convert --format sarif --output "$out.sarif" "$out.json"

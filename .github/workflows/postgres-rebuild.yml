@@ -99,9 +99,9 @@ jobs:
           sbom: false
       - uses: ./.github/actions/trivy
       - name: Scan the published image
-        run: .github/scripts/trivy-scan.sh image "$PUBLISHED" published
+        run: .github/scripts/trivy-scan.sh image "$PUBLISHED" published "pyo/postgres$MAJOR"
       - name: Scan the fresh build
-        run: .github/scripts/trivy-scan.sh image "pyo-rebuild/postgres:$MAJOR" fresh
+        run: .github/scripts/trivy-scan.sh image "pyo-rebuild/postgres:$MAJOR" fresh "pyo/postgres$MAJOR"
       - name: Open, update or close the issue
         env:
           PINNED: ${{ steps.base.outputs.pinned }}

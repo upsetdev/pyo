@@ -18,6 +18,9 @@ name: Security scan
 # release.json for Pyo's own, and the image without its digest for a
 # third-party one (docker.io/valkey/valkey:8.1). The keys are what they
 # were while Pyo copied these to its own mirror, so each keeps its issue.
+# The key also picks the image's file in .trivyignore.d
+# (.github/scripts/trivy-ignore-file.sh): the CVEs checked and found not
+# to apply to that image.
 #
 # An image with HIGH or CRITICAL CVEs that have a fix gets one issue,
 # labelled security, listing them with their fixed versions. Each scan
@@ -106,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/trivy
       - name: Scan for CVEs
-        run: .github/scripts/trivy-scan.sh image "$REF" trivy
+        run: .github/scripts/trivy-scan.sh image "$REF" trivy "$KEY"
       - name: Open, update or close its issue
         run: .github/scripts/cve-issue.sh "$KEY" "$REF" trivy
 

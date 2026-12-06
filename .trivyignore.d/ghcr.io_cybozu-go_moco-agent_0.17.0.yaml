@@ -1,0 +1,6 @@
+# ghcr.io/cybozu-go/moco-agent:0.17.0: moco-agent, the sidecar in each MySQL pod (pyo-proto moco.yaml). CVEs checked and found not to apply.
+vulnerabilities:
+  - id: CVE-2026-78661
+    paths: ["moco-agent"]
+    statement: "In golang.org/x/net/html, which moco-agent doesn't link."
+    expired_at: 2027-01-31
