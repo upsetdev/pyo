@@ -49,6 +49,24 @@ export async function failedDeploy(pyo: Pyo, projectId: string): Promise<string 
   return d ? (d.failure?.message ?? d.failure?.reason ?? "Pyo gave no reason") : null;
 }
 
+/**
+ * Waits until the project's first deployment succeeded, for a project with
+ * no domain to wait on. Pyo refuses a redeploy while it runs.
+ */
+export async function waitDeployed(ctx: Ctx, project: Project, timeoutMs = 10 * 60_000): Promise<void> {
+  const pyo = ctx.pyo;
+  await waitFor(
+    `${project.name} is deployed`,
+    async () => {
+      const why = await failedDeploy(pyo, project.id);
+      if (why) throw new Fatal(`The deploy failed: ${why}`);
+      const s = await pyo.api.state();
+      return (s.deployments ?? []).some((d: any) => d.projectId === project.id && d.status === "succeeded");
+    },
+    { timeoutMs, log: ctx.log },
+  );
+}
+
 /** Waits until https://host/ answers 200, and fails early when the project's deploy failed. */
 export async function waitLive(ctx: Ctx, project: Project, host: string, timeoutMs = 10 * 60_000): Promise<void> {
   const pyo = ctx.pyo;
