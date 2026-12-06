@@ -756,13 +756,14 @@ export function SearchableServiceTable({
   const filtered = apps.filter((a) => !q || a.name.includes(q.toLowerCase()));
   return (
     <div className="space-y-2">
-      <FilterBar
-        search={{ value: q, onChange: setQ, label: "Search services by name" }}
-        filtering={!!q}
-        count={`${filtered.length} of ${plural(apps.length, "service")}`}
-        onClear={() => setQ("")}
-      />
       <Panel>
+        <FilterBar
+          attached
+          search={{ value: q, onChange: setQ, label: "Search services by name" }}
+          filtering={!!q}
+          count={`${filtered.length} of ${plural(apps.length, "service")}`}
+          onClear={() => setQ("")}
+        />
         {filtered.length ? (
           <AppTable apps={filtered} s={s} showProject={showProject} />
         ) : (

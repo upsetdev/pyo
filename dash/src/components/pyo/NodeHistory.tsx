@@ -3,7 +3,6 @@ import { ChartLineUpIcon, ClockIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { SERIES, TimeSeriesChart, type Series } from "~/components/charts/Charts";
-import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Section } from "~/components/ui/Grouped";
 import { StatTab } from "~/components/ui/Stat";
@@ -48,12 +47,13 @@ function History({ team, clusterId, node }: { team: string; clusterId: string; n
   const [range, setRange] = useState("24h");
   const [tab, setTab] = useState<Tab>("cpu");
   const q = useQuery(`metrics:${team}:${clusterId}:${range}`, () => fetchMetrics({ team, cluster: clusterId, range }), { refreshMs: 30_000 });
-  // The range sits where every list has its filters: above what it changes, on the left.
+  // With no search, the range sits where a list's filters do: the top right of what it changes.
   const frame = (body: ReactNode) => (
-    <Section label="History" icon={ChartLineUpIcon}>
-      <FilterBar>
-        <FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />
-      </FilterBar>
+    <Section
+      label="History"
+      icon={ChartLineUpIcon}
+      actions={<FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />}
+    >
       <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">{body}</div>
     </Section>
   );

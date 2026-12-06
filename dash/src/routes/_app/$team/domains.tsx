@@ -99,31 +99,32 @@ function Domains() {
     >
       {rows.length ? (
         <div className="space-y-2">
-          <FilterBar
-            search={{ value: q, onChange: setQ, label: "Search by domain, service or project", shortcut: "/" }}
-            filtering={!!needle || filter !== "all"}
-            count={`${shown.length} of ${plural(rows.length, "domain")}`}
-            onClear={() => {
-              setQ("");
-              setFilter("all");
-            }}
-            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
-          >
-            {waiting || filter !== "all" ? (
-              <FilterChip
-                icon={CircleHalfIcon}
-                name="Status"
-                label="Waiting for DNS"
-                items={[
-                  { value: "all", label: `All (${rows.length})` },
-                  { value: "waiting", label: `Waiting for DNS (${waiting})` },
-                ]}
-                value={filter}
-                onChange={(v) => setFilter(v as typeof filter)}
-              />
-            ) : null}
-          </FilterBar>
           <Panel>
+            <FilterBar
+              attached
+              search={{ value: q, onChange: setQ, label: "Search by domain, service or project", shortcut: "/" }}
+              filtering={!!needle || filter !== "all"}
+              count={`${shown.length} of ${plural(rows.length, "domain")}`}
+              onClear={() => {
+                setQ("");
+                setFilter("all");
+              }}
+              sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            >
+              {waiting || filter !== "all" ? (
+                <FilterChip
+                  icon={CircleHalfIcon}
+                  name="Status"
+                  label="Waiting for DNS"
+                  items={[
+                    { value: "all", label: `All (${rows.length})` },
+                    { value: "waiting", label: `Waiting for DNS (${waiting})` },
+                  ]}
+                  value={filter}
+                  onChange={(v) => setFilter(v as typeof filter)}
+                />
+              ) : null}
+            </FilterBar>
             <Table fluid>
               <thead>
                 <tr>

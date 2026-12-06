@@ -46,8 +46,11 @@ export function FilterChip({
         <button
           {...t}
           type="button"
-          className={`inline-flex h-8 max-w-[260px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
-            on ? "bg-primary/15 text-primary hover:bg-primary/20" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
+          // No fill at rest, so it reads the same on a page and on a list's strip.
+          className={`inline-flex h-8 max-w-[260px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+            on
+              ? "border-primary/25 bg-primary/15 text-primary hover:bg-primary/20"
+              : "border-input text-muted-foreground hover:bg-accent hover:text-foreground"
           }`}
         >
           <IconCmp size={13} className="shrink-0" />

@@ -647,43 +647,44 @@ export function WorkloadTable({
   );
   return (
     <div className="space-y-2">
-      <FilterBar
-        search={{
-          value: q,
-          onChange: setQ,
-          label: system ? "Search system workloads" : "Search workloads by name or project",
-        }}
-        filtering={!!query || (!system && kind !== "all")}
-        count={`${rows.length} of ${plural(total, "workload")}`}
-        onClear={() => {
-          setQ("");
-          setKind("all");
-        }}
-      >
-        <Segmented
-          label="Show"
-          size="toolbar"
-          value={scope}
-          onChange={setScope}
-          options={[
-            { value: "services", label: "Services" },
-            { value: "system", label: "System" },
-          ]}
-        />
-        {system ? null : (
-          <FilterChip
-            icon={StackIcon}
-            name="Kind"
-            items={[
-              { value: "all", label: "All kinds" },
-              ...KINDS.map((k) => ({ value: k, label: k })),
-            ]}
-            value={kind}
-            onChange={setKind}
-          />
-        )}
-      </FilterBar>
       <Panel>
+        <FilterBar
+          attached
+          search={{
+            value: q,
+            onChange: setQ,
+            label: system ? "Search system workloads" : "Search workloads by name or project",
+          }}
+          filtering={!!query || (!system && kind !== "all")}
+          count={`${rows.length} of ${plural(total, "workload")}`}
+          onClear={() => {
+            setQ("");
+            setKind("all");
+          }}
+        >
+          <Segmented
+            label="Show"
+            size="toolbar"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "services", label: "Services" },
+              { value: "system", label: "System" },
+            ]}
+          />
+          {system ? null : (
+            <FilterChip
+              icon={StackIcon}
+              name="Kind"
+              items={[
+                { value: "all", label: "All kinds" },
+                ...KINDS.map((k) => ({ value: k, label: k })),
+              ]}
+              value={kind}
+              onChange={setKind}
+            />
+          )}
+        </FilterBar>
         {rows.length ? (
           <Table>
             <thead>

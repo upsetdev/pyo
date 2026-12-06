@@ -384,158 +384,165 @@ export function DeploymentsTable({
 
   return (
     <Layered bare title={title} action={action}>
-      {filters && deployments.length ? (
-        <FilterBar
-          search={{
-            value: q,
-            onChange: setQ,
-            label: showService ? "Search deployments by service, branch or ID" : "Search deployments by branch or ID",
-          }}
-          filtering={!!q.trim() || status !== "all"}
-          count={`${rows.length} of ${plural(deployments.length, "deployment")}`}
-          onClear={() => {
-            setQ("");
-            setStatus("all");
-          }}
-        >
-          <FilterChip
-            icon={CircleHalfIcon}
-            name="Status"
-            items={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
-            value={status}
-            onChange={(v) => setStatus(v as StatusFilter)}
-          />
-        </FilterBar>
-      ) : null}
-      {rows.length ? (
-        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
-          {rows.map((d) => {
-            const app = s.services.find((a) => a.id === d.serviceId);
-            const cluster = s.clusters.find((c) => c.id === d.clusterId);
-            const current = app?.currentDeploymentId === d.id;
-            const st = deployStatus(d.status);
-            return (
-              <li
-                key={d.id}
-                className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 px-5 py-3.5 transition-colors hover:bg-accent/40 md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,1fr)_32px]"
-              >
-                <div className="min-w-0">
-                  <AppLink
-                    href={deploymentPath(d.id)}
-                    className="block truncate font-mono text-[13px] font-medium after:absolute after:inset-0 focus:outline-none focus-visible:underline"
+      {rows.length || (filters && deployments.length) ? (
+        <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
+          {filters && deployments.length ? (
+            <FilterBar
+              attached
+              search={{
+                value: q,
+                onChange: setQ,
+                label: showService ? "Search deployments by service, branch or ID" : "Search deployments by branch or ID",
+              }}
+              filtering={!!q.trim() || status !== "all"}
+              count={`${rows.length} of ${plural(deployments.length, "deployment")}`}
+              onClear={() => {
+                setQ("");
+                setStatus("all");
+              }}
+            >
+              <FilterChip
+                icon={CircleHalfIcon}
+                name="Status"
+                items={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
+                value={status}
+                onChange={(v) => setStatus(v as StatusFilter)}
+              />
+            </FilterBar>
+          ) : null}
+          {rows.length ? (
+            <ul className="list-rows">
+              {rows.map((d) => {
+                const app = s.services.find((a) => a.id === d.serviceId);
+                const cluster = s.clusters.find((c) => c.id === d.clusterId);
+                const current = app?.currentDeploymentId === d.id;
+                const st = deployStatus(d.status);
+                return (
+                  <li
+                    key={d.id}
+                    className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 px-5 py-3.5 transition-colors hover:bg-accent/40 md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,1fr)_32px]"
                   >
-                    {d.id}
-                  </AppLink>
-                  <p className="flex items-center gap-1.5 truncate text-[12.5px] text-muted-foreground">
-                    {showService ? (
-                      <span className="truncate">
-                        {app?.name ?? "Deleted service"}
-                      </span>
-                    ) : (
-                      <span className="truncate">{cluster?.name}</span>
-                    )}
-                    {current ? (
-                      <span className="shrink-0 rounded-md bg-primary/15 px-1.5 text-[11px] font-medium text-primary">
-                        Current
-                      </span>
-                    ) : null}
-                  </p>
-                </div>
-                <div className="hidden min-w-0 md:block">
-                  <p className="flex items-center gap-2 text-[13px]">
-                    <Dot tone={st.tone} className="h-2 w-2" />
-                    <span
-                      className={st.tone === "danger" ? "text-destructive" : ""}
-                    >
-                      {st.label}
-                    </span>
-                  </p>
-                  <p className="pl-4 text-[12.5px] tabular-nums text-muted-foreground">
-                    {d.status === "queued"
-                      ? "Waiting to start"
-                      : isActive(d.status)
-                        ? STAGE_LABEL[d.status]
-                        : duration((d.finishedAt ?? d.createdAt) - d.createdAt)}
-                  </p>
-                </div>
-                <div className="hidden min-w-0 md:block">
-                  {d.source.type === "git" ? (
-                    <>
-                      <p className="flex items-center gap-1.5 truncate text-[13px]">
-                        <SourceMark source={d.source} />
-                        <span className="truncate">{d.source.branch}</span>
-                      </p>
-                      <p className="flex items-center gap-1.5 truncate text-[12.5px] text-muted-foreground">
-                        <GitCommitIcon size={13} className="shrink-0" />
-                        <span className="font-mono text-[12px]">
-                          {d.revisionLabel}
-                        </span>
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="flex items-center gap-1.5 truncate text-[13px]">
-                        <SourceMark source={d.source} />
-                        <span className="truncate">
-                          {d.source.type === "upload"
-                            ? <UploadText source={d.source} />
-                            : d.source.image
-                            ? imageLabel(d.source.image)
-                            : d.source.type === "template"
-                              ? (getTemplate(d.source.templateId)?.name ??
-                                "Template")
-                              : ""}
-                        </span>
-                      </p>
-                      <p className="truncate pl-[19px] font-mono text-[12px] text-muted-foreground">
-                        {d.revisionLabel}
-                      </p>
-                    </>
-                  )}
-                </div>
-                <p className="hidden min-w-0 items-center justify-end gap-1.5 text-[12.5px] text-muted-foreground md:flex">
-                  <span className="shrink-0">{timeAgo(d.createdAt)} by</span>
-                  <span className="min-w-0 text-foreground/90">
-                    <DeployActor name={d.actor} size={18} />
-                  </span>
-                </p>
-                <div
-                  className="relative z-10 justify-self-end"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <Menu
-                    label={`Actions for ${d.id}`}
-                    items={items(d)}
-                    trigger={(t) => (
-                      <Button
-                        {...t}
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7"
+                    <div className="min-w-0">
+                      <AppLink
+                        href={deploymentPath(d.id)}
+                        className="block truncate font-mono text-[13px] font-medium after:absolute after:inset-0 focus:outline-none focus-visible:underline"
                       >
-                        <DotsThreeIcon size={16} weight="bold" />
-                      </Button>
-                    )}
-                  />
-                </div>
-                {/* Phones: status and age under the ID. */}
-                <p className="col-span-2 flex items-center gap-2 text-[12.5px] text-muted-foreground md:hidden">
-                  <Dot tone={st.tone} className="h-2 w-2" />
-                  <span
-                    className={
-                      st.tone === "danger"
-                        ? "text-destructive"
-                        : "text-foreground"
-                    }
-                  >
-                    {st.label}
-                  </span>
-                  <Badge>{timeAgo(d.createdAt)}</Badge>
-                </p>
-              </li>
-            );
-          })}
-        </ul>
+                        {d.id}
+                      </AppLink>
+                      <p className="flex items-center gap-1.5 truncate text-[12.5px] text-muted-foreground">
+                        {showService ? (
+                          <span className="truncate">
+                            {app?.name ?? "Deleted service"}
+                          </span>
+                        ) : (
+                          <span className="truncate">{cluster?.name}</span>
+                        )}
+                        {current ? (
+                          <span className="shrink-0 rounded-md bg-primary/15 px-1.5 text-[11px] font-medium text-primary">
+                            Current
+                          </span>
+                        ) : null}
+                      </p>
+                    </div>
+                    <div className="hidden min-w-0 md:block">
+                      <p className="flex items-center gap-2 text-[13px]">
+                        <Dot tone={st.tone} className="h-2 w-2" />
+                        <span
+                          className={st.tone === "danger" ? "text-destructive" : ""}
+                        >
+                          {st.label}
+                        </span>
+                      </p>
+                      <p className="pl-4 text-[12.5px] tabular-nums text-muted-foreground">
+                        {d.status === "queued"
+                          ? "Waiting to start"
+                          : isActive(d.status)
+                            ? STAGE_LABEL[d.status]
+                            : duration((d.finishedAt ?? d.createdAt) - d.createdAt)}
+                      </p>
+                    </div>
+                    <div className="hidden min-w-0 md:block">
+                      {d.source.type === "git" ? (
+                        <>
+                          <p className="flex items-center gap-1.5 truncate text-[13px]">
+                            <SourceMark source={d.source} />
+                            <span className="truncate">{d.source.branch}</span>
+                          </p>
+                          <p className="flex items-center gap-1.5 truncate text-[12.5px] text-muted-foreground">
+                            <GitCommitIcon size={13} className="shrink-0" />
+                            <span className="font-mono text-[12px]">
+                              {d.revisionLabel}
+                            </span>
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="flex items-center gap-1.5 truncate text-[13px]">
+                            <SourceMark source={d.source} />
+                            <span className="truncate">
+                              {d.source.type === "upload"
+                                ? <UploadText source={d.source} />
+                                : d.source.image
+                                ? imageLabel(d.source.image)
+                                : d.source.type === "template"
+                                  ? (getTemplate(d.source.templateId)?.name ??
+                                    "Template")
+                                  : ""}
+                            </span>
+                          </p>
+                          <p className="truncate pl-[19px] font-mono text-[12px] text-muted-foreground">
+                            {d.revisionLabel}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                    <p className="hidden min-w-0 items-center justify-end gap-1.5 text-[12.5px] text-muted-foreground md:flex">
+                      <span className="shrink-0">{timeAgo(d.createdAt)} by</span>
+                      <span className="min-w-0 text-foreground/90">
+                        <DeployActor name={d.actor} size={18} />
+                      </span>
+                    </p>
+                    <div
+                      className="relative z-10 justify-self-end"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Menu
+                        label={`Actions for ${d.id}`}
+                        items={items(d)}
+                        trigger={(t) => (
+                          <Button
+                            {...t}
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                          >
+                            <DotsThreeIcon size={16} weight="bold" />
+                          </Button>
+                        )}
+                      />
+                    </div>
+                    {/* Phones: status and age under the ID. */}
+                    <p className="col-span-2 flex items-center gap-2 text-[12.5px] text-muted-foreground md:hidden">
+                      <Dot tone={st.tone} className="h-2 w-2" />
+                      <span
+                        className={
+                          st.tone === "danger"
+                            ? "text-destructive"
+                            : "text-foreground"
+                        }
+                      >
+                        {st.label}
+                      </span>
+                      <Badge>{timeAgo(d.createdAt)}</Badge>
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <EmptyState compact title="No deployments match" />
+          )}
+        </div>
       ) : deployments.length ? (
         <NoMatches
           query={q}
