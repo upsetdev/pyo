@@ -43,9 +43,24 @@ export function LabelRow({
   className?: string;
 }) {
   return (
-    <span className={`inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${className}`}>
+    <span className={`inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 ${className}`}>
       {children}
     </span>
+  );
+}
+
+/** Facts in a row: the first as text, each other one as a label. */
+export function Facts({ parts, mono }: { parts: ReactNode[]; mono?: boolean }) {
+  const [first, ...rest] = parts.filter((p) => p !== null && p !== undefined && p !== "");
+  return (
+    <LabelRow>
+      {first}
+      {rest.map((p, i) => (
+        <Badge key={i} mono={mono}>
+          {p}
+        </Badge>
+      ))}
+    </LabelRow>
   );
 }
 
@@ -80,11 +95,14 @@ export function Badge({
   className?: string;
   mono?: boolean;
 }) {
+  // Never wider than its row: long text ends in "…" and shows whole on hover.
+  const text = typeof children === "string" || typeof children === "number";
   return (
     <span
-      className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[11px] font-medium ${mono ? "font-mono" : ""} ${toneClass[tone]} ${className}`}
+      title={text ? String(children) : undefined}
+      className={`inline-flex h-5 max-w-full shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md px-2 text-[11px] font-medium ${mono ? "font-mono" : ""} ${toneClass[tone]} ${className}`}
     >
-      {children}
+      {text ? <span className="min-w-0 truncate">{children}</span> : children}
     </span>
   );
 }

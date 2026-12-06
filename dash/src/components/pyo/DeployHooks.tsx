@@ -5,6 +5,7 @@ import {
   WebhooksLogoIcon,
 } from "@phosphor-icons/react";
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Input } from "~/components/ui/Field";
@@ -68,11 +69,17 @@ export function DeployHooksPanel({
               />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium">{h.name}</p>
-                <p className="truncate text-[12px] text-muted-foreground">
-                  Created by {h.createdBy} {timeAgo(h.createdAt)} ·{" "}
-                  {h.lastUsedAt
-                    ? `last used ${timeAgo(h.lastUsedAt)}`
-                    : "never used"}
+                <p className="text-[12px] text-muted-foreground">
+                  <LabelRow>
+                    <span className="truncate">
+                      Created by {h.createdBy} {timeAgo(h.createdAt)}
+                    </span>
+                    <Badge>
+                      {h.lastUsedAt
+                        ? `last used ${timeAgo(h.lastUsedAt)}`
+                        : "never used"}
+                    </Badge>
+                  </LabelRow>
                 </p>
               </div>
               <Button

@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { auth, needsCode } from "~/lib/pyo/backend";
 import type { User } from "~/lib/pyo/types";
 import { Alert } from "../ui/Alert";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "../ui/Button";
 import { inputClass, labelClass } from "./AuthForm";
 import { CodeStep } from "./CodeStep";
@@ -170,8 +171,10 @@ export function ResetForm({ token }: { token: string }) {
         <input type="email" hidden readOnly value={email ?? ""} autoComplete="username" />
         <div>
           <label htmlFor="password" className={labelClass}>
-            New password
-            <span className="font-normal text-muted-foreground"> · 10+ characters</span>
+            <LabelRow>
+              New password
+              <Badge>10+ characters</Badge>
+            </LabelRow>
           </label>
           <input
             id="password"

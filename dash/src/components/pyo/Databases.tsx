@@ -7,7 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { forwardRef, useEffect, useId, useState, type ReactNode } from "react";
 import { siMysql } from "simple-icons";
-import type { Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { PostgresLogo } from "~/components/ui/EngineLogo";
 import { Field, Input, optionClass, Select, Stepper } from "~/components/ui/Field";
 import { largestFreeMemory } from "~/lib/pyo/capacity";
@@ -22,11 +22,14 @@ export const ENGINE_LABEL: Record<Database["engine"], string> = {
   valkey: "KV",
 };
 
-/** "Postgres 18" or "KV · Valkey 8.1". */
-export const engineDetail = (d: Pick<Database, "engine" | "version">) =>
+/** "Postgres 18", or "KV" then "Valkey 8.1". */
+export const engineParts = (d: Pick<Database, "engine" | "version">) =>
   d.engine === "valkey"
-    ? `KV · Valkey ${d.version}`
-    : `${ENGINE_LABEL[d.engine]} ${d.version}`;
+    ? ["KV", `Valkey ${d.version}`]
+    : [`${ENGINE_LABEL[d.engine]} ${d.version}`];
+
+/** The same in one line, for search. */
+export const engineDetail = (d: Pick<Database, "engine" | "version">) => engineParts(d).join(" · ");
 
 export const SIZES = [
   { value: "small", label: "Small", detail: "0.25 CPU · 512 MiB · 5 GiB" },
@@ -74,7 +77,7 @@ export function SetupTime({ d }: { d: Database }) {
     return () => clearInterval(t);
   }, [creating]);
   if (!creating || !d.createdAt) return null;
-  return <span className="tabular-nums text-muted-foreground"> · {duration(Math.max(0, now - d.createdAt))}</span>;
+  return <Badge className="tabular-nums">{duration(Math.max(0, now - d.createdAt))}</Badge>;
 }
 
 export const MIN_REPLICAS = 2;
@@ -107,14 +110,17 @@ export const availabilityLabel = (d: Database) =>
     ? `High availability${d.status?.primary ? ` · primary ${d.status.primary}` : ""} · ${d.instances - 1} replicas`
     : "Single server";
 
-/** "0.25 CPU · 512 MiB", from what the API reports per instance. */
-export const sizeSpec = (d: Pick<Database, "cpu" | "memory">) => {
+/** ["0.25 CPU", "512 MiB"], from what the API reports per instance. */
+export const sizeParts = (d: Pick<Database, "cpu" | "memory">) => {
   const cpu = d.cpu.endsWith("m")
     ? Number(d.cpu.slice(0, -1)) / 1000
     : Number(d.cpu);
   const mem = d.memory.replace(/^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti)$/, "$1 $2B");
-  return `${Number.isFinite(cpu) ? +cpu.toFixed(2) : d.cpu} CPU · ${mem}`;
+  return [`${Number.isFinite(cpu) ? +cpu.toFixed(2) : d.cpu} CPU`, mem] as const;
 };
+
+/** "0.25 CPU · 512 MiB", for search and plain text. */
+export const sizeSpec = (d: Pick<Database, "cpu" | "memory">) => sizeParts(d).join(" · ");
 
 /** MySQL's own logo (Simple Icons), sized like the other engines' icons. */
 const MysqlIcon = forwardRef<SVGSVGElement, IconProps>(function MysqlIcon({ size = 16 }, ref) {
@@ -469,7 +475,15 @@ export const resourcesOf = (d: Database): ResourceInput => ({
 /** Its totals for Details: "2.5 vCPU · 5 GiB" and "100 GiB". */
 export const totals = (d: Database) => {
   const t = resourceTotals(resourceRows(resourcesOf(d)));
-  return { compute: `${vcpu(t.cpu)} · ${memText(t.mem)}`, storage: `${t.storage} GiB` };
+  return {
+    compute: (
+      <LabelRow>
+        {vcpu(t.cpu)}
+        <Badge>{memText(t.mem)}</Badge>
+      </LabelRow>
+    ),
+    storage: `${t.storage} GiB`,
+  };
 };
 
 /** The breakdown and total, as a table. */

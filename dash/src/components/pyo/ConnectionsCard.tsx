@@ -1,5 +1,6 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { TimeSeriesChart } from "~/components/charts/Charts";
 import { Segmented } from "~/components/ui/Field";
 import { Flag } from "~/components/ui/Flag";
@@ -191,9 +192,10 @@ export function ConnectionsCard({ app }: { app: Application }) {
                       </span>{" "}
                       clients
                     </span>
-                    <span>
-                      {bytes(st.bytesIn)} in · {bytes(st.bytesOut)} out
-                    </span>
+                    <LabelRow>
+                      {bytes(st.bytesIn)} in
+                      <Badge>{bytes(st.bytesOut)} out</Badge>
+                    </LabelRow>
                     {proto === "TCP" ? (
                       <span>median {duration(st.durationP50Ms)}</span>
                     ) : null}

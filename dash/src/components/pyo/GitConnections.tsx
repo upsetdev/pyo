@@ -11,7 +11,7 @@ import {
   ExternalLink,
   IntegrationDialog,
 } from "~/components/pyo/IntegrationDialog";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { Field, Input, SecretInput } from "~/components/ui/Field";
 import { api, usePyo } from "~/lib/pyo/store";
@@ -55,9 +55,13 @@ function ConnectionRow({
     <DialogRow
       icon={GITLAB}
       title={c.account}
-      meta={[host(c.url), expires, polled ? `${polled} checked every minute` : null]
-        .filter(Boolean)
-        .join(" · ")}
+      meta={
+        <LabelRow>
+          {host(c.url)}
+          {expires ? <Badge>{expires}</Badge> : null}
+          {polled ? <Badge>{`${polled} checked every minute`}</Badge> : null}
+        </LabelRow>
+      }
       badge={problems.length ? <Badge tone="warning">Needs attention</Badge> : null}
       actions={
         confirming ? null : (
@@ -278,7 +282,12 @@ function GithubRow({ g }: { g: GithubInstallation }) {
     <DialogRow
       icon={GITHUB}
       title={g.account}
-      meta={`${g.accountType === "Organization" ? "Organization" : "Account"} · ${g.repositorySelection === "all" ? "all repositories" : "selected repositories"}`}
+      meta={
+        <LabelRow>
+          {g.accountType === "Organization" ? "Organization" : "Account"}
+          <Badge>{g.repositorySelection === "all" ? "all repositories" : "selected repositories"}</Badge>
+        </LabelRow>
+      }
       actions={
         confirming ? null : (
           <>

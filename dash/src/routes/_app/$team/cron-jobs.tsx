@@ -10,6 +10,7 @@ import {
 } from "@phosphor-icons/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
@@ -123,9 +124,15 @@ function RunRow({ run }: { run: CronRunRecord }) {
         >
           {timeAgo(run.startedAt)}
         </span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">
-          {detail.join(" · ")}
-        </span>
+        <LabelRow className="flex-1 text-muted-foreground">
+          {detail.map((x, i) =>
+            i === 0 ? (
+              <span key={x} className="truncate">{x}</span>
+            ) : (
+              <Badge key={x}>{x}</Badge>
+            ),
+          )}
+        </LabelRow>
         {open ? (
           <CaretDownIcon size={12} className="shrink-0 text-muted-foreground" />
         ) : (
@@ -352,22 +359,21 @@ function CronJobsPage() {
                         </span>
                       ) : null}
                     </p>
-                    <p className="truncate text-[12px] text-muted-foreground">
-                      <Link
-                        to="/$team/$projectId/$serviceId"
-                        params={{ team, ...serviceParams(r.app.id) }}
-                        className="text-foreground hover:text-primary"
-                      >
-                        {r.app.name}
-                      </Link>
-                      {r.command ? (
-                        <>
-                          {" · "}
-                          <span className="font-mono text-[11.5px]">
-                            {r.command}
-                          </span>
-                        </>
-                      ) : null}
+                    <p className="text-[12px] text-muted-foreground">
+                      <LabelRow>
+                        <Link
+                          to="/$team/$projectId/$serviceId"
+                          params={{ team, ...serviceParams(r.app.id) }}
+                          className="truncate text-foreground hover:text-primary"
+                        >
+                          {r.app.name}
+                        </Link>
+                        {r.command ? (
+                          <Badge mono className="max-w-full">
+                            <span className="min-w-0 truncate">{r.command}</span>
+                          </Badge>
+                        ) : null}
+                      </LabelRow>
                     </p>
                   </div>
                   <span className="hidden w-32 shrink-0 font-mono text-[12px] md:block">

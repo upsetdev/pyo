@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { Checkbox, Segmented } from "~/components/ui/Field";
@@ -81,17 +82,18 @@ export function AgentInstall({
       {auto.checkbox}
       <LiveCommand command={auto.command} stale={stale} />
       <p className="text-[12px] leading-relaxed text-muted-foreground">
-        Works once, for an hour
-        {thisMachine ? null : " · "}
-        {thisMachine ? null : (
-          <button
-            type="button"
-            onClick={() => setKubectl((v) => !v)}
-            className="font-medium text-primary hover:text-primary/80"
-          >
-            {kubectl ? "Hide" : "Already have a cluster?"}
-          </button>
-        )}
+        <LabelRow>
+          Works once, for an hour
+          {thisMachine ? null : (
+            <button
+              type="button"
+              onClick={() => setKubectl((v) => !v)}
+              className="font-medium text-primary hover:text-primary/80"
+            >
+              {kubectl ? "Hide" : "Already have a cluster?"}
+            </button>
+          )}
+        </LabelRow>
       </p>
       {kubectl && !thisMachine ? (
         <div className="space-y-1.5 pt-1">

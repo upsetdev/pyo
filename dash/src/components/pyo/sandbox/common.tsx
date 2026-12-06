@@ -126,7 +126,7 @@ export function ServerState({ server }: { server: SandboxServer }) {
   );
 }
 
-/** "4 CPU · 16 GB · 3 sandboxes". */
+/** A server's capacity as parts: "4 CPU", "16 GB", "3 sandboxes". */
 export function serverCapacity(x: SandboxServer) {
   const c = x.capability;
   const parts = [
@@ -135,7 +135,7 @@ export function serverCapacity(x: SandboxServer) {
     x.capacity?.diskFree ? `${Math.round(x.capacity.diskFree / 1024 ** 3)} GB disk free` : "",
     `${x.sandboxes} sandbox${x.sandboxes === 1 ? "" : "es"}`,
   ];
-  return parts.filter(Boolean).join(" · ");
+  return parts.filter(Boolean);
 }
 
 /** Memory the sandboxes may still take on the server, as a share of what they may take. */

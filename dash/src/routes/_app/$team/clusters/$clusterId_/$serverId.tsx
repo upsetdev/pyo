@@ -27,7 +27,7 @@ import {
 } from "~/components/pyo/infra";
 import { regionOf } from "~/lib/pyo/location";
 import { ActivityRows } from "~/components/pyo/widgets";
-import { Dot, downLabel, type Tone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, downLabel, type Tone } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import {
   Callout,
@@ -315,10 +315,12 @@ function ServerPage() {
                       <span className="block truncate text-[13px] font-medium">
                         {w.name}
                       </span>
-                      <span className="block truncate text-[12px] text-muted-foreground">
-                        {w.serviceId ? (project?.name ?? "Service") : "System"} ·{" "}
-                        {w.kind}
-                      </span>
+                      <LabelRow className="text-[12px] text-muted-foreground">
+                        <span className="truncate">
+                          {w.serviceId ? (project?.name ?? "Service") : "System"}
+                        </span>
+                        <Badge>{w.kind}</Badge>
+                      </LabelRow>
                     </span>
                     <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
                       {w.namespace}
@@ -436,11 +438,22 @@ function ServerPage() {
                     <span className="text-muted-foreground">None</span>
                   ),
                 ],
-                ["Size", `${n.capacity.cpu} CPU · ${n.capacity.memoryGi} GB`],
+                [
+                  "Size",
+                  <LabelRow>
+                    {n.capacity.cpu} CPU<Badge>{n.capacity.memoryGi} GB</Badge>
+                  </LabelRow>,
+                ],
                 ...(gpuText(n)
                   ? [["GPU", gpuText(n)] as [string, string]]
                   : []),
-                ["OS", `${n.osImage} · ${n.arch}`],
+                [
+                  "OS",
+                  <LabelRow>
+                    {n.osImage}
+                    <Badge>{n.arch}</Badge>
+                  </LabelRow>,
+                ],
                 [
                   "Runtime",
                   <Mono>
@@ -546,7 +559,13 @@ function GpuPanel({ n, services }: { n: ClusterServer; services: Application[] }
             [
               "GPUs",
               total
-                ? `${total} · ${used} in use · ${Math.max(0, total - used)} free`
+                ? (
+                    <LabelRow>
+                      {total}
+                      <Badge>{used} in use</Badge>
+                      <Badge>{Math.max(0, total - used)} free</Badge>
+                    </LabelRow>
+                  )
                 : "Not counted yet",
             ],
             ...(n.gpuMemoryMib

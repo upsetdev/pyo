@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Badge, Dot, type Tone } from "~/components/ui/Badge";
+import { useState, type ReactNode } from "react";
+import { Badge, Dot, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Select } from "~/components/ui/Field";
@@ -29,7 +29,7 @@ export function tunnelUnavailable(s: PyoState, c: Cluster): string | null {
 }
 
 /** The tunnel's health as one line. */
-function healthLine(t: ClusterTunnel): { tone: Tone; text: string } {
+function healthLine(t: ClusterTunnel): { tone: Tone; text: ReactNode } {
   const ready = t.connectors.filter((x) => x.ready).length;
   if (t.state === "failed")
     return { tone: "danger", text: `Cloudflare: ${t.error ?? "the tunnel wasn't made."}` };
@@ -37,14 +37,23 @@ function healthLine(t: ClusterTunnel): { tone: Tone; text: string } {
     case "connected":
       return {
         tone: "success",
-        text: ["Tunnel connected", plural(ready, "connector"), t.colos.join(", ")]
-          .filter(Boolean)
-          .join(" · "),
+        text: (
+          <LabelRow>
+            Tunnel connected
+            <Badge>{plural(ready, "connector")}</Badge>
+            {t.colos.length ? <Badge>{t.colos.join(", ")}</Badge> : null}
+          </LabelRow>
+        ),
       };
     case "degraded":
       return {
         tone: "warning",
-        text: `Tunnel degraded · ${ready} of ${plural(t.connectors.length, "connector")}`,
+        text: (
+          <LabelRow>
+            Tunnel degraded
+            <Badge>{`${ready} of ${plural(t.connectors.length, "connector")}`}</Badge>
+          </LabelRow>
+        ),
       };
     case "down":
       return { tone: "danger", text: "Tunnel down. Its websites are offline." };

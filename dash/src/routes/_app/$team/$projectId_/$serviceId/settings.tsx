@@ -25,6 +25,7 @@ import { RESERVED_SERVICE_NAMES } from "~/lib/pyo/paths";
 import { DeployHooksPanel } from "~/components/pyo/DeployHooks";
 import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
 import { useState, type ReactNode } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Input, Switch } from "~/components/ui/Field";
@@ -259,7 +260,12 @@ function AppSettings({ app }: { app: Application }) {
                 <Row
                   icon={FileCodeIcon}
                   title="Build"
-                  subtitle={`Buildpacks${source.buildpackLanguage ? ` · ${source.buildpackLanguage}` : ""}`}
+                  subtitle={
+                    <LabelRow>
+                      Buildpacks
+                      {source.buildpackLanguage ? <Badge>{source.buildpackLanguage}</Badge> : null}
+                    </LabelRow>
+                  }
                 />
               ) : (
                 <Row

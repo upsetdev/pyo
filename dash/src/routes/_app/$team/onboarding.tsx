@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { Logo } from "~/components/site/Logo";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Layered } from "~/components/ui/Layered";
@@ -561,16 +562,21 @@ function DeployStep({
     <div className="space-y-5">
       <Layered
         title={<StepTitle n={n}>Deploy</StepTitle>}
-        footer={[
-          project ? `New project ${project.name}` : "",
-          host
+        footer={(() => {
+          const where = host
             ? `${reach === "web" ? "public" : "on your tailnet"} at ${host}`
             : onNetwork
               ? "on your network"
-              : "private until you add a domain",
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+              : "private until you add a domain";
+          return project ? (
+            <LabelRow>
+              {`New project ${project.name}`}
+              <Badge>{where}</Badge>
+            </LabelRow>
+          ) : (
+            where
+          );
+        })()}
       >
         <div className="p-5">
           <Field

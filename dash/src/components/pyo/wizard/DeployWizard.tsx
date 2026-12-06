@@ -28,6 +28,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { freeRoom, fitting, needsConfirm, roomWarning } from "~/lib/pyo/capacity";
@@ -796,7 +797,16 @@ function Configure({
           id="general"
           icon={<ProjectIcon size={15} />}
           title="Project & name"
-          description={project ? `${project.isNew ? "New project" : "In"} ${project.name}${d.name ? ` · ${d.name}` : ""}` : "Pick a project"}
+          description={
+            project ? (
+              <LabelRow>
+                {`${project.isNew ? "New project" : "In"} ${project.name}`}
+                {d.name ? <Badge>{d.name}</Badge> : null}
+              </LabelRow>
+            ) : (
+              "Pick a project"
+            )
+          }
           error={showProblems && ["name", "projectId"].some((k) => k in all.general)}
         >
           <GeneralFields d={d} set={set} errors={shown("general")} part="name" />

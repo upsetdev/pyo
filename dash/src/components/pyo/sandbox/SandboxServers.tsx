@@ -11,7 +11,7 @@ import {
 import { useEffect, useState } from "react";
 import { CloudStateBadge, money } from "~/components/pyo/Hetzner";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
 import { Callout, Meter } from "~/components/ui/Panel";
@@ -116,8 +116,13 @@ export function SandboxServers() {
           <h2 id="sandbox-servers" className="text-[14px] font-semibold">
             Sandbox servers
           </h2>
-          <p className="truncate text-[12.5px] text-muted-foreground">
-            {servers.length} server{servers.length === 1 ? "" : "s"} · {servers.reduce((n, x) => n + x.sandboxes, 0)} sandboxes
+          <p className="text-[12.5px] text-muted-foreground">
+            <LabelRow>
+              <span className="truncate">
+                {servers.length} server{servers.length === 1 ? "" : "s"}
+              </span>
+              <Badge>{servers.reduce((n, x) => n + x.sandboxes, 0)} sandboxes</Badge>
+            </LabelRow>
           </p>
         </div>
         {role === "owner" || role === "admin" ? (
@@ -144,19 +149,32 @@ export function SandboxServers() {
                   )}
                   {x.teamId ? null : <span className="text-[12px] text-muted-foreground">Installation</span>}
                 </div>
-                <p className="truncate text-[12px] text-muted-foreground">
-                  {x.proxied ? (
-                    <span>{PROXIED} · </span>
-                  ) : x.outbound && x.tailnetName ? (
-                    <span className="font-mono text-[11.5px]">{x.tailnetName} · </span>
-                  ) : x.address ? (
-                    <span className="font-mono text-[11.5px]">{x.address} · </span>
-                  ) : null}
-                  {serverCapacity(x)}
+                <p className="text-[12px] text-muted-foreground">
+                  <LabelRow>
+                    {x.proxied ? (
+                      <span className="truncate">{PROXIED}</span>
+                    ) : x.outbound && x.tailnetName ? (
+                      <span className="truncate font-mono text-[11.5px]">{x.tailnetName}</span>
+                    ) : x.address ? (
+                      <span className="truncate font-mono text-[11.5px]">{x.address}</span>
+                    ) : null}
+                    {serverCapacity(x).map((c, i) =>
+                        i === 0 && !x.proxied && !(x.outbound && x.tailnetName) && !x.address ? (
+                          <span key={c} className="truncate">{c}</span>
+                        ) : (
+                          <Badge key={c}>{c}</Badge>
+                        ),
+                      )}
+                  </LabelRow>
                 </p>
                 {x.cloud ? (
-                  <p className="truncate text-[12px] text-muted-foreground">
-                    Hetzner · {x.cloud.serverType} · {x.cloud.location} · {money(x.cloud.currency, x.cloud.monthly)}/mo
+                  <p className="text-[12px] text-muted-foreground">
+                    <LabelRow>
+                      Hetzner
+                      <Badge>{x.cloud.serverType}</Badge>
+                      <Badge>{x.cloud.location}</Badge>
+                      <Badge>{money(x.cloud.currency, x.cloud.monthly)}/mo</Badge>
+                    </LabelRow>
                   </p>
                 ) : null}
                 {x.cloud?.error ? <p className="text-[12px] text-destructive">{x.cloud.error}</p> : null}
@@ -399,8 +417,13 @@ function EdgeLine({ server, covered }: { server: SandboxServer; covered: boolean
   const point = e.dns.records.map((r) => r.content).join(" and ");
   return (
     <>
-      <p className="truncate text-[12px] text-muted-foreground">
-        <span className="font-mono text-[11.5px]">{e.domain}</span> · {cert}
+      <p className="text-[12px] text-muted-foreground">
+        <LabelRow>
+          <span className="truncate font-mono text-[11.5px]">{e.domain}</span>
+          <Badge tone={c.state === "failed" ? "danger" : "neutral"} className="max-w-full">
+            <span className="min-w-0 truncate">{cert}</span>
+          </Badge>
+        </LabelRow>
       </p>
       {made === "conflict" ? (
         <p className="truncate text-[12px] text-destructive">{e.dns.name} has another record in Cloudflare.</p>

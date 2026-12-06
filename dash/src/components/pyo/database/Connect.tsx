@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { AppLink } from "~/components/ui/AppLink";
 import { Button } from "~/components/ui/Button";
 import { Field, Input, Select } from "~/components/ui/Field";
@@ -88,12 +89,12 @@ export function DatabaseConnect() {
             <ul className="list-rows rounded-lg border border-border">
               {d.connections.map((c) => (
                 <li key={c.serviceId} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-[12.5px]">
-                  <span className="min-w-0">
+                  <LabelRow>
                     <AppLink href={servicePath(c.serviceId)} className="font-medium hover:text-primary">
                       {app(c.serviceId)?.name ?? "Deleted service"}
-                    </AppLink>{" "}
-                    <span className="text-muted-foreground">· {c.variables.join(", ")}</span>
-                  </span>
+                    </AppLink>
+                    <Badge mono>{c.variables.join(", ")}</Badge>
+                  </LabelRow>
                   <Button
                     size="xs"
                     variant="ghost"

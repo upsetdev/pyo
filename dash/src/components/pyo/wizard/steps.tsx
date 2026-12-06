@@ -51,7 +51,7 @@ import { cpu, describeCron, mem, timeAgo } from "~/lib/pyo/format";
 import { useQuery } from "~/lib/pyo/query";
 import type { GitRepo, GithubRepo, TlsMode } from "~/lib/pyo/types";
 import { Link } from "@tanstack/react-router";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import {
   Field,
@@ -1492,7 +1492,7 @@ export function NetworkingStep({ d, set, errors }: StepProps) {
 /** One-click sizes that fill in the compute fields below them (which stay editable). */
 const SIZES: {
   label: string;
-  detail: string;
+  detail: [string, string];
   r: Pick<
     Resources,
     "cpuRequest" | "cpuLimit" | "memoryRequest" | "memoryLimit"
@@ -1500,12 +1500,12 @@ const SIZES: {
 }[] = [
   {
     label: "Small",
-    detail: "0.5 vCPU · 256 MiB",
+    detail: ["0.5 vCPU", "256 MiB"],
     r: { cpuRequest: 100, cpuLimit: 500, memoryRequest: 128, memoryLimit: 256 },
   },
   {
     label: "Medium",
-    detail: "1 vCPU · 512 MiB",
+    detail: ["1 vCPU", "512 MiB"],
     r: {
       cpuRequest: 250,
       cpuLimit: 1000,
@@ -1515,7 +1515,7 @@ const SIZES: {
   },
   {
     label: "Large",
-    detail: "2 vCPU · 1 GiB",
+    detail: ["2 vCPU", "1 GiB"],
     r: {
       cpuRequest: 500,
       cpuLimit: 2000,
@@ -1525,7 +1525,7 @@ const SIZES: {
   },
   {
     label: "Extra large",
-    detail: "4 vCPU · 4 GiB",
+    detail: ["4 vCPU", "4 GiB"],
     r: {
       cpuRequest: 1000,
       cpuLimit: 4000,
@@ -1576,7 +1576,10 @@ function SizePresets({
           >
             <span className="block text-[13px] font-medium">{x.label}</span>
             <span className="block text-[11.5px] text-muted-foreground">
-              {x.detail}
+              <LabelRow>
+                {x.detail[0]}
+                <Badge>{x.detail[1]}</Badge>
+              </LabelRow>
             </span>
           </button>
         );

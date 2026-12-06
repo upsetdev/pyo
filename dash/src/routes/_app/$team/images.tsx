@@ -10,6 +10,7 @@ import {
   SourceMark,
 } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Select } from "~/components/ui/Field";
 import { EmptyState, ErrorState, Page, PageHeader, Panel } from "~/components/ui/Panel";
 import { SearchInput, Table, Td, Th, Tr } from "~/components/ui/Table";
@@ -115,7 +116,14 @@ function Images() {
         title="Images"
         description={
           images?.length
-            ? `${plural(rows.length, "image")} · ${built} built, ${rows.length - built} pulled`
+            ? (
+                <LabelRow>
+                  {plural(rows.length, "image")}
+                  <Badge>
+                    {built} built, {rows.length - built} pulled
+                  </Badge>
+                </LabelRow>
+              )
             : "Images your services have run."
         }
       />
@@ -206,7 +214,7 @@ function Images() {
                               <span className="block truncate font-medium">
                                 {r.name}
                               </span>
-                              <span className="block truncate text-[11.5px] text-muted-foreground">
+                              <LabelRow className="text-[11.5px] text-muted-foreground">
                                 {r.i.built || r.i.pushed ? (
                                   <AppLink
                                     href="/registry"
@@ -216,11 +224,10 @@ function Images() {
                                     {r.i.built ? "Built by Pyo" : "Pushed to Pyo"}
                                   </AppLink>
                                 ) : (
-                                  r.i.repository
-                                )}{" "}
-                                ·{" "}
-                                {plural(r.i.versions.length, "version")}
-                              </span>
+                                  <span className="truncate">{r.i.repository}</span>
+                                )}
+                                <Badge>{plural(r.i.versions.length, "version")}</Badge>
+                              </LabelRow>
                             </span>
                           </span>
                         </Td>
@@ -372,11 +379,15 @@ function Versions({
               </span>
             ) : null}
           </span>
-          <span className="hidden truncate text-muted-foreground sm:block">
-            {v.serviceIds
-              .map((id) => serviceById.get(id)?.name ?? "deleted service")
-              .join(", ")}{" "}
-            · {plural(v.deployments, "deploy")}
+          <span className="hidden min-w-0 text-muted-foreground sm:block">
+            <LabelRow>
+              <span className="truncate">
+                {v.serviceIds
+                  .map((id) => serviceById.get(id)?.name ?? "deleted service")
+                  .join(", ")}
+              </span>
+              <Badge>{plural(v.deployments, "deploy")}</Badge>
+            </LabelRow>
           </span>
           <span className="hidden text-right tabular-nums text-muted-foreground sm:block">
             {v.size ? bytes(v.size) : "—"}

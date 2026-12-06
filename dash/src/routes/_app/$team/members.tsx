@@ -10,7 +10,7 @@ import {
   UserPlusIcon,
   UsersThreeIcon,
 } from "@phosphor-icons/react";
-import { TitleCount } from "~/components/ui/Badge";
+import { Badge, LabelRow, TitleCount } from "~/components/ui/Badge";
 import { createFileRoute } from "@tanstack/react-router";
 import { UserAvatar } from "~/components/ui/UserAvatar";
 import { useState } from "react";
@@ -73,11 +73,22 @@ function Members() {
         bareIcon
         title={m.name || m.email}
         subtitle={
-          <>
-            {m.name ? `${m.email} · ` : ""}
-            {m.status === "invited" ? "Invited " : "Joined "}
-            <TimeAgo at={m.joinedAt} />
-          </>
+          m.name ? (
+            <LabelRow>
+              <span className="truncate">{m.email}</span>
+              <Badge>
+                <span>
+                  {m.status === "invited" ? "Invited " : "Joined "}
+                  <TimeAgo at={m.joinedAt} />
+                </span>
+              </Badge>
+            </LabelRow>
+          ) : (
+            <>
+              {m.status === "invited" ? "Invited " : "Joined "}
+              <TimeAgo at={m.joinedAt} />
+            </>
+          )
         }
         right={
           <>

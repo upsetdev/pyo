@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { ArrowsClockwiseIcon, GraphicsCardIcon } from "@phosphor-icons/react";
 import { ClusterCommandDialog } from "~/components/pyo/AgentInstall";
+import { Badge, LabelRow, Facts } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { StatusNote } from "~/components/ui/StatusNote";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
@@ -111,7 +112,12 @@ function ClusterOverview() {
         <Metric
           label="Workloads"
           value={sum.workloads}
-          sub={`${sum.unhealthyWorkloads} unhealthy · ${sum.pods} containers`}
+          sub={
+            <LabelRow>
+              {`${sum.unhealthyWorkloads} unhealthy`}
+              <Badge>{`${sum.pods} containers`}</Badge>
+            </LabelRow>
+          }
           tone={sum.unhealthyWorkloads ? "warning" : undefined}
         />
         <Metric
@@ -128,10 +134,10 @@ function ClusterOverview() {
       {gpuSummary(nodes) ? (
         <p className="-mt-5 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
           <GraphicsCardIcon size={14} aria-hidden />
-          GPUs: {gpuSummary(nodes)}
-          {nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0)
-            ? ` · ${nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0)} in use`
-            : ""}
+          GPUs:<Facts parts={gpuSummary(nodes)!} />
+          {nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0) ? (
+            <Badge>{`${nodes.reduce((t, n) => t + (n.gpusUsed ?? 0), 0)} in use`}</Badge>
+          ) : null}
         </p>
       ) : null}
 

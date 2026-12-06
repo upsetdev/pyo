@@ -15,6 +15,7 @@ import {
 import { parseTarget } from "~/components/pyo/DomainRules";
 import { SetUpTailscaleLink } from "~/components/pyo/Tailscale";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import {
@@ -653,7 +654,12 @@ export function AddDomainDialog({
                 }
                 hint={
                   cert
-                    ? `${cert.hostnames.join(", ")} · ${expiry(cert).text}`
+                    ? (
+                        <LabelRow>
+                          {cert.hostnames.join(", ")}
+                          <Badge>{expiry(cert).text}</Badge>
+                        </LabelRow>
+                      )
                     : hostname
                       ? `No certificate covers ${hostname} yet.`
                       : undefined

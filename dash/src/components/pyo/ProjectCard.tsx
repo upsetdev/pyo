@@ -22,7 +22,7 @@ import {
   serviceParams,
 } from "~/lib/pyo/store";
 import { getTemplate } from "~/lib/pyo/templates";
-import { DeletingStatus, serviceLabel, ServiceStatusBadge, serviceTone, Dot, waitingForRoom } from "~/components/ui/Badge";
+import { Badge, DeletingStatus, LabelRow, serviceLabel, ServiceStatusBadge, serviceTone, Dot, waitingForRoom } from "~/components/ui/Badge";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { PlaceFlags } from "~/components/ui/Flag";
 import { placesOf } from "~/lib/pyo/location";
@@ -240,6 +240,18 @@ export function SourcePill({
   className?: string;
 }) {
   if (source.type === "upload") {
+    if (source.folder)
+      return (
+        <LabelRow className={className}>
+          <Pill title={uploadText(source)} className="min-w-0">
+            <FolderIcon size={12} className="shrink-0" />
+            <span className="truncate">{source.machine ? `Uploaded from ${source.machine}` : "Uploaded"}</span>
+          </Pill>
+          <Pill className="font-mono">
+            <span className="truncate">{source.folder}</span>
+          </Pill>
+        </LabelRow>
+      );
     return (
       <Pill title={uploadText(source)} className={className}>
         <FolderIcon size={12} className="shrink-0" />
@@ -350,12 +362,16 @@ export function LastDeploy({
   if (isActive(d.status))
     return <span className="text-muted-foreground">Deploying now</span>;
   return (
-    <span className="text-muted-foreground">
-      {timeAgo(d.createdAt)}
-      {d.source.type === "git"
-        ? ` on ${d.source.branch}`
-        : ` · ${d.revisionLabel}`}
-    </span>
+    <LabelRow className="text-muted-foreground">
+      {d.source.type === "git" ? (
+        `${timeAgo(d.createdAt)} on ${d.source.branch}`
+      ) : (
+        <>
+          {timeAgo(d.createdAt)}
+          <Badge mono>{d.revisionLabel}</Badge>
+        </>
+      )}
+    </LabelRow>
   );
 }
 
@@ -497,12 +513,9 @@ export function ProjectCard({
       <div className="mt-auto pt-12">
         <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
           {st.apps.length ? (
-            <>
+            <LabelRow>
               <span>{plural(st.apps.length, "service")}</span>
-              <span aria-hidden className="text-muted-foreground/40">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5">
+              <Badge>
                 <Dot
                   tone={
                     st.failing
@@ -519,8 +532,8 @@ export function ProjectCard({
                   : st.failing
                     ? `${st.failing} failing`
                     : `${st.running} running`}
-              </span>
-            </>
+              </Badge>
+            </LabelRow>
           ) : (
             "No services yet"
           )}

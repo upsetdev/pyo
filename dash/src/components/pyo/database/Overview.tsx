@@ -13,7 +13,7 @@ import {
   SetupTime,
   dbState,
   engineDetail,
-  sizeSpec,
+  sizeParts,
   totals,
 } from "~/components/pyo/Databases";
 import { Sparkline } from "~/components/charts/Charts";
@@ -32,7 +32,7 @@ import {
   GraphNode,
   railTB,
 } from "~/components/pyo/canvas/Graph";
-import { Badge, Status } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Callout, KeyValue, Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
@@ -77,7 +77,13 @@ export function DatabaseOverview() {
           actions={
             <Status
               tone={st.tone}
-              label={<>{d.status?.message ? `${st.label} · ${d.status.message}` : st.label}<SetupTime d={d} /></>}
+              label={
+                <LabelRow>
+                  {st.label}
+                  {d.status?.message ? <Badge>{d.status.message}</Badge> : null}
+                  <SetupTime d={d} />
+                </LabelRow>
+              }
               className="text-[12.5px]"
             />
           }
@@ -112,12 +118,38 @@ export function DatabaseOverview() {
         <KeyValue
           className="py-1"
           items={[
-            ["Engine", engineDetail(d)],
-            ["Size", `${sizeName} · ${sizeSpec(d)}`],
+            [
+              "Engine",
+              d.engine === "valkey" ? (
+                <LabelRow>
+                  KV<Badge>Valkey {d.version}</Badge>
+                </LabelRow>
+              ) : (
+                engineDetail(d)
+              ),
+            ],
+            [
+              "Size",
+              <LabelRow key="s">
+                {sizeName}
+                {sizeParts(d).map((x) => (
+                  <Badge key={x}>{x}</Badge>
+                ))}
+              </LabelRow>,
+            ],
             ["Storage", `${d.storageGi} GiB per instance`],
             ["Total resources", totals(d).compute],
             ["Total storage", totals(d).storage],
-            ["Availability", ha ? `High availability · ${d.instances - 1} replicas` : "Single server"],
+            [
+              "Availability",
+              ha ? (
+                <LabelRow>
+                  High availability<Badge>{d.instances - 1} replicas</Badge>
+                </LabelRow>
+              ) : (
+                "Single server"
+              ),
+            ],
             ["Ready", `${d.status?.readyInstances ?? 0} of ${d.instances}`],
             [
               "Failovers",
@@ -269,7 +301,7 @@ type GraphNode = {
   kind: "service" | "primary" | "replica" | "read";
   icon: Icon;
   title: string;
-  name?: string;
+  name?: ReactNode;
   ready?: boolean;
   server?: string;
   /** Read replicas: seconds behind the primary. */
@@ -307,12 +339,12 @@ function layout(d: Database, dir: "lr" | "tb") {
   const replicaCount = members.length ? replicaM.length : Math.max(0, d.instances - 1);
   const compact = replicaCount > 4;
   const rh = compact ? COMPACT_H : INST_H;
-  const svc: { key: string; icon: Icon; title: string; name?: string; style: Edge["style"] }[] = [
+  const svc: { key: string; icon: Icon; title: string; name?: ReactNode; style: Edge["style"] }[] = [
     ...(d.engine === "postgres" && d.pooler ? [{ key: "pooler", icon: ArrowsInSimpleIcon, title: "Pooler", name: "PgBouncer", style: "solid" as const }] : []),
     // KV's endpoint (pyo-kv: Redis, and HTTP with the REST API) last: with
     // read replicas, its reads line runs down from it.
     ...(d.engine === "valkey" && replicaCount && e.sentinel ? [{ key: "sentinel", icon: BinocularsIcon, title: "Sentinel", name: "failover", style: "dotted" as const }] : []),
-    ...(d.engine === "valkey" ? [{ key: "kv", icon: GlobeSimpleIcon, title: "Endpoint", name: d.rest ? "Redis · HTTP" : "Redis", style: "solid" as const }] : []),
+    ...(d.engine === "valkey" ? [{ key: "kv", icon: GlobeSimpleIcon, title: "Endpoint", name: d.rest ? <LabelRow>Redis<Badge>HTTP</Badge></LabelRow> : "Redis", style: "solid" as const }] : []),
   ];
   const nodes: GraphNode[] = [];
   const edges: Edge[] = [];
@@ -356,7 +388,7 @@ function layout(d: Database, dir: "lr" | "tb") {
   const readPooler: GraphNode | null =
     readCount && d.engine === "postgres" ? { key: "read-pooler", kind: "service", icon: ArrowsInSimpleIcon, title: "Read pooler", name: "PgBouncer", x: 0, y: 0, w: SVC_W, h: SVC_H } : null;
   const groupH = readCount ? GROUP_LABEL + colH(readCount, COMPACT_H) + 2 * GROUP_PAD : 0;
-  let group: { x: number; y: number; w: number; h: number; text: string } | null = null;
+  let group: { x: number; y: number; w: number; h: number; text: ReactNode } | null = null;
   const extra: { key: string; d: string; p1: number[]; p2: number[]; style: Edge["style"] }[] = [];
   const notes: { x: number; y: number; text: string }[] = [];
   // The group's frame sits GROUP_PAD outside its column.
@@ -366,7 +398,12 @@ function layout(d: Database, dir: "lr" | "tb") {
       y: gy,
       w: INST_W + 2 * GROUP_PAD,
       h: groupH,
-      text: `${readCount} read ${readCount === 1 ? "replica" : "replicas"} · reads only`,
+      text: (
+        <LabelRow>
+          {readCount} read {readCount === 1 ? "replica" : "replicas"}
+          <Badge>reads only</Badge>
+        </LabelRow>
+      ),
     };
     let y = gy + GROUP_PAD + GROUP_LABEL;
     for (const n of reads) {
@@ -485,12 +522,17 @@ function layout(d: Database, dir: "lr" | "tb") {
   const label =
     replicaCount > 0
       ? {
-          text: `${replicaCount} ${replicaCount === 1 ? "replica" : "replicas"} · ${d.engine === "postgres" ? "streaming" : "replicating"}`,
+          text: (
+            <LabelRow>
+              {replicaCount} {replicaCount === 1 ? "replica" : "replicas"}
+              <Badge>{d.engine === "postgres" ? "streaming" : "replicating"}</Badge>
+            </LabelRow>
+          ),
           x: replicas[0].x,
           y: replicas[0].y - 20,
         }
       : null;
-  return { nodes, edges, width, height, compact, label, group: group as { x: number; y: number; w: number; h: number; text: string } | null, extra, notes };
+  return { nodes, edges, width, height, compact, label, group: group as { x: number; y: number; w: number; h: number; text: ReactNode } | null, extra, notes };
 }
 
 /** A connector as the shared graph draws it. */
@@ -502,7 +544,14 @@ function toEdge(e: Edge, dir: Dir): GraphEdge {
 
 /** What runs: the entry points (pooler, REST, sentinel), the primary, its replicas. */
 function Topology({ d }: { d: Database }) {
-  const spec = `${sizeSpec(d)} · ${d.storageGi} GiB`;
+  const [cpu, mem] = sizeParts(d);
+  const spec = (
+    <LabelRow>
+      {cpu}
+      <Badge>{mem}</Badge>
+      <Badge>{d.storageGi} GiB</Badge>
+    </LabelRow>
+  );
   return (
     <GraphCanvas build={(dir) => layout(d, dir)}>
       {(g, dir) => (
@@ -532,10 +581,10 @@ function Topology({ d }: { d: Database }) {
               emphasis={n.kind === "primary"}
               server={
                 n.server ? (
-                  <>
+                  <LabelRow>
                     <OnServer d={d} server={n.server} />
-                    {n.lag != null ? ` · ${n.lag < 1 ? "<1" : Math.round(n.lag)}s behind` : null}
-                  </>
+                    {n.lag != null ? <Badge>{n.lag < 1 ? "<1" : Math.round(n.lag)}s behind</Badge> : null}
+                  </LabelRow>
                 ) : undefined
               }
               footer={n.kind === "service" || n.kind === "read" || (n.kind === "replica" && g.compact) ? undefined : spec}

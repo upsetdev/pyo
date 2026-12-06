@@ -4,6 +4,7 @@ import {
   TrashIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input } from "~/components/ui/Field";
@@ -98,10 +99,20 @@ export function PasskeysPanel() {
               />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium">{p.name}</p>
-                <p className="truncate text-[12px] text-muted-foreground">
-                  {p.rpId !== here ? `${p.rpId} · ` : ""}added{" "}
-                  {timeAgo(p.createdAt)} ·{" "}
-                  {p.lastUsedAt ? `used ${timeAgo(p.lastUsedAt)}` : "never used"}
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                  <LabelRow>
+                    {p.rpId !== here ? (
+                      <>
+                        <span className="truncate">{p.rpId}</span>
+                        <Badge>added {timeAgo(p.createdAt)}</Badge>
+                      </>
+                    ) : (
+                      <span>added {timeAgo(p.createdAt)}</span>
+                    )}
+                    <Badge>
+                      {p.lastUsedAt ? `used ${timeAgo(p.lastUsedAt)}` : "never used"}
+                    </Badge>
+                  </LabelRow>
                 </p>
               </div>
               <Button

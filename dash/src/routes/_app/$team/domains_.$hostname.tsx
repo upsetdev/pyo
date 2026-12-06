@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { AddDomainDialog } from "~/components/pyo/AddDomainDialog";
 import { tlsLine } from "~/components/pyo/Certificates";
 import { DeleteRecordSwitch, DnsRecordLine } from "~/components/pyo/Cloudflare";
@@ -245,8 +246,14 @@ function HostPage() {
                 <span className="w-16 text-muted-foreground">{h.verb}</span>
                 <span className="font-mono">{h.text}</span>
                 <span className="ml-auto text-[12px] text-muted-foreground">
-                  {h.path === "/" ? "" : `${h.path} · `}
-                  {h.side === "response" ? "Responses" : "Requests"}
+                  {h.path === "/" ? (
+                    h.side === "response" ? "Responses" : "Requests"
+                  ) : (
+                    <LabelRow>
+                      {h.path}
+                      <Badge>{h.side === "response" ? "Responses" : "Requests"}</Badge>
+                    </LabelRow>
+                  )}
                 </span>
               </li>
             ))}

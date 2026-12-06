@@ -1,3 +1,4 @@
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { plural, portsTakenText } from "~/lib/pyo/format";
 import { serversOf, usePyo } from "~/lib/pyo/store";
 import { CodeText } from "./common";
@@ -17,9 +18,14 @@ export function ClusterChecklist({ clusterId }: { clusterId: string }) {
     {
       label: "Agent connected",
       done: connected,
-      detail: connected
-        ? `${c?.distribution} ${c?.version} · agent ${c?.connection.agentVersion ?? ""}`
-        : "Waiting for the command…",
+      detail: connected ? (
+        <LabelRow>
+          {c?.distribution} {c?.version}
+          <Badge>agent {c?.connection.agentVersion ?? ""}</Badge>
+        </LabelRow>
+      ) : (
+        "Waiting for the command…"
+      ),
     },
     {
       label: "Servers",

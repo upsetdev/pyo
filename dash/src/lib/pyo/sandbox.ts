@@ -679,8 +679,14 @@ export const SANDBOX_STATE: Record<SandboxState, { label: string; tone: "success
 export const ended = (s: Sandbox) => s.state === "stopped" || s.state === "failed";
 
 /** "1 CPU · 1 GB". */
-export const sizeLabel = (cpus: number, memoryMib: number) =>
-  `${cpus} CPU · ${memoryMib >= 1024 ? `${+(memoryMib / 1024).toFixed(1)} GB` : `${memoryMib} MB`}`;
+/** A sandbox's CPU and memory as parts: "2 CPU", "4 GB". */
+export const sizeParts = (cpus: number, memoryMib: number) => [
+  `${cpus} CPU`,
+  memoryMib >= 1024 ? `${+(memoryMib / 1024).toFixed(1)} GB` : `${memoryMib} MB`,
+];
+
+/** The same in one line, for dropdown options. */
+export const sizeLabel = (cpus: number, memoryMib: number) => sizeParts(cpus, memoryMib).join(" · ");
 
 /** "45m", "2h 10m", "3d": what's left until `at`, or null once it has passed. */
 export function timeLeft(at: number | null, now = Date.now()) {

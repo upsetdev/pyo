@@ -42,7 +42,7 @@ import { UserAvatar } from "~/components/ui/UserAvatar";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Logo } from "~/components/site/Logo";
 import { useTheme } from "~/components/site/ThemeProvider";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Menu } from "~/components/ui/Menu";
 import { NewButton } from "~/components/ui/NewButton";
 import { InviteDialog } from "~/components/pyo/InviteDialog";
@@ -726,8 +726,11 @@ function Notifications() {
                 <span className="block text-[12.5px] leading-5 text-foreground">
                   {e.title}
                 </span>
-                <span className="block text-[11px] text-muted-foreground">
-                  {e.actor.name} · {timeAgo(e.at)}
+                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                  <LabelRow>
+                    {e.actor.name}
+                    <Badge>{timeAgo(e.at)}</Badge>
+                  </LabelRow>
                 </span>
               </span>
             </span>

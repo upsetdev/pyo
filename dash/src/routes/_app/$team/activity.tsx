@@ -24,7 +24,7 @@ import {
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { activityLink } from "~/components/pyo/widgets";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
 import { FilterChip } from "~/components/ui/FilterChip";
@@ -157,7 +157,13 @@ function ActivityPage() {
                       <span className="truncate">{e.title}</span>
                     </span>
                   }
-                  subtitle={[e.actor.name, e.target.label].filter(Boolean).join(" · ")}
+                  subtitle={
+                    <LabelRow>
+                      {[e.actor.name, e.target.label]
+                        .filter(Boolean)
+                        .map((x, i) => (i ? <Badge key={i}>{x}</Badge> : <span key={i}>{x}</span>))}
+                    </LabelRow>
+                  }
                   right={
                     <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
                       {clockTime(e.at)}
@@ -222,7 +228,13 @@ function ActivityPage() {
                   subtitle="Status"
                 />
                 <Row icon={iconOf(open)} title={<span className="font-mono text-[12px]">{open.type}</span>} subtitle="Type" />
-                <Row icon={TargetIcon} title={open.target.label} subtitle={`Target · ${open.target.kind}`} />
+                <Row icon={TargetIcon} title={open.target.label} subtitle={
+                    <LabelRow>
+                      Target
+                      <Badge>{open.target.kind}</Badge>
+                    </LabelRow>
+                  }
+                />
               </Group>
             </Section>
             <Section label="Who and where">

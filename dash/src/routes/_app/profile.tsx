@@ -5,6 +5,7 @@ import { TwoFactorPanel } from "~/components/pyo/TwoFactor";
 import { AppShell } from "~/components/shell/AppShell";
 import { TeamAvatar } from "~/components/shell/TeamSwitcher";
 import { useTheme } from "~/components/site/ThemeProvider";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Page, PageHeader, Panel } from "~/components/ui/Panel";
 import { plural } from "~/lib/pyo/format";
@@ -92,9 +93,10 @@ function ProfilePage() {
                       <span className="block truncate text-[13.5px] font-medium">
                         {t.name}
                       </span>
-                      <span className="block truncate text-[12px] text-muted-foreground">
-                        /{t.slug} · {plural(projects, "project")}
-                      </span>
+                      <LabelRow className="text-[12px] text-muted-foreground">
+                        <span className="truncate">/{t.slug}</span>
+                        <Badge>{plural(projects, "project")}</Badge>
+                      </LabelRow>
                     </span>
                     <span className="shrink-0 text-[12.5px] text-muted-foreground">
                       {ROLE_LABEL[m!.role] ?? m!.role}

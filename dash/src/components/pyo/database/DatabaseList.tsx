@@ -7,11 +7,12 @@ import {
   SIZES,
   dbState,
   engineDetail,
-  sizeSpec,
+  engineParts,
+  sizeParts,
 } from "~/components/pyo/Databases";
 import { CARD_HOVER } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge, Dot, TitleCount } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, TitleCount, Facts } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { Group, GroupedPage } from "~/components/ui/Grouped";
 import { EmptyState, NoMatches } from "~/components/ui/Panel";
@@ -139,7 +140,7 @@ function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
             </span>
           </h3>
           <p className="truncate text-[12.5px] text-muted-foreground">
-            {engineDetail(d)}
+            <Facts parts={engineParts(d)} />
           </p>
         </div>
         <Badge tone={d.instances > 1 ? "info" : "neutral"}>
@@ -148,8 +149,12 @@ function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
       </div>
       <dl className="grid grid-cols-3 gap-x-4 gap-y-2 text-[12.5px]">
         <Item label="Size" className="col-span-3">
-          {SIZES.find((x) => x.value === d.size)?.label ?? d.size}
-          <span className="text-muted-foreground"> · {sizeSpec(d)}</span>
+          <LabelRow>
+            {SIZES.find((x) => x.value === d.size)?.label ?? d.size}
+            {sizeParts(d).map((p) => (
+              <Badge key={p}>{p}</Badge>
+            ))}
+          </LabelRow>
         </Item>
         <Item label="Storage">{d.storageGi} GiB</Item>
         <Item label="Cluster">{cluster}</Item>

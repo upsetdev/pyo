@@ -11,6 +11,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Textarea } from "~/components/ui/Field";
@@ -67,6 +68,10 @@ export function expiry(c: Pick<Certificate, "notAfter">) {
     tone: "text-muted-foreground",
   };
 }
+
+/** The label tone for an expiry's text color. */
+export const expiryTone = (cls: string): Tone =>
+  cls === "text-destructive" ? "danger" : cls === "text-warning" ? "warning" : "neutral";
 
 /** A PEM field: paste it, or pick the file. */
 function PemField({
@@ -282,10 +287,14 @@ export function CertificatesList() {
                   />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium">{c.name}</p>
-                    <p className="truncate text-[12px] text-muted-foreground">
-                      {c.hostnames.join(", ")} ·{" "}
-                      <span className={e.tone}>{e.text}</span> ·{" "}
-                      {used.length ? `Used by ${used.join(", ")}` : "Not used"}
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">
+                      <LabelRow>
+                        <span className="truncate">{c.hostnames.join(", ")}</span>
+                        <Badge tone={expiryTone(e.tone)}>{e.text}</Badge>
+                        <Badge>
+                          {used.length ? `Used by ${used.join(", ")}` : "Not used"}
+                        </Badge>
+                      </LabelRow>
                     </p>
                   </div>
                   <Menu
@@ -459,8 +468,11 @@ export function PickCertificateDialog({
                     <span className="block truncate text-[13px] font-medium">
                       {c.name}
                     </span>
-                    <span className="block truncate text-[12px] text-muted-foreground">
-                      <span className={e.tone}>{e.text}</span> · {c.issuer}
+                    <span className="mt-0.5 block text-[12px] text-muted-foreground">
+                      <LabelRow>
+                        <span className={`truncate ${e.tone}`}>{e.text}</span>
+                        <Badge>{c.issuer}</Badge>
+                      </LabelRow>
                     </span>
                   </span>
                   {current ? (

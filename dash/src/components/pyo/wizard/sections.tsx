@@ -19,6 +19,7 @@ import {
   type Section,
 } from "~/lib/pyo/draft";
 import { cpu, describeCron, mem } from "~/lib/pyo/format";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { clustersIn, draftProject, usePyo } from "~/lib/pyo/store";
 import { locationLabel, placesOf } from "~/lib/pyo/location";
@@ -211,7 +212,12 @@ export function useDraftSections(
         ? {
             icon: <LogoTile icon={GIT_LOGO} />,
             title: repo,
-            sub: `${d.git.branch || "Default branch"} · ${buildText}`,
+            sub: (
+              <LabelRow>
+                {d.git.branch || "Default branch"}
+                <Badge>{buildText}</Badge>
+              </LabelRow>
+            ),
           }
         : {
             icon: <LogoTile icon={DOCKER_LOGO} />,
@@ -227,16 +233,38 @@ export function useDraftSections(
     d.ports.some(
       (p) => p.exposure === "nodeport" || p.exposure === "loadbalancer",
     );
-  const summaries: Record<Collapsible, string> = {
+  const summaries: Record<Collapsible, ReactNode> = {
     schedule: d.cron ? describeCron(d.schedule) || `${d.schedule} UTC` : "Not a cron job: it runs continuously",
     build:
       d.sourceType === "git"
-        ? `${d.git.branch || "Default branch"}${d.git.commit ? ` @ ${d.git.commit.slice(0, 7)}` : ""} · ${buildText}${d.git.private ? " · private" : ""}`
-        : `${imageShort}${d.image.private ? " · private" : ""}`,
+        ? (
+            <LabelRow>
+              {`${d.git.branch || "Default branch"}${d.git.commit ? ` @ ${d.git.commit.slice(0, 7)}` : ""}`}
+              <Badge>{buildText}</Badge>
+              {d.git.private ? <Badge>private</Badge> : null}
+            </LabelRow>
+          )
+        : (
+            <LabelRow>
+              {imageShort}
+              {d.image.private ? <Badge>private</Badge> : null}
+            </LabelRow>
+          ),
     env: d.env.length
-      ? `${d.env.length} variable${d.env.length === 1 ? "" : "s"}${secrets ? ` · ${secrets} secret${secrets === 1 ? "" : "s"}` : ""}`
+      ? (
+          <LabelRow>
+            {`${d.env.length} variable${d.env.length === 1 ? "" : "s"}`}
+            {secrets ? <Badge>{`${secrets} secret${secrets === 1 ? "" : "s"}`}</Badge> : null}
+          </LabelRow>
+        )
       : "None",
-    resources: `${sizeName(d.resources) ?? `${cpu(d.resources.cpuRequest)} · ${mem(d.resources.memoryRequest)}`} · ${d.replicas} replica${d.replicas === 1 ? "" : "s"}`,
+    resources: (
+      <LabelRow>
+        {sizeName(d.resources) ?? cpu(d.resources.cpuRequest)}
+        {sizeName(d.resources) ? null : <Badge>{mem(d.resources.memoryRequest)}</Badge>}
+        <Badge>{`${d.replicas} replica${d.replicas === 1 ? "" : "s"}`}</Badge>
+      </LabelRow>
+    ),
     health:
       d.healthCheck.type === "http"
         ? `HTTP ${d.healthCheck.path} on ${d.healthCheck.port}`
@@ -245,9 +273,7 @@ export function useDraftSections(
           : d.healthCheck.type === "exec"
             ? `Command: ${d.healthCheck.command}`
             : "None",
-    volumes: d.volumes.length
-      ? d.volumes.map((v) => `${v.mountPath} · ${v.sizeGi} GB`).join(", ")
-      : "None",
+    volumes: d.volumes.length ? <VolumeLabels volumes={d.volumes} /> : "None",
     domains: d.domains.some((x) => x.hostname)
       ? d.domains
           .map((x) => x.hostname)
@@ -257,7 +283,12 @@ export function useDraftSections(
         ? `${d.domains.length} domain${d.domains.length === 1 ? "" : "s"}`
         : "None",
     networking: d.ports.length
-      ? `${exposed ? "Public" : "Private"} · ${d.ports.map((p) => `${p.containerPort}/${p.protocol}`).join(", ")}`
+      ? (
+          <LabelRow>
+            {exposed ? "Public" : "Private"}
+            <Badge>{d.ports.map((p) => `${p.containerPort}/${p.protocol}`).join(", ")}</Badge>
+          </LabelRow>
+        )
       : "No ports",
   };
 
@@ -367,6 +398,21 @@ export function useDraftSections(
   const project = draftProject(s, d);
 
   return { t, all, count, shown, header, summaries, rows, icons, exposed, buildText, runsOn, cluster, project };
+}
+
+/** Each volume's path with its size as a label beside it. */
+function VolumeLabels({ volumes }: { volumes: DeployDraft["volumes"] }) {
+  return (
+    <LabelRow>
+      {volumes.map((v, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          {v.mountPath}
+          <Badge>{v.sizeGi} GB</Badge>
+          {i < volumes.length - 1 ? "," : null}
+        </span>
+      ))}
+    </LabelRow>
+  );
 }
 
 export function LogoTile({ icon }: { icon: Parameters<typeof BrandMark>[0]["icon"] }) {
@@ -496,18 +542,46 @@ export function DeploySummary({
     ["Service", <span className="font-mono">{d.name || "—"}</span>],
     ["Source", header.title],
     ["Project", project ? `${project.name}${project.isNew ? " (new)" : ""}` : "—"],
-    ["Runs on", runsOn ? `${runsOn}${cluster && !runsOn.includes(cluster.name) ? ` · ${cluster.name}` : ""}` : "—"],
+    [
+      "Runs on",
+      runsOn ? (
+        <LabelRow>
+          {runsOn}
+          {cluster && !runsOn.includes(cluster.name) ? <Badge>{cluster.name}</Badge> : null}
+        </LabelRow>
+      ) : (
+        "—"
+      ),
+    ],
     ["Reachable", domains.length ? domains.join(", ") : exposed ? "Public" : "Inside the project only"],
     ...(d.cron ? ([["Cron job", describeCron(d.schedule) || `${d.schedule} UTC`]] as [string, ReactNode][]) : []),
     ["Replicas", String(d.replicas)],
-    ["CPU", `${cpu(r.cpuRequest)} reserved · up to ${cpu(r.cpuLimit)}`],
-    ["Memory", `${mem(r.memoryRequest)} reserved · up to ${mem(r.memoryLimit)}`],
+    [
+      "CPU",
+      <LabelRow>
+        {`${cpu(r.cpuRequest)} reserved`}
+        <Badge>{`up to ${cpu(r.cpuLimit)}`}</Badge>
+      </LabelRow>,
+    ],
+    [
+      "Memory",
+      <LabelRow>
+        {`${mem(r.memoryRequest)} reserved`}
+        <Badge>{`up to ${mem(r.memoryLimit)}`}</Badge>
+      </LabelRow>,
+    ],
     ...(r.gpu ? ([["GPU", String(r.gpu)]] as [string, ReactNode][]) : []),
-    ["Volumes", d.volumes.length ? d.volumes.map((v) => `${v.mountPath} · ${v.sizeGi} GB`).join(", ") : "None"],
+    ["Volumes", d.volumes.length ? <VolumeLabels volumes={d.volumes} /> : "None"],
     [
       "Variables",
       d.env.length
-        ? `${d.env.length}${secrets ? ` · ${secrets} secret` : ""}${refs ? ` · ${refs} connected` : ""}`
+        ? (
+            <LabelRow>
+              {d.env.length}
+              {secrets ? <Badge>{`${secrets} secret`}</Badge> : null}
+              {refs ? <Badge>{`${refs} connected`}</Badge> : null}
+            </LabelRow>
+          )
         : "None",
     ],
   ];

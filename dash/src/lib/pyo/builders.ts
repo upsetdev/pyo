@@ -24,11 +24,11 @@ export function removeCopy(b: Builder | null | undefined) {
   return `${what} Its build cache is removed. Running builds fail.`;
 }
 
-/** "server-1 · home" or "Build-only server · build-box". */
+/** Where a builder runs, as parts: "server-1", "home", or "Build-only server", "build-box". */
 export function builderWhere(b: Builder, clusterName?: string) {
   if (b.kind === "server")
     return b.info.hostname
-      ? `Build-only server · ${b.info.hostname}`
-      : "Build-only server";
-  return `${b.server} · ${clusterName ?? "cluster"}`;
+      ? ["Build-only server", b.info.hostname]
+      : ["Build-only server"];
+  return [b.server, clusterName ?? "cluster"];
 }

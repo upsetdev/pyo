@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Layered } from "~/components/ui/Layered";
-import { Status } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Input } from "~/components/ui/Field";
@@ -67,7 +67,12 @@ export function ClusterNetworking({
                   ? "Public traffic is off"
                   : lb === "none"
                   ? "None"
-                  : `${c.publicIp ?? "None found"} · ${lb === "servicelb" ? "k3s ServiceLB" : "MetalLB"}`,
+                  : (
+                    <LabelRow>
+                      {c.publicIp ?? "None found"}
+                      <Badge>{lb === "servicelb" ? "k3s ServiceLB" : "MetalLB"}</Badge>
+                    </LabelRow>
+                  ),
               ],
               [
                 "TLS",
@@ -75,7 +80,13 @@ export function ClusterNetworking({
                   ? "cert-manager issues certificates"
                   : "No cert-manager, so HTTP only",
               ],
-              ["CIDRs", `containers ${c.podCidr} · services ${c.serviceCidr}`],
+              [
+                "CIDRs",
+                <LabelRow>
+                  containers {c.podCidr}
+                  <Badge>services {c.serviceCidr}</Badge>
+                </LabelRow>,
+              ],
             ] as [string, ReactNode][]
           ).map(([k, v]) => (
             <div
