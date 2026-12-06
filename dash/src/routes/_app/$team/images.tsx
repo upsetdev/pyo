@@ -155,7 +155,6 @@ function Images() {
               attached
               search={{ value: q, onChange: setQ, label: "Search images by name or service" }}
               filtering={!!needle || filter !== "all"}
-              count={`${shown.length} of ${plural(rows.length, "image")}`}
               onClear={() => {
                 setQ("");
                 setFilter("all");

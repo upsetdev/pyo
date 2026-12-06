@@ -45,7 +45,7 @@ import {
 } from "~/components/ui/Panel";
 import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { Tooltip } from "~/components/ui/Tooltip";
-import { plural, timeAgo } from "~/lib/pyo/format";
+import { timeAgo } from "~/lib/pyo/format";
 import { currentSlug } from "~/lib/pyo/paths";
 import { useQuery } from "~/lib/pyo/query";
 import {
@@ -182,7 +182,6 @@ function SandboxesPage() {
               attached
               search={{ value: query, onChange: setQuery, label: "Search sandboxes by name or ID", shortcut: "/" }}
               filtering={!!query.trim() || filter !== "live" || !!template}
-              count={`${shown.length} of ${plural(all.length, "sandbox", "sandboxes")}`}
               onClear={() => {
                 setQuery("");
                 setFilter("live");

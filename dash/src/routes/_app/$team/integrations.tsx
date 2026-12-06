@@ -329,7 +329,6 @@ function Integrations() {
             label: "Search integrations",
           }}
           filtering={!!needle || filter !== "all"}
-          count={`${shown.length} of ${plural(cards.length, "integration")}`}
           onClear={() => {
             setQ("");
             setFilter("all");

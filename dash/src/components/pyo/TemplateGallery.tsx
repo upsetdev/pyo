@@ -23,7 +23,7 @@ import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Layered, useInLayer } from "~/components/ui/Layered";
 import { KeyValue, NoMatches } from "~/components/ui/Panel";
-import { cpu, mem, plural } from "~/lib/pyo/format";
+import { cpu, mem } from "~/lib/pyo/format";
 import {
   categoryLabel,
   GALLERY_TEMPLATES as TEMPLATES,
@@ -159,7 +159,6 @@ export function TemplateGallery({
       <FilterBar
         search={{ value: q, onChange: setQ, label: "Search templates" }}
         filtering={!!q.trim() || cat !== "all"}
-        count={`${filtered.length} of ${plural(TEMPLATES.length, "template")}`}
         onClear={clear}
       >
         {/* The page has the category list beside it; narrow, a menu. */}

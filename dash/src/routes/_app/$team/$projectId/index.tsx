@@ -17,7 +17,6 @@ import { ServiceIcon } from "~/components/pyo/common";
 import { IssueRows } from "~/components/pyo/lists";
 import { Layered } from "~/components/ui/Layered";
 import { NoMatches } from "~/components/ui/Panel";
-import { plural } from "~/lib/pyo/format";
 import {
   AppCard,
   ServiceSubtitle,
@@ -172,7 +171,6 @@ function ProjectOverview() {
               : undefined
           }
           filtering={!!q}
-          count={`${rows.length} of ${plural(total, "service")}`}
           onClear={() => setQuery("")}
           sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
           right={<ViewToggle value={view} onChange={setView} />}

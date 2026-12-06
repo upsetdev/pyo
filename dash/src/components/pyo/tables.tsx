@@ -37,7 +37,7 @@ import {
   Tr,
   type Sort,
 } from "~/components/ui/Table";
-import { DNS_LABEL, gib, plural, timeAgo } from "~/lib/pyo/format";
+import { DNS_LABEL, gib, timeAgo } from "~/lib/pyo/format";
 import {
   api,
   clustersIn,
@@ -761,7 +761,6 @@ export function SearchableServiceTable({
           attached
           search={{ value: q, onChange: setQ, label: "Search services by name" }}
           filtering={!!q}
-          count={`${filtered.length} of ${plural(apps.length, "service")}`}
           onClear={() => setQ("")}
         />
         {filtered.length ? (

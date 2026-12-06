@@ -67,7 +67,6 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
             <FilterBar
               search={{ value: query, onChange: setQuery, label: "Search databases", shortcut: "/" }}
               filtering={!!query.trim()}
-              count={`${rows.length} of ${plural(all.length, "database")}`}
               onClear={() => setQuery("")}
             />
           ) : null}

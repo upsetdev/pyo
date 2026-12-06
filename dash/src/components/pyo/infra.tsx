@@ -25,7 +25,7 @@ import { Tags } from "~/components/ui/TagInput";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Segmented, Select } from "~/components/ui/Field";
+import { Field, Input, Segmented } from "~/components/ui/Field";
 import { FilterBar } from "~/components/ui/FilterBar";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
@@ -38,7 +38,7 @@ import {
   Th,
   Tr,
 } from "~/components/ui/Table";
-import { cpu, gpuProblem, gpuReason, gpuText, mem, plural } from "~/lib/pyo/format";
+import { cpu, gpuProblem, gpuReason, gpuText, mem } from "~/lib/pyo/format";
 import {
   api,
   type PyoState,
@@ -626,10 +626,6 @@ export function WorkloadTable({
   const [scope, setScope] = useState<"services" | "system">("services");
   const system = scope === "system";
   const query = q.trim().toLowerCase();
-  // What this view lists before the search and the kind narrow it.
-  const total = system
-    ? systemRows(workloads.filter((w) => w.system)).length
-    : workloads.filter((w) => !w.system).length;
   const rows = (
     system
       ? systemRows(workloads.filter((w) => w.system)).filter(
@@ -656,7 +652,6 @@ export function WorkloadTable({
             label: system ? "Search system workloads" : "Search workloads by name or project",
           }}
           filtering={!!query || (!system && kind !== "all")}
-          count={`${rows.length} of ${plural(total, "workload")}`}
           onClear={() => {
             setQ("");
             setKind("all");

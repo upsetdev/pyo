@@ -22,7 +22,7 @@ import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
 import { Layered } from "~/components/ui/Layered";
 import { EmptyState, NoMatches, Panel } from "~/components/ui/Panel";
-import { duration, plural, timeAgo } from "~/lib/pyo/format";
+import { duration, timeAgo } from "~/lib/pyo/format";
 import { isActive, STAGE_LABEL } from "~/lib/pyo/simulation";
 import {
   deploymentPath,
@@ -395,7 +395,6 @@ export function DeploymentsTable({
                 label: showService ? "Search deployments by service, branch or ID" : "Search deployments by branch or ID",
               }}
               filtering={!!q.trim() || status !== "all"}
-              count={`${rows.length} of ${plural(deployments.length, "deployment")}`}
               onClear={() => {
                 setQ("");
                 setStatus("all");
