@@ -189,7 +189,7 @@ export function TemplateGallery({
               key={t.id}
               type="button"
               onClick={() => onSelect(t)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium transition-colors hover:bg-accent"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium transition-colors hover:bg-accent"
             >
               {t.name}
             </button>

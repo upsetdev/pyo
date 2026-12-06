@@ -182,7 +182,6 @@ function ProjectOverview() {
               />
             ) : null}
             <FilterChip
-              size="toolbar"
               icon={SortAscendingIcon}
               label={SORTS[sort]}
               active={false}

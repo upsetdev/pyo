@@ -10,10 +10,7 @@ export function FilterChip({
   items,
   value,
   onChange,
-  size = "sm",
 }: {
-  /** "toolbar": 32px, beside small buttons in a page header. */
-  size?: "sm" | "toolbar";
   icon: Icon;
   label: string;
   active: boolean;
@@ -37,7 +34,7 @@ export function FilterChip({
         <button
           {...t}
           type="button"
-          className={`inline-flex ${size === "toolbar" ? "h-8 px-3" : "h-7 px-2.5"} max-w-[220px] items-center gap-1.5 rounded-full text-[12px] font-medium transition-colors ${
+          className={`inline-flex h-8 max-w-[220px] px-3 items-center gap-1.5 rounded-full text-[12px] font-medium transition-colors ${
             active ? "bg-primary/15 text-primary hover:bg-primary/20" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
           }`}
         >
