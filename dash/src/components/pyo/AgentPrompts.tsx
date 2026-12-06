@@ -11,7 +11,7 @@ import { CopyButton } from "~/components/ui/Table";
 export function AgentPrompts({ prompts }: { prompts: string[] }) {
   if (!prompts.length) return null;
   return (
-    <div className="xl:sticky xl:top-20">
+    <div className="xl:sticky xl:top-20 min-[1400px]:sticky min-[1400px]:top-20">
       <Section label="With an AI agent" icon={RobotIcon}>
         <Group>
           <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">
