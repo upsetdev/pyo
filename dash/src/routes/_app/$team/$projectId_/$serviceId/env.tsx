@@ -88,8 +88,6 @@ function EnvTab({ app }: { app: Application }) {
 
   return (
     <Panel
-      title="Environment variables"
-
       actions={
         <>
           <Button
