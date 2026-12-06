@@ -9,7 +9,6 @@ export const Route = createFileRoute("/_app/_settings/email")({
       <ManagedOr
         forAdmin
         title="Email is managed for you"
-        description="Nothing to set up."
       >
         <EmailSettingsSection />
       </ManagedOr>
