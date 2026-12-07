@@ -7,6 +7,7 @@ import { ruleLabel } from "~/components/pyo/Firewall";
 import { CUSTOM_FROM, wafMode } from "~/components/pyo/Waf";
 import { Badge } from "~/components/ui/Badge";
 import { Segmented } from "~/components/ui/Field";
+import { OnStrip, RangeChip } from "~/components/ui/FilterChip";
 import { Flag } from "~/components/ui/Flag";
 import { Layered } from "~/components/ui/Layered";
 import { Skeleton } from "~/components/ui/Panel";
@@ -210,7 +211,10 @@ function Analytics({ app }: { app: Application }) {
           <h2 id="analytics-title" className="text-[14px] font-medium tracking-tight">
             Analytics
           </h2>
-          <Segmented label="Time range" size="xs" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
+          {/* On the box's own surface: the chip takes a hairline, as on a filter strip. */}
+          <OnStrip.Provider value>
+            <RangeChip value={range} onChange={setRange} ranges={RANGES} />
+          </OnStrip.Provider>
         </div>
         {error && !fw && !hits ? (
           <p className="px-4 py-6 text-center text-[12.5px] text-muted-foreground">{error}</p>

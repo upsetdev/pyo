@@ -1,9 +1,9 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
-import { ChartLineUpIcon, ClockIcon } from "@phosphor-icons/react";
+import { ChartLineUpIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { SERIES, TimeSeriesChart, type Series } from "~/components/charts/Charts";
-import { FilterChip } from "~/components/ui/FilterChip";
+import { RangeChip } from "~/components/ui/FilterChip";
 import { Section } from "~/components/ui/Grouped";
 import { StatTab } from "~/components/ui/Stat";
 import { ErrorState, Skeleton } from "~/components/ui/Panel";
@@ -17,12 +17,7 @@ import { useQuery } from "~/lib/pyo/query";
 // not yet).
 
 type V = number | null;
-const RANGES = [
-  { value: "1h", label: "Last hour" },
-  { value: "24h", label: "Last 24 hours" },
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-];
+const RANGES = ["1h", "24h", "7d", "30d"] as const;
 type Tab = "cpu" | "memory" | "disk" | "network" | "load" | "io";
 
 const latest = (v: V[] | undefined): V => {
@@ -44,7 +39,7 @@ export function NodeHistory(props: { team: string; clusterId: string; node: stri
 }
 
 function History({ team, clusterId, node }: { team: string; clusterId: string; node: string }) {
-  const [range, setRange] = useState("24h");
+  const [range, setRange] = useState<(typeof RANGES)[number]>("24h");
   const [tab, setTab] = useState<Tab>("cpu");
   const q = useQuery(`metrics:${team}:${clusterId}:${range}`, () => fetchMetrics({ team, cluster: clusterId, range }), { refreshMs: 30_000 });
   // With no search, the range sits where a list's filters do: the top right of what it changes.
@@ -52,7 +47,7 @@ function History({ team, clusterId, node }: { team: string; clusterId: string; n
     <Section
       label="History"
       icon={ChartLineUpIcon}
-      actions={<FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />}
+      actions={<RangeChip value={range} onChange={setRange} ranges={RANGES} />}
     >
       <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">{body}</div>
     </Section>
