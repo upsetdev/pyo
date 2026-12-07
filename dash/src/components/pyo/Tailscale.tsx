@@ -24,7 +24,7 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { site } from "~/config/site";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
 import { api, clustersIn, usePyo, type PyoState } from "~/lib/pyo/store";
-import { onAnotherTailnet, otherTailnet } from "~/lib/pyo/tailnetState";
+import { canMoveToTeam, otherTailnet, tailscaleSetting } from "~/lib/pyo/tailnetState";
 import { toast } from "~/lib/pyo/toast";
 import type { TailscaleCheck, TailscaleSetupOutcome, TailscaleSetupPlan, TeamTailscale } from "~/lib/pyo/types";
 import { plural } from "~/lib/pyo/format";
@@ -179,8 +179,11 @@ export function TailnetBadge({ clusterId }: { clusterId: string }) {
 
 function stateBadge(ts: TeamTailscale, row: TeamTailscale["clusters"][number]) {
   if (row.state === "waiting") return <Badge tone="danger">Set up again</Badge>;
-  // Its own client there, or servers that were on Tailscale before it connected.
-  if (onAnotherTailnet(row)) return <Badge tone="warning">On another tailnet</Badge>;
+  const setting = tailscaleSetting(row);
+  // A choice, not a problem: its servers keep the Tailscale they had.
+  if (setting === "own") return <Badge>Its own Tailscale</Badge>;
+  // A client of its own from before teams had one: it should move.
+  if (setting === "client") return <Badge tone="warning">On another tailnet</Badge>;
   if (row.state !== "holder" && !ts.holderConnected)
     return <Badge tone="progress">Waiting for {ts.holderName}</Badge>;
   if (row.onTailnet > 0) return <Badge tone="success">On your tailnet</Badge>;
@@ -378,20 +381,24 @@ const STEPS = ["Token", "Review", "Done"];
 const DEVICES_HINT = 40;
 
 /**
- * A team's cluster on another tailnet: Move for one server, steps for more.
- * `own`: it keeps a client of its own there, which Pyo forgets on the move.
+ * A team's cluster that isn't on the team's tailnet: what its setting
+ * means, and the way onto the team's tailnet. One server moves with a
+ * command, more with steps. `setting`: "own" (its servers' own Tailscale),
+ * "client" (a client of its own, which Pyo forgets on the move) or "none"
+ * (no server on a tailnet yet, so it joins).
  */
 function MoveRow({
   clusterId,
   name,
   suffix,
-  own,
+  setting,
 }: {
   clusterId: string;
   name: string;
   suffix: string | null;
-  own: boolean;
+  setting: "own" | "client" | "none";
 }) {
+  const join = setting === "none";
   const s = usePyo();
   const servers = s.servers.filter((x) => x.clusterId === clusterId);
   const [confirming, setConfirming] = useState(false);
@@ -399,11 +406,20 @@ function MoveRow({
   const [error, setError] = useState("");
   const [moved, setMoved] = useState<{ server: string; command: string }[] | null>(null);
   const to = teamTailscale(s)?.suffix ?? "your tailnet";
+  const about =
+    setting === "own" ? (
+      <p className="text-[12px] text-muted-foreground">
+        Its Tailscale is left as it is. Tailnet domains need your team's tailnet.
+      </p>
+    ) : null;
   if (servers.length > 1)
     return (
-      <p className="text-[12px] text-muted-foreground">
-        Move its servers by hand. <ExternalLink href={`${DOCS}#move-a-cluster-by-hand`}>Steps in the docs</ExternalLink>
-      </p>
+      <div className="space-y-1">
+        {about}
+        <p className="text-[12px] text-muted-foreground">
+          Move its servers by hand. <ExternalLink href={`${DOCS}#move-a-cluster-by-hand`}>Steps in the docs</ExternalLink>
+        </p>
+      </div>
     );
   const move = async () => {
     setBusy(true);
@@ -430,19 +446,22 @@ function MoveRow({
     );
   return (
     <div className="space-y-2">
+      {about}
       {confirming ? (
         <ConfirmNote
-          title={`Move ${name} to your tailnet?`}
-          confirmLabel="Move"
+          title={join ? `Join ${name} to your tailnet?` : `Move ${name} to your tailnet?`}
+          confirmLabel={join ? "Join" : "Move"}
           busy={busy}
           onCancel={() => setConfirming(false)}
           onConfirm={() => void move()}
         >
-          {own ? (
+          {setting === "client" ? (
             <>
               Its servers join {to}. Its tailnet domains move to {to}.
               {suffix ? ` Pyo's names on ${suffix} are deleted.` : ""}
             </>
+          ) : join ? (
+            <>Its server joins {to}. k3s restarts once.</>
           ) : (
             <>
               Its server leaves {suffix ?? "the tailnet it's on"} and joins {to}. Connections to it over{" "}
@@ -452,7 +471,7 @@ function MoveRow({
         </ConfirmNote>
       ) : (
         <Button size="xs" variant="secondary" onClick={() => setConfirming(true)}>
-          Move
+          {join ? "Join your tailnet" : "Move to your tailnet"}
         </Button>
       )}
       {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
@@ -480,8 +499,13 @@ function ClusterList({ ts, admin }: { ts: TeamTailscale; admin: boolean }) {
                 </LabelRow>
                 {stateBadge(ts, row)}
               </div>
-              {onAnotherTailnet(row) && admin ? (
-                <MoveRow clusterId={row.id} name={c.name} suffix={other} own={row.state === "elsewhere"} />
+              {canMoveToTeam(row) && admin ? (
+                <MoveRow
+                  clusterId={row.id}
+                  name={c.name}
+                  suffix={other}
+                  setting={tailscaleSetting(row) as "own" | "client" | "none"}
+                />
               ) : null}
             </li>
           );

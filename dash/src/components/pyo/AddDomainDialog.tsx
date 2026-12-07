@@ -36,6 +36,8 @@ import {
   unusedHostname,
 } from "~/lib/pyo/freeDomain";
 import { api, clusterPaths, servicesIn, usePyo } from "~/lib/pyo/store";
+import { tailscaleSetting } from "~/lib/pyo/tailnetState";
+import { teamTailscale } from "~/components/pyo/Tailscale";
 import { toast } from "~/lib/pyo/toast";
 import type { Application, TlsMode } from "~/lib/pyo/types";
 
@@ -145,6 +147,9 @@ export function AddDomainDialog({
   const tunnelMode = cluster?.traffic === "tunnel";
   // The cluster's Tailscale switch is off: no new tailnet domains.
   const tailnetOff = !!cluster && !clusterPaths(cluster).tailnet;
+  // Its servers keep their own Tailscale: no names on the team's tailnet.
+  const teamRow = teamTailscale(s)?.clusters.find((x) => x.id === cluster?.id);
+  const ownTailscale = !!teamRow && tailscaleSetting(teamRow) === "own";
   // Before a service is picked: by the clusters it could be on.
   const freeNoun = freeDomainNoun(
     cluster
@@ -439,12 +444,14 @@ export function AddDomainDialog({
               detail={
                 !app
                   ? "Pick a service first"
-                  : tailnetOff
-                    ? `Tailscale is off on ${cluster?.name}.`
-                    : "Private, on ts.net"
+                  : ownTailscale
+                    ? `${cluster?.name} uses its own Tailscale. Move it to your tailnet on Integrations.`
+                    : tailnetOff
+                      ? `Tailscale is off on ${cluster?.name}.`
+                      : "Private, on ts.net"
               }
               selected={k === "tailnet"}
-              disabled={!app || tailnetOff}
+              disabled={!app || tailnetOff || ownTailscale}
               onSelect={() => {
                 setKind("tailnet");
                 setLabel(null);
