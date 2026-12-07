@@ -1,6 +1,5 @@
 // The deploy checkout's look, shared by Steps' Configure screen and the
 // deploy canvas's side panel.
 
-/** A block of settings: a raised card with a visible border and a soft ring. */
-export const BLOCK =
-  "overflow-hidden rounded-[14px] border border-card-border bg-card shadow-card";
+/** A block of settings: the flat surface every page's groups have. */
+export const BLOCK = "overflow-hidden rounded-xl border border-frame-border bg-muted";

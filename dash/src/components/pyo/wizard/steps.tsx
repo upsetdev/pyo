@@ -146,14 +146,14 @@ function RepoPicker<T extends RepoItem>({
           .sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""))
       : [];
   return (
-    <div className="overflow-hidden rounded-xl border border-border">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+    <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+      <div className="flex items-center gap-2 border-b border-divider px-3 py-2">
         <BrandMark icon={icon} size={14} />
         <span className="text-[13px] font-medium">{title}</span>
         <SearchInput
           value={q}
           onChange={setQ}
-          placeholder="Search…"
+          placeholder="Search"
           className="ml-auto w-48"
         />
       </div>
@@ -1237,7 +1237,7 @@ export function DomainsStep({ d, set, errors }: StepProps) {
         Without a domain, only the cluster can reach it.
       </p>
       {d.domains.length ? (
-        <ul className="list-rows overflow-hidden rounded-lg border border-border">
+        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
           {d.domains.map((dm) => {
             const setD = (patch: Partial<typeof dm>) =>
               set({
@@ -1739,7 +1739,7 @@ function TagPlacement({
               ))}
             </Select>
           ) : null}
-          <ul className="list-rows overflow-hidden rounded-lg border border-border">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
             {matches
               .filter((n) => n.clusterId === cluster?.id)
               .map((n) => (
