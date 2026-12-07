@@ -1,8 +1,11 @@
 import {
   CheckCircleIcon,
+  ClockCounterClockwiseIcon,
   ClockIcon,
+  InfoIcon,
   KeyIcon,
   PlugsConnectedIcon,
+  RobotIcon,
   PlusCircleIcon,
   ShieldCheckIcon,
   TerminalWindowIcon,
@@ -17,10 +20,9 @@ import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Input, Segmented } from "~/components/ui/Field";
-import { Group, Row, Section } from "~/components/ui/Grouped";
+import { Footnotes, Group, Row, Section } from "~/components/ui/Grouped";
 import { StatusNote } from "~/components/ui/StatusNote";
 import { Select } from "~/components/ui/Select";
-import { Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import { timeAgo } from "~/lib/pyo/format";
 import { cursorInstallLink, vscodeInstallLink } from "~/lib/pyo/mcpInstall";
@@ -298,11 +300,13 @@ export function AssistantsPanel() {
 
   return (
     <>
-      <Panel
-        title="Connect an assistant"
+      <Section
+        label="Connect an assistant"
+        icon={PlugsConnectedIcon}
         actions={
           <Segmented
             label="Client"
+            size="toolbar"
             value={client}
             onChange={setClient}
             options={[
@@ -311,78 +315,59 @@ export function AssistantsPanel() {
             ]}
           />
         }
-        footer={
-          <>
-            Approve it in the browser.
-          </>
-        }
       >
-        <div className="space-y-3 p-4">
-          <div className="flex flex-wrap gap-2">
-            <a href={cursorInstallLink(url)} className={buttonClass("secondary", "sm")}>
-              Add to Cursor
-            </a>
-            <a href={vscodeInstallLink(url)} className={buttonClass("secondary", "sm")}>
-              Add to VS Code
-            </a>
-          </div>
-          <Snippet value={snippet} />
+        <Snippet value={snippet} />
+        <div className="flex flex-wrap items-center gap-2 px-1">
+          <a href={cursorInstallLink(url)} className={buttonClass("secondary", "sm")}>
+            Add to Cursor
+          </a>
+          <a href={vscodeInstallLink(url)} className={buttonClass("secondary", "sm")}>
+            Add to VS Code
+          </a>
         </div>
-      </Panel>
+        <Footnotes items={[{ icon: InfoIcon, text: "The assistant opens your browser. Approve it there." }]} />
+      </Section>
 
-      <Panel title="Connected assistants">
-        {s.oauthGrants.length ? (
-          <ul className="list-rows">
-            {s.oauthGrants.map((g) => (
-              <li key={g.id} className="flex items-center gap-3 px-4 py-3">
-                <PlugsConnectedIcon
-                  size={15}
-                  className="shrink-0 text-muted-foreground"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-medium">{g.client}</p>
-                  <p className="mt-0.5 text-[12px] text-muted-foreground">
-                    <LabelRow>
-                      {ACCESS.find((a) => a.value === (g.access ?? "full"))
-                        ?.label ?? "Full"}
-                      <Badge>connected {timeAgo(g.createdAt)}</Badge>
-                      <Badge>
-                        {g.lastUsedAt
-                          ? `used ${timeAgo(g.lastUsedAt)}`
-                          : "not used yet"}
-                      </Badge>
-                    </LabelRow>
-                  </p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setRevoking(g)}
-                >
-                  Disconnect
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-            None yet. Assistants you approve show up here.
-          </p>
-        )}
+      <Section label="Connected assistants" icon={RobotIcon}>
+        <Group>
+          {s.oauthGrants.length ? (
+            s.oauthGrants.map((g) => (
+              <Row
+                key={g.id}
+                icon={PlugsConnectedIcon}
+                title={g.client}
+                subtitle={
+                  <LabelRow>
+                    {ACCESS.find((a) => a.value === (g.access ?? "full"))?.label ?? "Full"}
+                    <Badge>connected {timeAgo(g.createdAt)}</Badge>
+                    <Badge>{g.lastUsedAt ? `used ${timeAgo(g.lastUsedAt)}` : "not used yet"}</Badge>
+                  </LabelRow>
+                }
+                right={
+                  <Button variant="ghost" size="sm" onClick={() => setRevoking(g)}>
+                    Disconnect
+                  </Button>
+                }
+              />
+            ))
+          ) : (
+            <Row icon={PlugsConnectedIcon} title="None yet" subtitle="Assistants you approve show up here." />
+          )}
+        </Group>
+      </Section>
 
-        <ConfirmDialog
-          open={!!revoking}
-          onClose={() => setRevoking(null)}
-          title={`Disconnect ${revoking?.client}?`}
-          description={`Removes the access of ${revoking?.client ?? ""} to Pyo. It loses access right away.`}
-          confirmLabel="Disconnect"
-          onConfirm={async () => {
-            if (!revoking) return;
-            if (await api.revokeOauthGrant(revoking.id))
-              toast({ title: `${revoking.client} disconnected` });
-          }}
-        />
-      </Panel>
+      <ConfirmDialog
+        open={!!revoking}
+        onClose={() => setRevoking(null)}
+        title={`Disconnect ${revoking?.client}?`}
+        description={`Removes the access of ${revoking?.client ?? ""} to Pyo. It loses access right away.`}
+        confirmLabel="Disconnect"
+        onConfirm={async () => {
+          if (!revoking) return;
+          if (await api.revokeOauthGrant(revoking.id))
+            toast({ title: `${revoking.client} disconnected` });
+        }}
+      />
     </>
   );
 }
@@ -430,69 +415,53 @@ export function McpActivityPanel() {
   }, []);
 
   return (
-    <Panel title="Activity">
-      {calls === null ? (
-        <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-          Loading…
-        </p>
-      ) : calls.length ? (
-        <ul className="list-rows">
-          {calls.map((c) => {
+    <Section label="Activity" icon={ClockCounterClockwiseIcon}>
+      <Group>
+        {calls === null ? (
+          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">Loading…</p>
+        ) : calls.length ? (
+          calls.map((c) => {
             const target = callTarget(s, c.args);
             return (
-              <li key={c.id} className="flex items-start gap-3 px-4 py-2.5">
-                {c.ok ? (
-                  <CheckCircleIcon
-                    size={15}
-                    weight="fill"
-                    className="mt-0.5 shrink-0 text-success"
-                    aria-label="Succeeded"
-                  />
-                ) : (
-                  <XCircleIcon
-                    size={15}
-                    weight="fill"
-                    className="mt-0.5 shrink-0 text-destructive"
-                    aria-label="Failed"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px]">
-                    <LabelRow>
-                      <span className="font-medium">{toolLabel(c.tool)}</span>
-                      {target.map(([text, mono], i) => (
-                        <Badge key={i} mono={mono}>
-                          {text}
-                        </Badge>
-                      ))}
-                    </LabelRow>
-                  </p>
-                  {c.error ? (
-                    <p className="mt-0.5 text-[12px] text-destructive">
-                      {c.error}
-                    </p>
-                  ) : null}
-                </div>
-                <span className="shrink-0 text-right text-[12px] text-muted-foreground">
-                  <LabelRow className="justify-end">
-                    {c.client}
-                    <Badge>{timeAgo(c.createdAt)}</Badge>
+              <Row
+                key={c.id}
+                bareIcon
+                iconNode={
+                  c.ok ? (
+                    <CheckCircleIcon size={16} weight="fill" className="text-success" aria-label="Succeeded" />
+                  ) : (
+                    <XCircleIcon size={16} weight="fill" className="text-destructive" aria-label="Failed" />
+                  )
+                }
+                title={
+                  <LabelRow>
+                    <span className="truncate">{toolLabel(c.tool)}</span>
+                    {target.map(([text, mono], i) => (
+                      <Badge key={i} mono={mono}>
+                        {text}
+                      </Badge>
+                    ))}
                   </LabelRow>
-                  <span className="block font-mono text-[11px] text-muted-foreground/70">
-                    {c.durationMs < 1000
-                      ? `${c.durationMs} ms`
-                      : `${(c.durationMs / 1000).toFixed(1)} s`}
+                }
+                subtitle={c.error ? <span className="whitespace-normal text-destructive">{c.error}</span> : undefined}
+                right={
+                  <span className="text-right text-[12px] text-muted-foreground">
+                    <LabelRow className="justify-end">
+                      {c.client}
+                      <Badge>{timeAgo(c.createdAt)}</Badge>
+                    </LabelRow>
+                    <span className="block font-mono text-[11px] text-muted-foreground/70">
+                      {c.durationMs < 1000 ? `${c.durationMs} ms` : `${(c.durationMs / 1000).toFixed(1)} s`}
+                    </span>
                   </span>
-                </span>
-              </li>
+                }
+              />
             );
-          })}
-        </ul>
-      ) : (
-        <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-          No calls yet. What your assistants do shows up here.
-        </p>
-      )}
-    </Panel>
+          })
+        ) : (
+          <Row icon={ClockCounterClockwiseIcon} title="No calls yet" subtitle="What your assistants do shows up here." />
+        )}
+      </Group>
+    </Section>
   );
 }
