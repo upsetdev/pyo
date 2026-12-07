@@ -65,6 +65,17 @@ export function InfraPage({ children }: { children: ReactNode }) {
   const clusters = clustersIn(s);
   const servers = clusters.flatMap((c) => serversOf(s, c.id));
   const offline = servers.filter((n) => n.status !== "ready").length;
+  // The servers' state as a status: green when all report, amber when some
+  // don't, red when none does.
+  const state: { tone: Tone; label: string } = !servers.length
+    ? clusters.some((c) => c.status === "pending")
+      ? { tone: "progress", label: "Connecting" }
+      : { tone: "neutral", label: "No servers yet" }
+    : !offline
+      ? { tone: "success", label: "All online" }
+      : offline === servers.length
+        ? { tone: "danger", label: servers.length === 1 ? "Offline" : "All offline" }
+        : { tone: "warning", label: `${offline} offline` };
   return (
     <GroupedPage
       wide
@@ -73,14 +84,9 @@ export function InfraPage({ children }: { children: ReactNode }) {
         clusters.length ? (
           <LabelRow>
             {`${plural(servers.length, "server")} in ${plural(clusters.length, "cluster")}`}
-            <Badge>
-              {!servers.length
-                ? clusters.some((c) => c.status === "pending")
-                  ? "connecting"
-                  : "no servers yet"
-                : offline
-                  ? `${offline} offline`
-                  : "all online"}
+            <Badge tone={state.tone}>
+              <Dot tone={state.tone} />
+              {state.label}
             </Badge>
           </LabelRow>
         ) : undefined
