@@ -89,7 +89,6 @@ function ServersPage() {
   const attention = allServers.filter((n) => serverState(n).label).length;
   const gpuServers = allServers.filter((n) => n.gpuStatus).length;
   const cols = gpuServers ? COLS_GPU : COLS;
-  const offline = allServers.filter((n) => n.status !== "ready").length;
 
   const ql = q.trim().toLowerCase();
   const groups = clusters
@@ -124,36 +123,9 @@ function ServersPage() {
           : a.c.name.localeCompare(b.c.name),
     );
 
-  // Outlined in the header (the top bar's New is the primary); filled when
-  // it's the only thing to do, in the empty state.
-  const add = (variant: "primary" | "secondary" = "secondary") => (
-    <ButtonLink href="/clusters/new" size="sm" variant={variant}>
-      <PlusIcon size={13} weight="bold" /> Add cluster
-    </ButtonLink>
-  );
 
   return (
-    <InfraPage
-      actions={add()}
-      description={
-        clusters.length
-          ? (
-              <LabelRow>
-                {`${plural(allServers.length, "server")} in ${plural(clusters.length, "cluster")}`}
-                <Badge>
-                  {!allServers.length
-                    ? clusters.some((c) => c.status === "pending")
-                      ? "connecting"
-                      : "no servers yet"
-                    : offline
-                      ? `${offline} offline`
-                      : "all online"}
-                </Badge>
-              </LabelRow>
-            )
-          : undefined
-      }
-    >
+    <InfraPage>
       {clusters.length ? (
         <div className="space-y-2">
           <FilterBar
@@ -415,7 +387,12 @@ function ServersPage() {
             icon={HardDrivesIcon}
             title="No servers yet"
             description="Connect one to start deploying."
-            action={add("primary")}
+            action={
+              // Filled here: it's the only thing to do.
+              <ButtonLink href="/clusters/new" size="sm">
+                <PlusIcon size={13} weight="bold" /> Add cluster
+              </ButtonLink>
+            }
           />
         </Panel>
       )}

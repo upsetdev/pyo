@@ -8,6 +8,7 @@ import {
   StackIcon,
   TrashIcon,
   WrenchIcon,
+  PlusIcon,
 } from "@phosphor-icons/react";
 import { Dialog } from "~/components/ui/Dialog";
 import { Flag } from "~/components/ui/Flag";
@@ -23,7 +24,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Badge, Dot, downLabel, LabelRow, type Tone, WorkloadStatusBadge } from "~/components/ui/Badge";
 import { Tags } from "~/components/ui/TagInput";
 import { Tooltip } from "~/components/ui/Tooltip";
-import { Button } from "~/components/ui/Button";
+import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented } from "~/components/ui/Field";
 import { FilterBar } from "~/components/ui/FilterBar";
@@ -38,7 +39,7 @@ import {
   Th,
   Tr,
 } from "~/components/ui/Table";
-import { cpu, gpuProblem, gpuReason, gpuText, mem } from "~/lib/pyo/format";
+import { cpu, gpuProblem, gpuReason, gpuText, mem, plural } from "~/lib/pyo/format";
 import {
   api,
   type PyoState,
@@ -47,23 +48,50 @@ import {
   serverHref,
   serviceParams,
   usePyo,
+  clustersIn,
+  serversOf,
 } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { ClusterServer, Workload, WorkloadStatus } from "~/lib/pyo/types";
 import { EntityLink } from "./common";
 import { currentSlug } from "~/lib/pyo/paths";
 
-export function InfraPage({
-  actions,
-  description,
-  children,
-}: {
-  actions?: ReactNode;
-  description?: ReactNode;
-  children: ReactNode;
-}) {
+/**
+ * The Clusters section's page, the same on each of its tabs: the title,
+ * how many servers and whether they're online, and Add cluster.
+ */
+export function InfraPage({ children }: { children: ReactNode }) {
+  const s = usePyo();
+  const clusters = clustersIn(s);
+  const servers = clusters.flatMap((c) => serversOf(s, c.id));
+  const offline = servers.filter((n) => n.status !== "ready").length;
   return (
-    <GroupedPage wide title="Clusters" subtitle={description} actions={actions}>
+    <GroupedPage
+      wide
+      title="Clusters"
+      subtitle={
+        clusters.length ? (
+          <LabelRow>
+            {`${plural(servers.length, "server")} in ${plural(clusters.length, "cluster")}`}
+            <Badge>
+              {!servers.length
+                ? clusters.some((c) => c.status === "pending")
+                  ? "connecting"
+                  : "no servers yet"
+                : offline
+                  ? `${offline} offline`
+                  : "all online"}
+            </Badge>
+          </LabelRow>
+        ) : undefined
+      }
+      actions={
+        // Outlined (the top bar's New is the primary).
+        <ButtonLink href="/clusters/new" size="sm" variant="secondary">
+          <PlusIcon size={13} weight="bold" /> Add cluster
+        </ButtonLink>
+      }
+    >
       <RouteTabs
         label="Infrastructure sections"
         tabs={[
