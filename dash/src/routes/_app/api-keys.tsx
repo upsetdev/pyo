@@ -15,8 +15,8 @@ export const Route = createFileRoute("/_app/api-keys")({
           title="API keys"
           description="For scripts and CI. A key acts as you."
         />
-        <CliInstallPanel />
         <ApiTokensPanel />
+        <CliInstallPanel />
       </Page>
     </AppShell>
   ),
