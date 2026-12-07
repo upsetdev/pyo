@@ -4,7 +4,6 @@ import {
   PlusIcon,
   RocketLaunchIcon,
   GearSixIcon,
-  StackIcon,
   WarningIcon,
   ScrollIcon,
   TrashIcon,
@@ -163,7 +162,7 @@ function ProjectOverview() {
   const q = query.trim();
   return (
     <div className="space-y-7">
-      <Section label={<TitleCount n={total}>Services</TitleCount>} icon={StackIcon}>
+      <Section>
         <FilterBar
           search={
             total > 3

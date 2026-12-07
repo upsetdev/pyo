@@ -677,43 +677,43 @@ export function WorkloadTable({
   );
   return (
     <div className="space-y-2">
-      <Panel>
-        <FilterBar
-          attached
-          search={{
-            value: q,
-            onChange: setQ,
-            label: system ? "Search system workloads" : "Search workloads by name or project",
-          }}
-          filtering={!!query || (!system && kind !== "all")}
-          onClear={() => {
-            setQ("");
-            setKind("all");
-          }}
-        >
-          <Segmented
-            label="Show"
-            size="toolbar"
-            value={scope}
-            onChange={setScope}
-            options={[
-              { value: "services", label: "Services" },
-              { value: "system", label: "System" },
+      <FilterBar
+        search={{
+          value: q,
+          onChange: setQ,
+          label: system ? "Search system workloads" : "Search workloads by name or project",
+          shortcut: "/",
+        }}
+        filtering={!!query || (!system && kind !== "all")}
+        onClear={() => {
+          setQ("");
+          setKind("all");
+        }}
+      >
+        <Segmented
+          label="Show"
+          size="toolbar"
+          value={scope}
+          onChange={setScope}
+          options={[
+            { value: "services", label: "Services" },
+            { value: "system", label: "System" },
+          ]}
+        />
+        {system ? null : (
+          <FilterChip
+            icon={StackIcon}
+            name="Kind"
+            items={[
+              { value: "all", label: "All kinds" },
+              ...KINDS.map((k) => ({ value: k, label: k })),
             ]}
+            value={kind}
+            onChange={setKind}
           />
-          {system ? null : (
-            <FilterChip
-              icon={StackIcon}
-              name="Kind"
-              items={[
-                { value: "all", label: "All kinds" },
-                ...KINDS.map((k) => ({ value: k, label: k })),
-              ]}
-              value={kind}
-              onChange={setKind}
-            />
-          )}
-        </FilterBar>
+        )}
+      </FilterBar>
+      <Panel>
         {rows.length ? (
           <Table>
             <thead>
