@@ -195,7 +195,9 @@ export function Tabs<T extends string>({
       <div
         ref={scroller}
         onScroll={clip}
-        className={`scrollbar-none min-w-0 overflow-x-auto ${big ? "max-sm:flex-1" : ""} ${seg ? `${big ? "rounded-[18px]" : pill ? "rounded-full" : "rounded-lg"} bg-foreground/[0.05]` : "flex-1"}`}
+        // Sideways only: with overflow-x alone, overflow-y is auto too, and a
+        // finger could drag the row up and down.
+        className={`scrollbar-none min-w-0 overflow-x-auto overflow-y-hidden ${big ? "max-sm:flex-1" : ""} ${seg ? `${big ? "rounded-[18px]" : pill ? "rounded-full" : "rounded-lg"} bg-foreground/[0.05]` : "flex-1"}`}
         style={
           edges.left || edges.right
             ? {
