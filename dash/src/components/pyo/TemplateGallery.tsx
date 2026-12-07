@@ -275,9 +275,6 @@ function CategoryNav({
 }) {
   return (
     <nav aria-label="Template categories" className="hidden md:block">
-      <p className="mb-3 px-2.5 text-[12px] font-medium text-muted-foreground/70">
-        Categories
-      </p>
       <ul className="space-y-1">
         {categories.map((c) => {
           const on = value === c.value;
