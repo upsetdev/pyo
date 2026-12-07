@@ -626,15 +626,14 @@ export function GeneralFields({
           <p className="text-[11.5px] text-destructive" data-error>
             {err(errors, "name") ?? err(errors, "projectId")}
           </p>
-        ) : (
+        ) : typeof fixedProject === "string" || !project?.isNew ? (
+          // A new project needs no line: the picker says "new".
           <p className="text-[12px] text-muted-foreground">
             {typeof fixedProject === "string"
               ? "A new project. Rename it in the header."
-              : project?.isNew
-              ? "Gets its own project."
               : "Other services in this project can reach it by name."}
           </p>
-        )}
+        ) : null}
       </div>
 
       ) : null}
