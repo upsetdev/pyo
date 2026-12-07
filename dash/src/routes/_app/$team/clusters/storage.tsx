@@ -18,52 +18,59 @@ type Attached = "all" | "attached" | "detached";
 
 function StoragePage() {
   const s = usePyo();
+  const [q, setQ] = useState("");
   const [cluster, setCluster] = useState("");
   const [attached, setAttached] = useState<Attached>("all");
   const all = volumesIn(s);
   const clusters = clustersIn(s).filter((c) =>
     all.some((v) => v.clusterId === c.id),
   );
+  const needle = q.trim().toLowerCase();
   const volumes = all.filter(
     (v) =>
       (!cluster || v.clusterId === cluster) &&
-      (attached === "all" || !!v.serviceId === (attached === "attached")),
+      (attached === "all" || !!v.serviceId === (attached === "attached")) &&
+      (!needle ||
+        v.name.toLowerCase().includes(needle) ||
+        (s.services.find((a) => a.id === v.serviceId)?.name ?? "").toLowerCase().includes(needle) ||
+        (s.projects.find((p) => p.id === v.projectId)?.name ?? "").toLowerCase().includes(needle)),
   );
   return (
     <InfraPage>
       <div className="space-y-2">
-        <Panel>
-          {all.length ? (
-            <FilterBar
-              attached
-              filtering={!!cluster || attached !== "all"}
-              onClear={() => {
-                setCluster("");
-                setAttached("all");
-              }}
-            >
-              {clusters.length > 1 ? (
-                <FilterChip
-                  icon={TreeStructureIcon}
-                  name="Cluster"
-                  items={[{ value: "", label: "All clusters" }, ...clusters.map((c) => ({ value: c.id, label: c.name }))]}
-                  value={cluster}
-                  onChange={setCluster}
-                />
-              ) : null}
+        {all.length ? (
+          <FilterBar
+            search={{ value: q, onChange: setQ, label: "Search volumes by name, service or project", shortcut: "/" }}
+            filtering={!!needle || !!cluster || attached !== "all"}
+            onClear={() => {
+              setQ("");
+              setCluster("");
+              setAttached("all");
+            }}
+          >
+            {clusters.length > 1 ? (
               <FilterChip
-                icon={PlugsConnectedIcon}
-                name="Attached"
-                items={[
-                  { value: "all", label: "All volumes" },
-                  { value: "attached", label: "To a service" },
-                  { value: "detached", label: "Not attached" },
-                ]}
-                value={attached}
-                onChange={(v) => setAttached(v as Attached)}
+                icon={TreeStructureIcon}
+                name="Cluster"
+                items={[{ value: "", label: "All clusters" }, ...clusters.map((c) => ({ value: c.id, label: c.name }))]}
+                value={cluster}
+                onChange={setCluster}
               />
-            </FilterBar>
-          ) : null}
+            ) : null}
+            <FilterChip
+              icon={PlugsConnectedIcon}
+              name="Attached"
+              items={[
+                { value: "all", label: "All volumes" },
+                { value: "attached", label: "To a service" },
+                { value: "detached", label: "Not attached" },
+              ]}
+              value={attached}
+              onChange={(v) => setAttached(v as Attached)}
+            />
+          </FilterBar>
+        ) : null}
+        <Panel>
           {all.length && !volumes.length ? (
             <EmptyState compact title="No volumes match" />
           ) : (
