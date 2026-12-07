@@ -1,8 +1,14 @@
 import {
   CheckCircleIcon,
+  ClockIcon,
   KeyIcon,
   PlugsConnectedIcon,
+  PlusCircleIcon,
+  ShieldCheckIcon,
+  TerminalWindowIcon,
+  TextAaIcon,
   TrashIcon,
+  UsersThreeIcon,
   XCircleIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
@@ -10,7 +16,9 @@ import { fetchMcpCalls, type McpCall } from "~/lib/pyo/backend";
 import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Segmented } from "~/components/ui/Field";
+import { Input, Segmented } from "~/components/ui/Field";
+import { Group, Row, Section } from "~/components/ui/Grouped";
+import { StatusNote } from "~/components/ui/StatusNote";
 import { Select } from "~/components/ui/Select";
 import { Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
@@ -24,6 +32,9 @@ import type { ApiKeyAccess, ApiToken, OAuthGrant } from "~/lib/pyo/types";
 // permissions in every team: API keys for scripts calling the REST API, and
 // AI assistants over MCP, which sign in with OAuth (you approve them in the
 // browser; no key to paste).
+
+/** A field on a row's right, as on the settings pages. */
+const FIELD = "!h-8 w-56 !text-[12.5px]";
 
 function Snippet({ value }: { value: string }) {
   return (
@@ -106,54 +117,54 @@ export function ApiTokensPanel() {
   const cli = `export PYO_URL=${baseUrl(s.email?.publicUrl)}\nexport PYO_API_KEY=${key}\npyo whoami`;
 
   return (
-    <Panel>
-      {s.apiTokens.length ? (
-        <ul className="list-rows">
-          {s.apiTokens.map((t) => (
-            <li key={t.id} className="flex items-center gap-3 px-4 py-3">
-              <KeyIcon size={15} className="shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-medium">{t.name}</p>
-                <p className="mt-0.5 text-[12px] text-muted-foreground">
+    <>
+      <Section label="Your keys" icon={KeyIcon}>
+        {fresh ? (
+          <StatusNote
+            tone="success"
+            icon={<CheckCircleIcon size={15} weight="fill" />}
+            title="Your new key"
+            label="New key"
+          >
+            <p>Copy it now. It isn't shown again.</p>
+            <div className="mt-2">
+              <Snippet value={fresh} />
+            </div>
+          </StatusNote>
+        ) : null}
+        <Group>
+          {s.apiTokens.length ? (
+            s.apiTokens.map((t) => (
+              <Row
+                key={t.id}
+                icon={KeyIcon}
+                title={t.name}
+                subtitle={
                   <LabelRow>
                     <span className="font-mono">{t.prefix}…</span>
                     {scope(t).map((x, i) => (
                       <Badge key={i}>{x}</Badge>
                     ))}
                     <Badge>created {timeAgo(t.createdAt)}</Badge>
-                    <Badge>
-                      {t.lastUsedAt
-                        ? `used ${timeAgo(t.lastUsedAt)}`
-                        : "never used"}
-                    </Badge>
+                    <Badge>{t.lastUsedAt ? `used ${timeAgo(t.lastUsedAt)}` : "never used"}</Badge>
                     <Badge tone={keyExpiry(t).tone}>{keyExpiry(t).text}</Badge>
                   </LabelRow>
-                </p>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Revoke ${t.name}`}
-                onClick={() => setRevoking(t)}
-              >
-                <TrashIcon size={14} />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {fresh ? (
-        <div className="space-y-2 border-t border-border bg-muted/30 px-4 py-3 first:border-t-0">
-          <p className="text-[12.5px] font-medium">
-            Your new key. Copy it now. It isn't shown again.
-          </p>
-          <Snippet value={fresh} />
-        </div>
-      ) : null}
+                }
+                right={
+                  <Button variant="ghost" size="icon" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
+                    <TrashIcon size={14} />
+                  </Button>
+                }
+              />
+            ))
+          ) : (
+            <Row icon={KeyIcon} title="No keys yet" subtitle="Create one below." />
+          )}
+        </Group>
+      </Section>
 
       <form
-        className="space-y-4 border-t border-border p-4 first:border-t-0"
+        noValidate
         onSubmit={async (e) => {
           e.preventDefault();
           if (!name.trim() || creating) return;
@@ -162,8 +173,7 @@ export function ApiTokensPanel() {
             name: name.trim(),
             access,
             teamIds: team === "all" ? null : [team],
-            expiresInDays:
-              expiry === "never" ? null : (Number(expiry) as 30 | 90 | 365),
+            expiresInDays: expiry === "never" ? null : (Number(expiry) as 30 | 90 | 365),
           });
           setCreating(false);
           if (!r) return;
@@ -175,68 +185,89 @@ export function ApiTokensPanel() {
           });
         }}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name">
-            {(p) => (
-              <Input
-                {...p}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. GitHub Actions"
-                maxLength={60}
-              />
-            )}
-          </Field>
-          <Field label="Teams">
-            {(p) => (
-              <Select
-                {...p}
-                value={team}
-                onChange={(e) => setTeam(e.target.value)}
-              >
-                <option value="all">All teams</option>
-                {s.teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-        </div>
-        <div className="space-y-1.5">
-          <Segmented
-            label="Access"
-            value={access}
-            onChange={setAccess}
-            options={ACCESS.filter((a) => a.value !== "sandboxes" || sandboxes || access === "sandboxes").map(({ value, label }) => ({ value, label }))}
-          />
-          <p className="text-[12px] text-muted-foreground">
-            {ACCESS.find((a) => a.value === access)!.hint}
-          </p>
-        </div>
-        <Field label="Expires">
-          {() => (
-            <Segmented
-              label="Expires"
-              value={expiry}
-              onChange={setExpiry}
-              options={EXPIRY.map(({ value, label }) => ({ value, label }))}
+        <Section label="New key" icon={PlusCircleIcon}>
+          <Group>
+            <Row
+              icon={TextAaIcon}
+              title="Name"
+              subtitle="What it's for."
+              right={
+                <Input
+                  aria-label="Name"
+                  className={FIELD}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="GitHub Actions"
+                  maxLength={60}
+                />
+              }
             />
-          )}
-        </Field>
-        <div className="flex justify-end">
-          <Button type="submit" size="sm" disabled={!name.trim() || creating}>
-            {creating ? "Creating…" : "Create key"}
-          </Button>
-        </div>
+            <Row
+              icon={UsersThreeIcon}
+              title="Teams"
+              subtitle="Where the key works."
+              right={
+                <Select aria-label="Teams" className="w-56" value={team} onChange={(e) => setTeam(e.target.value)}>
+                  <option value="all">All teams</option>
+                  {s.teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
+            <Row
+              icon={ShieldCheckIcon}
+              title="Access"
+              subtitle={<span className="whitespace-normal">{ACCESS.find((a) => a.value === access)!.hint}</span>}
+              right={
+                <Select
+                  aria-label="Access"
+                  className="w-56"
+                  value={access}
+                  onChange={(e) => setAccess(e.target.value as ApiKeyAccess)}
+                >
+                  {ACCESS.filter((a) => a.value !== "sandboxes" || sandboxes || access === "sandboxes").map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
+            <Row
+              icon={ClockIcon}
+              title="Expires"
+              subtitle={expiry === "never" ? "Works until you revoke it." : "Stops working after this long."}
+              right={
+                <Select
+                  aria-label="Expires"
+                  className="w-56"
+                  value={expiry}
+                  onChange={(e) => setExpiry(e.target.value as Expiry)}
+                >
+                  {EXPIRY.map((x) => (
+                    <option key={x.value} value={x.value}>
+                      {x.label}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
+          </Group>
+          <div className="flex justify-end px-1 pt-1">
+            <Button type="submit" size="sm" disabled={!name.trim() || creating}>
+              {creating ? "Creating" : "Create key"}
+            </Button>
+          </div>
+        </Section>
       </form>
 
-      <div className="space-y-2 border-t border-border px-4 py-4">
-        <p className="text-[13px] font-medium">Try it</p>
+      <Section label="Try it" icon={TerminalWindowIcon}>
         <Snippet value={example} />
         <Snippet value={cli} />
-      </div>
+      </Section>
 
       <ConfirmDialog
         open={!!revoking}
@@ -251,7 +282,7 @@ export function ApiTokensPanel() {
           if (fresh) setFresh(null);
         }}
       />
-    </Panel>
+    </>
   );
 }
 
