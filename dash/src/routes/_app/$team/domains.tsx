@@ -4,7 +4,6 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DomainKind, DomainLock, DomainMark, DomainNote } from "~/components/pyo/DomainState";
 import { TimeAgo } from "~/components/pyo/common";
-import { CARD_HOVER, useStoredView, ViewToggle } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
 import { Badge, LabelRow, TitleCount } from "~/components/ui/Badge";
 import { FilterBar } from "~/components/ui/FilterBar";
@@ -25,8 +24,9 @@ import type { Application, Domain, Project } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
 
 // Every hostname the team serves, with where it goes and its requests over
-// the last day. Laid out as the projects page is: one bar (search, filter,
-// sort, view), then rows or cards. Opening one shows its routes, redirects and
+// the last day, a row each. The projects page's bar (search, filter, sort)
+// sits above the table. There is no grid view: a hostname reads best in a
+// row. Opening one shows its routes, redirects and
 // headers. Add one here (picking its service) or on the service.
 const SORTS = {
   domain: "Domain",
@@ -49,8 +49,6 @@ function Domains() {
   const [sort, setSort] = useState<"domain" | "newest" | "service" | "attention">(
     "domain",
   );
-  // The table first: a hostname reads best in a row.
-  const [view, setView] = useStoredView("pyo:domains-view", "list");
   const rows = useMemo(
     () =>
       hostsOf(s).map((h) => ({
@@ -111,7 +109,6 @@ function Domains() {
               setFilter("all");
             }}
             sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
-            right={<ViewToggle value={view} onChange={setView} />}
           >
             {waiting || filter !== "all" ? (
               <FilterChip
@@ -137,12 +134,6 @@ function Domains() {
                 setFilter("all");
               }}
             />
-          ) : view === "grid" ? (
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {shown.map((r) => (
-                <DomainCard key={r.h.hostname} r={r} hostname={r.h.hostname} traffic={traffic} />
-              ))}
-            </div>
           ) : (
             <Panel>
               <Table fluid>
@@ -240,53 +231,6 @@ type Row = {
   project?: Project;
   services: string[];
 };
-
-/** A hostname as a card, laid out as a project's: its name and traffic, then where it goes and when it was added. */
-function DomainCard({
-  r,
-  hostname,
-  traffic,
-}: {
-  r: Row;
-  hostname: string;
-  traffic: ReturnType<typeof useDomainTraffic>;
-}) {
-  const s = usePyo();
-  const notDeployed = !r.a.currentDeploymentId;
-  return (
-    <article
-      className={`group/card relative flex min-w-0 flex-col rounded-xl border border-frame-border bg-muted p-5 ${CARD_HOVER} has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40`}
-    >
-      <h3 className="flex min-w-0 items-center gap-2 text-[14px] font-semibold">
-        <DomainLock d={r.d} certs={s.certificates} notDeployed={notDeployed} />
-        {/* The link covers the card; the service's link sits above it. */}
-        <Link
-          to="/$team/domains/$hostname"
-          params={{ team: currentSlug(), hostname }}
-          className="min-w-0 truncate after:absolute after:inset-0 after:rounded-xl focus:outline-none"
-        >
-          {r.d.hostname}
-        </Link>
-      </h3>
-      <p className="mt-1.5 flex min-h-5 flex-wrap items-center gap-1.5">
-        <DomainNote d={r.d} certs={s.certificates} notDeployed={notDeployed} />
-        <DomainMark d={r.d} clusterId={r.a.clusterId} />
-        <DomainKind hostname={r.d.hostname} />
-      </p>
-      <div className="mt-6">
-        <Traffic hostname={hostname} loading={traffic.loading} byHost={traffic.byHost} />
-      </div>
-      <p className="mt-auto flex min-w-0 items-center justify-between gap-3 pt-6 text-[12.5px] text-muted-foreground">
-        <span className="relative z-10 min-w-0 truncate">
-          <RoutedTo {...r} />
-        </span>
-        <span className="shrink-0">
-          <TimeAgo at={r.d.createdAt} />
-        </span>
-      </p>
-    </article>
-  );
-}
 
 /** Where a hostname goes: its service and project, several services, or a redirect. */
 function RoutedTo({ d, a, project, services }: Row) {

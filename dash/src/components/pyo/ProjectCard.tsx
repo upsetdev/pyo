@@ -680,13 +680,12 @@ export function DeployingStatus({ serviceId }: { serviceId: string }) {
 export type View = "grid" | "list";
 
 /** Grid or list, remembered per page in localStorage. */
-/** The grid or list choice, kept per page. `fallback`: what shows before anyone chose. */
-export function useStoredView(key: string, fallback: View = "grid"): [View, (v: View) => void] {
+export function useStoredView(key: string): [View, (v: View) => void] {
   const [view, setView] = useState<View>(() => {
     try {
-      return (localStorage.getItem(key) as View) || fallback;
+      return (localStorage.getItem(key) as View) || "grid";
     } catch {
-      return fallback;
+      return "grid";
     }
   });
   const persist = (v: View) => {
