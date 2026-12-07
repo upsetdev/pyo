@@ -427,8 +427,8 @@ export function LogoTile({ icon }: { icon: Parameters<typeof BrandMark>[0]["icon
 }
 
 /**
- * One part of the checkout: a header row (icon, title, what it's set to or
- * "Optional", a problem badge) over its fields. With `onToggle` the header
+ * One part of the checkout: a header row (icon, title, what it's set to
+ * while closed, "Optional", a problem badge) over its fields. With `onToggle` the header
  * opens and closes it.
  */
 export function Block({
@@ -468,7 +468,8 @@ export function Block({
           <span className="truncate text-[13.5px] font-medium">{title}</span>
           {optional && !error ? <Badge>Optional</Badge> : null}
         </span>
-        {description ? (
+        {/* What it's set to, only while its fields are closed: open, they say it themselves. */}
+        {description && !(open && children) ? (
           <span className="block truncate text-[12.5px] text-muted-foreground">{description}</span>
         ) : null}
       </span>
