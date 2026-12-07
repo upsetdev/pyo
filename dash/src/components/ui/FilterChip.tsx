@@ -1,4 +1,4 @@
-import { CaretDownIcon, CheckIcon, SortAscendingIcon, type Icon } from "@phosphor-icons/react";
+import { CaretDownIcon, CheckIcon, ClockIcon, SortAscendingIcon, type Icon } from "@phosphor-icons/react";
 import { createContext, useContext } from "react";
 import { Menu } from "~/components/ui/Menu";
 
@@ -93,6 +93,38 @@ export function SortChip<K extends string>({
       items={(Object.entries(options) as [K, string][]).map(([v, label]) => ({ value: v, label }))}
       value={value}
       onChange={(v) => onChange(v as K)}
+    />
+  );
+}
+
+const RANGE_LABEL: Record<string, string> = {
+  "1h": "Last hour",
+  "24h": "Last 24 hours",
+  "7d": "Last 7 days",
+  "30d": "Last 30 days",
+};
+
+/**
+ * How far back a chart looks, as a chip that shows the chosen range. It
+ * sits at the top right of the section it changes.
+ */
+export function RangeChip<R extends string>({
+  value,
+  onChange,
+  ranges,
+}: {
+  value: R;
+  onChange: (r: R) => void;
+  /** "1h", "24h", "7d", "30d": the ones this chart has. */
+  ranges: readonly R[];
+}) {
+  return (
+    <FilterChip
+      icon={ClockIcon}
+      menuLabel="Time range"
+      items={ranges.map((r) => ({ value: r, label: RANGE_LABEL[r] ?? r }))}
+      value={value}
+      onChange={(r) => onChange(r as R)}
     />
   );
 }

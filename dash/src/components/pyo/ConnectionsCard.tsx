@@ -3,7 +3,7 @@ import { StatTab } from "~/components/ui/Stat";
 import { useState } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { TimeSeriesChart } from "~/components/charts/Charts";
-import { Segmented } from "~/components/ui/Field";
+import { RangeChip } from "~/components/ui/FilterChip";
 import { Flag } from "~/components/ui/Flag";
 import { Layered } from "~/components/ui/Layered";
 import { Skeleton } from "~/components/ui/Panel";
@@ -88,13 +88,7 @@ export function ConnectionsCard({ app }: { app: Application }) {
       description="Counted when a connection closes."
       action={
         proxied.length ? (
-          <Segmented
-            label="Time range"
-            size="xs"
-            value={range}
-            onChange={setRange}
-            options={RANGES.map((r) => ({ value: r, label: r }))}
-          />
+          <RangeChip value={range} onChange={setRange} ranges={RANGES} />
         ) : null
       }
     >

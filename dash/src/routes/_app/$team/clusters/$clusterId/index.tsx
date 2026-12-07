@@ -5,7 +5,6 @@ import {
   ArrowsClockwiseIcon,
   ChartLineUpIcon,
   ClockCounterClockwiseIcon,
-  ClockIcon,
   GraphicsCardIcon,
 } from "@phosphor-icons/react";
 import { ClusterCommandDialog } from "~/components/pyo/AgentInstall";
@@ -15,7 +14,7 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ActivityRows } from "~/components/pyo/widgets";
 import { PlaceFlags } from "~/components/ui/Flag";
-import { FilterChip } from "~/components/ui/FilterChip";
+import { RangeChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
 import { Callout } from "~/components/ui/Panel";
 import { placesOf } from "~/lib/pyo/location";
@@ -33,19 +32,14 @@ export const Route = createFileRoute("/_app/$team/clusters/$clusterId/")({
   component: ClusterOverview,
 });
 
-const RANGES = [
-  { value: "1h", label: "Last hour" },
-  { value: "24h", label: "Last 24 hours" },
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-];
+const RANGES = ["1h", "24h", "7d", "30d"] as const;
 
 // A cluster at a glance: its health, then CPU, memory and pods over time
 // (from the samples Pyo keeps every minute), per server and per service.
 function ClusterOverview() {
   const { clusterId } = Route.useParams();
   const s = usePyo();
-  const [range, setRange] = useState("24h");
+  const [range, setRange] = useState<(typeof RANGES)[number]>("24h");
   const [showCommand, setShowCommand] = useState(false);
   const c = clusterByRef(s, clusterId);
   if (!c) return null;
@@ -155,7 +149,7 @@ function ClusterOverview() {
       <Section
         label="Usage"
         icon={ChartLineUpIcon}
-        actions={<FilterChip icon={ClockIcon} menuLabel="Time range" items={RANGES} value={range} onChange={setRange} />}
+        actions={<RangeChip value={range} onChange={setRange} ranges={RANGES} />}
       >
         {c.status === "unreachable" ? (
           <p className="px-1 text-[12.5px] text-muted-foreground">No new samples while unreachable.</p>
