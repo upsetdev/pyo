@@ -10,11 +10,12 @@ import {
   engineParts,
   sizeParts,
 } from "~/components/pyo/Databases";
-import { CARD_HOVER } from "~/components/pyo/ProjectCard";
+import { CARD_HOVER, useStoredView, ViewToggle } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
 import { Badge, Dot, LabelRow, TitleCount, Facts } from "~/components/ui/Badge";
 import { ButtonLink } from "~/components/ui/Button";
 import { FilterBar } from "~/components/ui/FilterBar";
+import { SortChip } from "~/components/ui/FilterChip";
 import { Group, GroupedPage } from "~/components/ui/Grouped";
 import { EmptyState, NoMatches } from "~/components/ui/Panel";
 import { plural } from "~/lib/pyo/format";
@@ -22,8 +23,17 @@ import { DB_SECTION, databaseHref, usePyo } from "~/lib/pyo/store";
 import type { Database } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
 
-// One engine's databases, as cards: the sidebar's Postgres, MySQL and KV
-// (/postgres, /mysql, /kv).
+// One engine's databases: the sidebar's Postgres, MySQL and KV (/postgres,
+// /mysql, /kv). Laid out as the projects page is: one bar (search, sort,
+// view), then cards or rows.
+
+type SortKey = "created" | "name" | "storage";
+const SORTS: Record<SortKey, string> = {
+  created: "Newest",
+  name: "Name",
+  storage: "Most storage",
+};
+
 export const databaseListRoute = (engine: Database["engine"]) => ({
   head: () => ({ meta: seo({ title: ENGINE_LABEL[engine] }) }),
   component: () => <DatabaseList engine={engine} />,
@@ -32,6 +42,9 @@ export const databaseListRoute = (engine: Database["engine"]) => ({
 function DatabaseList({ engine }: { engine: Database["engine"] }) {
   const s = usePyo();
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SortKey>("created");
+  // One choice for all three engines' pages.
+  const [view, setView] = useStoredView("pyo:databases-view");
   const title = ENGINE_LABEL[engine];
   const newHref = `/${DB_SECTION[engine]}/new`;
   const all = (s.databases ?? []).filter(
@@ -41,15 +54,23 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
     s.clusters.find((c) => c.id === id)?.name ?? "—";
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return all.filter(
-      (d) =>
-        !q ||
-        d.name.includes(q) ||
-        engineDetail(d).toLowerCase().includes(q) ||
-        cluster(d.clusterId).toLowerCase().includes(q),
-    );
+    return all
+      .filter(
+        (d) =>
+          !q ||
+          d.name.includes(q) ||
+          engineDetail(d).toLowerCase().includes(q) ||
+          cluster(d.clusterId).toLowerCase().includes(q),
+      )
+      .sort((a, b) =>
+        sort === "name"
+          ? a.name.localeCompare(b.name)
+          : sort === "storage"
+            ? b.storageGi - a.storageGi || a.name.localeCompare(b.name)
+            : b.createdAt - a.createdAt,
+      );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, query, s.clusters]);
+  }, [all, query, sort, s.clusters]);
 
   return (
     <GroupedPage
@@ -63,25 +84,32 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
     >
       {all.length ? (
         <div className="space-y-2">
-          {all.length > 1 ? (
-            <FilterBar
-              search={{ value: query, onChange: setQuery, label: "Search databases", shortcut: "/" }}
-              filtering={!!query.trim()}
+          <FilterBar
+            search={{ value: query, onChange: setQuery, label: "Search databases", shortcut: "/" }}
+            filtering={!!query.trim()}
+            onClear={() => setQuery("")}
+            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            right={<ViewToggle value={view} onChange={setView} />}
+          />
+          {!rows.length ? (
+            <NoMatches
+              query={query}
+              what="databases"
+              hint="Try another name or cluster."
               onClear={() => setQuery("")}
             />
-          ) : null}
-          {rows.length ? (
+          ) : view === "grid" ? (
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {rows.map((d) => (
                 <DatabaseCard key={d.id} d={d} cluster={cluster(d.clusterId)} />
               ))}
             </div>
           ) : (
-            <NoMatches
-              query={query}
-              what="databases"
-              onClear={() => setQuery("")}
-            />
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
+              {rows.map((d) => (
+                <DatabaseRow key={d.id} d={d} cluster={cluster(d.clusterId)} />
+              ))}
+            </ul>
           )}
         </div>
       ) : (
@@ -106,6 +134,51 @@ function DatabaseList({ engine }: { engine: Database["engine"] }) {
   );
 }
 
+/** A database as one row of the list view: the projects list's columns, with a database's facts. */
+function DatabaseRow({ d, cluster }: { d: Database; cluster: string }) {
+  const st = dbState(d);
+  const ready = d.status?.readyInstances ?? 0;
+  return (
+    <li className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 px-5 py-3.5 transition-colors hover:bg-accent/40 md:grid-cols-[minmax(0,1fr)_minmax(0,220px)_160px_140px]">
+      <div className="min-w-0">
+        <p className="flex min-w-0 items-center gap-2">
+          <AppLink
+            href={databaseHref(d.engine, d.id)}
+            className="truncate text-[14px] font-semibold after:absolute after:inset-0 focus:outline-none focus-visible:underline"
+          >
+            {d.name}
+          </AppLink>
+          <span title={st.label} className="inline-flex shrink-0">
+            <Dot tone={st.tone} className="h-2 w-2" />
+            <span className="sr-only">{st.label}</span>
+          </span>
+        </p>
+        <p className="truncate text-[13px] text-muted-foreground">
+          <Facts parts={engineParts(d)} />
+        </p>
+      </div>
+      <div className="hidden min-w-0 md:block">
+        <LabelRow className="text-[12.5px] text-muted-foreground">
+          <span className="truncate">{SIZES.find((x) => x.value === d.size)?.label ?? d.size}</span>
+          <Badge>{d.storageGi} GiB</Badge>
+          <Badge tone={d.instances > 1 ? "info" : "neutral"}>{d.instances > 1 ? "HA" : "Single"}</Badge>
+        </LabelRow>
+      </div>
+      <p className="hidden truncate text-[12.5px] text-muted-foreground md:block">
+        <LabelRow>
+          <span className="truncate">{cluster}</span>
+          <Badge>
+            {ready}/{d.instances} ready
+          </Badge>
+        </LabelRow>
+      </p>
+      <p className="truncate text-right text-[12.5px] text-muted-foreground">
+        Created <TimeAgo at={d.createdAt} />
+      </p>
+    </li>
+  );
+}
+
 function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
   const st = dbState(d);
   const EngineIcon = ENGINE_ICON[d.engine];
@@ -117,7 +190,7 @@ function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
       <div className="flex items-start gap-3">
         <span
           aria-hidden
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground"
         >
           <EngineIcon size={17} />
         </span>
@@ -157,7 +230,7 @@ function DatabaseCard({ d, cluster }: { d: Database; cluster: string }) {
           {ready}/{d.instances}
         </Item>
       </dl>
-      <p className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3 text-[12px] text-muted-foreground">
+      <p className="mt-auto flex items-center justify-between gap-2 border-t border-divider pt-3 text-[12px] text-muted-foreground">
         <span>
           {d.connections.length
             ? `${plural(d.connections.length, "service")} connected`
