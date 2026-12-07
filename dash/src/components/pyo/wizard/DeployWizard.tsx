@@ -4,12 +4,10 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   BracketsCurlyIcon,
-  CaretRightIcon,
   CpuIcon,
   MapPinIcon,
   SlidersHorizontalIcon,
   DatabaseIcon,
-  GitBranchIcon,
   GlobeIcon,
   PackageIcon,
   PlugsIcon,
@@ -456,7 +454,7 @@ export function ImportPanel({
       {kind === "git" ? (
         <form onSubmit={submitGit} noValidate className="space-y-3 p-5">
           {field(
-            <GitBranchIcon size={15} aria-hidden />,
+            <BrandMark icon={GIT_LOGO} size={15} tone="mono" />,
             <Input
               mono
               autoFocus={focusImport}
@@ -539,14 +537,14 @@ function StartScreen({
   return (
     <Page narrow>
       <div className="flex flex-col items-center pt-4 text-center">
-        <span className="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-primary shadow-sm">
+        <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-frame-border bg-muted text-primary">
           {cron ? (
             <TimerIcon size={26} weight="duotone" />
           ) : (
             <Logo showName={false} className="[&_svg]:h-7 [&_svg]:w-7" />
           )}
         </span>
-        <h1 className="mt-5 text-[26px] font-semibold tracking-tight">
+        <h1 className="mt-5 text-[24px] font-semibold leading-tight tracking-tight">
           {cron ? "Create a cron job" : "Deploy something new"}
         </h1>
         <p className="mt-1.5 text-[14px] text-muted-foreground">
@@ -776,10 +774,10 @@ function Configure({
           <ArrowLeftIcon size={13} /> Back
         </Button>
         <div className="mt-6 flex flex-col items-center text-center">
-          <span className="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card shadow-sm [&>*]:border-0 [&>*]:bg-transparent">
+          <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-frame-border bg-muted [&>*]:border-0 [&>*]:bg-transparent">
             {header.icon}
           </span>
-          <h1 className="mt-5 max-w-full truncate text-[24px] font-semibold tracking-tight">
+          <h1 className="mt-5 max-w-full truncate text-[24px] font-semibold leading-tight tracking-tight">
             Deploy {header.title}
           </h1>
           <p className="mt-1.5 max-w-md text-[14px] text-muted-foreground">
@@ -792,7 +790,7 @@ function Configure({
         <LinkedRepoNotes provider={link.provider} />
       ) : null}
 
-      <div ref={formRef} className="space-y-4">
+      <div ref={formRef} className="space-y-2">
         <Block
           id="general"
           icon={<ProjectIcon size={15} />}
@@ -831,7 +829,7 @@ function Configure({
             <div className="space-y-4">
               <TemplateFields d={d} set={set} errors={shown("general")} />
               {t.hints.length ? (
-                <ul className="space-y-1 border-t border-border pt-3 text-[12.5px] text-muted-foreground">
+                <ul className="space-y-1 border-t border-divider pt-3 text-[12.5px] text-muted-foreground">
                   {t.hints.map((h) => (
                     <li key={h}>{h}</li>
                   ))}
@@ -877,7 +875,7 @@ function Configure({
             )
           : null}
 
-        <div className="space-y-2 pt-2">
+        <div className="space-y-2">
           {rows.map(({ k, title, body, action, fixed }) => (
             <Block
               key={k}
@@ -896,7 +894,7 @@ function Configure({
           ))}
         </div>
 
-        <div className="pt-4">
+        <div className="pt-5">
           <DeploySummary
             d={d}
             sections={sections}
@@ -915,7 +913,7 @@ function Configure({
                 }}
               />
               <Button size="lg" className="h-12 w-full text-[15px]" disabled={creating} onClick={() => void deploy()}>
-                <RocketLaunchIcon size={17} weight="fill" /> {creating ? "Creating…" : "Deploy"}
+                <RocketLaunchIcon size={17} weight="fill" /> {creating ? "Creating" : "Deploy"}
                 {d.name && !creating ? ` ${d.name}` : ""}
               </Button>
               </>
@@ -942,68 +940,5 @@ function Configure({
         </div>
       </div>
     </Page>
-  );
-}
-
-
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-xl border border-frame-border bg-muted p-5">
-      <h2 className="mb-4 text-[15px] font-semibold">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-/** A row of the checkout: its title and what it's set to; click to change it. */
-function Fold({
-  id,
-  icon,
-  title,
-  summary,
-  open,
-  error,
-  onToggle,
-  children,
-}: {
-  id: string;
-  icon: ReactNode;
-  title: string;
-  summary: string;
-  open: boolean;
-  error?: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      id={`deploy-${id}`}
-      data-error={error || undefined}
-      className="scroll-mt-20"
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-accent/30"
-      >
-        <span
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${error ? "border-destructive/40 text-destructive" : "border-border text-muted-foreground"}`}
-        >
-          {icon}
-        </span>
-        <span className="text-[14px] font-medium">{title}</span>
-        <span
-          className={`ml-auto min-w-0 truncate text-[12.5px] ${error ? "text-destructive" : "text-muted-foreground"}`}
-        >
-          {error ? "Needs attention" : summary}
-        </span>
-        <CaretRightIcon
-          size={13}
-          className={`shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-90" : ""}`}
-        />
-      </button>
-      {open ? <div className="px-5 pb-5 pt-1">{children}</div> : null}
-    </section>
   );
 }

@@ -19,7 +19,7 @@ import {
   type Section,
 } from "~/lib/pyo/draft";
 import { cpu, describeCron, mem } from "~/lib/pyo/format";
-import { Badge, LabelRow } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { clustersIn, draftProject, usePyo } from "~/lib/pyo/store";
 import { locationLabel, placesOf } from "~/lib/pyo/location";
@@ -419,7 +419,7 @@ export function LogoTile({ icon }: { icon: Parameters<typeof BrandMark>[0]["icon
   return (
     <span
       aria-hidden
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-foreground/85"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent text-foreground/85"
     >
       <BrandMark icon={icon} size={20} />
     </span>
@@ -459,28 +459,24 @@ export function Block({
     <>
       <span
         aria-hidden
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${error ? "bg-destructive/10 text-destructive" : "bg-muted text-foreground/75"}`}
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${error ? "bg-destructive/10 text-destructive" : "bg-accent text-muted-foreground"}`}
       >
         {icon}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-[14px] font-semibold">{title}</span>
-          {optional && !error ? (
-            <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
-              Optional
-            </span>
-          ) : null}
+          <span className="truncate text-[13.5px] font-medium">{title}</span>
+          {optional && !error ? <Badge>Optional</Badge> : null}
         </span>
         {description ? (
           <span className="block truncate text-[12.5px] text-muted-foreground">{description}</span>
         ) : null}
       </span>
       {error ? (
-        <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 text-[11.5px] font-medium text-destructive">
-          <span className="h-1.5 w-1.5 rounded-full bg-destructive" aria-hidden />
+        <Badge tone="danger">
+          <Dot tone="danger" />
           Needs attention
-        </span>
+        </Badge>
       ) : null}
       {onToggle ? (
         <CaretRightIcon
@@ -504,17 +500,17 @@ export function Block({
             type="button"
             onClick={onToggle}
             aria-expanded={open}
-            className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/30"
+            className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-accent/60"
           >
             {head}
           </button>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3">{head}</div>
+          <div className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-3">{head}</div>
         )}
         {action ? <div className="shrink-0 pr-3">{action}</div> : null}
       </div>
       {open && children ? (
-        <div className="px-4 pb-4 pt-1">{children}</div>
+        <div className="border-t border-divider px-3.5 py-4">{children}</div>
       ) : null}
     </section>
   );
@@ -587,13 +583,13 @@ export function DeploySummary({
   ];
   return (
     <section aria-label="Summary" className={BLOCK}>
-      <div className="flex items-center gap-3 px-4 pb-1 pt-3">
+      <div className="flex items-center gap-3 border-b border-divider px-3.5 py-3">
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-semibold">Summary</span>
+          <span className="block text-[13.5px] font-medium">Summary</span>
           <span className="block text-[12.5px] text-muted-foreground">What Deploy creates</span>
         </span>
       </div>
-      <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 px-4 py-3 text-[13px]">
+      <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 px-3.5 py-2.5 text-[13px]">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="py-1.5 text-muted-foreground">{k}</dt>
@@ -602,7 +598,7 @@ export function DeploySummary({
         ))}
       </dl>
       {action || note ? (
-        <div className="space-y-2 bg-muted/50 px-4 py-4">
+        <div className="space-y-2 border-t border-divider px-3.5 py-4">
           {action}
           {note}
         </div>
