@@ -274,10 +274,10 @@ function CategoryNav({
 }) {
   return (
     <nav aria-label="Template categories" className="hidden md:block">
-      <p className="mb-2 px-2.5 text-[12px] font-medium text-muted-foreground/70">
+      <p className="mb-3 px-2.5 text-[12px] font-medium text-muted-foreground/70">
         Categories
       </p>
-      <ul className="space-y-0.5">
+      <ul className="space-y-1">
         {categories.map((c) => {
           const on = value === c.value;
           const Ico = c.icon;
@@ -287,7 +287,7 @@ function CategoryNav({
                 type="button"
                 aria-pressed={on}
                 onClick={() => onChange(c.value)}
-                className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13.5px] transition-colors ${
+                className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors ${
                   on
                     ? "bg-accent text-foreground"
                     : `text-muted-foreground hover:bg-accent/50 hover:text-foreground ${c.n ? "" : "opacity-45"}`
