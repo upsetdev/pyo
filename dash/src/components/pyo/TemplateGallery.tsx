@@ -154,7 +154,8 @@ export function TemplateGallery({
   };
 
   const body = (
-    <div className="space-y-2">
+    // The page has room: more air between the bar, the cards and the category list.
+    <div className={simple ? "space-y-2" : "space-y-3"}>
       {header}
       <FilterBar
         search={{ value: q, onChange: setQ, label: "Search templates" }}
@@ -192,7 +193,7 @@ export function TemplateGallery({
       <section aria-label="Templates">
         {shown.length ? (
           <div
-            className={`grid gap-1.5 sm:grid-cols-2 ${simple ? "" : "xl:grid-cols-3"}`}
+            className={`grid sm:grid-cols-2 ${simple ? "gap-1.5" : "gap-3 xl:grid-cols-3"}`}
           >
             {shown.map((t) => (
               <TemplateCard
@@ -233,7 +234,7 @@ export function TemplateGallery({
   );
   if (simple) return inLayer ? body : <Layered bare>{body}</Layered>;
   return (
-    <div className="grid items-start gap-6 md:grid-cols-[188px_minmax(0,1fr)]">
+    <div className="grid items-start gap-x-10 gap-y-6 md:grid-cols-[200px_minmax(0,1fr)]">
       <CategoryNav value={cat} onChange={setCat} categories={categories} />
       <Layered bare>{body}</Layered>
     </div>
