@@ -17,6 +17,7 @@ import {
   tunnelZoneFor,
   usePyo,
 } from "~/lib/pyo/store";
+import { tailscaleSetting } from "~/lib/pyo/tailnetState";
 import { toast } from "~/lib/pyo/toast";
 import type { Cluster, PathDomain, TrafficMode, TrafficPath } from "~/lib/pyo/types";
 
@@ -159,7 +160,10 @@ export function ClusterTraffic({ cluster: c }: { cluster: Cluster }) {
   const [ports, setPorts] = useState(true);
   const [restore, setRestore] = useState(true);
   const unavailable = paths.tunnel ? null : tunnelUnavailable(s, c);
-  const tailscale = !!teamTailscale(s)?.clusters.some((x) => x.id === c.id) || !!c.tailnet || !!c.tailscale;
+  const teamRow = teamTailscale(s)?.clusters.find((x) => x.id === c.id);
+  // Its servers keep their own Tailscale: names on the team's tailnet can't reach it.
+  const ownTailscale = !!teamRow && tailscaleSetting(teamRow) === "own";
+  const tailscale = !ownTailscale && (!!teamRow || !!c.tailnet || !!c.tailscale);
   const services = listedServices(s).filter((a) => a.clusterId === c.id);
   const hasPorts = services.some((a) => a.ports.some((p) => p.exposure === "loadbalancer"));
   const domains: (PathDomain & { kept: boolean })[] = services.flatMap((a) =>
@@ -330,7 +334,9 @@ export function ClusterTraffic({ cluster: c }: { cluster: Cluster }) {
     if (!paths.tunnel && unavailable) return unavailable;
     return "Websites through Cloudflare. No open ports needed.";
   })();
-  const tailnetHint = !tailscale ? (
+  const tailnetHint = ownTailscale ? (
+    "This cluster uses its own Tailscale. Move it to your team's tailnet first."
+  ) : !tailscale ? (
     "Connect Tailscale first."
   ) : (
     <>
