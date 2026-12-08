@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { Segmented } from "~/components/ui/Field";
 import {
   ArrowsLeftRightIcon,
@@ -12,14 +13,15 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group } from "~/components/ui/Grouped";
 import {
   EmptyState,
   ErrorState,
-  Metric,
-  MetricStrip,
+  
+  
   Skeleton,
 } from "~/components/ui/Panel";
 import { ZoomButton, Zoomable } from "~/components/ui/Zoom";
@@ -282,25 +284,29 @@ function Summary({ s }: { s: AccessLogSummary | null }) {
   const errors = s.serverErrors + s.clientErrors;
   const rate = s.requests ? s.serverErrors / s.requests : 0;
   return (
-    <MetricStrip cols="grid-cols-2 lg:grid-cols-4">
-      <Metric
+    <StatGrid cols="grid-cols-2 lg:grid-cols-4">
+      <StatTile
         label="Requests"
         value={compact(s.requests)}
         sub={s.to ? `Up to ${clock(s.to)}` : "Counted each minute"}
       />
-      <Metric label="Bandwidth" value={bandwidth(s.bytes)} />
-      <Metric
+      <StatTile label="Bandwidth" value={bandwidth(s.bytes)} />
+      <StatTile
         label="Errors"
         value={compact(errors)}
-        sub={`${compact(s.serverErrors)} 5xx · ${compact(s.clientErrors)} 4xx`}
+        sub={
+          <LabelRow>
+            {compact(s.serverErrors)} 5xx<Badge>{compact(s.clientErrors)} 4xx</Badge>
+          </LabelRow>
+        }
         tone={rate > 0.05 ? "danger" : rate > 0.01 ? "warning" : undefined}
       />
-      <Metric
+      <StatTile
         label="Response time"
         value={`${s.p50} ms`}
         sub={`p95 ${s.p95} ms`}
       />
-    </MetricStrip>
+    </StatGrid>
   );
 }
 
@@ -418,7 +424,7 @@ function Tail({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl bg-muted">
+    <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
       <Zoomable
         zoomed={zoomed}
         onClose={() => setZoomed(false)}

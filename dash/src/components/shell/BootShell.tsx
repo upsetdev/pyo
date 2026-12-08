@@ -2,8 +2,8 @@ import {
   BellIcon,
   ListIcon,
   PlusIcon,
-  SidebarSimpleIcon,
 } from "@phosphor-icons/react";
+import { SidebarIcon } from "./SidebarIcon";
 import { Logo } from "~/components/site/Logo";
 import { Button } from "~/components/ui/Button";
 import { NAV_GROUPS, NAV_ICON_WEIGHT, NAV_LABEL, navIconClass, navItemClass } from "./nav";
@@ -20,7 +20,7 @@ const markCurrent = `(function(){var p="/"+location.pathname.split("/").slice(2)
  * nothing moves when it takes over. Only what depends on data is a placeholder.
  */
 export function BootShell() {
-  const bar = "rounded-md bg-muted/70";
+  const bar = BAR;
   return (
     <div className="boot-app h-full bg-sidebar">
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col">
@@ -90,7 +90,7 @@ export function BootShell() {
               <ListIcon size={16} />
             </span>
             <span className="-ml-1.5 hidden h-8 w-8 items-center justify-center rounded-full text-muted-foreground lg:inline-flex">
-              <SidebarSimpleIcon size={16} />
+              <SidebarIcon />
             </span>
             <div className="min-w-0 flex-1" />
             <div className="flex shrink-0 items-center gap-3">
@@ -104,16 +104,7 @@ export function BootShell() {
               <div className="h-8 w-8 animate-pulse rounded-full bg-muted" />
             </div>
           </div>
-          <div className="boot-page-any mx-auto w-full max-w-6xl animate-pulse space-y-3 px-4 py-8 md:px-8">
-            <div className={`h-7 w-48 ${bar}`} />
-            <div className={`h-4 w-72 ${bar} opacity-60`} />
-            <div className="grid gap-4 pt-5 sm:grid-cols-3">
-              <div className="h-28 rounded-[14px] border border-card-border bg-card" />
-              <div className="h-28 rounded-[14px] border border-card-border bg-card" />
-              <div className="h-28 rounded-[14px] border border-card-border bg-card" />
-            </div>
-            <div className="h-64 rounded-[14px] border border-card-border bg-card" />
-          </div>
+          <GroupedPageBoot />
           <ClusterSettingsBoot />
         </div>
       </div>
@@ -121,14 +112,57 @@ export function BootShell() {
   );
 }
 
-/** A card's outline as Layered draws it: the frame, its title, the card. */
+/** A text placeholder: a tint that shows on the page and on grey surfaces. */
+const BAR = "rounded-md bg-foreground/[0.06]";
+const SURFACE = "rounded-xl border border-frame-border bg-muted";
+
+/**
+ * Any other page, as GroupedPage draws it (wide): the title and subtitle,
+ * a strip of four numbers, then a section of divided rows.
+ */
+function GroupedPageBoot() {
+  return (
+    <div className="boot-page-any mx-auto w-full max-w-[1120px] animate-pulse px-4 pb-16 pt-8 md:px-6 md:pt-12">
+      <div className="mb-6 flex min-h-8 flex-col justify-center gap-1.5">
+        <div className={`h-7 w-44 ${BAR}`} />
+        <div className={`h-3.5 w-72 max-w-full ${BAR}`} />
+      </div>
+      <div className="space-y-7">
+        <div className={`grid grid-cols-2 gap-px overflow-hidden bg-divider lg:grid-cols-4 ${SURFACE}`}>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="space-y-2.5 bg-muted px-4 py-3.5">
+              <div className={`h-3 w-16 ${BAR}`} />
+              <div className={`h-5 w-12 ${BAR}`} />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-2">
+          <div className="flex min-h-6 items-center px-1">
+            <div className={`h-3.5 w-24 ${BAR}`} />
+          </div>
+          <div className={`overflow-hidden [&>*+*]:border-t [&>*+*]:border-divider ${SURFACE}`}>
+            {["w-40", "w-52", "w-32", "w-44", "w-36"].map((w, i) => (
+              <div key={i} className="flex h-[52px] items-center gap-3 px-3.5">
+                <div className={`h-8 w-8 shrink-0 rounded-lg ${BAR}`} />
+                <div className={`h-3.5 ${w} ${BAR}`} />
+                <div className={`ml-auto h-3.5 w-16 ${BAR}`} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A section's outline as Layered draws it: its label, then a flat surface. */
 function BootCard({ title, body }: { title: string; body: string }) {
   return (
-    <div className="rounded-[20px] border border-frame-border bg-muted p-1.5">
-      <div className="flex min-h-9 items-center px-3 pb-1.5 pt-1">
-        <div className={`h-3.5 ${title} rounded-md bg-muted-foreground/15`} />
+    <div className="space-y-2">
+      <div className="flex min-h-6 items-center px-1">
+        <div className={`h-3.5 ${title} ${BAR}`} />
       </div>
-      <div className={`${body} rounded-[14px] border border-card-border bg-card`} />
+      <div className={`${body} ${SURFACE}`} />
     </div>
   );
 }
@@ -140,18 +174,18 @@ function BootCard({ title, body }: { title: string; body: string }) {
  * close to a typical cluster's.
  */
 function ClusterSettingsBoot() {
-  const bar = "rounded-md bg-muted/70";
+  const bar = BAR;
   return (
-    <div className="boot-page-cluster-settings mx-auto w-full max-w-6xl animate-pulse space-y-8 px-4 py-8 md:px-8 md:py-10">
+    <div className="boot-page-cluster-settings mx-auto w-full max-w-[1120px] animate-pulse space-y-7 px-4 pb-16 pt-8 md:px-6 md:pt-12">
       <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <div className="space-y-3 pt-1">
+          <div className="space-y-2">
             <div className={`h-7 w-56 ${bar}`} />
-            <div className={`h-4 w-80 max-w-full ${bar} opacity-60`} />
+            <div className={`h-3.5 w-80 max-w-full ${bar} opacity-60`} />
           </div>
           <div className="flex gap-2">
-            <div className="h-8 w-28 rounded-lg border border-border bg-card" />
-            <div className="h-8 w-44 rounded-lg border border-border bg-card" />
+            <div className="h-8 w-28 rounded-full border border-input bg-card" />
+            <div className="h-8 w-44 rounded-full border border-input bg-card" />
           </div>
         </div>
         <div className="flex h-9 items-center gap-6 border-b border-border">

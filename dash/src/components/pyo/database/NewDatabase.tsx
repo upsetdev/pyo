@@ -256,7 +256,7 @@ function NewDatabase({ engine }: { engine: Engine }) {
   };
 
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader
         title="New database"
         actions={

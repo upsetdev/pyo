@@ -1,6 +1,6 @@
 import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Switch, switchRowAlign, useWrapsPastTwoLines } from "~/components/ui/Field";
@@ -151,8 +151,10 @@ function Extensions({ d }: { d: Database }) {
             // Pinned while the list runs past the window, so Save is always in reach.
             <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <p className="text-[12.5px] text-muted-foreground">
-                {changes.length} {changes.length === 1 ? "change" : "changes"}
-                {restarts.length ? " · Restarts the database once" : ""}
+                <LabelRow>
+                  {changes.length} {changes.length === 1 ? "change" : "changes"}
+                  {restarts.length ? <Badge>Restarts the database once</Badge> : null}
+                </LabelRow>
               </p>
               <div className="flex gap-2">
                 <Button size="sm" variant="ghost" disabled={saving} onClick={() => setDraft(null)}>
@@ -199,7 +201,7 @@ function Extensions({ d }: { d: Database }) {
         open={asking}
         onClose={() => setAsking(false)}
         tone={turnOff.length && !kv ? "danger" : "primary"}
-        title={single ? `Turn ${turnOn.length ? "on" : "off"} ${single}?` : `Save ${changes.length} changes?`}
+        title={single ? `Turn ${turnOn.length ? "on" : "off"} ${single}?` : `Save changes to ${list(changes)}?`}
         description={
           <span className="block space-y-2">
             {restartText ? <span className="block">{restartText}</span> : null}

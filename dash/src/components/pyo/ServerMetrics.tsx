@@ -1,15 +1,16 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { ArrowsInSimpleIcon, CpuIcon, HardDrivesIcon, StackIcon } from "@phosphor-icons/react";
 import { Group, Section } from "~/components/ui/Grouped";
+import { StatTab } from "~/components/ui/Stat";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Legend,
   SERIES,
   Sparkline,
   TimeSeriesChart,
 } from "~/components/charts/Charts";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import {
   fetchMetrics,
@@ -145,7 +146,7 @@ function Loaded({
     return rx.map((v, i) => (v == null && tx[i] == null ? null : (v ?? 0) + (tx[i] ?? 0)));
   };
 
-  const tabs: { id: Metric; label: string; value: string; sub: string }[] = [
+  const tabs: { id: Metric; label: string; value: string; sub: ReactNode }[] = [
     {
       id: "cpu",
       label: "CPU",
@@ -170,7 +171,14 @@ function Loaded({
       id: "network",
       label: "Network",
       value: netNodes.length ? rate(rxNow + txNow) : "—",
-      sub: netNodes.length ? `${rate(rxNow)} in · ${rate(txNow)} out` : "Not reported yet",
+      sub: netNodes.length ? (
+        <LabelRow>
+          {rate(rxNow)} in
+          <Badge>{rate(txNow)} out</Badge>
+        </LabelRow>
+      ) : (
+        "Not reported yet"
+      ),
     },
     {
       id: "pods",
@@ -229,7 +237,7 @@ function Loaded({
   return (
     <>
       <Section>
-        <section aria-label="Server usage" className="overflow-hidden rounded-xl bg-muted">
+        <section aria-label="Server usage" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
@@ -238,27 +246,15 @@ function Loaded({
             {tabs.map((t) => {
               const on = t.id === metric;
               return (
-                <button
+                <StatTab
                   key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setMetric(t.id)}
-                  className={`relative border-b border-r border-divider px-4 py-4 text-left transition-colors last:border-r-0 sm:border-b-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
-                >
-                  <span className="block text-[12.5px] font-medium text-muted-foreground">
-                    {t.label}
-                  </span>
-                  <span className="mt-1.5 block text-[22px] font-semibold tabular-nums tracking-tight sm:text-[26px]">
-                    {t.value}
-                  </span>
-                  <span className="block truncate text-[12px] tabular-nums text-muted-foreground">
-                    {t.sub}
-                  </span>
-                  {on ? (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
-                  ) : null}
-                </button>
+                  selected={on}
+                  onSelect={() => setMetric(t.id)}
+                  className="border-b border-r border-divider last:border-r-0 sm:border-b-0"
+                  label={t.label}
+                  value={t.value}
+                  sub={t.sub}
+                />
               );
             })}
           </div>
@@ -289,7 +285,7 @@ function Loaded({
       </Section>
 
       <Section label="Servers" icon={HardDrivesIcon}>
-        <div className="overflow-hidden rounded-xl bg-muted">
+        <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
         <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
           <span>Server</span>
           <span>CPU</span>
@@ -363,7 +359,7 @@ function Loaded({
 
       {ingress.length ? (
         <Section label="Gateway" icon={ArrowsInSimpleIcon}>
-          <div className="overflow-hidden rounded-xl bg-muted">
+          <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">
             <span>Cluster</span>
             <span>CPU</span>
@@ -404,7 +400,7 @@ function Loaded({
       ) : null}
 
       <Section label="Services" icon={StackIcon}>
-        <div className="overflow-hidden rounded-xl bg-muted">
+        <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
         {topServices.length ? (
           <>
             <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_88px] gap-x-6 border-b border-divider px-4 py-2 text-[12px] text-muted-foreground md:grid">

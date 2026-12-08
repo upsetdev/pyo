@@ -4,8 +4,6 @@ import {
   PlusIcon,
   RocketLaunchIcon,
   GearSixIcon,
-  SortAscendingIcon,
-  StackIcon,
   WarningIcon,
   ScrollIcon,
   TrashIcon,
@@ -18,7 +16,6 @@ import { ServiceIcon } from "~/components/pyo/common";
 import { IssueRows } from "~/components/pyo/lists";
 import { Layered } from "~/components/ui/Layered";
 import { NoMatches } from "~/components/ui/Panel";
-import { plural } from "~/lib/pyo/format";
 import {
   AppCard,
   ServiceSubtitle,
@@ -28,12 +25,12 @@ import {
   ViewToggle,
 } from "~/components/pyo/ProjectCard";
 import { collectIssues } from "~/components/pyo/widgets";
-import { DeletingStatus, ServiceStatusBadge } from "~/components/ui/Badge";
+import { DeletingStatus, ServiceStatusBadge, TitleCount } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { FilterChip } from "~/components/ui/FilterChip";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { SortChip } from "~/components/ui/FilterChip";
 import { Section } from "~/components/ui/Grouped";
 import { Menu, type MenuItem } from "~/components/ui/Menu";
-import { SearchInput } from "~/components/ui/Table";
 import { deploymentsWhere, listedServices, usePyo, serviceParams, servicePath, projectIdOf } from "~/lib/pyo/store";
 import type { Application } from "~/lib/pyo/types";
 import { currentSlug } from "~/lib/pyo/paths";
@@ -56,7 +53,7 @@ const STATUS_ORDER: Application["status"][] = [
   "stopped",
 ];
 
-// Same shape as the Projects page, one level down: a toolbar, then a card
+// Same shape as the Projects page, one level down: a bar, then a card
 // or row per app or service in the project. Open issues follow the list.
 
 function ProjectOverview() {
@@ -165,34 +162,18 @@ function ProjectOverview() {
   const q = query.trim();
   return (
     <div className="space-y-7">
-      <Section
-        label={`Services · ${total}`}
-        icon={StackIcon}
-        actions={
-          <>
-            {total > 3 ? (
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                shortcut="/"
-                placeholder="Search"
-                label="Search services"
-                className="w-44"
-              />
-            ) : null}
-            <FilterChip
-              icon={SortAscendingIcon}
-              label={SORTS[sort]}
-              active={false}
-              menuLabel="Sort by"
-              items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
-              value={sort}
-              onChange={(v) => setSort(v as SortKey)}
-            />
-            <ViewToggle value={view} onChange={setView} />
-          </>
-        }
-      >
+      <Section>
+        <FilterBar
+          search={
+            total > 3
+              ? { value: query, onChange: setQuery, label: "Search services", shortcut: "/" }
+              : undefined
+          }
+          filtering={!!q}
+          onClear={() => setQuery("")}
+          sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+          right={<ViewToggle value={view} onChange={setView} />}
+        />
         {!rows.length ? (
           <NoMatches
             query={q}
@@ -213,7 +194,7 @@ function ProjectOverview() {
             ))}
           </div>
         ) : (
-          <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
             {rows.map(({ a, latest }) => (
               <li
                 key={a.id}
@@ -254,15 +235,10 @@ function ProjectOverview() {
             ))}
           </ul>
         )}
-        {q && rows.length ? (
-          <p className="px-1 text-[12px] text-muted-foreground">
-            {plural(rows.length, "service")} match “{q}”
-          </p>
-        ) : null}
       </Section>
 
       {issues.length ? (
-        <Section label={`Issues · ${issues.length}`} icon={WarningIcon} tone="danger">
+        <Section label={<TitleCount n={issues.length} tone="danger">Issues</TitleCount>} icon={WarningIcon} tone="danger">
           <IssueRows issues={issues} />
         </Section>
       ) : null}

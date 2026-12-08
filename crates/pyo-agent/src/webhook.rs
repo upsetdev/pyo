@@ -69,7 +69,7 @@ pub fn gave_up(kind: &str, e: &kube::Error) -> String {
         "The cluster's certificate service (cert-manager) didn't start within 2 minutes. Check that its pods run (kubectl -n cert-manager get pods), then deploy again.".into()
     } else {
         format!(
-            "A service on the cluster that checks {kind} objects didn't start within 2 minutes. Deploy again in a few minutes. If it fails again, run the command under Refresh this cluster in the cluster's settings."
+            "A service on the cluster that checks {kind} objects didn't start within 2 minutes. Deploy again. If it fails again, run the command under Refresh this cluster in the cluster's settings."
         )
     }
 }

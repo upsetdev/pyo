@@ -1424,7 +1424,7 @@ async fn advance_agents(s: &AppState, u: &UpdateRow) -> ApiResult<()> {
                         result
                             .as_ref()
                             .and_then(|r| r["message"].as_str())
-                            .unwrap_or("The agent couldn't update.")
+                            .unwrap_or("The agent couldn't update. Its log has the details.")
                     );
                 } else if now - a["at"].as_i64().unwrap_or(now) > AGENT_TIMEOUT_MS {
                     a["state"] = json!("failed");

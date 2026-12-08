@@ -610,7 +610,7 @@ fn list_tools(
             .parse::<usize>()
             .ok()
             .filter(|n| *n < mine.len())
-            .ok_or((-32602, "Invalid cursor".to_owned()))?,
+            .ok_or((-32602, "Invalid cursor. Use the nextCursor from the previous page.".to_owned()))?,
     };
     let end = (start + PAGE).min(mine.len());
     let mut out = json!({ "tools": &mine[start..end] });
@@ -998,7 +998,7 @@ async fn read_docs(args: &Value) -> Result<Value, String> {
             .build()
             .expect("http client")
     });
-    let unreachable = || "Pyo's docs at pyo.dev didn't answer. Try again later.".to_owned();
+    let unreachable = || "Pyo's docs at pyo.dev didn't answer. Try again.".to_owned();
     let mut res = http.get(&url).send().await.map_err(|_| unreachable())?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(format!(
@@ -1601,9 +1601,9 @@ pub(crate) async fn run_tool(
             let next = if deps_of(id).is_empty() {
                 "Saved. It goes live with the service's first deploy (deploy_service)."
             } else if crate::deploy::private_host(&host) || d["tlsMode"] == json!("off") {
-                "Live in a few seconds, once the cluster has applied it."
+                "Live once the cluster has applied it."
             } else {
-                "Live in a few seconds, once the cluster has applied it. HTTPS starts once its certificate is issued (get_service shows it)."
+                "Live once the cluster has applied it. HTTPS starts once its certificate is issued (get_service shows it)."
             };
             let mut out = json!({ "hostname": host, "url": url, "next": next });
             // "created", "exists", "conflict" (with `existing`: create_dns_record with replace) or "failed".

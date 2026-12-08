@@ -11,10 +11,11 @@ import {
   ArrowCounterClockwiseIcon,
   GearSixIcon,
 } from "@phosphor-icons/react";
+import { StatCell } from "~/components/ui/Stat";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge, Dot, type Tone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { Checkbox, Segmented, Select, Switch } from "~/components/ui/Field";
@@ -46,7 +47,7 @@ export const Route = createFileRoute("/_app/$team/backups")({
   },
   head: () => ({ meta: seo({ title: "Backups" }) }),
   component: () => (
-    <Page width="max-w-4xl">
+    <Page>
       <Backups />
     </Page>
   ),
@@ -231,9 +232,10 @@ function Overview({ tb, canRun }: { tb: TeamBackups; canRun: boolean }) {
       note: last ? (
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <Dot tone={STATUS[last.status].tone} />
-          <span className="truncate">
-            {STATUS[last.status].label} · {last.label}
-          </span>
+          <LabelRow>
+            <span className="truncate">{STATUS[last.status].label}</span>
+            <Badge>{last.label}</Badge>
+          </LabelRow>
         </span>
       ) : (
         "Add one with Add backup"
@@ -286,17 +288,9 @@ function Overview({ tb, canRun }: { tb: TeamBackups; canRun: boolean }) {
         ) : undefined
       }
     >
-      <div className="grid grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-4 [&>*]:bg-card">
+      <div className="grid grid-cols-2 gap-px border-b border-divider bg-divider sm:grid-cols-4 [&>*]:bg-muted">
         {tiles.map((t) => (
-          <div key={t.label} className="min-w-0 px-4 py-3.5">
-            <p className="text-[12px] text-muted-foreground">{t.label}</p>
-            <p className="mt-1 truncate text-[20px] font-semibold tracking-tight tabular-nums">
-              {t.value}
-            </p>
-            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
-              {t.note}
-            </p>
-          </div>
+          <StatCell key={t.label} label={t.label} value={t.value} sub={t.note} />
         ))}
       </div>
       <div className="px-4 py-4">
@@ -378,10 +372,14 @@ function PitrRow({ d }: { d: Database }) {
             {failed ? <Badge tone="danger">Last backup failed</Badge> : null}
           </p>
           <p className="mt-0.5 text-[12px] text-muted-foreground">
-            Postgres ·{" "}
-            {Number.isNaN(first)
-              ? "no restore point yet"
-              : `restorable to any moment since ${dateTime(first)}`}
+            <LabelRow>
+              Postgres
+              <Badge>
+                {Number.isNaN(first)
+                  ? "no restore point yet"
+                  : `restorable to any moment since ${dateTime(first)}`}
+              </Badge>
+            </LabelRow>
           </p>
         </div>
       </div>
@@ -449,7 +447,12 @@ function Volumes({
                     {last?.status === "failed"
                       ? "Last backup failed"
                       : good
-                        ? `${formatBytes(good.sizeBytes)} · ${timeAgo(good.finishedAt ?? good.createdAt)}`
+                        ? (
+                            <LabelRow>
+                              <span className="truncate">{formatBytes(good.sizeBytes)}</span>
+                              <Badge>{timeAgo(good.finishedAt ?? good.createdAt)}</Badge>
+                            </LabelRow>
+                          )
                         : "Not backed up yet"}
                   </p>
                 </div>
@@ -569,12 +572,20 @@ function History({ runs }: { runs: TeamBackupRun[] }) {
                   {r.status === "failed"
                     ? r.error
                     : r.status === "succeeded"
-                      ? `${formatBytes(r.sizeBytes)} · ${formatBytes(r.addedBytes)} new${duration(r) ? ` · took ${duration(r)}` : ""}`
+                      ? (
+                          <LabelRow>
+                            <span className="truncate">{formatBytes(r.sizeBytes)}</span>
+                            <Badge>{formatBytes(r.addedBytes)} new</Badge>
+                            {duration(r) ? <Badge>took {duration(r)}</Badge> : null}
+                          </LabelRow>
+                        )
                       : "Running on its cluster…"}
                 </p>
                 <p className="row-start-1 text-right text-[12px] text-muted-foreground md:row-start-auto">
-                  {timeAgo(r.createdAt)} ·{" "}
-                  {r.trigger === "manual" ? "manual" : "scheduled"}
+                  <LabelRow>
+                    {timeAgo(r.createdAt)}
+                    <Badge>{r.trigger === "manual" ? "manual" : "scheduled"}</Badge>
+                  </LabelRow>
                 </p>
               </li>
             );

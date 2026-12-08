@@ -5,6 +5,7 @@ import {
   GlobeSimpleIcon,
   HardDrivesIcon,
 } from "@phosphor-icons/react";
+import { Badge as Label, LabelRow } from "~/components/ui/Badge";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { Dialog } from "~/components/ui/Dialog";
@@ -28,7 +29,7 @@ import { curveLR, type Dir, GraphCanvas, type GraphEdge, GraphEdges, GraphGroup,
 // wrong, in one card.
 //
 //   Header   "Traffic", the cluster's routing mode, and a one-line health
-//            summary ("All good", "2 things worth a look").
+//            summary ("All good", or the first problem and how many more).
 //   Flow     entry server → replicas. The usual case (one region, at most
 //            one entry server) is a compact row with the region's numbers;
 //            when requests branch (several entry servers or regions) it's
@@ -101,7 +102,9 @@ export function TrafficCanvas({ app }: { app: Application }) {
         !deployed ? (
           <Health tone="muted">Not deployed yet</Health>
         ) : issues ? (
-          <Health tone={issues.down ? "bad" : issues.count ? "warn" : "ok"}>{issues.label}</Health>
+          <Health tone={issues.down ? "bad" : issues.count ? "warn" : "ok"} title={issues.all || undefined}>
+            {issues.label}
+          </Health>
         ) : null
       }
     >
@@ -122,7 +125,7 @@ export function TrafficCanvas({ app }: { app: Application }) {
               <button
                 type="button"
                 onClick={() => setBig(true)}
-                className="absolute right-5 top-5 z-10 inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-border-strong bg-card px-2 text-[12px] font-medium text-muted-foreground shadow-sm hover:text-foreground"
+                className="absolute right-5 top-5 z-10 inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-input bg-card px-2 text-[12px] font-medium text-muted-foreground shadow-sm hover:border-input-hover hover:text-foreground"
               >
                 <ArrowsOutSimpleIcon size={12} /> Expand
               </button>
@@ -151,22 +154,28 @@ export function internalAddress(app: Pick<Application, "name" | "ports">) {
   return `${app.name}:${port}`;
 }
 
-/** The one-line health summary. */
+/** The one-line health summary: the problems themselves, not a count. */
 function issuesOf(t: ServiceTraffic) {
   const reps = t.regions.flatMap((r) => r.replicas);
   const down = reps.length > 0 && !reps.some((x) => x.ready);
   const notReady = reps.filter((x) => !x.ready).length;
-  const warned = new Set(t.warnings).size;
-  // Replicas that aren't ready count as one thing, after the API's warnings.
-  const count = warned + (notReady ? 1 : 0);
-  const label = down
-    ? "No healthy replica"
-    : warned
-      ? `${count} thing${count === 1 ? "" : "s"} worth a look`
-      : notReady
-        ? `${notReady} replica${notReady === 1 ? "" : "s"} not ready`
-        : "All good";
-  return { down, count, label };
+  const list = [
+    ...new Set(t.warnings ?? []),
+    ...(notReady ? [`${notReady} replica${notReady === 1 ? "" : "s"} not ready`] : []),
+  ];
+  const label: ReactNode = down ? (
+    "No healthy replica"
+  ) : list.length > 1 ? (
+    <LabelRow>
+      <span className="min-w-0 truncate">{list[0]}</span>
+      <Label tone="warning">+{list.length - 1} more</Label>
+    </LabelRow>
+  ) : list.length ? (
+    <span className="min-w-0 truncate">{list[0]}</span>
+  ) : (
+    "All good"
+  );
+  return { down, count: list.length, label, all: list.join("\n") };
 }
 
 /** Where requests enter with no public traffic: a server's Tailscale addresses (and MagicDNS name), else its private ones. */
@@ -226,11 +235,11 @@ function isSimple(t: ServiceTraffic, tail: Map<string, Inside>) {
   return t.regions.length <= 1 && servers.filter((s) => isEntry(s, tail)).length <= 1;
 }
 
-function Health({ tone, children }: { tone: "ok" | "warn" | "bad" | "muted"; children: ReactNode }) {
+function Health({ tone, title, children }: { tone: "ok" | "warn" | "bad" | "muted"; title?: string; children: ReactNode }) {
   const dot = { ok: "bg-success", warn: "bg-warning", bad: "bg-destructive", muted: "bg-muted-foreground/50" }[tone];
   return (
-    <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium">
-      <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />
+    <span title={title} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[12.5px] font-medium">
+      <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
       {children}
     </span>
   );
@@ -484,7 +493,7 @@ function Numbers({ t, r }: { t: ServiceTraffic; r: Region }) {
     );
   return (
     <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
-      <Stat label={`Requests · ${t.statsHours}h`} value={st ? compact(st.requests) : "0"} />
+      <Stat label={<>Requests <Label className="normal-case tracking-normal">{t.statsHours}h</Label></>} value={st ? compact(st.requests) : "0"} />
       <Stat label="Server errors" value={st && st.requests ? `${((st.errors / st.requests) * 100).toFixed(1)}%` : "0%"} bad={!!st && st.requests > 0 && st.errors / st.requests > 0.05} />
       <Stat label="p95" value={st && st.requests ? `${Math.round(st.p95Ms)} ms` : "—"} />
       {r.series && r.series.some((x) => x > 0) ? <Sparkline values={r.series} /> : null}
@@ -496,9 +505,9 @@ function Skeleton() {
   return (
     <div aria-busy aria-label="Loading traffic">
       <div className="flex gap-3 px-4 py-4">
-        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-muted" />
-        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-muted" />
-        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-muted" />
+        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-foreground/[0.06]" />
+        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-foreground/[0.06]" />
+        <div className="h-14 flex-1 animate-pulse rounded-[10px] bg-foreground/[0.06]" />
       </div>
     </div>
   );
@@ -744,9 +753,12 @@ function Canvas({ t, tail, height }: { t: ServiceTraffic; tail: Map<string, Insi
                             body: (
                               <span className="block space-y-0.5">
                                 <span className="block font-mono text-[11.5px]">{x.name}</span>
-                                <span className="flex items-center gap-1.5 text-muted-foreground">
-                                  <Dot tone={x.ready ? "ok" : "warn"} /> {x.ready ? "Healthy" : "Starting or not ready"} · on {x.server || "an unknown server"}
-                                </span>
+                                <LabelRow className="text-muted-foreground">
+                                  <span className="flex items-center gap-1.5">
+                                    <Dot tone={x.ready ? "ok" : "warn"} /> {x.ready ? "Healthy" : "Starting or not ready"}
+                                  </span>
+                                  <Label>on {x.server || "an unknown server"}</Label>
+                                </LabelRow>
                               </span>
                             ),
                           })
@@ -825,10 +837,10 @@ function RegionBox({ r, b, t, cc }: { r: Region; b: Box; t: ServiceTraffic; cc: 
   );
 }
 
-function Stat({ label, value, bad }: { label: string; value: string; bad?: boolean }) {
+function Stat({ label, value, bad }: { label: ReactNode; value: string; bad?: boolean }) {
   return (
     <span className="flex flex-col">
-      <span className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground/80">{label}</span>
+      <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.06em] text-muted-foreground/80">{label}</span>
       <span className={`text-[12.5px] font-medium tabular-nums ${bad ? "text-destructive" : ""}`}>{value}</span>
     </span>
   );

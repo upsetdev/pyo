@@ -1,7 +1,9 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatTab } from "~/components/ui/Stat";
 import { useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { TimeSeriesChart } from "~/components/charts/Charts";
-import { Segmented } from "~/components/ui/Field";
+import { RangeChip } from "~/components/ui/FilterChip";
 import { Flag } from "~/components/ui/Flag";
 import { Layered } from "~/components/ui/Layered";
 import { Skeleton } from "~/components/ui/Panel";
@@ -86,19 +88,13 @@ export function ConnectionsCard({ app }: { app: Application }) {
       description="Counted when a connection closes."
       action={
         proxied.length ? (
-          <Segmented
-            label="Time range"
-            size="xs"
-            value={range}
-            onChange={setRange}
-            options={RANGES.map((r) => ({ value: r, label: r }))}
-          />
+          <RangeChip value={range} onChange={setRange} ranges={RANGES} />
         ) : null
       }
     >
       <section
         aria-label="Connections"
-        className="overflow-hidden rounded-xl bg-muted"
+        className="overflow-hidden rounded-xl border border-frame-border bg-muted"
       >
         {proxied.length ? (
           <>
@@ -108,28 +104,14 @@ export function ConnectionsCard({ app }: { app: Application }) {
               className="grid grid-cols-3"
             >
               {metrics.map((x, i) => (
-                <button
+                <StatTab
                   key={x.label}
-                  type="button"
-                  role="tab"
-                  aria-selected={i === metric}
-                  onClick={() => setMetric(i)}
-                  className={`relative border-b border-r border-divider px-4 py-3 text-left transition-colors last:border-r-0 ${i === metric ? "bg-accent/40" : "hover:bg-accent/20"}`}
-                >
-                  <span className="block text-[12px] text-muted-foreground">
-                    {x.label}
-                  </span>
-                  <span className="mt-0.5 block text-[20px] font-semibold tabular-nums tracking-tight">
-                    {q.status === "loading" ? (
-                      <Skeleton className="mt-1 h-6 w-14" />
-                    ) : (
-                      x.value
-                    )}
-                  </span>
-                  {i === metric ? (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
-                  ) : null}
-                </button>
+                  selected={i === metric}
+                  onSelect={() => setMetric(i)}
+                  className="border-b border-r border-divider last:border-r-0"
+                  label={x.label}
+                  value={q.status === "loading" ? <Skeleton className="h-6 w-14" /> : x.value}
+                />
               ))}
             </div>
             <div className="px-3 pb-3 pt-4 sm:px-4">
@@ -191,9 +173,10 @@ export function ConnectionsCard({ app }: { app: Application }) {
                       </span>{" "}
                       clients
                     </span>
-                    <span>
-                      {bytes(st.bytesIn)} in · {bytes(st.bytesOut)} out
-                    </span>
+                    <LabelRow>
+                      {bytes(st.bytesIn)} in
+                      <Badge>{bytes(st.bytesOut)} out</Badge>
+                    </LabelRow>
                     {proto === "TCP" ? (
                       <span>median {duration(st.durationP50Ms)}</span>
                     ) : null}

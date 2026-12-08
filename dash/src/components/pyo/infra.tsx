@@ -1,4 +1,3 @@
-import { ListSection } from "~/components/ui/Layered";
 import {
   CheckCircleIcon,
   DotsThreeIcon,
@@ -6,8 +5,10 @@ import {
   PauseCircleIcon,
   PlayCircleIcon,
   MapPinIcon,
+  StackIcon,
   TrashIcon,
   WrenchIcon,
+  PlusIcon,
 } from "@phosphor-icons/react";
 import { Dialog } from "~/components/ui/Dialog";
 import { Flag } from "~/components/ui/Flag";
@@ -20,24 +21,25 @@ import {
 import { RemoveServerDialog } from "./RemoveServer";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useState, type ReactNode } from "react";
-import { Dot, downLabel, type Tone, WorkloadStatusBadge } from "~/components/ui/Badge";
+import { Badge, Dot, downLabel, LabelRow, type Tone, WorkloadStatusBadge } from "~/components/ui/Badge";
 import { Tags } from "~/components/ui/TagInput";
 import { Tooltip } from "~/components/ui/Tooltip";
-import { Button } from "~/components/ui/Button";
+import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Select } from "~/components/ui/Field";
+import { Field, Input, Segmented } from "~/components/ui/Field";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
 import { EmptyState, Meter, Panel } from "~/components/ui/Panel";
 import { GroupedPage } from "~/components/ui/Grouped";
 import {
   RouteTabs,
-  SearchInput,
   Table,
   Td,
   Th,
   Tr,
 } from "~/components/ui/Table";
-import { cpu, gpuProblem, gpuReason, gpuText, mem } from "~/lib/pyo/format";
+import { cpu, gpuProblem, gpuReason, gpuText, mem, plural } from "~/lib/pyo/format";
 import {
   api,
   type PyoState,
@@ -46,23 +48,56 @@ import {
   serverHref,
   serviceParams,
   usePyo,
+  clustersIn,
+  serversOf,
 } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { ClusterServer, Workload, WorkloadStatus } from "~/lib/pyo/types";
 import { EntityLink } from "./common";
 import { currentSlug } from "~/lib/pyo/paths";
 
-export function InfraPage({
-  actions,
-  description,
-  children,
-}: {
-  actions?: ReactNode;
-  description?: ReactNode;
-  children: ReactNode;
-}) {
+/**
+ * The Clusters section's page, the same on each of its tabs: the title,
+ * how many servers and whether they're online, and Add cluster.
+ */
+export function InfraPage({ children }: { children: ReactNode }) {
+  const s = usePyo();
+  const clusters = clustersIn(s);
+  const servers = clusters.flatMap((c) => serversOf(s, c.id));
+  const offline = servers.filter((n) => n.status !== "ready").length;
+  // The servers' state as a status: green when all report, amber when some
+  // don't, red when none does.
+  const state: { tone: Tone; label: string } = !servers.length
+    ? clusters.some((c) => c.status === "pending")
+      ? { tone: "progress", label: "Connecting" }
+      : { tone: "neutral", label: "No servers yet" }
+    : !offline
+      ? { tone: "success", label: "All online" }
+      : offline === servers.length
+        ? { tone: "danger", label: servers.length === 1 ? "Offline" : "All offline" }
+        : { tone: "warning", label: `${offline} offline` };
   return (
-    <GroupedPage wide title="Clusters" subtitle={description} actions={actions}>
+    <GroupedPage
+      wide
+      title="Clusters"
+      subtitle={
+        clusters.length ? (
+          <LabelRow>
+            {`${plural(servers.length, "server")} in ${plural(clusters.length, "cluster")}`}
+            <Badge tone={state.tone}>
+              <Dot tone={state.tone} />
+              {state.label}
+            </Badge>
+          </LabelRow>
+        ) : undefined
+      }
+      actions={
+        // Outlined (the top bar's New is the primary).
+        <ButtonLink href="/clusters/new" size="sm" variant="secondary">
+          <PlusIcon size={13} weight="bold" /> Add cluster
+        </ButtonLink>
+      }
+    >
       <RouteTabs
         label="Infrastructure sections"
         tabs={[
@@ -416,7 +451,8 @@ export function ServerTable({
             const notes: ReactNode[] = [
               serverRole(n) ? <ServerRole node={n} /> : null,
               builds(n) && !n.builder ? "Builder" : null,
-              `${n.capacity.cpu} CPU · ${n.capacity.memoryGi} GB`,
+              `${n.capacity.cpu} CPU`,
+              `${n.capacity.memoryGi} GB`,
               n.gpuDedicated ? "GPU only" : null,
             ].filter(Boolean);
             return (
@@ -452,19 +488,26 @@ export function ServerTable({
                     ) : null}
                     <Tags tags={n.tags} className="shrink-0" />
                   </div>
-                  <p className="truncate pl-[18px] text-[12px] text-muted-foreground">
-                    <span className="sm:hidden">{locationLabel(region)} · </span>
-                    {notes.map((x, i) => (
-                      <Fragment key={i}>
-                        {i ? " · " : null}
-                        {x}
-                      </Fragment>
-                    ))}
-                    {n.gpus ? (
-                      <span className="lg:hidden">
-                        {` · ${n.gpusUsed ?? 0} of ${n.gpus} GPUs in use`}
-                      </span>
-                    ) : null}
+                  <p className="mt-0.5 pl-[18px] text-[12px] text-muted-foreground">
+                    {/* Phones lead with the region; from sm up the first note leads. */}
+                    <LabelRow>
+                      <span className="sm:hidden">{locationLabel(region)}</span>
+                      {notes.map((x, i) =>
+                        i ? (
+                          <Badge key={i}>{x}</Badge>
+                        ) : (
+                          <Fragment key={i}>
+                            <Badge className="sm:hidden">{x}</Badge>
+                            <span className="hidden sm:inline">{x}</span>
+                          </Fragment>
+                        ),
+                      )}
+                      {n.gpus ? (
+                        <Badge className="lg:hidden">
+                          {`${n.gpusUsed ?? 0} of ${n.gpus} GPUs in use`}
+                        </Badge>
+                      ) : null}
+                    </LabelRow>
                   </p>
                 </Td>
                 <Td className="hidden sm:table-cell">
@@ -601,6 +644,8 @@ function systemRows(workloads: Workload[]): Workload[] {
   return [...rows.values()];
 }
 
+const KINDS = ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"];
+
 export function WorkloadTable({
   workloads,
   s,
@@ -614,7 +659,7 @@ export function WorkloadTable({
   const [kind, setKind] = useState("all");
   const [scope, setScope] = useState<"services" | "system">("services");
   const system = scope === "system";
-  const query = q.toLowerCase();
+  const query = q.trim().toLowerCase();
   const rows = (
     system
       ? systemRows(workloads.filter((w) => w.system)).filter(
@@ -631,46 +676,43 @@ export function WorkloadTable({
       a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name),
   );
   return (
-    <ListSection
-      toolbar={
-        <>
-          <SearchInput
-            value={q}
-            onChange={setQ}
-            placeholder={system ? "Search…" : "Search by name or project…"}
-            className="min-w-0 flex-1 basis-full sm:basis-0"
+    <div className="space-y-2">
+      <FilterBar
+        search={{
+          value: q,
+          onChange: setQ,
+          label: system ? "Search system workloads" : "Search workloads by name or project",
+          shortcut: "/",
+        }}
+        filtering={!!query || (!system && kind !== "all")}
+        onClear={() => {
+          setQ("");
+          setKind("all");
+        }}
+      >
+        <Segmented
+          label="Show"
+          size="toolbar"
+          value={scope}
+          onChange={setScope}
+          options={[
+            { value: "services", label: "Services" },
+            { value: "system", label: "System" },
+          ]}
+        />
+        {system ? null : (
+          <FilterChip
+            icon={StackIcon}
+            name="Kind"
+            items={[
+              { value: "all", label: "All kinds" },
+              ...KINDS.map((k) => ({ value: k, label: k })),
+            ]}
+            value={kind}
+            onChange={setKind}
           />
-          {system ? null : (
-            <div className="w-36 sm:w-44">
-              <Select
-                value={kind}
-                onChange={(e) => setKind(e.target.value)}
-                aria-label="Kind"
-                heading="Kind"
-              >
-                <option value="all">All kinds</option>
-                {["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"].map(
-                  (k) => (
-                    <option key={k}>{k}</option>
-                  ),
-                )}
-              </Select>
-            </div>
-          )}
-          <div className="w-36 sm:w-44">
-            <Select
-              value={scope}
-              onChange={(e) => setScope(e.target.value as typeof scope)}
-              aria-label="Show"
-              heading="Show"
-            >
-              <option value="services">Services</option>
-              <option value="system">System</option>
-            </Select>
-          </div>
-        </>
-      }
-    >
+        )}
+      </FilterBar>
       <Panel>
         {rows.length ? (
           <Table>
@@ -728,7 +770,7 @@ export function WorkloadTable({
                     {system ? null : (
                       <Td>
                         {w.serviceId ? (
-                          <span>
+                          <LabelRow>
                             <Link
                               to="/$team/$projectId/$serviceId"
                               params={{
@@ -739,13 +781,8 @@ export function WorkloadTable({
                             >
                               {w.name}
                             </Link>
-                            {project ? (
-                              <span className="text-muted-foreground">
-                                {" "}
-                                · {project.name}
-                              </span>
-                            ) : null}
-                          </span>
+                            {project ? <Badge>{project.name}</Badge> : null}
+                          </LabelRow>
                         ) : (
                           <span className="text-muted-foreground">Unmanaged</span>
                         )}
@@ -759,10 +796,10 @@ export function WorkloadTable({
         ) : (
           <EmptyState
             compact
-            title={q || kind !== "all" ? "No workloads match" : system ? "No system workloads" : "No services yet"}
+            title={query || (!system && kind !== "all") ? "No workloads match" : system ? "No system workloads" : "No services yet"}
           />
         )}
       </Panel>
-    </ListSection>
+    </div>
   );
 }

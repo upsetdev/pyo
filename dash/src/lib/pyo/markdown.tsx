@@ -183,6 +183,20 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Parses release notes into blocks. Never throws on odd input. */
+/**
+ * Release notes without their "Before you update" section (the heading and
+ * everything up to the next heading), for where those notices are already
+ * shown on their own.
+ */
+export function withoutBeforeYouUpdate(notes: string): string {
+  const lines = notes.split("\n");
+  const start = lines.findIndex((l) => /^#{1,6}\s+(?:\S+\s+)?Before you update\s*$/i.test(l.trim()));
+  if (start < 0) return notes;
+  const next = lines.findIndex((l, i) => i > start && /^#{1,6}\s/.test(l));
+  const end = next < 0 ? lines.length : next;
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n").replace(/^\n+/, "");
+}
+
 export function parseMarkdown(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
   const blocks: Block[] = [];

@@ -16,7 +16,7 @@ import {
   isPrivateHost,
   isTailnetDomain,
 } from "~/lib/pyo/freeDomain";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Tooltip } from "~/components/ui/Tooltip";
 import { timeAgo } from "~/lib/pyo/format";
 import { roleIn, usePyo } from "~/lib/pyo/store";
@@ -40,7 +40,7 @@ export function domainState(
   d: Domain,
   certs: Certificate[],
   notDeployed = false,
-): { tone: DomainTone; text: string; hint?: string; short?: string } {
+): { tone: DomainTone; text: string; detail?: string; hint?: string; short?: string } {
   if (notDeployed)
     return { tone: "busy", text: "Live after first deploy", short: "Not deployed" };
   if (d.status !== "active") {
@@ -55,7 +55,8 @@ export function domainState(
       return { tone: "busy", text: "Checking DNS…" };
     return {
       tone: d.status === "error" ? "broken" : "attention",
-      text: `Waiting for DNS${d.dnsCheckedAt ? ` · checked ${timeAgo(d.dnsCheckedAt)}` : ""}`,
+      text: "Waiting for DNS",
+      detail: d.dnsCheckedAt ? `checked ${timeAgo(d.dnsCheckedAt)}` : undefined,
       short: "Waiting for DNS",
     };
   }
@@ -112,7 +113,14 @@ export function DomainStatus({
   notDeployed?: boolean;
 }) {
   const st = domainState(d, certs, notDeployed);
-  const badge = <Badge tone={BADGE[st.tone]}>{st.text}</Badge>;
+  const badge = st.detail ? (
+    <LabelRow>
+      <Badge tone={BADGE[st.tone]}>{st.text}</Badge>
+      <Badge tone={BADGE[st.tone]}>{st.detail}</Badge>
+    </LabelRow>
+  ) : (
+    <Badge tone={BADGE[st.tone]}>{st.text}</Badge>
+  );
   return st.hint ? <Tooltip content={st.hint}>{badge}</Tooltip> : badge;
 }
 
@@ -145,9 +153,20 @@ export function DomainLock({
       <span aria-hidden className={SLOT} />
     );
   const p = PROBLEM[st.tone];
-  const hint = st.hint ?? (st.short ? st.text : undefined);
+  const hint =
+    st.hint ??
+    (st.short ? (
+      st.detail ? (
+        <LabelRow>
+          {st.text}
+          <Badge>{st.detail}</Badge>
+        </LabelRow>
+      ) : (
+        st.text
+      )
+    ) : undefined);
   const icon = (
-    <span role="img" aria-label={st.text} className={`${SLOT} ${p.className}`}>
+    <span role="img" aria-label={st.detail ? `${st.text} · ${st.detail}` : st.text} className={`${SLOT} ${p.className}`}>
       <p.icon size={14} weight="bold" />
     </span>
   );
@@ -249,7 +268,10 @@ export function DomainMark({
         hint={
           note ? (
             <>
-              Cloudflare Tunnel · <span className="font-mono">{note.name}</span>
+              <LabelRow>
+                Cloudflare Tunnel
+                <Badge mono>{note.name}</Badge>
+              </LabelRow>
               {note.more ? <span className="block">{note.more}</span> : null}
             </>
           ) : (
@@ -261,6 +283,12 @@ export function DomainMark({
   }
   const r = d.dnsRecord;
   if (r?.proxied && (r.status === "created" || r.status === "exists"))
-    return <Logo label="Cloudflare" icon={CLOUDFLARE_LOGO} hint="Cloudflare · Proxied" />;
+    return <Logo label="Cloudflare" icon={CLOUDFLARE_LOGO} hint={
+          <LabelRow>
+            Cloudflare
+            <Badge>Proxied</Badge>
+          </LabelRow>
+        }
+      />;
   return null;
 }

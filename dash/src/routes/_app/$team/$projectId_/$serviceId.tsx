@@ -27,14 +27,14 @@ import {
   Outlet,
   useNavigate,
 } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
-import { EmptyState, Page } from "~/components/ui/Panel";
+import { EmptyState, Page, PageFrame } from "~/components/ui/Panel";
 import { ServiceIcon } from "~/components/pyo/common";
-import { Dot, serviceLabel, serviceTone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, serviceLabel, serviceTone } from "~/components/ui/Badge";
 import { StatusNote } from "~/components/ui/StatusNote";
 import {
   deploymentPath,
@@ -46,7 +46,7 @@ import {
   servicePath,
   serviceIdOf,
 } from "~/lib/pyo/store";
-import { toast } from "~/lib/pyo/toast";
+import { dismissToast, toast } from "~/lib/pyo/toast";
 import type { Application } from "~/lib/pyo/types";
 import { cpu, domainUrl, mem, timeAgo } from "~/lib/pyo/format";
 import { seo } from "~/lib/seo";
@@ -66,6 +66,33 @@ function AppLayout() {
   );
   const [scaling, setScaling] = useState(false);
   const app = s.services.find((a) => a.id === serviceId);
+
+  // Saved settings that need a deploy: a toast that stays until it's handled,
+  // with the deploy one click away.
+  const unapplied =
+    !!app &&
+    app.teamId === s.currentTeamId &&
+    app.pendingChanges &&
+    !activeDeploymentFor(s, app.id);
+  useEffect(() => {
+    if (!unapplied) return;
+    const id = toast({
+      tone: "warning",
+      title: "Changes not live yet",
+      description: "Redeploy to apply them.",
+      timeout: null,
+      action: {
+        label: "Redeploy",
+        onClick: () => {
+          const deployment = api.deploy(serviceId, { trigger: "config_change" });
+          void navigate({
+            href: teamPath(currentSlug(), deploymentPath(deployment)),
+          });
+        },
+      },
+    });
+    return () => dismissToast(id);
+  }, [unapplied, serviceId, navigate]);
 
   if (!app || app.teamId !== s.currentTeamId)
     return (
@@ -115,9 +142,20 @@ function AppLayout() {
   const tabs = routeTabs(serviceTabs(app), base).map((tab) =>
     tab.to === `${base}/deployments` && deployments ? { ...tab, count: deployments } : tab,
   );
+  const projectLink = project ? (
+    <Link
+      to="/$team/$projectId"
+      params={{ team: currentSlug(), ...projectParams(project.id) }}
+      className="hover:text-foreground"
+    >
+      {project.name}
+    </Link>
+  ) : (
+    "Deleted project"
+  );
 
   return (
-    <div className="mx-auto w-full max-w-[1120px] px-4 pb-16 pt-8 md:px-6 md:pt-12">
+    <PageFrame wide>
       {/* Who it is and how it's doing on the left, what to do with it on the right
           (under it on a phone). */}
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
@@ -147,30 +185,22 @@ function AppLayout() {
             <span className="inline-flex items-center gap-2 text-foreground">
               <Dot tone={serviceTone[app.status]} /> {serviceLabel[app.status]}
             </span>
-            <span className="min-w-0">
+            <LabelRow>
               {parent ? (
                 <>
-                  Preview of{" "}
-                  <AppLink href={servicePath(parent.id, "previews")} className="hover:text-foreground">
-                    {parent.name}
-                  </AppLink>{" "}
-                  ·{" "}
+                  <span>
+                    Preview of{" "}
+                    <AppLink href={servicePath(parent.id, "previews")} className="hover:text-foreground">
+                      {parent.name}
+                    </AppLink>
+                  </span>
+                  <Badge>{projectLink}</Badge>
                 </>
-              ) : null}
-              {project ? (
-                <Link
-                  to="/$team/$projectId"
-                  params={{ team: currentSlug(), ...projectParams(project.id) }}
-                  className="hover:text-foreground"
-                >
-                  {project.name}
-                </Link>
               ) : (
-                "Deleted project"
+                projectLink
               )}
               {cluster ? (
-                <>
-                  {" · "}
+                <Badge>
                   <Link
                     to="/$team/clusters/$clusterId"
                     params={{ team: currentSlug(), clusterId: cluster.name }}
@@ -178,9 +208,9 @@ function AppLayout() {
                   >
                     {cluster.name}
                   </Link>
-                </>
+                </Badge>
               ) : null}
-            </span>
+            </LabelRow>
             {live ? <span>Deployed {timeAgo(live.finishedAt ?? live.createdAt)}</span> : null}
           </p>
         </div>
@@ -261,21 +291,6 @@ function AppLayout() {
         </div>
       </div>
       <div className="mt-6 space-y-4 empty:hidden">
-        {app.pendingChanges && !active ? (
-          <StatusNote
-            label="Unapplied changes"
-            tone="warning"
-            icon={<WarningIcon size={14} weight="bold" />}
-            title="Changes not live yet"
-            action={
-              <Button size="sm" onClick={deploy}>
-                Redeploy
-              </Button>
-            }
-          >
-            You changed the settings. Redeploy to apply them.
-          </StatusNote>
-        ) : null}
         {app.deleteError ? (
           <StatusNote
             label="Delete failed"
@@ -291,7 +306,7 @@ function AppLayout() {
         ) : null}
       </div>
       <div className="mt-6">
-        <RouteTabs label="Service sections" tabs={tabs} underline />
+        <RouteTabs label="Service sections" tabs={tabs} />
       </div>
       <div className="mt-7">
         <Outlet />
@@ -337,7 +352,7 @@ function AppLayout() {
           })
         }
       />
-    </div>
+    </PageFrame>
   );
 }
 
@@ -545,7 +560,7 @@ function ScaleDialog({
               <>
                 Replicas are added when average CPU use goes above {targetCpu}%
                 of the {cpu(app.resources.cpuRequest)} each one requests, and
-                removed a few minutes after it drops. Now{" "}
+                removed once it stays below for 5 minutes. Now{" "}
                 {app.runtime.readyReplicas} of {live} ready.
               </>
             )

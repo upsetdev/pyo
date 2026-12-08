@@ -22,7 +22,7 @@ import {
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
 import { FilterChip } from "~/components/ui/FilterChip";
@@ -221,7 +221,7 @@ function AuditLogPage() {
           <a
             href={audit.csvHref(team.id, filter)}
             download
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12px] font-medium transition-colors hover:bg-accent"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-[12px] font-medium transition-colors hover:bg-accent"
           >
             <DownloadSimpleIcon size={12} />
             CSV
@@ -260,7 +260,7 @@ function AuditLogPage() {
             menuLabel="When"
             items={[
               ...RANGES.map((r) => ({ value: r.id, label: r.label })),
-              { value: "custom", label: "Custom range…" },
+              { value: "custom", label: "Custom range" },
             ]}
             value={custom ? "custom" : (RANGES.find((r) => r.from() === from && !to)?.id ?? (from || to ? "custom" : "any"))}
             onChange={(id) => {
@@ -338,9 +338,15 @@ function AuditLogPage() {
                       <span className="truncate">{e.title}</span>
                     </span>
                   }
-                  subtitle={[e.actor.name, e.key ? `${VIA[e.via]} · ${e.key}` : VIA[e.via], e.ip, browserOf(e.userAgent)]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  subtitle={
+                    <LabelRow>
+                      {e.actor.name}
+                      {VIA[e.via] ? <Badge>{VIA[e.via]}</Badge> : null}
+                      {e.key ? <Badge mono>{e.key}</Badge> : null}
+                      {e.ip ? <Badge mono>{e.ip}</Badge> : null}
+                      {browserOf(e.userAgent) ? <Badge>{browserOf(e.userAgent)}</Badge> : null}
+                    </LabelRow>
+                  }
                   right={
                     <span className="text-[12px] tabular-nums text-muted-foreground" title={dateTime(e.at)}>
                       {clockTime(e.at)}

@@ -25,8 +25,14 @@ export default {
       equal(a.status, 200, url);
       check(/^Hostname: /m.test(a.body), `The echo service didn't answer: ${a.body.slice(0, 100)}`);
     });
-    await ctx.step("plain HTTP goes to HTTPS", async () => {
+    // A name on a private address gets no real certificate, so Pyo doesn't
+    // redirect it (deploy.rs private_host): plain HTTP answers there.
+    await ctx.step(pyo.insecureTls ? "plain HTTP answers on a private address" : "plain HTTP goes to HTTPS", async () => {
       const a = await get(`http://${host}/x`);
+      if (pyo.insecureTls) {
+        equal(a.status, 200, `http://${host}/x`);
+        return;
+      }
       check([301, 302, 307, 308].includes(a.status), `http://${host}/x answered ${a.status}`);
       equal(a.headers.get("location"), `https://${host}/x`, "redirect location");
     });

@@ -325,7 +325,7 @@ async fn run_check(s: &AppState, cluster_id: &str, check: ImportCheck) -> ApiRes
                 .await;
             return Err(ApiError::new(
                 StatusCode::GATEWAY_TIMEOUT,
-                "The cluster didn't finish checking in time. Is its agent connected?",
+                "The cluster didn't finish checking in time. Check that its agent is connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -644,7 +644,7 @@ async fn plan(
                 )
             } else {
                 format!(
-                    "Couldn't tell whether {} is empty. Is it running?",
+                    "Couldn't tell whether {} is empty. Check that it's running, then try again.",
                     into.name
                 )
             }));
@@ -790,7 +790,7 @@ fn plan_json(p: &Plan) -> Value {
         (status = 200, description = "It can be imported: `source` (`version`, `sizeBytes`), and `extensions`: `turnedOn` (Pyo turns them on first) and `madeByImport`.", body = Object),
         (status = 400, description = "Why not: the URL, the source can't be reached or refuses the login, TLS, its version, an extension Pyo's Postgres doesn't have.", body = ErrorBody),
         (status = 409, description = "The database to import into isn't empty, or is importing.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub async fn check(
@@ -821,7 +821,7 @@ pub async fn check(
         (status = 400, description = "Why not (as `checkDatabaseImport`).", body = ErrorBody),
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can't make changes.", body = ErrorBody),
         (status = 409, description = "The database isn't empty or is importing, or the name is taken.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub async fn start(
@@ -1665,7 +1665,7 @@ struct ClusterStore {
 fn agent_gone() -> ApiError {
     ApiError::new(
         StatusCode::GATEWAY_TIMEOUT,
-        "The cluster's agent didn't answer. Is the server online? Try again.",
+        "The cluster's agent didn't answer. Check that the server is online, then try again.",
     )
 }
 
@@ -1985,7 +1985,7 @@ async fn on_cluster(
     if !crate::bundles::databases_current(tx, cluster_id).await? {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Pyo is updating databases on this cluster. Try again in a few minutes.",
+            "Pyo is updating databases on this cluster. Try again once the update finishes.",
         ));
     }
     Ok(())

@@ -15,6 +15,9 @@
 //!   `unix:<path>` or `none`
 //! - `PYO_ENVD_DIAL`: `unix:<path>` or `vsock:<cid>:<port>`. Dial mode, for
 //!   gVisor. PID 1 then leaves the mounts to runsc.
+//! - `PYO_ENVD_MACHINE=1`: machine mode on Firecracker. After its setup PID
+//!   1 hands over to systemd, which runs the server as a service. See
+//!   [`machine`]. `PYO_ENVD_HOSTNAME` names the machine then.
 //!
 //! A template's image may have an executable [`START`]. PID 1 runs it once,
 //! after the server starts, in a session of its own: the template's own
@@ -25,6 +28,7 @@
 
 mod init;
 mod listen;
+mod machine;
 mod net;
 mod server;
 
@@ -50,6 +54,10 @@ fn main() {
 fn pid1(mode: listen::Mode) -> ! {
     if mode.sets_up_machine() {
         init::setup();
+        if machine::wanted() {
+            // Returns only when systemd can't take over.
+            machine::hand_over();
+        }
     }
     let mut server = spawn_server();
     run_start();

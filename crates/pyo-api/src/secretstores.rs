@@ -78,7 +78,7 @@ fn client() -> ApiResult<reqwest::Client> {
 fn endpoint(base: &Url, segments: &[&str]) -> ApiResult<Url> {
     let mut url = base.clone();
     url.path_segments_mut()
-        .map_err(|_| ApiError::bad_request("That address can't be used."))?
+        .map_err(|_| ApiError::bad_request("Enter the address without a path, as an https:// URL."))?
         .pop_if_empty()
         .extend(segments);
     Ok(url)
@@ -88,7 +88,7 @@ fn endpoint(base: &Url, segments: &[&str]) -> ApiResult<Url> {
 fn path_segments(path: &str) -> ApiResult<Vec<&str>> {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     if parts.iter().any(|p| *p == "." || *p == "..") {
-        return Err(ApiError::bad_request("That path isn't valid."));
+        return Err(ApiError::bad_request("A path can't contain . or .. segments."));
     }
     Ok(parts)
 }
@@ -421,7 +421,7 @@ async fn aws_check(s: &Store, base: &Url) -> ApiResult<()> {
         base.clone()
     } else {
         Url::parse(&format!("https://sts.{region}.amazonaws.com/"))
-            .map_err(|_| ApiError::bad_request("That region isn't valid."))?
+            .map_err(|_| ApiError::bad_request(format!("\"{region}\" isn't an AWS region name, like us-east-1.")))?
     };
     let (status, _) = aws_post(
         s,
@@ -753,7 +753,7 @@ pub async fn imports_ok(
         }
         let path = import["path"].as_str().unwrap_or("");
         if path.len() > 512 {
-            return Err(ApiError::bad_request("That path is too long."));
+            return Err(ApiError::bad_request("A path can be at most 512 bytes."));
         }
         path_segments(path)?;
     }

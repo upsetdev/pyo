@@ -245,7 +245,7 @@ async fn sweep(s: &AppState) -> anyhow::Result<()> {
     .fetch_all(&mut *c)
     .await?;
     for id in stuck {
-        end(&mut c, &id, "failed", Some("It didn't start in time.")).await?;
+        end(&mut c, &id, "failed", Some(format!("It didn't start within {} minutes.", CREATE_TIMEOUT_SECS / 60).as_str())).await?;
     }
     // A server that isn't ready is asked nothing: its answer would only
     // come at its next poll. One that joined the old way isn't on the

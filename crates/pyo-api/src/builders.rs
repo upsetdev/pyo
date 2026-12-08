@@ -79,7 +79,7 @@ impl FromRequestParts<AppState> for BuilderAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let gone = || ApiError::new(StatusCode::UNAUTHORIZED, "Unknown builder. Was it removed?");
+        let gone = || ApiError::new(StatusCode::UNAUTHORIZED, "Pyo doesn't know this builder. If it was removed, add it again in Builders.");
         if let Some(v) = parts.extensions.get::<crate::agent_auth::VerifiedAgent>() {
             let Some(id) = v.builder_id.clone().filter(|_| v.component == crate::agent_auth::BUILDER) else {
                 return Err(ApiError::new(StatusCode::FORBIDDEN, "This key isn't a builder's."));
@@ -267,7 +267,7 @@ async fn running_job(s: &AppState, b: &BuilderAuth, job_id: &str) -> ApiResult<(
     .bind(&b.id)
     .fetch_optional(&s.db)
     .await?
-    .ok_or_else(|| ApiError::new(StatusCode::GONE, "This build isn't running any more (cancelled?)."))
+    .ok_or_else(|| ApiError::new(StatusCode::GONE, "This build is no longer running. It finished, failed or was cancelled."))
 }
 
 async fn progress(

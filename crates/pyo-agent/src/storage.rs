@@ -366,7 +366,7 @@ pub async fn move_site_files(agent: &Agent) -> pyo_proto::CommandResult {
             tracing::warn!(error = %format!("{e:#}"), "couldn't move static sites' files to Pyo Storage");
             crate::failed(plain(
                 &e,
-                "Couldn't copy the static sites' files to Pyo Storage. The old store stays in use, and Pyo tries again in 6 hours.",
+                "Couldn't copy the static sites' files to Pyo Storage. The old store stays in use. Pyo retries in 6 hours.",
             ))
         }
     }
@@ -425,7 +425,7 @@ async fn move_sites(agent: &Agent) -> anyhow::Result<pyo_proto::SitesMoved> {
     if let Some(first) = left.first() {
         tracing::warn!(missing = left.len(), files = from.len(), first = %first.key, "files differ after the copy");
         return Err(Plain(format!(
-            "{} of {} files didn't copy to Pyo Storage as they are. The old store stays in use, and Pyo tries again in 6 hours.",
+            "{} of {} files didn't copy to Pyo Storage as they are. The old store stays in use. Pyo retries in 6 hours.",
             left.len(),
             from.len()
         ))

@@ -543,7 +543,7 @@ The daemon's config: its `outbound` part gets `relay` (boolean, false when left 
 - **Add sandbox server.** No "set up Tailscale first" block when there's no Tailscale. On Pyo Cloud the form shows for every team. On self-hosted it shows too, and the API's 409 (no HTTPS address) is shown as it is. The block for a team with Tailscale whose Pyo isn't on Tailscale stays.
 - **One line on the add form** when the server will join without Tailscale: "Without Tailscale, the terminal and files go through Pyo. The desktop needs Tailscale." with the existing Set up Tailscale link.
 - **Server list.** Where a tailnet name shows, a relay server shows "Through Pyo".
-- **Terminal, exec and files** build every call from `connection.url`, so they work unchanged. For a `proxied` connection the "reachable" probe and the "answers only on your tailnet" messages don't show. It says "Can't reach the sandbox server. Is it online?" instead.
+- **Terminal, exec and files** build every call from `connection.url`, so they work unchanged. For a `proxied` connection the "reachable" probe and the "answers only on your tailnet" messages don't show. It says "Can't reach the sandbox server. Check that it's running and online." instead.
 - **Desktop and web page buttons** on a `proxied` sandbox are off, with "Needs Tailscale" as the reason. Nothing flashes while the connection loads.
 
 ### The SDK

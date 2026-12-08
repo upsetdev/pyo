@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { BrandMark, CLOUDFLARE_LOGO } from "~/components/pyo/common";
 import { Choice, Choices } from "~/components/pyo/Databases";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { AppLink } from "~/components/ui/AppLink";
 import { Button } from "~/components/ui/Button";
 import {
@@ -85,16 +85,20 @@ export function CloudflareDialog({ onClose }: { onClose: () => void }) {
     <DialogSection title={editable.length === 1 ? "1 zone" : `${editable.length} zones`}>
       <div className="flex flex-wrap gap-1.5">
         {editable.map((z) => (
-          <Badge key={z.id} tone={zoneTone(z)}>
-            <span className="font-mono">{z.name}</span>
-            {zoneNote(z)}
-          </Badge>
+          <LabelRow key={z.id}>
+            <Badge tone={zoneTone(z)}>
+              <span className="font-mono">{z.name}</span>
+            </Badge>
+            {zoneNote(z) ? <Badge tone={zoneTone(z)}>{zoneNote(z)}</Badge> : null}
+          </LabelRow>
         ))}
         {lacking.map((z) => (
-          <Badge key={z.id} tone="warning">
-            <span className="font-mono">{z.name}</span>
-            {z.missing ? ` · needs ${z.missing}` : ""}
-          </Badge>
+          <LabelRow key={z.id}>
+            <Badge tone="warning">
+              <span className="font-mono">{z.name}</span>
+            </Badge>
+            {z.missing ? <Badge tone="warning">needs {z.missing}</Badge> : null}
+          </LabelRow>
         ))}
       </div>
       {admin && problems.length ? (
@@ -252,7 +256,7 @@ function zoneTone(z: CloudflareZone): "success" | "warning" | undefined {
 function zoneNote(z: CloudflareZone): string {
   if (z.tunnel?.ready) return "";
   const missing = z.tunnel?.missing ?? [];
-  return missing.length === 1 ? ` · needs ${missing[0]}` : " · DNS only";
+  return missing.length === 1 ? `needs ${missing[0]}` : "DNS only";
 }
 
 /**
@@ -522,24 +526,26 @@ function DirectRecordLine({
   return (
     <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
       <BrandMark icon={CLOUDFLARE_LOGO} size={12} />
-      {r.status === "created" ? "Record created" : "Record already there"}
-      <span className="font-mono">
-        {r.type} {r.content}
-      </span>
-      {r.proxied
-        ? "· Proxied"
-        : r.proxy
-          ? "· Proxied once the certificate is issued"
-          : null}
-      {r.error ? <span className="text-destructive">· {r.error}</span> : null}
-      {(r.proxied || r.proxy) && !app.behindCdn ? (
-        <AppLink
-          href={servicePath(app.id, "firewall", s)}
-          className="font-medium text-primary hover:text-primary/80"
-        >
-          · Turn on Behind Cloudflare
-        </AppLink>
-      ) : null}
+      <LabelRow>
+        {r.status === "created" ? "Record created" : "Record already there"}
+        <span className="font-mono">
+          {r.type} {r.content}
+        </span>
+        {r.proxied ? (
+          <Badge>Proxied</Badge>
+        ) : r.proxy ? (
+          <Badge>Proxied once the certificate is issued</Badge>
+        ) : null}
+        {r.error ? <Badge tone="danger">{r.error}</Badge> : null}
+        {(r.proxied || r.proxy) && !app.behindCdn ? (
+          <AppLink
+            href={servicePath(app.id, "firewall", s)}
+            className="font-medium text-primary hover:text-primary/80"
+          >
+            Turn on Behind Cloudflare
+          </AppLink>
+        ) : null}
+      </LabelRow>
     </p>
   );
 }

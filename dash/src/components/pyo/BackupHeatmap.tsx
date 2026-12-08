@@ -1,3 +1,4 @@
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Tooltip } from "~/components/ui/Tooltip";
 import type { DatabaseBackupRun } from "~/lib/pyo/types";
 
@@ -78,26 +79,28 @@ function DayTip({ d, list }: { d: Date; list: DatabaseBackupRun[] }) {
       {list.length ? (
         list.map((r) => (
           <span key={r.id} className="block text-[11px] leading-4">
-            <span
-              className={
-                r.status === "failed"
-                  ? "text-destructive"
-                  : r.status === "succeeded"
-                    ? "text-success"
-                    : ""
-              }
-            >
-              {STATUS_LABEL[r.status]}
-            </span>{" "}
-            at{" "}
-            {new Date(r.createdAt).toLocaleTimeString(undefined, {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-            <span className="opacity-70">
-              {" "}
-              · {formatBytes(r.sizeBytes)} · {formatDuration(r)}
-            </span>
+            <LabelRow>
+              <span>
+                <span
+                  className={
+                    r.status === "failed"
+                      ? "text-destructive"
+                      : r.status === "succeeded"
+                        ? "text-success"
+                        : ""
+                  }
+                >
+                  {STATUS_LABEL[r.status]}
+                </span>{" "}
+                at{" "}
+                {new Date(r.createdAt).toLocaleTimeString(undefined, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </span>
+              <Badge>{formatBytes(r.sizeBytes)}</Badge>
+              <Badge>{formatDuration(r)}</Badge>
+            </LabelRow>
             {r.error ? (
               <span className="block opacity-70">{r.error.slice(0, 120)}</span>
             ) : null}
@@ -218,7 +221,7 @@ export function BackupHeatmap({
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-[9px] w-[9px] rounded-[2px] bg-warning/80" />{" "}
-            Some failed
+            Partly failed
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-[9px] w-[9px] rounded-[2px] bg-destructive/80" />{" "}

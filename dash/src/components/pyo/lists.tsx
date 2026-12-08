@@ -1,7 +1,7 @@
 import { CaretRightIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { AppLink } from "~/components/ui/AppLink";
-import { Dot, type Tone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, type Tone } from "~/components/ui/Badge";
 import { timeAgo } from "~/lib/pyo/format";
 import { deploymentPath, type PyoState } from "~/lib/pyo/store";
 import type { ServiceStatus, Deployment } from "~/lib/pyo/types";
@@ -79,7 +79,7 @@ export function ListCard({
       </p>
     );
   return (
-    <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+    <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
       {children}
     </ul>
   );
@@ -112,16 +112,18 @@ export function DeploymentList({
                 <span className="block truncate text-[13px] font-medium">
                   {app?.name ?? "Deleted service"}
                 </span>
-                <span className="block truncate text-[12px] text-muted-foreground">
+                <LabelRow className="text-[12px] text-muted-foreground">
                   <span
                     className={
                       status.tone === "danger" ? "text-destructive" : ""
                     }
                   >
                     {status.label}
-                  </span>{" "}
-                  · {ref}
-                </span>
+                  </span>
+                  <Badge mono className="max-w-full">
+                    <span className="min-w-0 truncate">{ref}</span>
+                  </Badge>
+                </LabelRow>
               </span>
               <span className="shrink-0 pt-px text-[12px] text-muted-foreground">
                 {timeAgo(d.createdAt)}

@@ -23,7 +23,7 @@ import {
   useNow,
   useSandboxes,
 } from "~/components/pyo/sandbox/common";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, Facts } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Input, Segmented } from "~/components/ui/Field";
@@ -54,7 +54,7 @@ import {
   lifetimeAllowed,
   rememberConnection,
   sandboxApi,
-  sizeLabel,
+  sizeParts,
   timeLeft,
   type ExecResult,
   type Sandbox,
@@ -144,7 +144,7 @@ function SandboxPage() {
           <>
             <SandboxStatus state={x.state} sandbox={x} />
             <span>{x.template}</span>
-            <span>{sizeLabel(x.cpus, x.memoryMib)}</span>
+            <Facts parts={sizeParts(x.cpus, x.memoryMib)} />
             <span>Created {timeAgo(x.createdAt)}</span>
           </>
         }
@@ -166,7 +166,7 @@ function SandboxPage() {
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run("resume")}>
                   <PlayIcon size={13} /> Resume
                 </Button>
-              ) : (
+              ) : x.machine ? null : (
                 <Button size="sm" variant="secondary" disabled={busy || x.state !== "running"} onClick={() => void run("pause")}>
                   <PauseIcon size={13} /> Pause
                 </Button>
@@ -364,10 +364,11 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
               ),
             ],
             ["Template", x.template],
-            ["CPU and memory", sizeLabel(x.cpus, x.memoryMib)],
+            ["CPU and memory", <Facts key="size" parts={sizeParts(x.cpus, x.memoryMib)} />],
             ["Disk", `${+(x.diskMib / 1024).toFixed(1)} GB`],
             ["Network", x.network === "internet" ? "Internet" : "No network"],
             ["Pause when idle", x.pauseWhenIdleSecs ? `After ${Math.round(x.pauseWhenIdleSecs / 60)} min` : "Off"],
+            ...(x.machine ? ([["Machine mode", "On"]] as [string, string][]) : []),
             ["Created", `${dateTime(x.createdAt)}${x.createdBy ? ` by ${x.createdBy}` : ""}`],
             ...(project ? ([["Project", project.name]] as [string, string][]) : []),
           ]}

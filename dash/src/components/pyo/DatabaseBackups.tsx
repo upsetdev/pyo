@@ -17,7 +17,7 @@ import {
   type SimpleIcon,
 } from "simple-icons";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Select, Switch } from "~/components/ui/Field";
@@ -117,9 +117,16 @@ function engineOf(a: Application): DbEngine | null {
 }
 
 const scheduleText = (d: BackupDatabase) =>
-  d.enabled
-    ? `${d.schedule === "weekly" ? "Weekly" : "Daily"} at ${String(d.hour).padStart(2, "0")}:00 UTC · keeps ${d.keep}`
-    : "Paused";
+  d.enabled ? (
+    <>
+      <Badge>
+        {d.schedule === "weekly" ? "Weekly" : "Daily"} at {String(d.hour).padStart(2, "0")}:00 UTC
+      </Badge>
+      <Badge>keeps {d.keep}</Badge>
+    </>
+  ) : (
+    <Badge>Paused</Badge>
+  );
 
 export function DatabaseBackups({
   databases,
@@ -210,15 +217,25 @@ export function DatabaseRow({
               <Badge tone="danger">Last backup failed</Badge>
             ) : null}
           </p>
-          <p className="truncate font-mono text-[11.5px] text-muted-foreground">
-            {d.host}:{d.port}
-            {d.database ? `/${d.database}` : ""} · as {d.user}
+          <p className="text-[11.5px] text-muted-foreground">
+            <LabelRow>
+              <span className="truncate font-mono">
+                {d.host}:{d.port}
+                {d.database ? `/${d.database}` : ""}
+              </span>
+              <Badge mono>as {d.user}</Badge>
+            </LabelRow>
           </p>
           <p className="mt-0.5 text-[12px] text-muted-foreground">
-            {d.databaseId ? "KV" : e.label} · {scheduleText(d)} ·{" "}
-            {good
-              ? `last ${timeAgo(good.finishedAt ?? good.createdAt)}, ${formatBytes(good.sizeBytes)} in ${formatDuration(good)}`
-              : "not backed up yet"}
+            <LabelRow>
+              {d.databaseId ? "KV" : e.label}
+              {scheduleText(d)}
+              <Badge>
+                {good
+                  ? `last ${timeAgo(good.finishedAt ?? good.createdAt)}, ${formatBytes(good.sizeBytes)} in ${formatDuration(good)}`
+                  : "not backed up yet"}
+              </Badge>
+            </LabelRow>
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -291,7 +308,7 @@ function EnginePicker({ onPick }: { onPick: (e: DbEngine) => void }) {
             key={k}
             type="button"
             onClick={() => onPick(k)}
-            className="flex items-center gap-3 rounded-[14px] border border-card-border bg-card p-3 text-left transition-colors hover:border-border-strong/70 hover:bg-accent/40"
+            className="flex items-center gap-3 rounded-xl border border-frame-border bg-muted p-3 text-left transition-colors hover:bg-accent"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60">
               <BrandMark icon={e.icon} size={18} />

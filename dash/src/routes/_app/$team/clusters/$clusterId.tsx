@@ -62,7 +62,7 @@ function ClusterLayout() {
           meta={
             <>
               <span>
-                {c.distribution} {c.version}
+                {c.distribution} {c.version.replace(/\+k3s\d+$/, "")}
               </span>
               <PlaceFlags
                 places={placesOf(c, s.servers).map((pl) => pl.location)}

@@ -1343,7 +1343,7 @@ export type Autoscale = {
 export type WafSettings = {
   /** "off" for a new service. */
   mode: "off" | "log" | "block";
-  /** Strictness: the Core Rule Set's paranoia level, 1 to 4. */
+  /** Aggressiveness: the Core Rule Set's paranoia level, 1 to 4. */
   level: number;
   /** Rule ids not applied. */
   exceptions?: number[];

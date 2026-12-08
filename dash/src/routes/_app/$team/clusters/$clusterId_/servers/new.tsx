@@ -7,6 +7,7 @@ import { site } from "~/config/site";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button, ButtonLink } from "~/components/ui/Button";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Select } from "~/components/ui/Field";
 import { Callout, EmptyState, Page, PageHeader, Panel } from "~/components/ui/Panel";
@@ -67,7 +68,7 @@ function AddServer() {
   // Keyed: picking another cluster starts its form afresh. On Pyo Cloud it
   // waits for the team's plan to cover a new server.
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader
         title="Add server"
         description="Join a server to a cluster."
@@ -273,7 +274,7 @@ function JoinForm({
                     onClick={() => setConfirming(true)}
                   >
                     {creating
-                      ? "Creating…"
+                      ? "Creating"
                       : price
                         ? `Create for ${price}/mo`
                         : "Pick a server type"}
@@ -319,20 +320,25 @@ function JoinForm({
             >
               {made ? (
                 <p className="text-[12px] text-muted-foreground">
-                  Expires at{" "}
-                  {new Date(made.expiresAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                  {" · "}
-                  <a
-                    href={made.scriptUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-medium text-primary hover:text-primary/80"
-                  >
-                    View the script
-                  </a>
+                  <LabelRow>
+                    <span>
+                      Expires at{" "}
+                      {new Date(made.expiresAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                    <Badge>
+                      <a
+                        href={made.scriptUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-primary hover:text-primary/80"
+                      >
+                        View the script
+                      </a>
+                    </Badge>
+                  </LabelRow>
                 </p>
               ) : null}
               {made ? (
@@ -364,14 +370,24 @@ function JoinForm({
               label: "Joined the cluster",
               done: !!joined,
               detail: joined
-                ? `${joined.roles.join(", ") || "worker"} · ${joined.internalIP}`
+                ? (
+                    <LabelRow>
+                      {joined.roles.join(", ") || "worker"}
+                      <Badge mono>{joined.internalIP}</Badge>
+                    </LabelRow>
+                  )
                 : "Waiting for the command…",
             },
             {
               label: "Ready",
               done: joined?.status === "ready",
               detail: joined
-                ? `${joined.osImage} · ${joined.kubeletVersion}`
+                ? (
+                    <LabelRow>
+                      {joined.osImage}
+                      <Badge>{joined.kubeletVersion}</Badge>
+                    </LabelRow>
+                  )
                 : undefined,
             },
             {

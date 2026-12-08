@@ -1,15 +1,26 @@
-import { ArrowSquareOutIcon, WarningIcon } from "@phosphor-icons/react";
+import {
+  ArrowSquareOutIcon,
+  BuildingsIcon,
+  InfoIcon,
+  LinkSimpleIcon,
+  LockSimpleIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { BrandMark, GITHUB_LOGO } from "~/components/pyo/common";
 import { useHosted } from "~/components/pyo/Managed";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input } from "~/components/ui/Field";
-import { Panel } from "~/components/ui/Panel";
+import { Input } from "~/components/ui/Field";
+import { Footnotes, Group, Row, Section } from "~/components/ui/Grouped";
 import { StatusNote } from "~/components/ui/StatusNote";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { GithubInstallation } from "~/lib/pyo/types";
+
+/** GitHub's round mark, for the section heading. */
+const MARK = <BrandMark icon={GITHUB_LOGO} size={14} />;
 
 // This installation's GitHub App, on Settings (/github). The installation
 // admin creates it once with GitHub's manifest flow. GitHub sends them back
@@ -34,31 +45,24 @@ export function GithubSettingsSection() {
         title:
           q === "expired"
             ? "That took too long. Try again."
-            : "GitHub didn't create the app.",
+            : "GitHub didn't create the app. Try again.",
       });
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
   if (!s.user.isAdmin)
     return (
-      <Panel>
-        <p className="px-4 py-4 text-[13px] text-muted-foreground">
-          Only the installation's admin manages the GitHub App.
-        </p>
-      </Panel>
+      <Section label="GitHub App" iconNode={MARK}>
+        <Footnotes
+          items={[
+            {
+              icon: LockSimpleIcon,
+              text: "Only the installation's admin manages the GitHub App.",
+            },
+          ]}
+        />
+      </Section>
     );
-  return (
-    <Panel>
-      {s.github ? (
-        <ul className="list-rows">
-          <GithubAppRow />
-        </ul>
-      ) : (
-        <div className="p-4">
-          <GithubAppSetup />
-        </div>
-      )}
-    </Panel>
-  );
+  return s.github ? <GithubApp /> : <GithubAppSetup />;
 }
 
 /** A button-styled link to a page on GitHub. */
@@ -147,61 +151,81 @@ export function GithubPermissionsNote({
 }
 
 /** The installation's GitHub App, for its admin: where it is, and removing it. */
-export function GithubAppRow() {
+function GithubApp() {
   const s = usePyo();
   const [removing, setRemoving] = useState(false);
   const app = s.github;
   if (!app) return null;
   return (
-    <>
-      <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-muted-foreground">
-          <BrandMark icon={GITHUB_LOGO} size={15} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-medium">
+    <Section label="GitHub App" iconNode={MARK}>
+      <Group>
+        <Row
+          iconNode={<BrandMark icon={GITHUB_LOGO} size={15} />}
+          title={
             <a
               href={app.htmlUrl}
               target="_blank"
               rel="noreferrer"
               className="hover:text-primary"
             >
-              GitHub App · {app.slug}
+              <LabelRow>
+                GitHub App<Badge mono>{app.slug}</Badge>
+              </LabelRow>
             </a>
-          </p>
-          <p className="text-[12px] text-muted-foreground">
-            For every team · owned by {app.owner} ·{" "}
-            {app.webhookActive
-              ? "pushes by webhook"
-              : "pushes checked every minute"}
-          </p>
-        </div>
-        <Button
-          variant="ghost"
-          size="xs"
-          className="text-destructive"
-          onClick={() => setRemoving(true)}
-        >
-          Remove
-        </Button>
-      </li>
-      {app.missingPermissions?.length ? (
-        <li className="px-4 py-3">
-          <StatusNote
-            tone="warning"
-            icon={<WarningIcon size={14} weight="bold" />}
+          }
+          subtitle={
+            <LabelRow>
+              For every team
+              <Badge>owned by {app.owner}</Badge>
+              <Badge>
+                {app.webhookActive
+                  ? "pushes by webhook"
+                  : "pushes checked every minute"}
+              </Badge>
+            </LabelRow>
+          }
+          right={
+            <Button
+              variant="ghost"
+              size="xs"
+              className="text-destructive"
+              onClick={() => setRemoving(true)}
+            >
+              Remove
+            </Button>
+          }
+        />
+        {app.missingPermissions?.length ? (
+          <Row
+            iconNode={
+              <WarningIcon size={15} weight="bold" className="text-warning" />
+            }
             title="The app needs new permissions"
-            action={
+            subtitle="Each account then approves them once."
+            right={
               app.permissionsUrl ? (
                 <GithubLink href={app.permissionsUrl}>Update app</GithubLink>
               ) : undefined
             }
           >
-            {app.missingPermissions.join(", ")}. Each account then approves
-            them once.
-          </StatusNote>
-        </li>
-      ) : null}
+            <LabelRow>
+              {app.missingPermissions.map((p) => (
+                <Badge key={p} mono>
+                  {p}
+                </Badge>
+              ))}
+            </LabelRow>
+          </Row>
+        ) : null}
+      </Group>
+      <Footnotes
+        items={[
+          {
+            icon: InfoIcon,
+            text: "Each team connects its own accounts in Integrations.",
+          },
+        ]}
+      />
       <ConfirmDialog
         open={removing}
         onClose={() => setRemoving(false)}
@@ -212,7 +236,7 @@ export function GithubAppRow() {
           if (await api.removeGithubApp()) toast({ title: "GitHub App removed" });
         }}
       />
-    </>
+    </Section>
   );
 }
 
@@ -229,7 +253,7 @@ const publicHttps = (url: string) => {
  * Create the GitHub App: the dashboard's address, and an organization. A
  * hosted Pyo has one public address, which the API uses, so it isn't asked.
  */
-export function GithubAppSetup() {
+function GithubAppSetup() {
   const s = usePyo();
   const hosted = useHosted();
   const [publicUrl, setPublicUrl] = useState(
@@ -241,7 +265,6 @@ export function GithubAppSetup() {
   const webhook = publicHttps(publicUrl);
   return (
     <form
-      className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -260,48 +283,62 @@ export function GithubAppSetup() {
         form.submit();
       }}
     >
-      <p className="text-[13px] text-muted-foreground">
-        Create the GitHub App once. Then each team connects its accounts.
-      </p>
-      {hosted ? null : (
-        <Field
-          label="Dashboard URL"
-          hint={
-            webhook
-              ? "GitHub sends each push right away."
-              : "Not public: Pyo checks for new commits every minute."
-          }
-        >
-          {(p) => (
-            <Input
-              {...p}
-              mono
-              value={publicUrl}
-              onChange={(e) => setPublicUrl(e.target.value)}
+      <Section label="GitHub App" iconNode={MARK}>
+        <Group>
+          {hosted ? null : (
+            <Row
+              icon={LinkSimpleIcon}
+              title="Dashboard URL"
+              subtitle={
+                webhook
+                  ? "GitHub sends each push right away."
+                  : "Not public. New commits are checked every minute."
+              }
+              right={
+                <Input
+                  aria-label="Dashboard URL"
+                  mono
+                  className="!h-8 w-56 !text-[12.5px]"
+                  value={publicUrl}
+                  onChange={(e) => setPublicUrl(e.target.value)}
+                />
+              }
             />
           )}
-        </Field>
-      )}
-      <Field label="Organization" optional hint="Instead of your account.">
-        {(p) => (
-          <Input
-            {...p}
-            value={org}
-            onChange={(e) => setOrg(e.target.value.trim())}
-            placeholder="acme"
+          <Row
+            icon={BuildingsIcon}
+            title="Organization"
+            subtitle="Optional. Instead of your account."
+            right={
+              <Input
+                aria-label="Organization"
+                className="!h-8 w-56 !text-[12.5px]"
+                value={org}
+                onChange={(e) => setOrg(e.target.value.trim())}
+                placeholder="acme"
+              />
+            }
           />
-        )}
-      </Field>
-      <div className="flex justify-end">
-        <Button
-          type="submit"
-          size="sm"
-          disabled={busy || !/^https?:\/\/\S+$/.test(publicUrl.trim())}
-        >
-          <BrandMark icon={GITHUB_LOGO} size={13} />{" "}
-          {busy ? "Opening GitHub…" : "Create GitHub App"}
-        </Button>
-      </div>
+        </Group>
+        <div className="flex justify-end px-1 pt-1">
+          <Button
+            type="submit"
+            size="sm"
+            disabled={busy || !/^https?:\/\/\S+$/.test(publicUrl.trim())}
+          >
+            <BrandMark icon={GITHUB_LOGO} size={13} />{" "}
+            {busy ? "Opening GitHub" : "Create GitHub App"}
+          </Button>
+        </div>
+        <Footnotes
+          items={[
+            {
+              icon: InfoIcon,
+              text: "Create the GitHub App once. Then each team connects its accounts in Integrations.",
+            },
+          ]}
+        />
+      </Section>
     </form>
   );
 }

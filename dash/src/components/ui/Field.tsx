@@ -277,7 +277,7 @@ export function Switch({
   );
 }
 
-/** Segmented single choice: Kumo-style tabs with radio semantics. "xs" is the small size, for toolbars; "md" for a primary choice (larger, evenly sized options). */
+/** Segmented single choice: Kumo-style tabs with radio semantics. "xs" and "toolbar" are 32px, for filter bars and page headers, the same as filter chips and small buttons; "md" for a primary choice (larger, evenly sized options). */
 export function Segmented<T extends string>({
   value,
   onChange,
@@ -290,7 +290,7 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   options: { value: T; label: ReactNode; disabled?: boolean; ariaLabel?: string; title?: string }[];
   label: string;
-  size?: "xs" | "sm" | "md";
+  size?: "xs" | "toolbar" | "sm" | "md";
   className?: string;
 }) {
   return (
@@ -301,7 +301,7 @@ export function Segmented<T extends string>({
       label={label}
       semantics="radio"
       pill
-      size={size === "xs" ? "sm" : size === "md" ? "md" : "base"}
+      size={size === "xs" || size === "toolbar" ? "toolbar" : size === "md" ? "md" : "base"}
       className={className}
     />
   );

@@ -1,6 +1,7 @@
 import { CheckCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Button } from "./Button";
+import { PageFrame, pageTitleClass } from "./Panel";
 
 // Grouped lists, as in a settings app: a page is a narrow column of
 // sections, each a small label over one rounded group of rows. A row is an
@@ -27,45 +28,16 @@ export function GroupedPage({
   children: ReactNode;
 }) {
   return (
-    <div className={`mx-auto w-full ${wide ? "max-w-[1120px]" : "max-w-[680px]"} px-4 pb-16 pt-8 md:px-6 md:pt-12`}>
-      <div className="mb-6 flex min-h-8 flex-wrap items-center justify-between gap-3">
+    <PageFrame wide={wide}>
+      <div className={`mb-6 flex min-h-8 flex-wrap justify-between gap-3 ${subtitle ? "items-start" : "items-center"}`}>
         <div className="min-w-0">
-          <h1 className="truncate text-[17px] font-semibold tracking-tight text-foreground">{title}</h1>
+          <h1 className={`truncate ${pageTitleClass}`}>{title}</h1>
           {subtitle ? <p className="mt-0.5 text-[12.5px] text-muted-foreground">{subtitle}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
       <div className="space-y-7">{children}</div>
-    </div>
-  );
-}
-
-/** A number at a glance: an icon, the value with an optional dot, and what it counts. */
-export function Stat({
-  icon: IconCmp,
-  value,
-  label,
-  tone,
-}: {
-  icon: Icon;
-  value: ReactNode;
-  label: ReactNode;
-  /** Beside the value, e.g. a status dot. */
-  tone?: ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 items-center gap-3 rounded-xl bg-muted p-3.5">
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
-        <IconCmp size={16} />
-      </span>
-      <span className="min-w-0">
-        <span className="flex items-center gap-2 text-[17px] font-semibold tabular-nums tracking-tight text-foreground">
-          <span className="truncate">{value}</span>
-          {tone}
-        </span>
-        <span className="block truncate text-[12px] text-muted-foreground">{label}</span>
-      </span>
-    </div>
+    </PageFrame>
   );
 }
 
@@ -73,12 +45,15 @@ export function Stat({
 export function Section({
   label,
   icon: IconCmp,
+  iconNode,
   actions,
   tone,
   children,
 }: {
   label?: ReactNode;
   icon?: Icon;
+  /** An icon that isn't a Phosphor one (a brand's logo), in place of `icon`. */
+  iconNode?: ReactNode;
   actions?: ReactNode;
   tone?: "danger";
   children: ReactNode;
@@ -90,7 +65,7 @@ export function Section({
           <h2
             className={`flex items-center gap-2 text-[12.5px] font-medium ${tone === "danger" ? "text-destructive" : "text-muted-foreground"}`}
           >
-            {IconCmp ? <IconCmp size={14} weight="fill" className="shrink-0" /> : null}
+            {iconNode ?? (IconCmp ? <IconCmp size={14} weight="fill" className="shrink-0" /> : null)}
             {label}
           </h2>
           {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
@@ -105,7 +80,7 @@ export function Section({
 export function Group({ children, tone }: { children: ReactNode; tone?: "danger" }) {
   return (
     <div
-      className={`overflow-hidden rounded-xl ${tone === "danger" ? "bg-destructive/[0.07]" : "bg-muted"} [&>*+*]:border-t [&>*+*]:border-divider`}
+      className={`overflow-hidden rounded-xl border ${tone === "danger" ? "border-destructive/15 bg-destructive/[0.07]" : "border-frame-border bg-muted"} [&>*+*]:border-t [&>*+*]:border-divider`}
     >
       {children}
     </div>

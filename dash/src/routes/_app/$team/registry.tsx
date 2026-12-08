@@ -4,7 +4,7 @@ import { useState } from "react";
 import { TimeAgo } from "~/components/pyo/common";
 import { useHosted } from "~/components/pyo/Managed";
 import { AppLink } from "~/components/ui/AppLink";
-import { Status } from "~/components/ui/Badge";
+import { Status, Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Select } from "~/components/ui/Field";
@@ -118,10 +118,12 @@ function Registry() {
               )}
               {cluster ? (
                 <Row label="Runs on">
-                  <AppLink href={`/clusters/${encodeURIComponent(cluster.name)}`} className="hover:text-primary">
-                    {cluster.name}
-                  </AppLink>
-                  {data.location?.server ? <span className="text-muted-foreground"> · {data.location.server}</span> : null}
+                  <LabelRow>
+                    <AppLink href={`/clusters/${encodeURIComponent(cluster.name)}`} className="hover:text-primary">
+                      {cluster.name}
+                    </AppLink>
+                    {data.location?.server ? <Badge mono>{data.location.server}</Badge> : null}
+                  </LabelRow>
                 </Row>
               ) : null}
               <Row label="Status">
@@ -165,7 +167,7 @@ function Registry() {
                       <span className="block truncate font-medium">
                         {r.kind === "pushed" ? (
                           <>
-                            {r.repository.split("/").pop()} <span className="font-normal text-muted-foreground">· pushed</span>
+                            {r.repository.split("/").pop()} <Badge className="ml-1 align-middle">Pushed</Badge>
                           </>
                         ) : r.serviceId && serviceName(r.serviceId) ? (
                           <AppLink href={servicePath(r.serviceId)} className="hover:text-primary">
@@ -262,10 +264,18 @@ function Tokens({ tokens, admin, onCreate }: { tokens: RegistryToken[]; admin: b
             <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-[12.5px]">
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-medium">{t.name}</p>
-                <p className="text-muted-foreground">
-                  {t.scope === "push" ? "Push and pull" : "Pull"} · made <TimeAgo at={t.createdAt} />
-                  {t.createdBy ? ` by ${t.createdBy}` : ""} · {t.lastUsedAt ? <>used <TimeAgo at={t.lastUsedAt} /></> : "not used yet"} ·{" "}
-                  {expiryLabel(t) ?? <>expires <TimeAgo at={t.expiresAt!} /></>}
+                <p className="mt-0.5 text-muted-foreground">
+                  <LabelRow>
+                    {t.scope === "push" ? "Push and pull" : "Pull"}
+                    <Badge>
+                      <span>
+                        made <TimeAgo at={t.createdAt} />
+                        {t.createdBy ? ` by ${t.createdBy}` : ""}
+                      </span>
+                    </Badge>
+                    <Badge>{t.lastUsedAt ? <span>used <TimeAgo at={t.lastUsedAt} /></span> : "not used yet"}</Badge>
+                    <Badge>{expiryLabel(t) ?? <span>expires <TimeAgo at={t.expiresAt!} /></span>}</Badge>
+                  </LabelRow>
                 </p>
               </div>
               {admin ? (
@@ -295,7 +305,7 @@ function Tokens({ tokens, admin, onCreate }: { tokens: RegistryToken[]; admin: b
 
 function Command({ text }: { text: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+    <div className="flex items-start gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2">
       <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[12px]">{text}</code>
       <CopyButton value={text} label="Copy" />
     </div>

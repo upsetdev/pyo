@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatCell } from "~/components/ui/Stat";
 import { useRef, useState, type ReactNode } from "react";
 import { BarList, Legend, TimeSeriesChart, type Series } from "~/components/charts/Charts";
 import { TimeAgo } from "~/components/pyo/common";
@@ -6,6 +7,7 @@ import { ruleLabel } from "~/components/pyo/Firewall";
 import { CUSTOM_FROM, wafMode } from "~/components/pyo/Waf";
 import { Badge } from "~/components/ui/Badge";
 import { Segmented } from "~/components/ui/Field";
+import { OnStrip, RangeChip } from "~/components/ui/FilterChip";
 import { Flag } from "~/components/ui/Flag";
 import { Layered } from "~/components/ui/Layered";
 import { Skeleton } from "~/components/ui/Panel";
@@ -63,7 +65,7 @@ export function FirewallAnalytics({ app }: { app: Application }) {
     <Analytics app={app} />
   ) : (
     <Layered bare>
-      <section aria-label="Analytics" className="overflow-hidden rounded-xl bg-muted">
+      <section aria-label="Analytics" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
         <ObservabilityOff compact />
       </section>
     </Layered>
@@ -191,12 +193,11 @@ function Analytics({ app }: { app: Application }) {
     .slice(0, 25);
 
   const stat = (label: string, value: number) => (
-    <div className="whitespace-nowrap px-4 py-3">
-      <span className="block text-[12px] text-muted-foreground">{label}</span>
-      <span className="mt-0.5 block text-[20px] font-semibold tabular-nums tracking-tight">
-        {loading ? <Skeleton className="mt-1 h-6 w-14" /> : compact(value)}
-      </span>
-    </div>
+    <StatCell
+      className="whitespace-nowrap"
+      label={label}
+      value={loading ? <Skeleton className="h-6 w-14" /> : compact(value)}
+    />
   );
 
   return (
@@ -204,13 +205,16 @@ function Analytics({ app }: { app: Application }) {
       <section
         id="analytics"
         aria-labelledby="analytics-title"
-        className="overflow-hidden rounded-xl bg-muted"
+        className="overflow-hidden rounded-xl border border-frame-border bg-muted"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <h2 id="analytics-title" className="text-[14px] font-medium tracking-tight">
             Analytics
           </h2>
-          <Segmented label="Time range" size="xs" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
+          {/* On the box's own surface: the chip takes a hairline, as on a filter strip. */}
+          <OnStrip.Provider value>
+            <RangeChip value={range} onChange={setRange} ranges={RANGES} />
+          </OnStrip.Provider>
         </div>
         {error && !fw && !hits ? (
           <p className="px-4 py-6 text-center text-[12.5px] text-muted-foreground">{error}</p>

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { servicePrompts } from "~/components/pyo/AgentPrompts";
 import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
 import { useState } from "react";
 import {
@@ -8,7 +9,7 @@ import {
 } from "~/components/pyo/editors";
 import { RoomNote } from "~/components/pyo/RoomNote";
 import { VolumeTable } from "~/components/pyo/tables";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Stepper } from "~/components/ui/Field";
@@ -40,7 +41,7 @@ export const Route = createFileRoute(
     const serviceId = serviceIdOf(Route.useParams());
     const app = usePyo().services.find((a) => a.id === serviceId);
     return app ? (
-      <SettingsFrame items={serviceSettingsNav(app.id)}>
+      <SettingsFrame items={serviceSettingsNav(app.id)} prompts={servicePrompts(app.name)}>
         <Resources key={app.id} app={app} />
       </SettingsFrame>
     ) : null;
@@ -287,9 +288,14 @@ function Resources({ app }: { app: Application }) {
   );
 }
 
-/** "2 CPU · 4 GB" */
+/** "2 CPU" with "4 GB" as a label beside it. */
 function size(n: ClusterServer) {
-  return `${+n.capacity.cpu.toFixed(1)} CPU · ${Math.round(n.capacity.memoryGi)} GB`;
+  return (
+    <LabelRow>
+      {`${+n.capacity.cpu.toFixed(1)} CPU`}
+      <Badge>{`${Math.round(n.capacity.memoryGi)} GB`}</Badge>
+    </LabelRow>
+  );
 }
 
 /**

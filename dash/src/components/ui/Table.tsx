@@ -6,6 +6,7 @@ import {
   CheckIcon,
   CopyIcon,
   MagnifyingGlassIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { useTeamPathname } from "~/lib/pyo/paths";
 import { AppLink } from "./AppLink";
@@ -49,7 +50,7 @@ export function Th({
   return (
     <th
       scope="col"
-      className={`h-10 whitespace-nowrap border-b border-card-border bg-muted/60 px-3 text-[11.5px] font-medium text-muted-foreground first:pl-4 last:pr-4 ${className}`}
+      className={`h-10 whitespace-nowrap border-b border-divider px-3 text-[11.5px] font-medium text-muted-foreground first:pl-4 last:pr-4 ${className}`}
       {...props}
     >
       {children}
@@ -159,13 +160,14 @@ export function sortBy<T, K extends string>(
 }
 
 /**
- * Route-backed tabs: a pill bar, or `underline` (a project's and a service's pages).
+ * Route-backed tabs: one item's sections (a project, service, cluster…) as
+ * underline tabs, or with `pill` team settings.
  * `exact` marks tabs that match only their own path.
  */
 export function RouteTabs({
   tabs,
   label,
-  underline,
+  pill,
 }: {
   tabs: {
     label: ReactNode;
@@ -175,7 +177,7 @@ export function RouteTabs({
     also?: string[];
   }[];
   label: string;
-  underline?: boolean;
+  pill?: boolean;
 }) {
   const pathname = useTeamPathname();
   const active = tabs.find((t) =>
@@ -184,7 +186,7 @@ export function RouteTabs({
       : [t.to, ...(t.also ?? [])].some((to) => pathname === to || pathname.startsWith(`${to}/`)),
   )?.to;
   // Each tab is its own page, so this remounts: remember the last one so the
-  // pill slides over from it.
+  // active line or pill slides over from it.
   // Recorded once, as the page opens: by the time this unmounts the path is
   // already the next tab's.
   const [from] = useState(() => lastRouteTab.get(label));
@@ -193,13 +195,13 @@ export function RouteTabs({
     if (opened) lastRouteTab.set(label, opened);
   }, [label, opened]);
   return (
-    // The page's main navigation: a pill bar a size above the chips, or
-    // underlines with the active one's line in blue.
+    // The page's main navigation: underlines with the active one's line in
+    // blue, or a pill bar a size above the chips.
     <Tabs
       label={label}
       value={active}
       from={from}
-      {...(underline ? { variant: "underline" as const } : { pill: true })}
+      {...(pill ? { pill: true } : { variant: "underline" as const })}
       items={tabs.map((t) => ({ value: t.to, href: t.to, exact: t.exact, label: t.label, count: t.count }))}
     />
   );
@@ -214,6 +216,8 @@ export function SearchInput({
   className = "",
   label,
   shortcut,
+  size = "base",
+  bare = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -222,6 +226,10 @@ export function SearchInput({
   label?: string;
   /** A key that focuses the field from anywhere on the page, e.g. "/". */
   shortcut?: string;
+  /** "toolbar": 32px, beside small buttons in a page header. */
+  size?: "base" | "toolbar";
+  /** No edge or fill of its own: on a FilterBar's strip, which is its field. */
+  bare?: boolean;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -266,9 +274,26 @@ export function SearchInput({
         placeholder={placeholder}
         aria-label={label ?? placeholder}
         aria-keyshortcuts={shortcut}
-        // No browser clear button: Escape clears it.
-        className={`h-9 w-full rounded-full pl-8 text-[13px] placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${fieldState} ${shortcut ? "pr-10" : "pr-3"}`}
+        // No browser clear button: ours, and Escape.
+        className={`${size === "toolbar" ? "h-8 text-[12.5px]" : "h-9 text-[13px]"} w-full rounded-full pl-8 placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none ${
+          bare
+            ? "bg-transparent text-foreground outline-none focus-visible:bg-foreground/[0.05] focus-visible:outline-none"
+            : fieldState
+        } ${value ? "pr-8" : shortcut ? "pr-10" : "pr-3"}`}
       />
+      {value ? (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => {
+            onChange("");
+            ref.current?.focus();
+          }}
+          className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+        >
+          <XIcon size={11} weight="bold" />
+        </button>
+      ) : null}
       {shortcut && !value ? (
         <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-border px-1.5 font-mono text-[11px] leading-5 text-muted-foreground">
           {shortcut}

@@ -4,8 +4,6 @@ import {
   ArrowUpRightIcon,
   ChartLineUpIcon,
   DotsThreeIcon,
-  FileTextIcon,
-  CubeIcon,
   GlobeSimpleIcon,
   GearSixIcon,
   PencilSimpleIcon,
@@ -78,7 +76,6 @@ function ProjectLayout() {
   const domain = st.apps
     .flatMap((a) => a.domains)
     .find((d) => d.status === "active");
-  const composeFile = st.apps.find((a) => a.compose?.file)?.compose?.file;
 
   return (
     <GroupedPage
@@ -115,23 +112,6 @@ function ProjectLayout() {
               <GlobeSimpleIcon size={13} className="shrink-0" />
               <span className="truncate">{domain.hostname}</span>
             </a>
-          ) : null}
-          <span className="inline-flex items-center gap-1.5">
-            <CubeIcon size={13} className="shrink-0" />
-            <span className="font-mono text-[12px]">
-              {project.namespace}
-            </span>
-          </span>
-          {composeFile ? (
-            <span
-              className="inline-flex items-center gap-1.5"
-              title="pyo deploy -f applies changes in this file"
-            >
-              <FileTextIcon size={13} className="shrink-0" />
-              <span>
-                From <span className="font-mono text-[12px]">{composeFile}</span>
-              </span>
-            </span>
           ) : null}
         </span>
       }
@@ -191,7 +171,6 @@ function ProjectLayout() {
       }
     >
       <RouteTabs
-        underline
         label="Project sections"
         tabs={[
           { label: "Overview", to: base, exact: true, also: [`${base}/services`] },

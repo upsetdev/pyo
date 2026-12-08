@@ -75,6 +75,20 @@ pub struct Machine<'a> {
     pub memory_mib: u32,
     /// The network interface. None means the VM has none at all.
     pub nic: Option<Nic<'a>>,
+    /// Machine mode (`SandboxSpec::machine`): envd hands PID 1 to systemd.
+    pub machine: bool,
+}
+
+/// A machine-mode sandbox's hostname: its id, as a hostname takes it
+/// (`sbx_ab12` becomes `sbx-ab12`).
+pub fn machine_hostname(id: &str) -> String {
+    let h: String = id
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .take(63)
+        .collect();
+    h.trim_matches('-').to_string()
 }
 
 /// A VM's network interface: the host tap it's attached to, and what envd
@@ -244,13 +258,21 @@ impl Firecracker {
             .ok_or_else(|| anyhow!("can't read the Firecracker version from {text:?}"))
     }
 
-    pub fn boot_args(&self) -> String {
+    /// The kernel command line. In machine mode envd hands PID 1 to
+    /// systemd after its setup, and names the machine after the sandbox
+    /// (k3s names its node by it). The kernel passes `KEY=value` words it
+    /// doesn't know to PID 1 as its environment.
+    pub fn boot_args(&self, machine: Option<&str>) -> String {
         let args = if self.serial {
             FAST_BOOT_ARGS.replace("8250.nr_uarts=0", "console=ttyS0")
         } else {
             FAST_BOOT_ARGS.into()
         };
-        format!("reboot=k panic=1 pci=off ro quiet loglevel=1 {args} init=/sbin/pyo-envd")
+        let mode = match machine {
+            Some(id) => format!(" PYO_ENVD_MACHINE=1 PYO_ENVD_HOSTNAME={}", machine_hostname(id)),
+            None => String::new(),
+        };
+        format!("reboot=k panic=1 pci=off ro quiet loglevel=1 {args}{mode} init=/sbin/pyo-envd")
     }
 
     /// The VM config Firecracker boots from. Paths are relative to the VM
@@ -269,7 +291,7 @@ impl Firecracker {
             machine["cpu_template"] = json!(t);
         }
         let mut c = json!({
-            "boot-source": {"kernel_image_path": KERNEL, "boot_args": self.boot_args()},
+            "boot-source": {"kernel_image_path": KERNEL, "boot_args": self.boot_args(m.machine.then_some(m.id))},
             "drives": drives,
             "machine-config": machine,
             "vsock": {"guest_cid": GUEST_CID, "uds_path": VSOCK},
@@ -579,7 +601,7 @@ mod tests {
 
     #[test]
     fn boot_args_always_skip_the_slow_probe() {
-        let a = fc().boot_args();
+        let a = fc().boot_args(None);
         assert!(
             a.contains("i8042.noaux i8042.nomux i8042.dumbkbd 8250.nr_uarts=0"),
             "{a}"
@@ -589,7 +611,7 @@ mod tests {
             serial: true,
             ..fc()
         }
-        .boot_args();
+        .boot_args(None);
         assert!(
             s.contains("console=ttyS0") && !s.contains("nr_uarts"),
             "{s}"
@@ -601,6 +623,7 @@ mod tests {
     fn vm_config_uses_relative_paths() {
         let dir = PathBuf::from("/p/sandboxes/sbx_a");
         let m = Machine {
+            machine: false,
             id: "sbx_a",
             dir: &dir,
             rootfs: Path::new("/p/templates/t/rootfs.ext4"),
@@ -637,6 +660,22 @@ mod tests {
             "pyosbx4"
         );
         assert_eq!(with_nic["network-interfaces"][0]["iface_id"], "eth0");
+        let machine = fc().vm_config(&Machine { machine: true, ..m });
+        let args = machine["boot-source"]["boot_args"].as_str().unwrap();
+        assert!(args.contains(" PYO_ENVD_HOSTNAME=sbx-a "), "{args}");
+    }
+
+    #[test]
+    fn machine_mode_is_asked_for_on_the_command_line() {
+        let a = fc().boot_args(Some("sbx_Ab12cd34ef56"));
+        assert!(
+            a.contains(" PYO_ENVD_MACHINE=1 PYO_ENVD_HOSTNAME=sbx-ab12cd34ef56 "),
+            "{a}"
+        );
+        assert!(a.ends_with("init=/sbin/pyo-envd"));
+        assert!(!fc().boot_args(None).contains("PYO_ENVD_MACHINE"));
+        assert_eq!(machine_hostname("_a_"), "a");
+        assert_eq!(machine_hostname(&"a".repeat(80)).len(), 63);
     }
 
     #[test]

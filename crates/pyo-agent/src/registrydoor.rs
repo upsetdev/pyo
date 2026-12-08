@@ -172,7 +172,7 @@ fn decide(
     };
     let Some(token) = tokens.find(&password, now) else {
         return Err(unauthorized(
-            "That token isn't valid (revoked or expired?).",
+            "Token not valid. It was revoked, has expired or is mistyped. Create a new one on the Registry page.",
         ));
     };
     let slug = &tokens.team_slug;

@@ -139,7 +139,7 @@ export const OFF_TEAM_TAILNET = "Opens from devices on your team's tailnet.";
 export const OFF_TAILNET = "Can't reach the sandbox server. It answers only on your tailnet for now.";
 
 /** A server that joined without Tailscale didn't answer through Pyo. */
-export const SERVER_OFFLINE = "Can't reach the sandbox server. Is it online?";
+export const SERVER_OFFLINE = "Can't reach the sandbox server. Check that it's running and online.";
 
 /** Where a server without Tailscale shows instead of a tailnet name. */
 export const PROXIED = "Proxied";
@@ -275,7 +275,7 @@ export function templateProgress(t: { servers: BuildLike[] }): (Progress & { ser
 type ServerLike = {
   state: string;
   enabled: boolean;
-  capability: { runtime: string; network?: boolean } | null;
+  capability: { runtime: string; network?: boolean; machine?: boolean } | null;
   capacity: { memoryAvailable: number; memoryReserved: number } | null;
 };
 
@@ -289,12 +289,14 @@ export function freeLabel(bytes: number) {
   return mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB free` : `${Math.floor(mb)} MB free`;
 }
 
-/** Why a server can't take a sandbox of this size, or "" when it can. */
-export function serverRefusal(x: ServerLike, memoryMib: number, network: "internet" | "none") {
+/** Why a server can't take a sandbox of this size, or "" when it can.
+ * `machine`: the sandbox boots in machine mode. */
+export function serverRefusal(x: ServerLike, memoryMib: number, network: "internet" | "none", machine = false) {
   if (x.state !== "ready") return x.state === "joining" ? "Setting up" : "Not reachable";
   if (!x.enabled) return "Turned off";
   if (!x.capability || x.capability.runtime === "none") return "Can't run sandboxes";
   if (network === "internet" && !x.capability.network) return "No networking";
+  if (machine && !x.capability.machine) return x.capability.runtime === "firecracker" ? "Needs an update" : "No KVM";
   if (freeMemory(x) < memoryMib * 1024 ** 2) return "No room";
   return "";
 }

@@ -474,6 +474,29 @@ async fn makes_the_base_template() {
         assert!(out.stdout.contains(want), "{cmd}: {}", out.stdout);
     }
     mgr.delete(&spec.id).await.unwrap();
+
+    // Machine mode: the same template boots with systemd as its first
+    // process, and the daemon reaches pyo-envd as one of its services.
+    let mut machine = SandboxSpec::new(sandbox_id_from([10; 16]), TEAM, name);
+    machine.network = NetworkMode::None;
+    machine.machine = true;
+    machine.memory_mib = 1024;
+    let m = mgr.create(machine.clone()).await.unwrap();
+    assert!(!m.from_snapshot, "machine mode boots, it doesn't restore");
+    for (cmd, want) in [
+        ("cat /proc/1/comm", "systemd"),
+        ("systemctl is-active pyo-envd.service", "active"),
+        ("cat /etc/hostname", "sbx-"),
+        ("grep -c \"$(cat /etc/hostname)\" /etc/hosts", "1"),
+        ("test ! -e /usr/sbin/policy-rc.d && echo gone", "gone"),
+    ] {
+        let out = mgr.exec(&machine.id, &shell(cmd)).await.unwrap();
+        println!("machine e2e {cmd}: {}", out.stdout.trim());
+        assert_eq!(out.exit_code, Some(0), "{cmd}: {out:?}");
+        assert!(out.stdout.contains(want), "{cmd}: {}", out.stdout);
+    }
+    mgr.delete(&machine.id).await.unwrap();
+
     mgr.delete_template(name).await.unwrap();
     assert!(!layout.template_dir(name).exists());
 }

@@ -58,12 +58,13 @@ html[data-boot-page] #boot .boot-page-any {
     --card-border: 0 0% 20%; /* #333333: card edges, 1.52:1, crisper than dividers */
     --divider: 0 0% 15.7%; /* #282828: rows in a list, 1.32:1 on a card */
     --frame-border: 0 0% 11.8%; /* #1e1e1e: the soft frame's hairline, quieter than a card's */
-    /* Fields: a surface a hair under the card, inset; the edge 2.2:1 at
-       rest and 3.4:1 on hover, against that surface. */
+    /* Fields: a surface a hair under the card, inset. They sit on the
+       flat grey surfaces, so their fill sets them apart and the edge stays
+       light, a step darker on hover. */
     --field: 0 0% 4.7%; /* #0c0c0c */
     --field-shadow: inset 0 1px 1px 0 rgb(0 0 0 / 0.25);
-    --input: 0 0% 29%; /* #4a4a4a: 2.2:1 */
-    --input-hover: 0 0% 40%; /* #666666: 3.4:1 */
+    --input: 0 0% 22%; /* #383838 */
+    --input-hover: 0 0% 32%; /* #525252 */
     /* Switches: a system-green track when on, a field-grey one when off. */
     --switch-on: 135 64% 50%; /* #30d158 */
     --switch-off: 0 0% 23%;
@@ -112,8 +113,8 @@ html[data-boot-page] #boot .boot-page-any {
     --frame-border: 0 0% 92%; /* #ebebeb: the soft frame's hairline */
     --field: 0 0% 100%;
     --field-shadow: inset 0 1px 1px 0 rgb(0 0 0 / 0.03);
-    --input: 0 0% 68%; /* #adadad: 2.2:1 */
-    --input-hover: 0 0% 55%; /* #8c8c8c: 3.35:1 */
+    --input: 0 0% 82%; /* #d1d1d1 */
+    --input-hover: 0 0% 70%; /* #b3b3b3 */
     --switch-on: 135 59% 49%; /* #34c759 */
     --switch-off: 0 0% 88%;
     --switch-knob: 0 0% 100%;
@@ -160,8 +161,8 @@ html[data-boot-page] #boot .boot-page-any {
     --frame-border: 0 0% 92%; /* #ebebeb: the soft frame's hairline */
     --field: 0 0% 100%;
     --field-shadow: inset 0 1px 1px 0 rgb(0 0 0 / 0.03);
-    --input: 0 0% 68%; /* #adadad: 2.2:1 */
-    --input-hover: 0 0% 55%; /* #8c8c8c: 3.35:1 */
+    --input: 0 0% 82%; /* #d1d1d1 */
+    --input-hover: 0 0% 70%; /* #b3b3b3 */
     --switch-on: 135 59% 49%; /* #34c759 */
     --switch-off: 0 0% 88%;
     --switch-knob: 0 0% 100%;

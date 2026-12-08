@@ -203,7 +203,7 @@ export function EnvEditor({
         role="list"
         aria-label="Environment variables"
       >
-        <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.75fr)_88px_32px] gap-2 px-0.5 text-[11.5px] font-medium text-muted-foreground sm:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.75fr)_120px_32px] gap-2 px-0.5 text-[11.5px] font-medium text-muted-foreground sm:grid">
           <span>Key</span>
           <span>Value</span>
           <span>Type</span>
@@ -226,7 +226,7 @@ export function EnvEditor({
           };
           return (
             <div key={r.id} role="listitem">
-              <div className="grid grid-cols-[minmax(0,1fr)_88px_32px] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.75fr)_88px_32px]">
+              <div className="grid grid-cols-[minmax(0,1fr)_120px_32px] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.75fr)_120px_32px]">
                 <Input
                   mono
                   data-env-key={r.id}
@@ -392,7 +392,7 @@ function PasteConflictDialog({
     <Dialog
       open={!!pending}
       onClose={onClose}
-      title="Some keys already exist"
+      title={dupes.length === 1 ? `${dupes[0].key} already exists` : `${dupes.length} keys already exist`}
       description="Checked keys are overwritten. The rest is added either way."
       footer={
         <>
@@ -956,7 +956,8 @@ export function GpuField({
         <p className="flex gap-1.5 text-[12px] leading-5 text-muted-foreground">
           <WarningIcon size={14} className="mt-0.5 shrink-0 text-warning" />
           <span>
-            Deploys cause brief downtime. No autoscaling. <LearnMore page="gpus" />
+            Each deploy stops a replica before starting its replacement. With 1 replica, the service goes down during deploys. No
+            autoscaling. <LearnMore page="gpus" />
           </span>
         </p>
       ) : null}

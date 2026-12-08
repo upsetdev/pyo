@@ -1,17 +1,28 @@
 import {
   CheckCircleIcon,
+  ClockCounterClockwiseIcon,
+  ClockIcon,
+  InfoIcon,
   KeyIcon,
   PlugsConnectedIcon,
+  RobotIcon,
+  PlusCircleIcon,
+  ShieldCheckIcon,
+  TerminalWindowIcon,
+  TextAaIcon,
   TrashIcon,
+  UsersThreeIcon,
   XCircleIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { fetchMcpCalls, type McpCall } from "~/lib/pyo/backend";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Field, Input, Segmented } from "~/components/ui/Field";
+import { Input, Segmented } from "~/components/ui/Field";
+import { Footnotes, Group, Row, Section } from "~/components/ui/Grouped";
+import { StatusNote } from "~/components/ui/StatusNote";
 import { Select } from "~/components/ui/Select";
-import { Panel } from "~/components/ui/Panel";
 import { CopyButton } from "~/components/ui/Table";
 import { timeAgo } from "~/lib/pyo/format";
 import { cursorInstallLink, vscodeInstallLink } from "~/lib/pyo/mcpInstall";
@@ -24,9 +35,12 @@ import type { ApiKeyAccess, ApiToken, OAuthGrant } from "~/lib/pyo/types";
 // AI assistants over MCP, which sign in with OAuth (you approve them in the
 // browser; no key to paste).
 
+/** A field on a row's right, as on the settings pages. */
+const FIELD = "!h-8 w-56 !text-[12.5px]";
+
 function Snippet({ value }: { value: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2">
+    <div className="flex items-start gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2">
       <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11.5px]">
         {value}
       </pre>
@@ -67,13 +81,13 @@ const EXPIRY = [
 type Expiry = (typeof EXPIRY)[number]["value"];
 
 /** "expires in 12 days", "expired" or "never expires"; amber within a week. */
-function keyExpiry(t: ApiToken, now = Date.now()) {
-  if (!t.expiresAt) return { text: "never expires", tone: "" };
+function keyExpiry(t: ApiToken, now = Date.now()): { text: string; tone: Tone } {
+  if (!t.expiresAt) return { text: "never expires", tone: "neutral" };
   const left = Math.ceil((t.expiresAt - now) / 86_400_000);
-  if (left <= 0) return { text: "expired", tone: "text-destructive" };
+  if (left <= 0) return { text: "expired", tone: "danger" };
   return {
     text: `expires in ${left} day${left === 1 ? "" : "s"}`,
-    tone: left <= 7 ? "text-warning" : "",
+    tone: left <= 7 ? "warning" : "neutral",
   };
 }
 
@@ -96,55 +110,63 @@ export function ApiTokensPanel() {
   const [expiry, setExpiry] = useState<Expiry>("90");
   const teamName = (id: string) =>
     s.teams.find((t) => t.id === id)?.name ?? "a team you left";
-  const scope = (t: ApiToken) =>
-    `${ACCESS.find((a) => a.value === t.access)?.label ?? t.access} · ${t.teamIds ? t.teamIds.map(teamName).join(", ") : "All teams"}`;
+  const scope = (t: ApiToken) => [
+    ACCESS.find((a) => a.value === t.access)?.label ?? t.access,
+    t.teamIds ? t.teamIds.map(teamName).join(", ") : "All teams",
+  ];
   const key = fresh ?? "<your key>";
   const example = `curl ${baseUrl(s.email?.publicUrl)}/api/v1/state \\\n  -H "Authorization: Bearer ${key}"`;
   const cli = `export PYO_URL=${baseUrl(s.email?.publicUrl)}\nexport PYO_API_KEY=${key}\npyo whoami`;
 
   return (
-    <Panel>
-      {s.apiTokens.length ? (
-        <ul className="list-rows">
-          {s.apiTokens.map((t) => (
-            <li key={t.id} className="flex items-center gap-3 px-4 py-3">
-              <KeyIcon size={15} className="shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-medium">{t.name}</p>
-                <p className="truncate text-[12px] text-muted-foreground">
-                  <span className="font-mono">{t.prefix}…</span> · {scope(t)} ·
-                  created {timeAgo(t.createdAt)} ·{" "}
-                  {t.lastUsedAt
-                    ? `used ${timeAgo(t.lastUsedAt)}`
-                    : "never used"}{" "}
-                  ·{" "}
-                  <span className={keyExpiry(t).tone}>{keyExpiry(t).text}</span>
-                </p>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Revoke ${t.name}`}
-                onClick={() => setRevoking(t)}
-              >
-                <TrashIcon size={14} />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {fresh ? (
-        <div className="space-y-2 border-t border-border bg-muted/30 px-4 py-3 first:border-t-0">
-          <p className="text-[12.5px] font-medium">
-            Your new key. Copy it now. It isn't shown again.
-          </p>
-          <Snippet value={fresh} />
-        </div>
-      ) : null}
+    <>
+      <Section label="Your keys" icon={KeyIcon}>
+        {fresh ? (
+          <StatusNote
+            tone="success"
+            icon={<CheckCircleIcon size={15} weight="fill" />}
+            title="Your new key"
+            label="New key"
+          >
+            <p>Copy it now. It isn't shown again.</p>
+            <div className="mt-2">
+              <Snippet value={fresh} />
+            </div>
+          </StatusNote>
+        ) : null}
+        <Group>
+          {s.apiTokens.length ? (
+            s.apiTokens.map((t) => (
+              <Row
+                key={t.id}
+                icon={KeyIcon}
+                title={t.name}
+                subtitle={
+                  <LabelRow>
+                    <span className="font-mono">{t.prefix}…</span>
+                    {scope(t).map((x, i) => (
+                      <Badge key={i}>{x}</Badge>
+                    ))}
+                    <Badge>created {timeAgo(t.createdAt)}</Badge>
+                    <Badge>{t.lastUsedAt ? `used ${timeAgo(t.lastUsedAt)}` : "never used"}</Badge>
+                    <Badge tone={keyExpiry(t).tone}>{keyExpiry(t).text}</Badge>
+                  </LabelRow>
+                }
+                right={
+                  <Button variant="ghost" size="icon" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
+                    <TrashIcon size={14} />
+                  </Button>
+                }
+              />
+            ))
+          ) : (
+            <Row icon={KeyIcon} title="No keys yet" subtitle="Create one below." />
+          )}
+        </Group>
+      </Section>
 
       <form
-        className="space-y-4 border-t border-border p-4 first:border-t-0"
+        noValidate
         onSubmit={async (e) => {
           e.preventDefault();
           if (!name.trim() || creating) return;
@@ -153,8 +175,7 @@ export function ApiTokensPanel() {
             name: name.trim(),
             access,
             teamIds: team === "all" ? null : [team],
-            expiresInDays:
-              expiry === "never" ? null : (Number(expiry) as 30 | 90 | 365),
+            expiresInDays: expiry === "never" ? null : (Number(expiry) as 30 | 90 | 365),
           });
           setCreating(false);
           if (!r) return;
@@ -166,68 +187,89 @@ export function ApiTokensPanel() {
           });
         }}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name">
-            {(p) => (
-              <Input
-                {...p}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. GitHub Actions"
-                maxLength={60}
-              />
-            )}
-          </Field>
-          <Field label="Teams">
-            {(p) => (
-              <Select
-                {...p}
-                value={team}
-                onChange={(e) => setTeam(e.target.value)}
-              >
-                <option value="all">All teams</option>
-                {s.teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-        </div>
-        <div className="space-y-1.5">
-          <Segmented
-            label="Access"
-            value={access}
-            onChange={setAccess}
-            options={ACCESS.filter((a) => a.value !== "sandboxes" || sandboxes || access === "sandboxes").map(({ value, label }) => ({ value, label }))}
-          />
-          <p className="text-[12px] text-muted-foreground">
-            {ACCESS.find((a) => a.value === access)!.hint}
-          </p>
-        </div>
-        <Field label="Expires">
-          {() => (
-            <Segmented
-              label="Expires"
-              value={expiry}
-              onChange={setExpiry}
-              options={EXPIRY.map(({ value, label }) => ({ value, label }))}
+        <Section label="New key" icon={PlusCircleIcon}>
+          <Group>
+            <Row
+              icon={TextAaIcon}
+              title="Name"
+              subtitle="What it's for."
+              right={
+                <Input
+                  aria-label="Name"
+                  className={FIELD}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="GitHub Actions"
+                  maxLength={60}
+                />
+              }
             />
-          )}
-        </Field>
-        <div className="flex justify-end">
-          <Button type="submit" size="sm" disabled={!name.trim() || creating}>
-            {creating ? "Creating…" : "Create key"}
-          </Button>
-        </div>
+            <Row
+              icon={UsersThreeIcon}
+              title="Teams"
+              subtitle="Where the key works."
+              right={
+                <Select aria-label="Teams" className="w-56" value={team} onChange={(e) => setTeam(e.target.value)}>
+                  <option value="all">All teams</option>
+                  {s.teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
+            <Row
+              icon={ShieldCheckIcon}
+              title="Access"
+              subtitle={<span className="whitespace-normal">{ACCESS.find((a) => a.value === access)!.hint}</span>}
+              right={
+                <Select
+                  aria-label="Access"
+                  className="w-56"
+                  value={access}
+                  onChange={(e) => setAccess(e.target.value as ApiKeyAccess)}
+                >
+                  {ACCESS.filter((a) => a.value !== "sandboxes" || sandboxes || access === "sandboxes").map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
+            <Row
+              icon={ClockIcon}
+              title="Expires"
+              subtitle={expiry === "never" ? "Works until you revoke it." : "Stops working after this long."}
+              right={
+                <Select
+                  aria-label="Expires"
+                  className="w-56"
+                  value={expiry}
+                  onChange={(e) => setExpiry(e.target.value as Expiry)}
+                >
+                  {EXPIRY.map((x) => (
+                    <option key={x.value} value={x.value}>
+                      {x.label}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
+          </Group>
+          <div className="flex justify-end px-1 pt-1">
+            <Button type="submit" size="sm" disabled={!name.trim() || creating}>
+              {creating ? "Creating" : "Create key"}
+            </Button>
+          </div>
+        </Section>
       </form>
 
-      <div className="space-y-2 border-t border-border px-4 py-4">
-        <p className="text-[13px] font-medium">Try it</p>
+      <Section label="Try it" icon={TerminalWindowIcon}>
         <Snippet value={example} />
         <Snippet value={cli} />
-      </div>
+      </Section>
 
       <ConfirmDialog
         open={!!revoking}
@@ -242,7 +284,7 @@ export function ApiTokensPanel() {
           if (fresh) setFresh(null);
         }}
       />
-    </Panel>
+    </>
   );
 }
 
@@ -258,11 +300,13 @@ export function AssistantsPanel() {
 
   return (
     <>
-      <Panel
-        title="Connect an assistant"
+      <Section
+        label="Connect an assistant"
+        icon={PlugsConnectedIcon}
         actions={
           <Segmented
             label="Client"
+            size="toolbar"
             value={client}
             onChange={setClient}
             options={[
@@ -271,74 +315,59 @@ export function AssistantsPanel() {
             ]}
           />
         }
-        footer={
-          <>
-            Approve it in the browser.
-          </>
-        }
       >
-        <div className="space-y-3 p-4">
-          <div className="flex flex-wrap gap-2">
-            <a href={cursorInstallLink(url)} className={buttonClass("secondary", "sm")}>
-              Add to Cursor
-            </a>
-            <a href={vscodeInstallLink(url)} className={buttonClass("secondary", "sm")}>
-              Add to VS Code
-            </a>
-          </div>
-          <Snippet value={snippet} />
+        <Snippet value={snippet} />
+        <div className="flex flex-wrap items-center gap-2 px-1">
+          <a href={cursorInstallLink(url)} className={buttonClass("secondary", "sm")}>
+            Add to Cursor
+          </a>
+          <a href={vscodeInstallLink(url)} className={buttonClass("secondary", "sm")}>
+            Add to VS Code
+          </a>
         </div>
-      </Panel>
+        <Footnotes items={[{ icon: InfoIcon, text: "The assistant opens your browser. Approve it there." }]} />
+      </Section>
 
-      <Panel title="Connected assistants">
-        {s.oauthGrants.length ? (
-          <ul className="list-rows">
-            {s.oauthGrants.map((g) => (
-              <li key={g.id} className="flex items-center gap-3 px-4 py-3">
-                <PlugsConnectedIcon
-                  size={15}
-                  className="shrink-0 text-muted-foreground"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-medium">{g.client}</p>
-                  <p className="truncate text-[12px] text-muted-foreground">
-                    {ACCESS.find((a) => a.value === (g.access ?? "full"))
-                      ?.label ?? "Full"}{" "}
-                    · connected {timeAgo(g.createdAt)} ·{" "}
-                    {g.lastUsedAt
-                      ? `used ${timeAgo(g.lastUsedAt)}`
-                      : "not used yet"}
-                  </p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setRevoking(g)}
-                >
-                  Disconnect
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-            None yet. Assistants you approve show up here.
-          </p>
-        )}
+      <Section label="Connected assistants" icon={RobotIcon}>
+        <Group>
+          {s.oauthGrants.length ? (
+            s.oauthGrants.map((g) => (
+              <Row
+                key={g.id}
+                icon={PlugsConnectedIcon}
+                title={g.client}
+                subtitle={
+                  <LabelRow>
+                    {ACCESS.find((a) => a.value === (g.access ?? "full"))?.label ?? "Full"}
+                    <Badge>connected {timeAgo(g.createdAt)}</Badge>
+                    <Badge>{g.lastUsedAt ? `used ${timeAgo(g.lastUsedAt)}` : "not used yet"}</Badge>
+                  </LabelRow>
+                }
+                right={
+                  <Button variant="ghost" size="sm" onClick={() => setRevoking(g)}>
+                    Disconnect
+                  </Button>
+                }
+              />
+            ))
+          ) : (
+            <Row icon={PlugsConnectedIcon} title="None yet" subtitle="Assistants you approve show up here." />
+          )}
+        </Group>
+      </Section>
 
-        <ConfirmDialog
-          open={!!revoking}
-          onClose={() => setRevoking(null)}
-          title={`Disconnect ${revoking?.client}?`}
-          description={`Removes the access of ${revoking?.client ?? ""} to Pyo. It loses access right away.`}
-          confirmLabel="Disconnect"
-          onConfirm={async () => {
-            if (!revoking) return;
-            if (await api.revokeOauthGrant(revoking.id))
-              toast({ title: `${revoking.client} disconnected` });
-          }}
-        />
-      </Panel>
+      <ConfirmDialog
+        open={!!revoking}
+        onClose={() => setRevoking(null)}
+        title={`Disconnect ${revoking?.client}?`}
+        description={`Removes the access of ${revoking?.client ?? ""} to Pyo. It loses access right away.`}
+        confirmLabel="Disconnect"
+        onConfirm={async () => {
+          if (!revoking) return;
+          if (await api.revokeOauthGrant(revoking.id))
+            toast({ title: `${revoking.client} disconnected` });
+        }}
+      />
     </>
   );
 }
@@ -356,16 +385,15 @@ function callTarget(
     typeof args[k] === "string" ? (args[k] as string) : "";
   const id = str("service_id");
   const app = id && s.services.find((a) => a.id === id);
-  return [
-    app ? app.name : id,
-    str("deployment_id"),
-    str("name"),
-    str("image"),
-    str("hostname"),
-    typeof args.replicas === "number" ? `${args.replicas} replicas` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const parts: [text: string, mono: boolean][] = [
+    [app ? app.name : id, !app],
+    [str("deployment_id"), true],
+    [str("name"), false],
+    [str("image"), true],
+    [str("hostname"), true],
+    [typeof args.replicas === "number" ? `${args.replicas} replicas` : "", false],
+  ];
+  return parts.filter(([text]) => text);
 }
 
 /** What assistants did over MCP, newest first. */
@@ -387,62 +415,53 @@ export function McpActivityPanel() {
   }, []);
 
   return (
-    <Panel title="Activity">
-      {calls === null ? (
-        <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-          Loading…
-        </p>
-      ) : calls.length ? (
-        <ul className="list-rows">
-          {calls.map((c) => {
+    <Section label="Activity" icon={ClockCounterClockwiseIcon}>
+      <Group>
+        {calls === null ? (
+          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">Loading…</p>
+        ) : calls.length ? (
+          calls.map((c) => {
             const target = callTarget(s, c.args);
             return (
-              <li key={c.id} className="flex items-start gap-3 px-4 py-2.5">
-                {c.ok ? (
-                  <CheckCircleIcon
-                    size={15}
-                    weight="fill"
-                    className="mt-0.5 shrink-0 text-success"
-                    aria-label="Succeeded"
-                  />
-                ) : (
-                  <XCircleIcon
-                    size={15}
-                    weight="fill"
-                    className="mt-0.5 shrink-0 text-destructive"
-                    aria-label="Failed"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px]">
-                    <span className="font-medium">{toolLabel(c.tool)}</span>
-                    {target ? (
-                      <span className="text-muted-foreground"> · {target}</span>
-                    ) : null}
-                  </p>
-                  {c.error ? (
-                    <p className="mt-0.5 text-[12px] text-destructive">
-                      {c.error}
-                    </p>
-                  ) : null}
-                </div>
-                <span className="shrink-0 text-right text-[12px] text-muted-foreground">
-                  {c.client} · {timeAgo(c.createdAt)}
-                  <span className="block font-mono text-[11px] text-muted-foreground/70">
-                    {c.durationMs < 1000
-                      ? `${c.durationMs} ms`
-                      : `${(c.durationMs / 1000).toFixed(1)} s`}
+              <Row
+                key={c.id}
+                bareIcon
+                iconNode={
+                  c.ok ? (
+                    <CheckCircleIcon size={16} weight="fill" className="text-success" aria-label="Succeeded" />
+                  ) : (
+                    <XCircleIcon size={16} weight="fill" className="text-destructive" aria-label="Failed" />
+                  )
+                }
+                title={
+                  <LabelRow>
+                    <span className="truncate">{toolLabel(c.tool)}</span>
+                    {target.map(([text, mono], i) => (
+                      <Badge key={i} mono={mono}>
+                        {text}
+                      </Badge>
+                    ))}
+                  </LabelRow>
+                }
+                subtitle={c.error ? <span className="whitespace-normal text-destructive">{c.error}</span> : undefined}
+                right={
+                  <span className="text-right text-[12px] text-muted-foreground">
+                    <LabelRow className="justify-end">
+                      {c.client}
+                      <Badge>{timeAgo(c.createdAt)}</Badge>
+                    </LabelRow>
+                    <span className="block font-mono text-[11px] text-muted-foreground/70">
+                      {c.durationMs < 1000 ? `${c.durationMs} ms` : `${(c.durationMs / 1000).toFixed(1)} s`}
+                    </span>
                   </span>
-                </span>
-              </li>
+                }
+              />
             );
-          })}
-        </ul>
-      ) : (
-        <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-          No calls yet. What your assistants do shows up here.
-        </p>
-      )}
-    </Panel>
+          })
+        ) : (
+          <Row icon={ClockCounterClockwiseIcon} title="No calls yet" subtitle="What your assistants do shows up here." />
+        )}
+      </Group>
+    </Section>
   );
 }

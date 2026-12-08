@@ -273,7 +273,7 @@ async fn mail_invite(
                 // The link's secret waits in the job sealed (when there's a key).
                 let sealed = invite.map(|t| s.sealer.seal(t).unwrap_or_else(|_| t.to_owned()));
                 crate::jobs::enqueue(&mut **tx, "email.invite", json!({ "teamId": team_id, "email": email, "role": role, "inviter": user.name, "hasAccount": invite.is_none(), "invite": sealed })).await?;
-                json!({ "ok": true, "emailed": false, "emailError": format!("The invite email didn't send ({}). Pyo keeps retrying.", smtp_error(&e)), "link": link })
+                json!({ "ok": true, "emailed": false, "emailError": format!("The invite email wasn't sent ({}). Pyo retries up to 8 times over about an hour.", smtp_error(&e)), "link": link })
             }
         },
     )
@@ -626,7 +626,9 @@ fn client_id(id: &str, prefix: &str) -> ApiResult<()> {
     if valid_client_id(id, prefix) {
         Ok(())
     } else {
-        Err(ApiError::bad_request(format!("Invalid {prefix} id.")))
+        Err(ApiError::bad_request(format!(
+            "An ID here starts with {prefix}_ followed by 4 to 40 lowercase letters, digits, dashes or underscores."
+        )))
     }
 }
 
@@ -1500,7 +1502,7 @@ async fn save_server_tags(
 /// one that the cluster is still deleting.
 fn name_taken_message(name: &str, deleting: bool) -> String {
     if deleting {
-        format!("{name} is still being deleted. Try again in a few seconds.")
+        format!("{name} is still being deleted. Try again after it's deleted, or use another name.")
     } else {
         format!("This project already has a service called {name}.")
     }
@@ -1537,7 +1539,7 @@ fn require_location(location: &str) -> ApiResult<String> {
         return Ok(l);
     }
     if city.chars().count() > 80 {
-        return Err(ApiError::bad_request("The city name is too long."));
+        return Err(ApiError::bad_request("A city name can be at most 80 characters."));
     }
     let cc = cc.to_ascii_uppercase();
     Ok(if city.is_empty() {
@@ -1742,7 +1744,7 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
     if spec["workloadKind"] == json!("CronJob") {
         check_schedule(spec["schedule"].as_str().unwrap_or(""))?;
         if spec["command"].as_str().is_some_and(|c| c.len() > 4096) {
-            return Err(ApiError::bad_request("That command is too long."));
+            return Err(ApiError::bad_request("A cron job's command can be at most 4096 bytes."));
         }
         if spec["domains"].as_array().is_some_and(|d| !d.is_empty()) {
             return Err(ApiError::bad_request(
@@ -1769,7 +1771,7 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
     }
     if name.starts_with(pyo_proto::PUBLIC_SERVICE_PREFIX) {
         return Err(ApiError::bad_request(format!(
-            "Service names can't start with {}; Pyo uses those names itself.",
+            "Service names can't start with {}. Pyo uses those names itself.",
             pyo_proto::PUBLIC_SERVICE_PREFIX
         )));
     }
@@ -2228,7 +2230,7 @@ pub(crate) enum Op {
     SetDatabaseExtensions { id: String, extensions: Vec<String> },
     /// Start a Postgres database's failed setup over. Only while its status has `reason` "SetupFailed": setup failed before it held any data. It's made again with the same name, login and settings. Developers and up.
     RetryDatabaseSetup { id: String },
-    /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait a few seconds instead of failing. `effect` says what happens to connections. Owners and admins.
+    /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait while it restarts instead of failing. `effect` says what happens to connections. Owners and admins.
     RestartDatabase { id: String },
     /// Change a database's size, instances, storage, version, pooler, REST API, read replicas or deletion protection. Instances are 1 for a single server, or for high availability 2 to 8 replicas for Postgres, 2 to 4 for KV, or 2 or 4 for MySQL. MySQL instances only grow. Storage only grows and the version only goes up. Only owners and admins can turn deletion protection off. Connected services get changed variables on their next deploy.
     UpdateDatabase {
@@ -2471,7 +2473,7 @@ pub(crate) enum Op {
         service_id: String,
         /// "off" (a new service's), "log" (log only) or "block".
         mode: String,
-        /// How strict, 1 (fewest false alarms) to 4: the Core Rule Set's paranoia level.
+        /// How strict: 1 (Standard), 2 (Aggressive), 3 (Very aggressive) or 4 (Maximum), the Core Rule Set's paranoia level.
         #[serde(default = "one")]
         level: u8,
         /// Rule ids not applied to this service, e.g. 942100.
@@ -3239,7 +3241,7 @@ pub(crate) enum Op {
 #[utoipa::path(post, path = "/ops", operation_id = "runOp", tag = "Operations",
     request_body(content = Op, description = "The operation: `op` and its fields."),
     responses(
-        (status = 200, description = "Done. Always `ok: true`, and some operations add more, such as a new API key or a join command. A `warning` comes with a change that went through but won't fully take effect yet, such as more replicas than the servers have room for.", body = Object),
+        (status = 200, description = "Done. Always `ok: true`, and operations that make something return it, such as a new API key or a join command. A `warning` comes with a change that went through but won't fully take effect yet, such as more replicas than the servers have room for.", body = Object),
         (status = 400, description = "Not a known operation, a missing field, or a value Pyo can't accept.", body = ErrorBody),
         (status = 403, description = "Your role in the team, or the API key's access, doesn't allow it.", body = ErrorBody),
         (status = 404, description = "The team or the thing it names doesn't exist, or isn't yours to see.", body = ErrorBody),
@@ -3879,7 +3881,7 @@ fn key_allows(user: &User, op: &Op) -> ApiResult<()> {
         }
         // A new team would be outside the key's teams.
         KeyAccess::Full if k.teams.is_some() && matches!(op, Op::CreateTeam { .. }) => Err(
-            ApiError::forbidden("This API key is limited to some teams, so it can't create teams."),
+            ApiError::forbidden("This API key is limited to specific teams, so it can't create teams."),
         ),
         _ => Ok(()),
     }
@@ -6587,7 +6589,7 @@ async fn apply(
                 (0, _) => format!("Deleted project {name}"),
                 (_, true) => format!("Deleted project {name} and its volumes"),
                 (_, false) => format!(
-                    "Deleted project {name}; kept its volumes {}",
+                    "Deleted project {name}. Kept its volumes {}",
                     volumes.join(", ")
                 ),
             };
@@ -7720,7 +7722,7 @@ async fn apply(
                             .fetch_one(&mut **tx)
                             .await?;
                     let found = if resolved.is_empty() {
-                        Err("It doesn't resolve yet.".to_owned())
+                        Err(crate::traffic::NO_ADDRESS.to_owned())
                     } else {
                         Ok(resolved.clone())
                     };
@@ -9934,7 +9936,7 @@ pub struct LogsQuery {
         (status = 400, description = "Not a replica name.", body = ErrorBody),
         (status = 404, description = "No such service, or it isn't yours to see.", body = ErrorBody),
         (status = 502, description = "The cluster couldn't read them.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer within 15 seconds (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer within 15 seconds. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
 pub(crate) async fn service_logs(
@@ -10025,7 +10027,7 @@ pub async fn fetch_service_logs(
         if tokio::time::Instant::now() > deadline {
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster's agent didn't answer in time. Is it connected?",
+                "The cluster's agent didn't answer in time. Check that it's connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -10610,7 +10612,7 @@ pub(crate) async fn create_service(
 ) -> ApiResult<()> {
     let id = service["id"].as_str().unwrap_or("").to_owned();
     if !crate::ids::valid_client_id(&id, "svc") {
-        return Err(ApiError::bad_request("Invalid service id."));
+        return Err(ApiError::bad_request("A service ID starts with svc_ followed by 4 to 40 lowercase letters, digits, dashes or underscores."));
     }
     if let Some(d) = deployment_id {
         client_id(d, "dpl")?;
@@ -11001,7 +11003,7 @@ mod op_name_tests {
     fn a_name_still_being_deleted_says_so() {
         assert_eq!(
             super::name_taken_message("web", true),
-            "web is still being deleted. Try again in a few seconds."
+            "web is still being deleted. Try again after it's deleted, or use another name."
         );
         assert_eq!(
             super::name_taken_message("web", false),

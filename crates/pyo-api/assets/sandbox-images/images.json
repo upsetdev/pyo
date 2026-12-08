@@ -1,27 +1,27 @@
 {
   "contract": 1,
   "ubuntu": "24.04",
-  "date": "20261206",
-  "commit": "e22a1166364816f5c942203853431de9544ec34f",
+  "date": "20261208",
+  "commit": "6ed6a9fcc9ced4806b74b2af22b979c0820379cd",
   "images": {
     "base": {
       "repository": "ghcr.io/upsetdev/pyo-sandbox-images/base",
-      "digest": "sha256:53000807cb4e6841a0e01dbdc6daa978770872ee5c1c4fb8478988f4780192aa",
-      "ref": "ghcr.io/upsetdev/pyo-sandbox-images/base@sha256:53000807cb4e6841a0e01dbdc6daa978770872ee5c1c4fb8478988f4780192aa",
+      "digest": "sha256:b2cfc3b9861325d49dcb7388df1377dbc150810a03a3e00dad3b19e27e24be4c",
+      "ref": "ghcr.io/upsetdev/pyo-sandbox-images/base@sha256:b2cfc3b9861325d49dcb7388df1377dbc150810a03a3e00dad3b19e27e24be4c",
       "tags": {
-        "24.04": "sha256:53000807cb4e6841a0e01dbdc6daa978770872ee5c1c4fb8478988f4780192aa",
-        "24.04-20261206": "sha256:53000807cb4e6841a0e01dbdc6daa978770872ee5c1c4fb8478988f4780192aa",
-        "e22a1166364816f5c942203853431de9544ec34f": "sha256:53000807cb4e6841a0e01dbdc6daa978770872ee5c1c4fb8478988f4780192aa"
+        "24.04": "sha256:b2cfc3b9861325d49dcb7388df1377dbc150810a03a3e00dad3b19e27e24be4c",
+        "24.04-20261208": "sha256:b2cfc3b9861325d49dcb7388df1377dbc150810a03a3e00dad3b19e27e24be4c",
+        "6ed6a9fcc9ced4806b74b2af22b979c0820379cd": "sha256:b2cfc3b9861325d49dcb7388df1377dbc150810a03a3e00dad3b19e27e24be4c"
       }
     },
     "desktop": {
       "repository": "ghcr.io/upsetdev/pyo-sandbox-images/desktop",
-      "digest": "sha256:951686b31ebb34646d7947bf473460b0025b147c8d65277fc9f431b34312ffcb",
-      "ref": "ghcr.io/upsetdev/pyo-sandbox-images/desktop@sha256:951686b31ebb34646d7947bf473460b0025b147c8d65277fc9f431b34312ffcb",
+      "digest": "sha256:74259e3e932461e0fc62ae6f08fbc18181f9e5416e7d243ac7b29a717d4d7ef4",
+      "ref": "ghcr.io/upsetdev/pyo-sandbox-images/desktop@sha256:74259e3e932461e0fc62ae6f08fbc18181f9e5416e7d243ac7b29a717d4d7ef4",
       "tags": {
-        "24.04": "sha256:951686b31ebb34646d7947bf473460b0025b147c8d65277fc9f431b34312ffcb",
-        "24.04-20261206": "sha256:951686b31ebb34646d7947bf473460b0025b147c8d65277fc9f431b34312ffcb",
-        "e22a1166364816f5c942203853431de9544ec34f": "sha256:951686b31ebb34646d7947bf473460b0025b147c8d65277fc9f431b34312ffcb"
+        "24.04": "sha256:74259e3e932461e0fc62ae6f08fbc18181f9e5416e7d243ac7b29a717d4d7ef4",
+        "24.04-20261208": "sha256:74259e3e932461e0fc62ae6f08fbc18181f9e5416e7d243ac7b29a717d4d7ef4",
+        "6ed6a9fcc9ced4806b74b2af22b979c0820379cd": "sha256:74259e3e932461e0fc62ae6f08fbc18181f9e5416e7d243ac7b29a717d4d7ef4"
       }
     }
   }

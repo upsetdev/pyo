@@ -34,6 +34,20 @@ const PAUSE: &str = "pause";
 const TEMPLATE: &str = "template";
 const BOOT_TIMEOUT: Duration = Duration::from_secs(10);
 const ENVD_TIMEOUT: Duration = Duration::from_secs(3);
+/// A machine-mode sandbox whose first process isn't systemd after boot.
+const NO_SYSTEMD: &str = "This template can't start in machine mode. Its image needs systemd. Make the template again from an image that has it.";
+
+/// Whether systemd took over as the VM's first process. envd goes on as a
+/// plain sandbox when the template's image has no systemd, and a template
+/// made before machine mode has an envd that doesn't know it.
+async fn systemd_runs(vm: &Vm) -> bool {
+    let Ok(mut conn) = envd::Conn::connect(&vm.vsock(), ENVD_TIMEOUT).await else {
+        return false;
+    };
+    conn.read_file("/proc/1/comm", 64)
+        .await
+        .is_ok_and(|name| name.trim_ascii() == b"systemd")
+}
 
 type Result<T> = std::result::Result<T, DaemonError>;
 
@@ -331,6 +345,12 @@ impl Manager {
             return Err(err(ErrorCode::Unsupported, msg));
         }
         let on_gvisor = cap.runtime == Runtime::Gvisor;
+        if spec.machine && on_gvisor {
+            return Err(err(
+                ErrorCode::Unsupported,
+                "Machine mode needs a sandbox server with KVM.",
+            ));
+        }
         if on_gvisor && self.gv.is_none() {
             return Err(err(
                 ErrorCode::Unsupported,
@@ -379,7 +399,9 @@ impl Manager {
             snap_dir = self.layout.template_snapshot(&spec.template, &old);
         }
         // gVisor starts cold: its restores cost more and share no pages.
-        let from_snapshot = !on_gvisor && snap_dir.join("vm.snap").exists();
+        // Machine mode too: the template's snapshot was taken with envd as
+        // PID 1, and systemd has to boot.
+        let from_snapshot = !on_gvisor && !spec.machine && snap_dir.join("vm.snap").exists();
         if self
             .sandboxes
             .lock()
@@ -678,6 +700,7 @@ impl Manager {
     ) -> anyhow::Result<(Vm, Duration)> {
         let scratch = storage::empty_ext4(&self.layout.cache(), spec.disk_mib).await?;
         let m = Machine {
+            machine: spec.machine,
             id: &spec.id,
             dir,
             rootfs,
@@ -686,7 +709,12 @@ impl Manager {
             memory_mib: spec.memory_mib,
             nic,
         };
-        self.fc.cold_boot(&m, BOOT_TIMEOUT).await
+        let (mut vm, took) = self.fc.cold_boot(&m, BOOT_TIMEOUT).await?;
+        if spec.machine && !systemd_runs(&vm).await {
+            vm.kill().await;
+            anyhow::bail!(NO_SYSTEMD);
+        }
+        Ok((vm, took))
     }
 
     async fn start_from_snapshot(
@@ -713,6 +741,7 @@ impl Manager {
         )?;
         let scratch = snap_dir.join(SCRATCH);
         let m = Machine {
+            machine: false,
             id: &spec.id,
             dir,
             rootfs,
@@ -777,6 +806,7 @@ impl Manager {
         let res = async {
             let scratch = storage::empty_ext4(&self.layout.cache(), disk_mib).await?;
             let m = Machine {
+                machine: false,
                 id: &build_id,
                 dir: &dir,
                 rootfs: &rootfs,
@@ -843,6 +873,12 @@ impl Manager {
     /// pause and UFFD lazy loading for resume.
     pub async fn pause(&self, id: &str) -> Result<SandboxStatus> {
         let sbx = self.find(id)?;
+        if sbx.spec.machine {
+            return Err(err(
+                ErrorCode::Unsupported,
+                "A sandbox in machine mode can't be paused. Delete it when you're done.",
+            ));
+        }
         let mut slot = sbx.vm.lock().await;
         if sbx.status().state != SandboxState::Running {
             return Err(err(
@@ -924,6 +960,7 @@ impl Manager {
         };
         // The writable layer is already in place, so nothing is copied.
         let m = Machine {
+            machine: false,
             id,
             dir: &dir,
             rootfs: &rootfs,
@@ -1211,10 +1248,8 @@ impl Manager {
 mod tests {
     use super::*;
 
-    /// A manager over `root`, with a paused sandbox left there by a
-    /// previous daemon. A paused sandbox has no process, so it's adopted
-    /// without a VM.
-    async fn with_paused(root: &Path, id: &str) -> Manager {
+    /// A manager over `root`, on a server that runs `runtime`.
+    fn manager(root: &Path, runtime: Runtime) -> Manager {
         let cfg: Config = serde_json::from_value(serde_json::json!({
             "serverId": "srv1",
             "listen": "127.0.0.1:0",
@@ -1225,7 +1260,6 @@ mod tests {
             "root": root,
         }))
         .unwrap();
-        let layout = Layout::new(root, false);
         let fc = Firecracker {
             firecracker: "/nonexistent/firecracker".into(),
             kernel: "/nonexistent/vmlinux".into(),
@@ -1234,9 +1268,17 @@ mod tests {
             serial: false,
         };
         let capability = CapabilityReport {
-            runtime: Runtime::Firecracker,
+            runtime,
             ..Default::default()
         };
+        Manager::new(cfg, Layout::new(root, false), fc, capability)
+    }
+
+    /// A manager over `root`, with a paused sandbox left there by a
+    /// previous daemon. A paused sandbox has no process, so it's adopted
+    /// without a VM.
+    async fn with_paused(root: &Path, id: &str) -> Manager {
+        let layout = Layout::new(root, false);
         let dir = layout.vm_dir(id);
         if !dir.join("sandbox.json").exists() {
             std::fs::create_dir_all(&dir).unwrap();
@@ -1270,9 +1312,21 @@ mod tests {
             };
             std::fs::write(dir.join("sandbox.json"), serde_json::to_vec(&rec).unwrap()).unwrap();
         }
-        let mgr = Manager::new(cfg, layout, fc, capability);
+        let mgr = manager(root, Runtime::Firecracker);
         assert_eq!(mgr.adopt().await, 1);
         mgr
+    }
+
+    #[tokio::test]
+    async fn machine_mode_needs_kvm() {
+        let root = std::env::temp_dir().join(format!("pyo-sbx-machine-{}", std::process::id()));
+        let mgr = manager(&root, Runtime::Gvisor);
+        let mut spec = SandboxSpec::new("sbx_abcdefghijklmnop", "tm_one", "node-22");
+        spec.memory_mib = 4096;
+        spec.machine = true;
+        let e = mgr.create(spec).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Unsupported);
+        assert_eq!(e.message, "Machine mode needs a sandbox server with KVM.");
     }
 
     #[tokio::test]

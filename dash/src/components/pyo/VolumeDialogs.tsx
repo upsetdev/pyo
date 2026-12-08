@@ -1,4 +1,5 @@
 import { SpinnerGapIcon, TrashIcon } from "@phosphor-icons/react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
@@ -40,12 +41,17 @@ export function pinnedServer(
   return sc?.replicated ? undefined : v.server;
 }
 
-/** "2 volumes · 15 GB" for detached ones; empty when none. */
+/** "2 detached" with a "15 GB" label for detached ones; null when none. */
 export function detachedSummary(volumes: Volume[]) {
   const d = volumes.filter((v) => !v.serviceId && !v.deleting);
-  if (!d.length) return "";
+  if (!d.length) return null;
   const size = d.reduce((n, v) => n + v.sizeGi, 0);
-  return `${d.length} detached · ${gib(size)}`;
+  return (
+    <LabelRow>
+      {d.length} detached
+      <Badge>{gib(size)}</Badge>
+    </LabelRow>
+  );
 }
 
 /** "Deleted project" when its project is gone; else the project's name. */
@@ -356,12 +362,11 @@ export function RestoreVolumeDialog({
                   onChange={() => setPicked(x.id)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="text-foreground">{dateTime(x.time)}</span>
-                  <span className="text-muted-foreground">
-                    {" "}
-                    · {timeAgo(x.time)}
-                    {i === 0 ? " · latest" : ""}
-                  </span>
+                  <LabelRow>
+                    <span className="text-foreground">{dateTime(x.time)}</span>
+                    <Badge>{timeAgo(x.time)}</Badge>
+                    {i === 0 ? <Badge>Latest</Badge> : null}
+                  </LabelRow>
                 </span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">
                   {x.sizeBytes != null ? formatBytes(x.sizeBytes) : "—"}

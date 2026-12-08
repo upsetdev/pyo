@@ -765,7 +765,7 @@ pub async fn finished(
     } else {
         (
             "failed",
-            message.unwrap_or("The agent couldn't do it.").to_owned(),
+            message.unwrap_or("The agent couldn't do it. Its log has the details.").to_owned(),
         )
     };
     sqlx::query("UPDATE pyo.cluster_bundles SET state = $3, message = $4, updated_at = now() WHERE cluster_id = $1 AND bundle = $2")

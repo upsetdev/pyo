@@ -18,6 +18,7 @@ import {
   WarningIcon,
   WrenchIcon,
 } from "@phosphor-icons/react";
+import { servicePrompts } from "~/components/pyo/AgentPrompts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DeleteServiceDialog } from "~/components/pyo/VolumeDialogs";
 import { servicePath } from "~/lib/pyo/store";
@@ -25,6 +26,7 @@ import { RESERVED_SERVICE_NAMES } from "~/lib/pyo/paths";
 import { DeployHooksPanel } from "~/components/pyo/DeployHooks";
 import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
 import { useState, type ReactNode } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Input, Switch } from "~/components/ui/Field";
@@ -44,7 +46,7 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/setting
       const serviceId = serviceIdOf(Route.useParams());
       const app = usePyo().services.find((a) => a.id === serviceId);
       return app ? (
-        <SettingsFrame items={serviceSettingsNav(app.id)}>
+        <SettingsFrame items={serviceSettingsNav(app.id)} prompts={servicePrompts(app.name)}>
           <AppSettings key={app.id} app={app} />
         </SettingsFrame>
       ) : null;
@@ -259,7 +261,12 @@ function AppSettings({ app }: { app: Application }) {
                 <Row
                   icon={FileCodeIcon}
                   title="Build"
-                  subtitle={`Buildpacks${source.buildpackLanguage ? ` · ${source.buildpackLanguage}` : ""}`}
+                  subtitle={
+                    <LabelRow>
+                      Buildpacks
+                      {source.buildpackLanguage ? <Badge>{source.buildpackLanguage}</Badge> : null}
+                    </LabelRow>
+                  }
                 />
               ) : (
                 <Row

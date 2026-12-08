@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { setSessionHint } from "~/lib/pyo/sessionHint";
 import { ApiError } from "~/lib/pyo/backend";
 import { getState, refresh, startSync } from "~/lib/pyo/store";
 
@@ -22,6 +23,8 @@ export const Route = createFileRoute("/_app")({
         throw e;
       }
     }
+    // Signed in: the next load draws the dashboard's frame.
+    setSessionHint();
     startSync();
     // Two-factor is required of this account and isn't on yet: only the
     // profile works, where it's set up.

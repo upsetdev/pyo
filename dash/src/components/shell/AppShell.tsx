@@ -1,8 +1,10 @@
 import { Unreachable } from "~/components/shell/Unreachable";
+import { clearSessionHint } from "~/lib/pyo/sessionHint";
 import { fetchMeta } from "~/lib/pyo/backend";
 import { useQuery } from "~/lib/pyo/query";
 import {
   ArrowLeftIcon,
+  FileCodeIcon,
   TreeStructureIcon,
   BellIcon,
   CubeIcon,
@@ -19,7 +21,6 @@ import {
   MoonIcon,
   PlugsConnectedIcon,
   RocketLaunchIcon,
-  SidebarSimpleIcon,
   SignOutIcon,
   SquaresFourIcon,
   SunIcon,
@@ -28,6 +29,7 @@ import {
   UserPlusIcon,
   type Icon,
 } from "@phosphor-icons/react";
+import { SidebarIcon } from "./SidebarIcon";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -42,7 +44,7 @@ import { UserAvatar } from "~/components/ui/UserAvatar";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Logo } from "~/components/site/Logo";
 import { useTheme } from "~/components/site/ThemeProvider";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Menu } from "~/components/ui/Menu";
 import { NewButton } from "~/components/ui/NewButton";
 import { InviteDialog } from "~/components/pyo/InviteDialog";
@@ -175,7 +177,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
               className="-ml-1.5 mr-2 hidden h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground lg:inline-flex"
             >
-              <SidebarSimpleIcon size={16} />
+              <SidebarIcon />
             </button>
             <div className="min-w-0 flex-1">
               {crumbs.length ? <Trail crumbs={crumbs} /> : null}
@@ -315,8 +317,37 @@ function Sidebar({
   const items = navLinks(NAV_GROUPS.flatMap((g) => g.items));
   // A database's pages (/postgres/<id>/...) light up its engine's list.
   const current = inProject ? "/projects" : currentHref(items, pathname);
+  // One collapsible item open at a time: the one whose page is showing,
+  // else the one opened last. Opening one closes the other.
+  const groupOf = (href?: string) =>
+    NAV_GROUPS.flatMap((g) => g.items).find((it) => it.children?.some((c) => c.href === href))?.label ?? null;
+  const [openGroup, setOpenGroup] = useState<string | null>(
+    () => groupOf(current) ?? (typeof window === "undefined" ? null : loadOpen()),
+  );
+  const showGroup = (label: string | null) => {
+    setOpenGroup(label);
+    try {
+      localStorage.setItem(OPEN_KEY, JSON.stringify(label ? [label] : []));
+    } catch {
+      // Private windows: remembered for now only.
+    }
+  };
+  useEffect(() => {
+    const here = groupOf(current);
+    if (here) showGroup(here);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current]);
   const link = (item: NavItem) => {
-    if (item.children) return <NavGroup key={item.label} item={item} current={current} />;
+    if (item.children)
+      return (
+        <NavGroup
+          key={item.label}
+          item={item}
+          current={current}
+          open={openGroup === item.label}
+          onToggle={() => showGroup(openGroup === item.label ? null : item.label)}
+        />
+      );
     const active = item.href === current;
     const Icon = item.icon;
     return (
@@ -382,32 +413,30 @@ function Sidebar({
 }
 
 const OPEN_KEY = "pyo:nav-open";
-const loadOpen = (): string[] => {
+/** The collapsible item left open last, if any. */
+const loadOpen = (): string | null => {
   try {
-    return JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]");
+    const saved = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]");
+    return Array.isArray(saved) && typeof saved.at(-1) === "string" ? saved.at(-1) : null;
   } catch {
-    return [];
+    return null;
   }
 };
 
-/** A collapsible menu item: opens by itself on one of its pages, and can be closed. */
-function NavGroup({ item, current }: { item: NavItem; current?: string }) {
+/** A collapsible menu item. The sidebar keeps one open at a time. */
+function NavGroup({
+  item,
+  current,
+  open,
+  onToggle,
+}: {
+  item: NavItem;
+  current?: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const children = item.children ?? [];
   const within = children.some((c) => c.href === current);
-  const [open, setOpen] = useState(() => within || (typeof window !== "undefined" && loadOpen().includes(item.label)));
-  const toggle = (to: boolean) => {
-    setOpen(to);
-    try {
-      const rest = loadOpen().filter((k) => k !== item.label);
-      localStorage.setItem(OPEN_KEY, JSON.stringify(to ? [...rest, item.label] : rest));
-    } catch {
-      // Private windows: remembered for now only.
-    }
-  };
-  useEffect(() => {
-    if (within) toggle(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current]);
   const Icon = item.icon;
   const id = `nav-${item.label.toLowerCase().replace(/\W+/g, "-")}`;
   return (
@@ -416,7 +445,7 @@ function NavGroup({ item, current }: { item: NavItem; current?: string }) {
         type="button"
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => toggle(!open)}
+        onClick={onToggle}
         className={`${navItemClass(false)} w-full`}
       >
         <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(within)} />
@@ -726,8 +755,11 @@ function Notifications() {
                 <span className="block text-[12.5px] leading-5 text-foreground">
                   {e.title}
                 </span>
-                <span className="block text-[11px] text-muted-foreground">
-                  {e.actor.name} · {timeAgo(e.at)}
+                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                  <LabelRow>
+                    {e.actor.name}
+                    <Badge>{timeAgo(e.at)}</Badge>
+                  </LabelRow>
                 </span>
               </span>
             </span>
@@ -821,6 +853,11 @@ function NewMenu() {
             label: "From a template",
             icon: <SquaresFourIcon size={14} />,
             href: "/templates",
+          },
+          {
+            label: "From a Compose file",
+            icon: <FileCodeIcon size={14} />,
+            href: "/deploy/new?source=compose",
           },
           ...(sandboxes && canCreateDatabase
             ? [
@@ -989,6 +1026,7 @@ export function ProfileMenu() {
               .logout()
               .catch(() => undefined)
               .finally(() => {
+                clearSessionHint();
                 resetState();
                 window.location.assign("/login");
               });

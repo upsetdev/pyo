@@ -9,7 +9,7 @@ import {
   DialogRows,
   IntegrationDialog,
 } from "~/components/pyo/IntegrationDialog";
-import { Badge } from "~/components/ui/Badge";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Field, Input, SecretInput, Select, Textarea } from "~/components/ui/Field";
 import { Panel } from "~/components/ui/Panel";
@@ -361,7 +361,12 @@ function StoreRow({
     <DialogRow
       icon={<KeyIcon size={15} />}
       title={store.name}
-      meta={`${kindLabel(store.kind)} · ${used ? `${used} ${used === 1 ? "service" : "services"}` : "Not used"}`}
+      meta={
+        <LabelRow>
+          {kindLabel(store.kind)}
+          <Badge>{used ? `${used} ${used === 1 ? "service" : "services"}` : "Not used"}</Badge>
+        </LabelRow>
+      }
       actions={
         confirming ? null : (
           <>
@@ -484,7 +489,7 @@ export function SecretImports({ app }: { app: Application }) {
           Read on each deploy. Variables above win.
         </p>
         {imports.length ? (
-          <ul className="list-rows rounded-lg border border-border">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
             {imports.map((i) => (
               <li
                 key={`${i.storeId}:${i.path}`}

@@ -8,6 +8,7 @@ import {
   ShareNetworkIcon,
   ShieldCheckIcon,
 } from "@phosphor-icons/react";
+import { AgentPrompts } from "~/components/pyo/AgentPrompts";
 import { useRouterState } from "@tanstack/react-router";
 import { projectPath, servicePath } from "~/lib/pyo/store";
 import { AppLink } from "~/components/ui/AppLink";
@@ -27,9 +28,13 @@ const OPEN = "open=1";
 export function SettingsFrame({
   items,
   children,
+  prompts = [],
 }: {
   items: SettingsItem[];
   children: ReactNode;
+  /** Prompts that change these settings through an AI agent: beside the
+   * settings on wide screens, under them on narrower ones. */
+  prompts?: string[];
 }) {
   const pathname = useTeamPathname();
   const search = useRouterState({ select: (r) => r.location.searchStr });
@@ -59,7 +64,7 @@ export function SettingsFrame({
       </nav>
       {list ? (
         <nav aria-label="Settings" className="md:hidden">
-          <ul className="overflow-hidden rounded-xl bg-muted [&>*+*]:border-t [&>*+*]:border-divider">
+          <ul className="overflow-hidden rounded-xl border border-frame-border bg-muted [&>*+*]:border-t [&>*+*]:border-divider">
             {items.map((it, i) => {
               const IconCmp = it.icon ?? GearSixIcon;
               return (
@@ -89,7 +94,12 @@ export function SettingsFrame({
           {current ? <h2 className="mt-3 text-[20px] font-semibold tracking-tight">{current.label}</h2> : null}
         </div>
       )}
-      <div className={`min-w-0 max-w-[680px] space-y-7 ${list ? "max-md:hidden" : ""}`}>{children}</div>
+      <div
+        className={`grid min-w-0 items-start gap-7 ${prompts.length ? "min-[1400px]:grid-cols-[minmax(0,1fr)_280px]" : ""} ${list ? "max-md:hidden" : ""}`}
+      >
+        <div className="min-w-0 max-w-[680px] space-y-7">{children}</div>
+        <AgentPrompts prompts={prompts} />
+      </div>
     </div>
   );
 }

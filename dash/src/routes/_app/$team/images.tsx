@@ -1,4 +1,3 @@
-import { ListSection } from "~/components/ui/Layered";
 import { CaretRightIcon, PackageIcon, StackIcon } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -10,9 +9,11 @@ import {
   SourceMark,
 } from "~/components/pyo/ProjectCard";
 import { AppLink } from "~/components/ui/AppLink";
-import { Select } from "~/components/ui/Field";
+import { Badge, LabelRow } from "~/components/ui/Badge";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip, SortChip } from "~/components/ui/FilterChip";
 import { EmptyState, ErrorState, Page, PageHeader, Panel } from "~/components/ui/Panel";
-import { SearchInput, Table, Td, Th, Tr } from "~/components/ui/Table";
+import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { fetchImages, type TeamImage } from "~/lib/pyo/backend";
 import { mem, plural } from "~/lib/pyo/format";
 import { usePyo, servicePath } from "~/lib/pyo/store";
@@ -29,6 +30,13 @@ export const Route = createFileRoute("/_app/$team/images")({
 
 const bytes = (n: number) => mem(n / 1048576);
 const shortDigest = (d: string) => d.replace(/^sha256:/, "").slice(0, 12);
+
+const SORTS = {
+  recent: "Recently deployed",
+  name: "Name",
+  versions: "Most versions",
+  size: "Size",
+} as const;
 
 function Images() {
   const s = usePyo();
@@ -115,7 +123,14 @@ function Images() {
         title="Images"
         description={
           images?.length
-            ? `${plural(rows.length, "image")} · ${built} built, ${rows.length - built} pulled`
+            ? (
+                <LabelRow>
+                  {plural(rows.length, "image")}
+                  <Badge>
+                    {built} built, {rows.length - built} pulled
+                  </Badge>
+                </LabelRow>
+              )
             : "Images your services have run."
         }
       />
@@ -134,46 +149,31 @@ function Images() {
           />
         </Panel>
       ) : rows.length ? (
-        <ListSection
-          toolbar={
-            <>
-              <SearchInput
-                value={q}
-                onChange={setQ}
-                placeholder="Search by image or service…"
-                className="min-w-0 flex-1 basis-full sm:basis-0"
-              />
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as typeof sort)}
-                  aria-label="Sort images"
-                  heading="Sort by"
-                >
-                  <option value="recent">Recently deployed</option>
-                  <option value="name">Name</option>
-                  <option value="versions">Most versions</option>
-                  <option value="size">Size</option>
-                </Select>
-              </div>
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value as typeof filter)}
-                  aria-label="Show images"
-                  heading="Show"
-                >
-                  <option value="all">All images ({rows.length})</option>
-                  <option value="built">Built by Pyo ({built})</option>
-                  <option value="pulled">
-                    From registries ({rows.length - built})
-                  </option>
-                </Select>
-              </div>
-            </>
-          }
-        >
+        <div className="space-y-2">
           <Panel>
+            <FilterBar
+              attached
+              search={{ value: q, onChange: setQ, label: "Search images by name or service" }}
+              filtering={!!needle || filter !== "all"}
+              onClear={() => {
+                setQ("");
+                setFilter("all");
+              }}
+              sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            >
+              <FilterChip
+                icon={PackageIcon}
+                name="Source"
+                label={filter === "built" ? "Built by Pyo" : "From registries"}
+                items={[
+                  { value: "all", label: `All images (${rows.length})` },
+                  { value: "built", label: `Built by Pyo (${built})` },
+                  { value: "pulled", label: `From registries (${rows.length - built})` },
+                ]}
+                value={filter}
+                onChange={(v) => setFilter(v as typeof filter)}
+              />
+            </FilterBar>
             <Table>
               <thead>
                 <tr>
@@ -206,7 +206,7 @@ function Images() {
                               <span className="block truncate font-medium">
                                 {r.name}
                               </span>
-                              <span className="block truncate text-[11.5px] text-muted-foreground">
+                              <LabelRow className="text-[11.5px] text-muted-foreground">
                                 {r.i.built || r.i.pushed ? (
                                   <AppLink
                                     href="/registry"
@@ -216,11 +216,10 @@ function Images() {
                                     {r.i.built ? "Built by Pyo" : "Pushed to Pyo"}
                                   </AppLink>
                                 ) : (
-                                  r.i.repository
-                                )}{" "}
-                                ·{" "}
-                                {plural(r.i.versions.length, "version")}
-                              </span>
+                                  <span className="truncate">{r.i.repository}</span>
+                                )}
+                                <Badge>{plural(r.i.versions.length, "version")}</Badge>
+                              </LabelRow>
                             </span>
                           </span>
                         </Td>
@@ -276,7 +275,7 @@ function Images() {
               Recent images are kept for rollbacks.
             </p>
           ) : null}
-        </ListSection>
+        </div>
       ) : (
         <Panel>
           <EmptyState
@@ -348,7 +347,7 @@ function Versions({
   serviceById: Map<string, Application>;
 }) {
   return (
-    <ul className="list-rows overflow-hidden rounded-xl bg-muted text-[12.5px]">
+    <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted text-[12.5px]">
       {r.i.versions.map((v) => (
         <li
           key={v.digest ?? v.image}
@@ -372,11 +371,15 @@ function Versions({
               </span>
             ) : null}
           </span>
-          <span className="hidden truncate text-muted-foreground sm:block">
-            {v.serviceIds
-              .map((id) => serviceById.get(id)?.name ?? "deleted service")
-              .join(", ")}{" "}
-            · {plural(v.deployments, "deploy")}
+          <span className="hidden min-w-0 text-muted-foreground sm:block">
+            <LabelRow>
+              <span className="truncate">
+                {v.serviceIds
+                  .map((id) => serviceById.get(id)?.name ?? "deleted service")
+                  .join(", ")}
+              </span>
+              <Badge>{plural(v.deployments, "deploy")}</Badge>
+            </LabelRow>
           </span>
           <span className="hidden text-right tabular-nums text-muted-foreground sm:block">
             {v.size ? bytes(v.size) : "—"}

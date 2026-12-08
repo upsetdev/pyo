@@ -4,9 +4,9 @@ import {
   PencilSimpleIcon,
   PlusIcon,
   RocketLaunchIcon,
-  SortAscendingIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
+import { TitleCount } from "~/components/ui/Badge";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { DeleteProjectDialog } from "~/components/pyo/VolumeDialogs";
 import { copyIdItem } from "~/components/pyo/copyId";
@@ -23,11 +23,11 @@ import {
 } from "~/components/pyo/ProjectCard";
 import { ProjectDialog } from "~/components/pyo/ProjectDialog";
 import { Button, ButtonLink } from "~/components/ui/Button";
-import { FilterChip } from "~/components/ui/FilterChip";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { SortChip } from "~/components/ui/FilterChip";
 import { Group, GroupedPage } from "~/components/ui/Grouped";
 import { Menu, type MenuItem } from "~/components/ui/Menu";
 import { EmptyState, NoMatches } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
 import { plural } from "~/lib/pyo/format";
 import { projectsIn, projectStats, usePyo, projectParams, projectPath } from "~/lib/pyo/store";
 import type { Project } from "~/lib/pyo/types";
@@ -46,7 +46,7 @@ const SORTS: Record<SortKey, string> = {
   services: "Most services",
 };
 
-// Vercel-style projects page: one toolbar (search, sort, view, new), then
+// Vercel-style projects page: one bar (search, sort, view), then
 // cards or rows that show each project's URL, source and last deploy.
 
 function ProjectsPage() {
@@ -120,39 +120,22 @@ function ProjectsPage() {
   return (
     <GroupedPage
       wide
-      title={all.length ? `Projects · ${all.length}` : "Projects"}
+      title={all.length ? <TitleCount n={all.length}>Projects</TitleCount> : "Projects"}
       actions={
-        <>
-          {all.length ? (
-            <>
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                shortcut="/"
-                placeholder="Search"
-                label="Search projects"
-                className="w-48"
-              />
-              <FilterChip
-                icon={SortAscendingIcon}
-                label={SORTS[sort]}
-                active={false}
-                menuLabel="Sort by"
-                items={Object.entries(SORTS).map(([value, label]) => ({ value, label }))}
-                value={sort}
-                onChange={(v) => setSort(v as SortKey)}
-              />
-              <ViewToggle value={view} onChange={setView} />
-            </>
-          ) : null}
-          <ButtonLink href="/projects/new" size="sm" variant="secondary">
-            <PlusIcon size={13} weight="bold" /> New project
-          </ButtonLink>
-        </>
+        <ButtonLink href="/projects/new" size="sm" variant="secondary">
+          <PlusIcon size={13} weight="bold" /> New project
+        </ButtonLink>
       }
     >
       {all.length ? (
         <div className="space-y-2">
+          <FilterBar
+            search={{ value: query, onChange: setQuery, label: "Search projects", shortcut: "/" }}
+            filtering={!!query.trim()}
+            onClear={() => setQuery("")}
+            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+            right={<ViewToggle value={view} onChange={setView} />}
+          />
           {!rows.length ? (
             <NoMatches
               query={query}
@@ -167,7 +150,7 @@ function ProjectsPage() {
               ))}
             </div>
           ) : (
-            <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
               {rows.map(({ p, st }) => (
                 <li
                   key={p.id}
@@ -206,11 +189,6 @@ function ProjectsPage() {
               ))}
             </ul>
           )}
-          {query.trim() && rows.length ? (
-            <p className="px-1 text-[12px] text-muted-foreground">
-              {plural(rows.length, "project")} match “{query.trim()}”
-            </p>
-          ) : null}
         </div>
       ) : (
         <Group>

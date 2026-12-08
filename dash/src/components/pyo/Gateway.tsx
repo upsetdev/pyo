@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Status, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Switch } from "~/components/ui/Field";
@@ -28,8 +28,19 @@ import type { Cluster, GatewayServerPart, GatewaySettings } from "~/lib/pyo/type
 
 function partLine(p: { ready: boolean; version: string; reason?: string | null; startedAt?: number | null }) {
   const tone: Tone = p.ready ? "success" : "danger";
-  const words = [p.ready ? "Ready" : "Not ready", p.version || null, p.ready ? (p.startedAt ? `started ${timeAgo(p.startedAt)}` : null) : p.reason];
-  return <Status tone={tone} label={words.filter(Boolean).join(" · ")} className="text-[12.5px]" />;
+  const facts = [p.version || null, p.ready ? (p.startedAt ? `started ${timeAgo(p.startedAt)}` : null) : p.reason];
+  return (
+    <Status
+      tone={tone}
+      label={
+        <LabelRow>
+          {p.ready ? "Ready" : "Not ready"}
+          {facts.map((x, i) => (x ? <Badge key={i}>{x}</Badge> : null))}
+        </LabelRow>
+      }
+      className="text-[12.5px]"
+    />
+  );
 }
 
 /** The section's Gateway panel, next to Traffic. */

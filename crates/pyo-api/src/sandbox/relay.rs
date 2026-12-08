@@ -590,7 +590,7 @@ async fn admit(s: &AppState, id: &str, token: Option<&str>, parts: &Parts) -> Re
             retry_after: Some(1),
             ..Refusal::new(
                 StatusCode::TOO_MANY_REQUESTS,
-                "This sandbox server has too many calls open through Pyo. Try again in a moment.",
+                format!("This sandbox server has {} open calls, its limit. Try again in 1 second.", wire::RELAY_MAX_OPEN),
             )
         });
     }

@@ -35,7 +35,7 @@ export function BuilderInstall({
           </a>
         ) : null}
       </p>
-      <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3">
+      <div className="flex items-start gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] p-3">
         <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11.5px] leading-[18px]">
           {command}
         </code>
@@ -48,7 +48,7 @@ export function BuilderInstall({
           can save one in Integrations, under Tailscale.
         </p>
       ) : null}
-      <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+      <div className="flex items-center gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
         {ready ? (
           <>
             <CheckCircleIcon size={16} weight="fill" className="text-success" />

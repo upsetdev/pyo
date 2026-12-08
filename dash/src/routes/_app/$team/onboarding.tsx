@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { Logo } from "~/components/site/Logo";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Layered } from "~/components/ui/Layered";
@@ -99,7 +100,7 @@ function Onboarding() {
   const deployStep = needsBuilder ? 4 : 3;
 
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <div className="flex items-center justify-between">
         <Logo />
         <AppLink
@@ -158,10 +159,6 @@ function Onboarding() {
               builderStep
               initialKind={search.source === "image" ? "image" : "git"}
               focusImport
-              onKind={(source) =>
-                source !== "compose" &&
-                void navigate({ search: { source }, replace: true })
-              }
               onImport={(p) =>
                 void navigate({
                   search:
@@ -298,7 +295,7 @@ function StepRow({
   action?: ReactNode;
 }) {
   return (
-    <section className="flex items-center gap-3 rounded-[14px] border border-card-border bg-card px-5 py-3.5">
+    <section className="flex items-center gap-3 rounded-xl border border-frame-border bg-muted px-5 py-3.5">
       <StepNumber n={n} done={done} />
       <h2
         className={`shrink-0 text-[14px] font-medium ${done ? "" : "text-muted-foreground"}`}
@@ -561,16 +558,21 @@ function DeployStep({
     <div className="space-y-5">
       <Layered
         title={<StepTitle n={n}>Deploy</StepTitle>}
-        footer={[
-          project ? `New project ${project.name}` : "",
-          host
+        footer={(() => {
+          const where = host
             ? `${reach === "web" ? "public" : "on your tailnet"} at ${host}`
             : onNetwork
               ? "on your network"
-              : "private until you add a domain",
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+              : "private until you add a domain";
+          return project ? (
+            <LabelRow>
+              {`New project ${project.name}`}
+              <Badge>{where}</Badge>
+            </LabelRow>
+          ) : (
+            where
+          );
+        })()}
       >
         <div className="p-5">
           <Field

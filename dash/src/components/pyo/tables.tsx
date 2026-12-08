@@ -18,16 +18,17 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   ServiceStatusBadge,
   Badge,
+  LabelRow,
   Status,
   type Tone,
 } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Input, Select } from "~/components/ui/Field";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { Menu, type MenuItem } from "~/components/ui/Menu";
-import { Callout, EmptyState } from "~/components/ui/Panel";
+import { Callout, EmptyState, Panel } from "~/components/ui/Panel";
 import {
-  SearchInput,
   sortBy,
   SortTh,
   Table,
@@ -131,9 +132,11 @@ export function AppTable({
                   <div className="min-w-0">
                     <EntityLink to={servicePath(a.id)}>{a.name}</EntityLink>
                     <p className="text-[11.5px] text-muted-foreground">
-                      {a.kind === "service" ? "Template" : "Custom"} ·{" "}
-                      {a.workloadKind}
-                      {showProject && project ? ` · ${project.name}` : ""}
+                      <LabelRow>
+                        {a.kind === "service" ? "Template" : "Custom"}
+                        <Badge>{a.workloadKind}</Badge>
+                        {showProject && project ? <Badge>{project.name}</Badge> : null}
+                      </LabelRow>
                     </p>
                   </div>
                 </div>
@@ -337,7 +340,7 @@ export function VolumeTable({
     <div className="@container">
       <div
         aria-hidden
-        className={`hidden h-10 items-center gap-x-4 border-b border-card-border bg-muted/60 px-4 text-[11.5px] font-medium text-muted-foreground @xl:grid ${VOLUME_COLS}`}
+        className={`hidden h-10 items-center gap-x-4 border-b border-divider px-4 text-[11.5px] font-medium text-muted-foreground @xl:grid ${VOLUME_COLS}`}
       >
         <span>Volume</span>
         <span>{showService ? "Service" : "Folder"}</span>
@@ -410,12 +413,11 @@ export function VolumeTable({
                   {v.name}
                 </p>
                 <p className="mt-0.5 text-[12px] leading-[18px] text-muted-foreground">
-                  {details.map((d, i) => (
-                    <span key={i}>
-                      {i ? " · " : ""}
-                      {d}
-                    </span>
-                  ))}
+                  <LabelRow>
+                    {details.map((d, i) =>
+                      i ? <Badge key={i}>{d}</Badge> : <span key={i}>{d}</span>,
+                    )}
+                  </LabelRow>
                 </p>
               </div>
               <div className="col-start-2 row-start-1 justify-self-end @xl:col-start-5">
@@ -753,20 +755,20 @@ export function SearchableServiceTable({
   const [q, setQ] = useState("");
   const filtered = apps.filter((a) => !q || a.name.includes(q.toLowerCase()));
   return (
-    <>
-      <div className="border-b border-border px-4 py-2.5">
-        <SearchInput
-          value={q}
-          onChange={setQ}
-          placeholder="Filter by name"
-          className="w-full sm:w-64"
+    <div className="space-y-2">
+      <Panel>
+        <FilterBar
+          attached
+          search={{ value: q, onChange: setQ, label: "Search services by name" }}
+          filtering={!!q}
+          onClear={() => setQ("")}
         />
-      </div>
-      {filtered.length ? (
-        <AppTable apps={filtered} s={s} showProject={showProject} />
-      ) : (
-        <EmptyState compact title="No services match" />
-      )}
-    </>
+        {filtered.length ? (
+          <AppTable apps={filtered} s={s} showProject={showProject} />
+        ) : (
+          <EmptyState compact title="No services match" />
+        )}
+      </Panel>
+    </div>
   );
 }

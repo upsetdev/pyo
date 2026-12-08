@@ -19,7 +19,7 @@ import {
   IntegrationDialog,
 } from "~/components/pyo/IntegrationDialog";
 import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Footnotes, Group, Row, Section } from "~/components/ui/Grouped";
 import { Button } from "~/components/ui/Button";
 import { Checkbox, Field, Input, SecretInput } from "~/components/ui/Field";
@@ -216,10 +216,10 @@ function ChannelRow({
       icon={icon}
       title={c.name}
       meta={
-        <>
-          {c.hint} ·{" "}
-          <span className={failing(c) ? "text-destructive" : undefined}>{lastResult(c)}</span>
-        </>
+        <LabelRow>
+          {c.hint}
+          <Badge tone={failing(c) ? "danger" : "neutral"}>{lastResult(c)}</Badge>
+        </LabelRow>
       }
       actions={
         confirming ? null : (

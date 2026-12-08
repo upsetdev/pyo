@@ -32,6 +32,7 @@ function SettingsLayout() {
     isTeamAdmin(roleIn(s));
   const tabs = (
     <RouteTabs
+      pill
       label="Team settings"
       tabs={[
         { label: "General", to: "/settings", exact: true },
@@ -49,7 +50,7 @@ function SettingsLayout() {
       </GroupedPage>
     );
   return (
-    <Page width="max-w-4xl">
+    <Page>
       <div className="space-y-4">
         <PageHeader title={TITLES[pathname] ?? "Settings"} />
         {tabs}

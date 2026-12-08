@@ -16,12 +16,13 @@ import {
   LockSimpleIcon,
 } from "@phosphor-icons/react";
 import { useMemo, useState, type ReactNode } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Sheet } from "~/components/ui/Dialog";
-import { Layered, TOOLBAR, useInLayer } from "~/components/ui/Layered";
-import { Select } from "~/components/ui/Select";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
+import { Layered, useInLayer } from "~/components/ui/Layered";
 import { KeyValue, NoMatches } from "~/components/ui/Panel";
-import { SearchInput } from "~/components/ui/Table";
 import { cpu, mem } from "~/lib/pyo/format";
 import {
   categoryLabel,
@@ -39,14 +40,33 @@ export function TemplateCard({
   onSelect,
   onPreview,
   action = "Deploy",
+  compact = false,
 }: {
   t: Template;
   onSelect: (t: Template) => void;
   onPreview?: (t: Template) => void;
   action?: string;
+  /** A small tile: the logo, the name and the category. */
+  compact?: boolean;
 }) {
+  if (compact)
+    return (
+      <article className={`group relative flex items-center gap-3 rounded-xl border border-frame-border bg-muted p-3 ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
+        <button
+          type="button"
+          onClick={() => onSelect(t)}
+          aria-label={`${action} ${t.name}`}
+          className="absolute inset-0 rounded-xl focus:outline-none"
+        />
+        <TemplateLogo template={t} />
+        <div className="min-w-0">
+          <h3 className="truncate text-[13.5px] font-semibold">{t.name}</h3>
+          <p className="truncate text-[12px] text-muted-foreground">{categoryLabel(t.category)}</p>
+        </div>
+      </article>
+    );
   return (
-    <article className={`group relative flex flex-col rounded-[14px] border border-card-border bg-card p-5 min-h-[150px] ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
+    <article className={`group relative flex flex-col rounded-xl border border-frame-border bg-muted p-5 min-h-[150px] ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
       {/* The whole card is the target; the Details button sits above it. */}
       <button
         type="button"
@@ -153,32 +173,25 @@ export function TemplateGallery({
   };
 
   const body = (
-    <div className="space-y-3">
+    // The page has room: more air between the bar, the cards and the category list.
+    <div className={simple ? "space-y-2" : "space-y-3"}>
       {header}
-      <div className={TOOLBAR_ROW}>
-        <SearchInput
-          value={q}
-          onChange={setQ}
-          placeholder={`Search ${TEMPLATES.length} templates`}
-          className="min-w-0 flex-1"
-          label="Search templates"
-        />
+      <FilterBar
+        search={{ value: q, onChange: setQ, label: "Search templates" }}
+        filtering={!!q.trim() || cat !== "all"}
+        onClear={clear}
+      >
         {/* The page has the category list beside it; narrow, a menu. */}
-        <div className={`w-40 sm:w-48 ${simple ? "" : "md:hidden"}`}>
-          <Select
+        <div className={simple ? "" : "md:hidden"}>
+          <FilterChip
+            icon={SquaresFourIcon}
+            name="Category"
+            items={categories.map((c) => ({ value: c.value, label: c.label }))}
             value={cat}
-            onChange={(e) => setCat(e.target.value as typeof cat)}
-            aria-label="Category"
-            heading="Category"
-          >
-            {categories.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
+            onChange={(v) => setCat(v as typeof cat)}
+          />
         </div>
-      </div>
+      </FilterBar>
 
       {browsing && !simple && recent.length ? (
         <div className="flex flex-wrap items-center gap-2 px-1.5">
@@ -188,7 +201,7 @@ export function TemplateGallery({
               key={t.id}
               type="button"
               onClick={() => onSelect(t)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium transition-colors hover:bg-accent"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium transition-colors hover:bg-accent"
             >
               {t.name}
             </button>
@@ -199,7 +212,7 @@ export function TemplateGallery({
       <section aria-label="Templates">
         {shown.length ? (
           <div
-            className={`grid gap-1.5 sm:grid-cols-2 ${simple ? "" : "xl:grid-cols-3"}`}
+            className={`grid ${simple ? "grid-cols-2 gap-1.5 sm:grid-cols-3" : "gap-3 sm:grid-cols-2 xl:grid-cols-3"}`}
           >
             {shown.map((t) => (
               <TemplateCard
@@ -208,6 +221,7 @@ export function TemplateGallery({
                 onSelect={onSelect}
                 onPreview={previews ? setPreview : undefined}
                 action={action}
+                compact={simple}
               />
             ))}
           </div>
@@ -225,7 +239,7 @@ export function TemplateGallery({
             onClick={() => setExpanded(true)}
             className="mt-1.5 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl text-[13px] font-medium text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground"
           >
-            Show all {filtered.length} templates
+            Show all templates
             <CaretDownIcon size={12} weight="bold" />
           </button>
         ) : null}
@@ -240,14 +254,14 @@ export function TemplateGallery({
   );
   if (simple) return inLayer ? body : <Layered bare>{body}</Layered>;
   return (
-    <div className="grid items-start gap-6 md:grid-cols-[188px_minmax(0,1fr)]">
+    <div className="grid items-start gap-x-10 gap-y-6 md:grid-cols-[200px_minmax(0,1fr)]">
       <CategoryNav value={cat} onChange={setCat} categories={categories} />
       <Layered bare>{body}</Layered>
     </div>
   );
 }
 
-const SIMPLE_LIMIT = 8;
+const SIMPLE_LIMIT = 9;
 
 const CATEGORY_ICON: Record<TemplateCategory, Icon> = {
   databases: DatabaseIcon,
@@ -281,10 +295,7 @@ function CategoryNav({
 }) {
   return (
     <nav aria-label="Template categories" className="hidden md:block">
-      <p className="mb-2 px-2.5 text-[12px] font-medium text-muted-foreground/70">
-        Categories
-      </p>
-      <ul className="space-y-0.5">
+      <ul className="space-y-1">
         {categories.map((c) => {
           const on = value === c.value;
           const Ico = c.icon;
@@ -294,7 +305,7 @@ function CategoryNav({
                 type="button"
                 aria-pressed={on}
                 onClick={() => onChange(c.value)}
-                className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13.5px] transition-colors ${
+                className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors ${
                   on
                     ? "bg-accent text-foreground"
                     : `text-muted-foreground hover:bg-accent/50 hover:text-foreground ${c.n ? "" : "opacity-45"}`
@@ -316,8 +327,6 @@ function CategoryNav({
     </nav>
   );
 }
-
-const TOOLBAR_ROW = TOOLBAR.replace("mb-1.5 ", "");
 
 /** Configuration preview from the template definition. */
 export function TemplatePreview({
@@ -367,7 +376,7 @@ export function TemplatePreview({
     >
       {t ? (
         <div className="space-y-5 text-[12.5px]">
-          <div className="-mx-5 border-y border-border">
+          <div className="overflow-hidden rounded-xl border border-frame-border bg-muted">
             <KeyValue
               items={[
                 [
@@ -386,11 +395,17 @@ export function TemplatePreview({
                 ["Replicas", t.replicas],
                 [
                   "Requests",
-                  `${cpu(t.resources.cpuRequest)} · ${mem(t.resources.memoryRequest)}`,
+                  <LabelRow>
+                    {cpu(t.resources.cpuRequest)}
+                    <Badge>{mem(t.resources.memoryRequest)}</Badge>
+                  </LabelRow>,
                 ],
                 [
                   "Limits",
-                  `${cpu(t.resources.cpuLimit)} · ${mem(t.resources.memoryLimit)}`,
+                  <LabelRow>
+                    {cpu(t.resources.cpuLimit)}
+                    <Badge>{mem(t.resources.memoryLimit)}</Badge>
+                  </LabelRow>,
                 ],
                 [
                   "Storage",

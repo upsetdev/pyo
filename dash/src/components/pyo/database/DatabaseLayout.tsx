@@ -2,8 +2,8 @@ import { ArrowClockwiseIcon, DatabaseIcon, DotsThreeIcon, DownloadSimpleIcon } f
 import { useState } from "react";
 import { Outlet, redirect, useParams, useRouterState } from "@tanstack/react-router";
 import { IconTile } from "~/components/pyo/common";
-import { ENGINE_ICON, SetupTime, dbState, engineDetail } from "~/components/pyo/Databases";
-import { Status } from "~/components/ui/Badge";
+import { ENGINE_ICON, SetupTime, dbState, engineParts } from "~/components/pyo/Databases";
+import { Status, LabelRow, Facts } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
@@ -99,12 +99,17 @@ function DatabaseLayout({ section }: { section: DbSection }) {
       wide
       title={
         <span className="flex items-center gap-2.5">
-          <IconTile icon={ENGINE_ICON[d.engine]} size="sm" />
+          <IconTile icon={ENGINE_ICON[d.engine]} size="md" />
           {d.name}
-          <Status tone={st.tone} label={<>{st.label}<SetupTime d={d} /></>} className="text-[12.5px] font-normal" />
+          <Status tone={st.tone} label={<LabelRow>{st.label}<SetupTime d={d} /></LabelRow>} className="text-[12.5px] font-normal" />
         </span>
       }
-      subtitle={`${engineDetail(d)} on ${s.clusters.find((c) => c.id === d.clusterId)?.name ?? "a cluster"}`}
+      subtitle={
+        <LabelRow>
+          <Facts parts={engineParts(d)} />
+          <span>on {s.clusters.find((c) => c.id === d.clusterId)?.name ?? "a cluster"}</span>
+        </LabelRow>
+      }
       actions={
         <span className="flex items-center gap-2">
           {/* Not on the Connect tab itself. */}
@@ -120,19 +125,17 @@ function DatabaseLayout({ section }: { section: DbSection }) {
                 ...(d.engine !== "valkey"
                   ? [
                       {
-                        label: "Import…",
+                        label: "Import",
                         icon: <DownloadSimpleIcon size={14} />,
                         disabled: importing(d) || d.state !== "active" || !!d.restoredFrom,
-                        hint: "Into an empty database",
                         href: `/import?engine=${d.engine}&into=${d.id}`,
                       },
                     ]
                   : []),
                 {
-                  label: "Restart…",
+                  label: "Restart",
                   icon: <ArrowClockwiseIcon size={14} />,
                   disabled: d.state !== "active" || importing(d) || (d.status?.phase !== "Ready" && d.status?.phase !== "Degraded"),
-                  hint: "While it runs",
                   onSelect: () => setRestartOpen(true),
                 },
               ]}

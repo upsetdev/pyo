@@ -108,10 +108,10 @@ pub fn warning(
             "This replica needs about {need}. Your servers have {room} free, so it will wait until there's room."
         ),
         Ask::Run => format!(
-            "These {replicas} replicas need about {need}. Your servers have {room} free, so some will wait until there's room."
+            "These {replicas} replicas need about {need}. Your servers have {room} free, so the replicas that don't fit will wait until there's room."
         ),
         Ask::UpTo => format!(
-            "At {replicas} replicas this service needs about {need}. Your servers have {room} free, so some would wait until there's room."
+            "At {replicas} replicas this service needs about {need}. Your servers have {room} free, so the replicas that don't fit would wait until there's room."
         ),
     })
 }
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_very_large_change_is_refused_until_confirmed() {
-        let e = gate(Ask::Run, 1000, 3, Some(64), Some("These 1000 replicas need about 250 CPU. Your servers have 16 free, so some will wait until there's room."), false).unwrap_err();
+        let e = gate(Ask::Run, 1000, 3, Some(64), Some("These 1000 replicas need about 250 CPU. Your servers have 16 free, so the replicas that don't fit will wait until there's room."), false).unwrap_err();
         assert_eq!(e.status, axum::http::StatusCode::CONFLICT);
         assert!(e.needs_confirm);
         assert!(e.message.starts_with("Scale to 1000 replicas? These 1000"));
@@ -349,10 +349,10 @@ mod tests {
                 1000,
                 3,
                 Some(
-                    "These 1000 replicas need about 250 CPU. Your servers have 16 free, so some will wait until there's room."
+                    "These 1000 replicas need about 250 CPU. Your servers have 16 free, so the replicas that don't fit will wait until there's room."
                 )
             ),
-            "Scale to 1000 replicas? These 1000 replicas need about 250 CPU. Your servers have 16 free, so some will wait until there's room."
+            "Scale to 1000 replicas? These 1000 replicas need about 250 CPU. Your servers have 16 free, so the replicas that don't fit will wait until there's room."
         );
         assert_eq!(
             confirm_message(Ask::UpTo, 100, 5, None),
@@ -376,13 +376,13 @@ mod tests {
         assert_eq!(
             warning(Ask::Run, 120, 250, 128, 0, (16.0, 64.0)).as_deref(),
             Some(
-                "These 120 replicas need about 30 CPU. Your servers have 16 free, so some will wait until there's room."
+                "These 120 replicas need about 30 CPU. Your servers have 16 free, so the replicas that don't fit will wait until there's room."
             )
         );
         assert_eq!(
             warning(Ask::Run, 4, 100, 1024, 0, (8.0, 2.5)).as_deref(),
             Some(
-                "These 4 replicas need about 4 GB of memory. Your servers have 2.5 GB free, so some will wait until there's room."
+                "These 4 replicas need about 4 GB of memory. Your servers have 2.5 GB free, so the replicas that don't fit will wait until there's room."
             )
         );
         assert_eq!(
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(
             warning(Ask::UpTo, 50, 1000, 128, 2, (10.0, 100.0)).as_deref(),
             Some(
-                "At 50 replicas this service needs about 50 CPU. Your servers have 12 free, so some would wait until there's room."
+                "At 50 replicas this service needs about 50 CPU. Your servers have 12 free, so the replicas that don't fit would wait until there's room."
             )
         );
     }

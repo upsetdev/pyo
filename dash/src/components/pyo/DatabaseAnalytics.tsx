@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { StatTab } from "~/components/ui/Stat";
 import { ChartLineIcon } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import {
@@ -8,6 +9,7 @@ import {
   TimeSeriesChart,
   type Series,
 } from "~/components/charts/Charts";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Layered } from "~/components/ui/Layered";
 import { EmptyState, ErrorState, Panel, Skeleton } from "~/components/ui/Panel";
 import {
@@ -146,7 +148,12 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
   const growth = has(st.values) ? (lastOf(st.values) ?? 0) - (firstOf(st.values) ?? 0) : null;
   const maxmem = data.storage?.maxmemoryBytes ?? null;
 
-  const tabs: { id: Tab; label: string; value: string; sub: string }[] = [
+  const conn = [
+    limit ? `of ${limit} on the primary` : null,
+    has(c?.poolerWaiting) ? `${Math.round(lastOf(c!.poolerWaiting) ?? 0)} waiting` : null,
+  ];
+  const kvUse = [maxmem ? `of ${size(maxmem)}` : null, lastOf(data.storage?.keys) != null ? `${compact(lastOf(data.storage?.keys) ?? 0)} keys` : null];
+  const tabs: { id: Tab; label: string; value: string; sub: ReactNode }[] = [
     {
       id: "throughput",
       label: t.label,
@@ -157,12 +164,7 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
       id: "connections",
       label: kv ? "Clients" : "Connections",
       value: has(c?.primary) ? String(Math.round(lastOf(c!.primary) ?? 0)) : "—",
-      sub: [
-        limit ? `of ${limit} on the primary` : null,
-        has(c?.poolerWaiting) ? `${Math.round(lastOf(c!.poolerWaiting) ?? 0)} waiting` : null,
-      ]
-        .filter(Boolean)
-        .join(" · ") || "on the primary",
+      sub: conn.some(Boolean) ? <Facts parts={conn} /> : "on the primary",
     },
     {
       id: "efficiency",
@@ -176,7 +178,7 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
       value: has(st.values) ? size(lastOf(st.values) ?? 0) : "—",
       sub:
         kv
-          ? [maxmem ? `of ${size(maxmem)}` : null, lastOf(data.storage?.keys) != null ? `${compact(lastOf(data.storage?.keys) ?? 0)} keys` : null].filter(Boolean).join(" · ") || "in use"
+          ? kvUse.some(Boolean) ? <Facts parts={kvUse} /> : "in use"
           : growth != null
             ? `${growth >= 0 ? "+" : "−"}${size(Math.abs(growth))} in ${range}`
             : "Not reported yet",
@@ -213,24 +215,20 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
   return (
     <div className="space-y-6">
       <Layered bare>
-        <section aria-label="Database health" className="overflow-hidden rounded-xl bg-muted">
-          <div role="tablist" aria-label="Metric" className="grid grid-cols-2 border-b border-border sm:grid-cols-4">
+        <section aria-label="Database health" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
+          <div role="tablist" aria-label="Metric" className="grid grid-cols-2 border-b border-divider sm:grid-cols-4">
             {tabs.map((x) => {
               const on = x.id === tab;
               return (
-                <button
+                <StatTab
                   key={x.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setTab(x.id)}
-                  className={`relative border-b border-r border-border px-4 py-4 text-left transition-colors last:border-r-0 sm:border-b-0 sm:px-6 sm:py-5 ${on ? "bg-accent/40" : "hover:bg-accent/20"}`}
-                >
-                  <span className="block text-[12.5px] font-medium text-muted-foreground">{x.label}</span>
-                  <span className="mt-1.5 block text-[22px] font-semibold tabular-nums tracking-tight sm:text-[26px]">{x.value}</span>
-                  <span className="block truncate text-[12px] tabular-nums text-muted-foreground">{x.sub}</span>
-                  {on ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" /> : null}
-                </button>
+                  selected={on}
+                  onSelect={() => setTab(x.id)}
+                  className="border-b border-r border-divider last:border-r-0 sm:border-b-0"
+                  label={x.label}
+                  value={x.value}
+                  sub={x.sub}
+                />
               );
             })}
           </div>
@@ -320,12 +318,12 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
             />
             {has(c?.poolerServersActive) || has(c?.poolerMaxWaitSeconds) ? (
               <p className="pl-11 text-[12px] tabular-nums text-muted-foreground">
-                {[
-                  has(c?.poolerServersActive) ? `${Math.round(lastOf(c!.poolerServersActive) ?? 0)} of ${POOL_SIZE * poolers} server connections in use` : null,
-                  has(c?.poolerMaxWaitSeconds) ? `longest wait ${lag(lastOf(c!.poolerMaxWaitSeconds) ?? 0)}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                <Facts
+                  parts={[
+                    has(c?.poolerServersActive) ? `${Math.round(lastOf(c!.poolerServersActive) ?? 0)} of ${POOL_SIZE * poolers} server connections in use` : null,
+                    has(c?.poolerMaxWaitSeconds) ? `longest wait ${lag(lastOf(c!.poolerMaxWaitSeconds) ?? 0)}` : null,
+                  ]}
+                />
               </p>
             ) : null}
           </ChartBody>
@@ -334,6 +332,19 @@ function Loaded({ d, data, range }: { d: Database; data: Data; range: Range }) {
 
       <Members d={d} data={data} range={range} />
     </div>
+  );
+}
+
+/** The first fact as text, the rest as labels. */
+function Facts({ parts }: { parts: (string | null)[] }) {
+  const [first, ...rest] = parts.filter((x): x is string => !!x);
+  return (
+    <LabelRow>
+      {first}
+      {rest.map((x) => (
+        <Badge key={x}>{x}</Badge>
+      ))}
+    </LabelRow>
   );
 }
 
@@ -354,10 +365,10 @@ function MemberName({ m }: { m: DbMemberSeries }) {
   return (
     <span className="min-w-0">
       <span className="block truncate font-mono text-[12.5px]">{m.name}</span>
-      <span className="block truncate text-[12px] text-muted-foreground">
-        {partOf(m)}
-        {m.server ? ` · ${m.server}` : ""}
-      </span>
+      <LabelRow className="text-[12px] text-muted-foreground">
+        <span className="truncate">{partOf(m)}</span>
+        {m.server ? <Badge mono>{m.server}</Badge> : null}
+      </LabelRow>
     </span>
   );
 }

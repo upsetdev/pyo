@@ -236,7 +236,7 @@ pub async fn check_count(
         .collect();
     if changing.is_none() && others.len() >= MAX_RULES {
         return Err(ApiError::conflict(format!(
-            "A service's firewall holds at most {MAX_RULES} rules. Combine addresses into ranges, or remove some first."
+            "A service's firewall can have at most {MAX_RULES} rules. Combine addresses into ranges, or remove rules first."
         )));
     }
     let cost: usize = others
@@ -248,7 +248,7 @@ pub async fn check_count(
         .sum();
     if cost > MAX_RATE_LIMITS {
         return Err(ApiError::conflict(format!(
-            "A service's rate limits take at most {MAX_RATE_LIMITS} addresses or ranges in all (\"any client\" takes 2). Combine some first."
+            "A service's rate limits take at most {MAX_RATE_LIMITS} addresses or ranges in all (\"any client\" takes 2). Combine addresses into ranges first."
         )));
     }
     // With it, as it would be.

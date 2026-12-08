@@ -38,6 +38,9 @@ pub const DAEMON_PORT: u16 = 7070;
 pub const DEFAULT_CPUS: u32 = 1;
 pub const MAX_CPUS: u32 = 32;
 pub const DEFAULT_MEMORY_MIB: u32 = 512;
+/// The least memory a machine-mode sandbox gets: systemd and what it runs
+/// need more than a plain sandbox. A Pyo install used about 1.7 GiB.
+pub const MACHINE_MIN_MEMORY_MIB: u32 = 1024;
 pub const MIN_MEMORY_MIB: u32 = 128;
 pub const MAX_MEMORY_MIB: u32 = 64 * 1024;
 /// Size of the sandbox's writable layer. It is a sparse file, so only what
@@ -181,6 +184,11 @@ pub struct CapabilityReport {
     /// Whether sandboxes on this server can get a network.
     #[serde(default)]
     pub network: bool,
+    /// Whether sandboxes here can boot in machine mode
+    /// ([`SandboxSpec::machine`]): a Firecracker server whose daemon knows
+    /// it. Daemons before it leave it out.
+    #[serde(default)]
+    pub machine: bool,
     /// The edge proxy's base URL, like `https://sbx.example.com`, when it
     /// runs. A port's URL comes from [`CapabilityReport::port_url`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -307,6 +315,12 @@ pub struct SandboxSpec {
     pub isolation: Isolation,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
+    /// Machine mode: the sandbox boots with systemd as its first process,
+    /// so it can run services, Docker, k3s and Tailscale. Firecracker
+    /// only. It boots cold instead of from the template's snapshot, and
+    /// doesn't pause.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine: bool,
 }
 
 fn default_cpus() -> u32 {
@@ -342,6 +356,7 @@ impl SandboxSpec {
             network: NetworkMode::default(),
             isolation: Isolation::default(),
             labels: BTreeMap::new(),
+            machine: false,
         }
     }
 
@@ -392,6 +407,12 @@ impl SandboxSpec {
         if let Some(v) = self.labels.values().find(|v| v.len() > 256) {
             return Err(format!(
                 "The label value {v:?} is longer than 256 characters."
+            ));
+        }
+        if self.machine && self.memory_mib < MACHINE_MIN_MEMORY_MIB {
+            return Err(format!(
+                "Machine mode needs at least {} GiB of memory.",
+                MACHINE_MIN_MEMORY_MIB / 1024
             ));
         }
         Ok(())
@@ -1157,6 +1178,35 @@ mod tests {
         assert_eq!(v["network"], "none");
         assert_eq!(v["isolation"], "vm");
         assert!(v.get("pauseWhenIdleSecs").is_none());
+        assert!(v.get("machine").is_none(), "only said when it's on");
+    }
+
+    #[test]
+    fn machine_mode_in_the_spec() {
+        let s: SandboxSpec = serde_json::from_str(
+            r#"{"id":"sbx_abcdefghijklmnop","team":"t","template":"base"}"#,
+        )
+        .unwrap();
+        assert!(!s.machine, "off when left out");
+        let mut s: SandboxSpec = serde_json::from_str(
+            r#"{"id":"sbx_abcdefghijklmnop","team":"t","template":"base","machine":true,"memoryMib":4096}"#,
+        )
+        .unwrap();
+        assert!(s.machine);
+        s.validate().unwrap();
+        assert_eq!(serde_json::to_value(&s).unwrap()["machine"], true);
+        // systemd and what it runs don't fit in a small sandbox.
+        s.memory_mib = MACHINE_MIN_MEMORY_MIB - 1;
+        assert_eq!(
+            s.validate().unwrap_err(),
+            "Machine mode needs at least 1 GiB of memory."
+        );
+        s.memory_mib = MACHINE_MIN_MEMORY_MIB;
+        s.validate().unwrap();
+        // A small sandbox without it is fine.
+        s.machine = false;
+        s.memory_mib = MIN_MEMORY_MIB;
+        s.validate().unwrap();
     }
 
     #[test]
@@ -1453,6 +1503,18 @@ mod tests {
         }))
         .unwrap();
         assert!(r.templates.is_empty(), "older reports have no templates");
+        let mut cap = serde_json::json!({
+            "runtime": "firecracker", "kvm": "native", "arch": "x86_64",
+            "cpus": 4, "memory": 1, "disk": 1,
+        });
+        let before: CapabilityReport = serde_json::from_value(cap.clone()).unwrap();
+        assert!(
+            !before.machine,
+            "a daemon from before machine mode doesn't run it"
+        );
+        cap["machine"] = serde_json::json!(true);
+        let knows: CapabilityReport = serde_json::from_value(cap).unwrap();
+        assert!(knows.machine);
         let hand: TemplateReport =
             serde_json::from_value(serde_json::json!({"name": "busybox"})).unwrap();
         assert_eq!(

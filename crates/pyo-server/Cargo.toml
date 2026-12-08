@@ -25,6 +25,6 @@ pyo-sigstore = { path = "../pyo-sigstore" }
 # Shared with the verifier: Problem, write_atomic, read_limited, Version
 # and the hand-over to a new binary. No line of the verifier moved.
 pyo-verify = { path = "../pyo-verify" }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 sha2 = "0.11.1"
 tar = { version = "0.4.46", default-features = false }

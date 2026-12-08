@@ -50,7 +50,8 @@ export function ManagedOr({
   children,
 }: {
   title: string;
-  description: ReactNode;
+  /** A fact or a next step, when there is one. */
+  description?: ReactNode;
   forAdmin?: boolean;
   children: ReactNode;
 }) {
@@ -65,7 +66,7 @@ export function ManagedOr({
         title={title}
         description={
           <>
-            {description} Questions? Email us at{" "}
+            {description ? <>{description} </> : null}Questions? Email us at{" "}
             <a
               href={`mailto:${SUPPORT}`}
               className="font-medium text-foreground hover:text-primary"

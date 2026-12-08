@@ -6,7 +6,7 @@ import { seo } from "~/lib/seo";
 export const Route = createFileRoute("/_app/$team/sandboxes/servers/new")({
   head: () => ({ meta: seo({ title: "Add sandbox server" }) }),
   component: () => (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader title="Add sandbox server" />
       <AddSandboxServerFlow />
     </Page>

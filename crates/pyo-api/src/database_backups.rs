@@ -67,7 +67,7 @@ pub struct AddDatabase {
         (status = 403, description = "You aren't an owner or admin of the team, or the API key can only read.", body = crate::error::ErrorBody),
         (status = 404, description = "No such team or service.", body = crate::error::ErrorBody),
         (status = 409, description = "The team already backs up a database by that name.", body = crate::error::ErrorBody),
-        (status = 504, description = "The cluster didn't finish checking in time (is it connected?).", body = crate::error::ErrorBody),
+        (status = 504, description = "The cluster didn't finish checking in time. Check that it's connected.", body = crate::error::ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("deploy"))))]
 pub async fn add(
@@ -168,7 +168,7 @@ pub async fn add(
         if tokio::time::Instant::now() > deadline {
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster didn't finish checking the database in time. Is its agent connected?",
+                "The cluster didn't finish checking the database in time. Check that its agent is connected, then try again.",
             ));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;

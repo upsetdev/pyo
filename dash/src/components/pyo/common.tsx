@@ -16,6 +16,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import {
   siCloudflare,
   siDocker,
@@ -170,6 +171,17 @@ export function uploadText(source: UploadSource) {
   return source.folder ? `${from} · ${source.folder}` : from;
 }
 
+/** uploadText on screen: the folder as a label. */
+export function UploadText({ source }: { source: UploadSource }) {
+  if (!source.folder) return <span className="truncate">{uploadText(source)}</span>;
+  return (
+    <LabelRow>
+      <span className="truncate">{source.machine ? `Uploaded from ${source.machine}` : "Uploaded"}</span>
+      <Badge mono>{source.folder}</Badge>
+    </LabelRow>
+  );
+}
+
 /** One-line description of where a service's code or image comes from. */
 export function SourceSummary({
   source,
@@ -185,16 +197,13 @@ export function SourceSummary({
     return (
       <span className="flex min-w-0 max-w-full items-center gap-1.5">
         <GitBranchIcon size={12} className="shrink-0 text-muted-foreground" />
-        <span className="truncate font-mono text-[11.5px]">
-          {repo}
-          <span className="text-muted-foreground">@{source.branch}</span>
-          {revision ? (
-            <span className="text-muted-foreground">
-              {" "}
-              · {shortSha(revision)}
-            </span>
-          ) : null}
-        </span>
+        <LabelRow>
+          <span className="truncate font-mono text-[11.5px]">
+            {repo}
+            <span className="text-muted-foreground">@{source.branch}</span>
+          </span>
+          {revision ? <Badge mono>{shortSha(revision)}</Badge> : null}
+        </LabelRow>
       </span>
     );
   }
@@ -202,7 +211,9 @@ export function SourceSummary({
     return (
       <span className="flex min-w-0 max-w-full items-center gap-1.5">
         <FolderIcon size={12} className="shrink-0 text-muted-foreground" />
-        <span className="truncate text-[11.5px]">{uploadText(source)}</span>
+        <span className="min-w-0 text-[11.5px]">
+          <UploadText source={source} />
+        </span>
       </span>
     );
   }
@@ -276,9 +287,10 @@ export function KindLabel({
   app: Pick<Application, "kind" | "workloadKind">;
 }) {
   return (
-    <span className="text-[11.5px] text-muted-foreground">
-      {app.kind === "service" ? "Template" : "Custom"} · {app.workloadKind}
-    </span>
+    <LabelRow className="text-[11.5px] text-muted-foreground">
+      {app.kind === "service" ? "Template" : "Custom"}
+      <Badge>{app.workloadKind}</Badge>
+    </LabelRow>
   );
 }
 

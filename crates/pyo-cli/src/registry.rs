@@ -52,7 +52,7 @@ pub async fn login(api: &Api, team: Option<&str>, pull_only: bool) -> Result<()>
         .args(["login", address, "-u", user, "--password-stdin"])
         .stdin(Stdio::piped())
         .spawn()
-        .context("Couldn't run docker: is it installed?")?;
+        .context("Couldn't run docker. Install Docker and try again.")?;
     docker
         .stdin
         .take()
@@ -60,7 +60,7 @@ pub async fn login(api: &Api, team: Option<&str>, pull_only: bool) -> Result<()>
         .write_all(token.as_bytes())?;
     let status = docker.wait()?;
     if !status.success() {
-        bail!("docker login didn't work. Is this device on the tailnet?");
+        bail!("docker login didn't work. Check that this device is on the tailnet.");
     }
     println!("Logged in to {address} for 30 days. Push with:");
     println!("  docker tag <image> {address}/{path}/<project>/<service>:<tag>");

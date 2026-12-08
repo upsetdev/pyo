@@ -20,7 +20,8 @@ import { isFreeDomain, isPrivateHost } from "~/lib/pyo/freeDomain";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { Cluster, OriginPullCertificate } from "~/lib/pyo/types";
-import { expiry } from "./Certificates";
+import { expiry, expiryTone } from "./Certificates";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { copyText } from "~/lib/pyo/clipboard";
 
 // mTLS: a certificate your CDN presents, which a cluster's HTTPS requires.
@@ -252,7 +253,7 @@ function Affected({ clusterId }: { clusterId: string }) {
         Applies to {domains.length}{" "}
         {domains.length === 1 ? "domain" : "domains"}
       </p>
-      <ul className="max-h-32 list-rows [--row-min:0] overflow-y-auto rounded-lg border border-border">
+      <ul className="max-h-32 list-rows [--row-min:0] overflow-y-auto rounded-xl border border-frame-border bg-foreground/[0.04]">
         {domains.map((d) => (
           <li
             key={d.hostname}
@@ -478,7 +479,12 @@ function ManageDialog({
               )
             }
             label={c.name}
-            description={`${c.commonName} · ${expiry(c).text}`}
+            description={
+              <LabelRow>
+                {c.commonName}
+                <Badge tone={expiryTone(expiry(c).tone)}>{expiry(c).text}</Badge>
+              </LabelRow>
+            }
           />
         ))}
         {adding ? (
@@ -491,12 +497,11 @@ function ManageDialog({
           </div>
         ) : null}
         <p className="text-[12.5px] text-muted-foreground">
-          Need another?{" "}
           <AppLink
             href="/mtls"
             className="font-medium text-primary hover:text-primary/80"
           >
-            Create a certificate
+            Create another certificate
           </AppLink>
         </p>
       </div>
@@ -644,9 +649,16 @@ export function OriginPullCertificates() {
                   />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium">{c.name}</p>
-                    <p className="truncate text-[12px] text-muted-foreground">
-                      {c.commonName} · <span className={e.tone}>{e.text}</span>{" "}
-                      · <UsedBy clusters={used} />
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">
+                      <LabelRow>
+                        <span className="truncate">{c.commonName}</span>
+                        <Badge tone={expiryTone(e.tone)}>{e.text}</Badge>
+                        <Badge>
+                          <span>
+                            <UsedBy clusters={used} />
+                          </span>
+                        </Badge>
+                      </LabelRow>
                     </p>
                   </div>
                   <Menu

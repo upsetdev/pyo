@@ -51,7 +51,7 @@ import { cpu, describeCron, mem, timeAgo } from "~/lib/pyo/format";
 import { useQuery } from "~/lib/pyo/query";
 import type { GitRepo, GithubRepo, TlsMode } from "~/lib/pyo/types";
 import { Link } from "@tanstack/react-router";
-import { Dot } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import {
   Field,
@@ -146,14 +146,14 @@ function RepoPicker<T extends RepoItem>({
           .sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""))
       : [];
   return (
-    <div className="overflow-hidden rounded-xl border border-border">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+    <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+      <div className="flex items-center gap-2 border-b border-divider px-3 py-2">
         <BrandMark icon={icon} size={14} />
         <span className="text-[13px] font-medium">{title}</span>
         <SearchInput
           value={q}
           onChange={setQ}
-          placeholder="Search…"
+          placeholder="Search"
           className="ml-auto w-48"
         />
       </div>
@@ -548,93 +548,71 @@ export function GeneralFields({
   return (
     <div className="space-y-5">
       {part !== "placement" ? (
-      <div className="space-y-1.5">
-        <p className={`text-[12px] font-medium text-muted-foreground ${part === "name" ? "sr-only" : ""}`}>
-          Project and name
-        </p>
-        <div
-          className={fieldGroupClass(!!(err(errors, "name") || err(errors, "projectId")))}
-        >
-          {fixedProject ? (
-            <span className="flex h-full shrink-0 items-center gap-2 border-r border-border px-3 text-[13px]">
-              <ProjectIcon size={15} className="shrink-0 text-muted-foreground" />
-              <span className="max-w-[10rem] truncate sm:max-w-[14rem]">{typeof fixedProject === "string" ? fixedProject : project?.name}</span>
-            </span>
-          ) : (
-          <Menu
-            label="Project"
-            align="start"
-            items={[
-              {
-                label: `New project${project?.isNew || d.projectId !== NEW_PROJECT ? `: ${newProjectFor(s, d.name || "service").name}` : ""}`,
-                icon: <PlusIcon size={14} />,
-                onSelect: () => set({ projectId: NEW_PROJECT }),
-              },
-              ...(projects.length ? [{ type: "separator" as const }] : []),
-              ...projects.map((x) => ({
-                label: x.name,
-                icon: <ProjectIcon size={14} />,
-                onSelect: () => set({ projectId: x.id }),
-              })),
-            ]}
-            trigger={(tp) => (
-              <button
-                {...tp}
-                type="button"
-                className="flex h-full shrink-0 items-center gap-2 border-r border-border px-3 text-[13px] transition-colors hover:bg-accent/50"
-              >
-                <ProjectIcon
-                  size={15}
-                  className="shrink-0 text-muted-foreground"
-                />
-                <span className="max-w-[10rem] truncate sm:max-w-[14rem]">
-                  {project ? project.name : "Pick a project"}
-                </span>
-                {project?.isNew ? (
-                  <span className="shrink-0 rounded bg-primary/15 px-1 text-[10.5px] font-medium text-primary">
-                    new
-                  </span>
-                ) : null}
-                <CaretDownIcon
-                  size={11}
-                  className="shrink-0 text-muted-foreground"
-                />
-              </button>
-            )}
-          />
-          )}
-          <span
-            aria-hidden
-            className="flex items-center pl-3 font-mono text-[15px] text-muted-foreground"
-          >
-            /
-          </span>
-          <input
-            aria-label="Name"
-            value={d.name}
-            onChange={(e) =>
-              set({
-                name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
-              })
-            }
-            placeholder="web"
-            spellCheck={false}
-            className={`${groupInputClass} flex-1 px-2 font-mono`}
-          />
-        </div>
+      <div className="space-y-2">
+        <label htmlFor="deploy-name" className="block text-[12px] font-medium text-muted-foreground">
+          Name
+        </label>
+        <Input
+          id="deploy-name"
+          mono
+          value={d.name}
+          onChange={(e) =>
+            set({
+              name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+            })
+          }
+          placeholder="web"
+          spellCheck={false}
+          aria-invalid={err(errors, "name") ? true : undefined}
+          className="h-10"
+        />
         {err(errors, "name") || err(errors, "projectId") ? (
-          <p className="text-[11.5px] text-destructive" data-error>
+          <p className="text-[12px] text-destructive" data-error>
             {err(errors, "name") ?? err(errors, "projectId")}
           </p>
-        ) : (
-          <p className="text-[12px] text-muted-foreground">
-            {typeof fixedProject === "string"
-              ? "A new project. Rename it in the header."
-              : project?.isNew
-              ? "Gets its own project."
-              : "Other services in this project can reach it by name."}
-          </p>
-        )}
+        ) : null}
+        {/* The project, as one quiet line: most deploys keep what it says. */}
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted-foreground">
+          {fixedProject ? (
+            <>
+              In project
+              <span className="font-medium text-foreground">
+                {typeof fixedProject === "string" ? fixedProject : project?.name}
+              </span>
+            </>
+          ) : (
+            <>
+              {project?.isNew ? "In a new project" : "In project"}
+              <Menu
+                label="Project"
+                align="start"
+                items={[
+                  {
+                    label: `New project${project?.isNew || d.projectId !== NEW_PROJECT ? `: ${newProjectFor(s, d.name || "service").name}` : ""}`,
+                    icon: <PlusIcon size={14} />,
+                    onSelect: () => set({ projectId: NEW_PROJECT }),
+                  },
+                  ...(projects.length ? [{ type: "separator" as const }] : []),
+                  ...projects.map((x) => ({
+                    label: x.name,
+                    icon: <ProjectIcon size={14} />,
+                    onSelect: () => set({ projectId: x.id }),
+                  })),
+                ]}
+                trigger={(tp) => (
+                  <button
+                    {...tp}
+                    type="button"
+                    className="-mx-1 inline-flex shrink-0 items-center gap-1 rounded px-1 font-medium text-foreground transition-colors hover:bg-accent"
+                  >
+                    <span className="max-w-[16rem] truncate whitespace-nowrap">{project ? project.name : "Pick a project"}</span>
+                    <CaretDownIcon size={11} className="shrink-0 text-muted-foreground" />
+                  </button>
+                )}
+              />
+            </>
+          )}
+        </p>
       </div>
 
       ) : null}
@@ -1237,7 +1215,7 @@ export function DomainsStep({ d, set, errors }: StepProps) {
         Without a domain, only the cluster can reach it.
       </p>
       {d.domains.length ? (
-        <ul className="list-rows overflow-hidden rounded-lg border border-border">
+        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
           {d.domains.map((dm) => {
             const setD = (patch: Partial<typeof dm>) =>
               set({
@@ -1492,7 +1470,7 @@ export function NetworkingStep({ d, set, errors }: StepProps) {
 /** One-click sizes that fill in the compute fields below them (which stay editable). */
 const SIZES: {
   label: string;
-  detail: string;
+  detail: [string, string];
   r: Pick<
     Resources,
     "cpuRequest" | "cpuLimit" | "memoryRequest" | "memoryLimit"
@@ -1500,12 +1478,12 @@ const SIZES: {
 }[] = [
   {
     label: "Small",
-    detail: "0.5 vCPU · 256 MiB",
+    detail: ["0.5 vCPU", "256 MiB"],
     r: { cpuRequest: 100, cpuLimit: 500, memoryRequest: 128, memoryLimit: 256 },
   },
   {
     label: "Medium",
-    detail: "1 vCPU · 512 MiB",
+    detail: ["1 vCPU", "512 MiB"],
     r: {
       cpuRequest: 250,
       cpuLimit: 1000,
@@ -1515,7 +1493,7 @@ const SIZES: {
   },
   {
     label: "Large",
-    detail: "2 vCPU · 1 GiB",
+    detail: ["2 vCPU", "1 GiB"],
     r: {
       cpuRequest: 500,
       cpuLimit: 2000,
@@ -1525,7 +1503,7 @@ const SIZES: {
   },
   {
     label: "Extra large",
-    detail: "4 vCPU · 4 GiB",
+    detail: ["4 vCPU", "4 GiB"],
     r: {
       cpuRequest: 1000,
       cpuLimit: 4000,
@@ -1576,7 +1554,10 @@ function SizePresets({
           >
             <span className="block text-[13px] font-medium">{x.label}</span>
             <span className="block text-[11.5px] text-muted-foreground">
-              {x.detail}
+              <LabelRow>
+                {x.detail[0]}
+                <Badge>{x.detail[1]}</Badge>
+              </LabelRow>
             </span>
           </button>
         );
@@ -1736,7 +1717,7 @@ function TagPlacement({
               ))}
             </Select>
           ) : null}
-          <ul className="list-rows overflow-hidden rounded-lg border border-border">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
             {matches
               .filter((n) => n.clusterId === cluster?.id)
               .map((n) => (

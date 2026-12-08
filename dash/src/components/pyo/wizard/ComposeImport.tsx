@@ -127,12 +127,12 @@ export function ComposeImport({ onBack }: { onBack: () => void }) {
 
   const picked = repos?.find((r) => r.fullName === repo);
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Back
         </Button>
-        <h1 className="mt-3 text-[22px] font-semibold tracking-tight">Import Docker Compose</h1>
+        <h1 className="mt-3 text-[24px] font-semibold leading-tight tracking-tight">Import Docker Compose</h1>
         <p className="mt-1 text-[13.5px] text-muted-foreground">
           Each Compose service becomes a service in a new project. You review it first.
         </p>
@@ -281,7 +281,7 @@ export function ComposeImport({ onBack }: { onBack: () => void }) {
             size="lg"
             disabled={busy || (from === "paste" ? !file.trim() : !repo || !path.trim())}
           >
-            {busy ? "Reading…" : "Preview"} <ArrowRightIcon size={14} />
+            {busy ? "Reading" : "Preview"} <ArrowRightIcon size={14} />
           </Button>
         </div>
       </form>
@@ -309,12 +309,12 @@ function Preview({
     onChange({ ...plan, services: plan.services.map((s, j) => (j === i ? f(s) : s)) });
   const needsRepo = plan.services.filter((s) => s.source.type === "git" && !s.source.repoUrl);
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Change the file
         </Button>
-        <h1 className="mt-3 text-[22px] font-semibold tracking-tight">Review the import</h1>
+        <h1 className="mt-3 text-[24px] font-semibold leading-tight tracking-tight">Review the import</h1>
         <p className="mt-1 text-[13.5px] text-muted-foreground">
           {plan.services.length} service{plan.services.length === 1 ? "" : "s"}, deployed in
           this order. Nothing is created until you deploy.
@@ -343,7 +343,7 @@ function Preview({
         </Callout>
       ) : null}
       <Layered title="Services" bare>
-        <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
           {plan.services.map((svc, i) => {
             const warnings = plan.warnings.filter((w) => w.service === svc.composeName);
             return (
@@ -461,7 +461,7 @@ function Preview({
           </span>
         ) : null}
         <Button size="lg" disabled={busy || needsRepo.length > 0} onClick={onDeploy}>
-          <RocketLaunchIcon size={14} /> {busy ? "Deploying…" : "Deploy"}
+          <RocketLaunchIcon size={14} /> {busy ? "Deploying" : "Deploy"}
         </Button>
       </div>
     </Page>

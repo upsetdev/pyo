@@ -84,7 +84,7 @@ pub struct TeamQuery {
 #[utoipa::path(get, path = "/sandboxes", operation_id = "listSandboxes", tag = "Sandboxes",
     params(ListQuery),
     responses(
-        (status = 200, description = "`sandboxes`, newest first, each with `id`, `name`, `teamId`, `projectId`, `serverId`, `server`, `template`, `templateId`, `state` (\"creating\", \"running\", \"pausing\", \"paused\", \"resuming\", \"stopping\", \"stopped\" or \"failed\"), `preparing` (true while it waits for its server to make its template), `runtime` (\"firecracker\" or \"gvisor\"), `cpus`, `memoryMib`, `diskMib`, `network`, `isolation`, `labels`, `env` (names only), `url` (where its server's daemon is called: HTTPS on the server's tailnet name, this Pyo at `/api/sandbox-proxy` for a server without Tailscale, or null while `serverNeedsUpdate`), `proxied` (true when its server has no Tailscale, so calls to it go through Pyo, left out otherwise), `serverNeedsUpdate` (its server joined before 0.52.0 and takes no commands until it's updated), `edgeUrl` (its server's edge proxy, or null), `ports` (each `port`, `public` and `url`), `error`, `createdBy`, `createdAt`, `startedAt`, `expiresAt` (null when it runs until it's deleted), `pausedAt` and `endedAt`. Also `limits` (the team's, `maxTtlSecs` null when there's no limit) and `inUse` (what its sandboxes take now).", body = Object),
+        (status = 200, description = "`sandboxes`, newest first, each with `id`, `name`, `teamId`, `projectId`, `serverId`, `server`, `template`, `templateId`, `state` (\"creating\", \"running\", \"pausing\", \"paused\", \"resuming\", \"stopping\", \"stopped\" or \"failed\"), `preparing` (true while it waits for its server to make its template), `runtime` (\"firecracker\" or \"gvisor\"), `cpus`, `memoryMib`, `diskMib`, `network`, `isolation`, `machine` (true when it boots systemd as its first process), `labels`, `env` (names only), `url` (where its server's daemon is called: HTTPS on the server's tailnet name, this Pyo at `/api/sandbox-proxy` for a server without Tailscale, or null while `serverNeedsUpdate`), `proxied` (true when its server has no Tailscale, so calls to it go through Pyo, left out otherwise), `serverNeedsUpdate` (its server joined before 0.52.0 and takes no commands until it's updated), `edgeUrl` (its server's edge proxy, or null), `ports` (each `port`, `public` and `url`), `error`, `createdBy`, `createdAt`, `startedAt`, `expiresAt` (null when it runs until it's deleted), `pausedAt` and `endedAt`. Also `limits` (the team's, `maxTtlSecs` null when there's no limit) and `inUse` (what its sandboxes take now).", body = Object),
         (status = 404, description = "No such team, or you aren't in it.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
@@ -146,18 +146,23 @@ pub(crate) async fn get_one(
 /// you) can use only one team. `server` runs it on that server only.
 ///
 /// A server that doesn't have Pyo's template `base` (or `desktop`) yet
-/// makes it first: the first sandbox from it there takes a minute or so
-/// longer, and later ones start at once.
+/// makes it first: the first sandbox from it there waits up to 4
+/// minutes longer, and later ones start at once.
+///
+/// `machine` boots systemd as the sandbox's first process, so it can run
+/// services, Docker and Tailscale. It runs only on a sandbox server with
+/// KVM, starts slower and can't be paused. It doesn't work with the
+/// `desktop` template.
 #[utoipa::path(post, path = "/sandboxes", operation_id = "createSandbox", tag = "Sandboxes",
     request_body(content = CreateSandbox),
     responses(
         (status = 201, description = "`sandbox` (as in `listSandboxes`) and `connection`: `url`, `sandboxId`, `token`, `expiresAt`, `webUrl` (on your tailnet only) and `proxied` (true for a server without Tailscale, left out otherwise).", body = Object),
-        (status = 400, description = "A size, lifetime or other value Pyo can't accept, or no `teamId` when you can use more than one team.", body = ErrorBody),
+        (status = 400, description = "A size, lifetime or other value Pyo can't accept, `machine` with the `desktop` template, or no `teamId` when you can use more than one team.", body = ErrorBody),
         (status = 403, description = "Your role, the API key's access or the team's sandbox limits don't allow it.", body = ErrorBody),
         (status = 404, description = "No such team, template, project or server.", body = ErrorBody),
-        (status = 409, description = "No sandbox server can run it: none yet, none with the template, none with KVM for `isolation: vm`, or the servers need an update.", body = ErrorBody),
-        (status = 502, description = "The server couldn't make `base` or `desktop`. The error says why.", body = ErrorBody),
-        (status = 503, description = "Every sandbox server is full or down, the server asked for has no room, or `base` or `desktop` is still being made there. Try again soon.", body = ErrorBody),
+        (status = 409, description = "No sandbox server can run it: none yet, none with the template, none with KVM for `isolation: vm` or `machine`, or the servers need an update.", body = ErrorBody),
+        (status = 502, description = "The server couldn't make `base` or `desktop`, or the template's image has no systemd for `machine`. The error says why.", body = ErrorBody),
+        (status = 503, description = "Every sandbox server is full or down, the server asked for has no room, or `base` or `desktop` is still being made there. Try again once a sandbox ends or the template is made.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("sandboxes"))))]
 pub(crate) async fn create(
@@ -231,6 +236,7 @@ pub(crate) async fn delete(
         (status = 200, description = "The sandbox, paused.", body = Object),
         (status = 404, description = "No such sandbox.", body = ErrorBody),
         (status = 409, description = "It has ended, isn't running, or its server needs an update.", body = ErrorBody),
+        (status = 501, description = "It runs in machine mode, which can't be paused.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("sandboxes"))))]
 pub(crate) async fn pause(

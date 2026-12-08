@@ -4,6 +4,7 @@ import { NeedsTailscale } from "~/components/pyo/Tailscale";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Field, Input, Segmented, Select } from "~/components/ui/Field";
 import { Callout, Page, PageHeader, Panel } from "~/components/ui/Panel";
@@ -43,7 +44,7 @@ function AddBuilder() {
   // to start once, and the choices don't change under it.
   const hosted = useHosted();
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader
         title="Add builder"
         description="Builds Git deploys."
@@ -368,13 +369,19 @@ function BuilderForm({ hosted }: { hosted: boolean }) {
               label: "Builder started",
               done: connected,
               detail: connected
-                ? [
-                    draft.info.hostname,
-                    draft.info.cpus ? `${draft.info.cpus} CPU` : "",
-                    draft.info.memoryGi ? `${draft.info.memoryGi} GB` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
+                ? (
+                    <LabelRow>
+                      {[
+                        draft.info.hostname,
+                        draft.info.cpus ? `${draft.info.cpus} CPU` : "",
+                        draft.info.memoryGi ? `${draft.info.memoryGi} GB` : "",
+                      ]
+                        .filter(Boolean)
+                        .map((x, i) =>
+                          i ? <Badge key={x}>{x}</Badge> : <span key={x}>{x}</span>,
+                        )}
+                    </LabelRow>
+                  )
                 : draft.statusMessage || undefined,
             },
           ]}

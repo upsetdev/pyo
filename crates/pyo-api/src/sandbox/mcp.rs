@@ -41,13 +41,15 @@ pub fn defs() -> Vec<Value> {
         json!({ "name": "create_sandbox", "title": "Create sandbox", "description": "Create an isolated machine (a sandbox) on the team's sandbox servers, to run code, commands and files in. It ends after its lifetime (5 minutes when omitted). Returns its id.", "inputSchema": schema(json!({
             "team": team,
             "name": { "type": "string", "description": "A name to tell it apart, like checkout tests. Need not be unique. A short one like quiet-river when omitted" },
-            "template": { "type": "string", "description": "A sandbox template name, like node-22 (list_sandbox_templates shows them). base when omitted: Ubuntu 24.04 with git, Python, uv, Node.js, pnpm, Bun, Deno, the GitHub and Docker CLIs, Claude Code, Codex and opencode. desktop adds a desktop and a browser: drive it over CDP at 127.0.0.1:9222 inside the sandbox, and people see the screen in the dashboard. A server makes base or desktop the first time it's used there, which takes a minute or so" },
+            "template": { "type": "string", "description": "A sandbox template name, like node-22 (list_sandbox_templates shows them). base when omitted: Ubuntu 24.04 with git, Python, uv, Node.js, pnpm, Bun, Deno, the GitHub and Docker CLIs, Claude Code, Codex and opencode. desktop adds a desktop and a browser: drive it over CDP at 127.0.0.1:9222 inside the sandbox, and people see the screen in the dashboard. A server makes base or desktop the first time it's used there, and the create waits up to 4 minutes for it" },
             "server": { "type": "string", "description": "A sandbox server's name or id to run it on. Pyo picks one when omitted" },
             "cpus": { "type": "integer", "minimum": 1, "maximum": 32 },
             "memory_mib": { "type": "integer", "minimum": 128 },
+            "disk_mib": { "type": "integer", "minimum": 64, "description": "Its disk in MiB. 2048 when omitted" },
             "ttl": { "type": "string", "description": "How long it lives, like 30m, 1h or 7d (365d at most, and within the team's limit). none: it runs until it's deleted, when the team allows it" },
             "env": { "type": "object", "additionalProperties": { "type": "string" } },
             "network": { "type": "string", "enum": ["internet", "none"] },
+            "machine": { "type": "boolean", "description": "Machine mode: boot systemd as its first process, so it can run services, Docker, k3s and Tailscale. Needs a sandbox server with KVM. It starts slower and can't be paused, and it doesn't work with the desktop template. Give it a memory_mib of 4096 and a disk_mib of 20480 for a Pyo install" },
         }), &[]), "annotations": write }),
         json!({ "name": "run_code", "title": "Run code", "description": "Run a piece of code in a sandbox and wait for it: its output and exit code.", "inputSchema": schema(json!({
             "sandbox_id": sandbox,
@@ -163,9 +165,11 @@ pub async fn run(s: &AppState, user: &User, name: &str, args: &Value) -> Result<
                 ("server", "server"),
                 ("cpus", "cpus"),
                 ("memory_mib", "memoryMib"),
+                ("disk_mib", "diskMib"),
                 ("ttl", "ttl"),
                 ("env", "env"),
                 ("network", "network"),
+                ("machine", "machine"),
             ] {
                 if !args[from].is_null() {
                     req[to] = args[from].clone();

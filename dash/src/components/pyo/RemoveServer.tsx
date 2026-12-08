@@ -208,7 +208,7 @@ export function RemoveServerDialog({
             </Callout>
           ) : null}
           {!c.blocked ? (
-            <ul className="list-rows rounded-lg border border-border">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
               <Row
                 label="Services that move"
                 value={c.moving.length ? names(c.moving) : "None"}
@@ -221,7 +221,7 @@ export function RemoveServerDialog({
                       {cpu(c.need.cpu * 1000)} and {mem(c.need.mem * 1024)};{" "}
                       {cpu(c.free.cpu * 1000)} and {mem(c.free.mem * 1024)} free
                       on the other servers
-                      {c.tight ? ". Some may wait for room." : ""}
+                      {c.tight ? ". Services that don't fit wait for room." : ""}
                     </span>
                   }
                 />

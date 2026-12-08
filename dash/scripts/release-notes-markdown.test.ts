@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown, parseInline, parseMarkdown, safeHref } from "../src/lib/pyo/markdown";
+import { Markdown, parseInline, parseMarkdown, safeHref, withoutBeforeYouUpdate } from "../src/lib/pyo/markdown";
 
 const html = (source: string) => renderToStaticMarkup(createElement(Markdown, { source }));
 const NOTES = readFileSync(new URL("./fixtures/release-notes-0.52.0.md", import.meta.url), "utf8");
@@ -183,4 +183,18 @@ test("the 0.52.0 release notes", () => {
   const blocks = parseMarkdown(NOTES);
   expect(blocks.filter((b) => b.t === "heading").length).toBe(5);
   expect(blocks.filter((b) => b.t === "list").length).toBe(5);
+});
+
+test("the notes' own Before you update section can be left out", () => {
+  const notes = "### ⚠️ Before you update\n\n- Run the connect command.\n- Databases restart once.\n\n### 🚀 Features\n\n- one\n";
+  expect(withoutBeforeYouUpdate(notes)).toBe("### 🚀 Features\n\n- one\n");
+  // Without the emoji, at another level, and as the last section.
+  expect(withoutBeforeYouUpdate("## Before you update\n- a\n")).toBe("");
+  expect(withoutBeforeYouUpdate("### 🚀 Features\n- one\n\n### ⚠️ Before you update\n- a")).toBe("### 🚀 Features\n- one\n");
+  // Notes with no such section, or the words inside a bullet, stay as they are.
+  expect(withoutBeforeYouUpdate("### 🚀 Features\n- Before you update, read this")).toBe("### 🚀 Features\n- Before you update, read this");
+  // A real release's notes: the section goes, the rest stays.
+  const out = withoutBeforeYouUpdate(NOTES);
+  expect(out).not.toContain("Before you update");
+  expect(out).toContain("### ");
 });

@@ -6,7 +6,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
-import { Dot, DeploymentStatusBadge } from "~/components/ui/Badge";
+import { Badge, Dot, DeploymentStatusBadge, LabelRow } from "~/components/ui/Badge";
 import { EmptyState, Meter, Panel } from "~/components/ui/Panel";
 import { duration, pct } from "~/lib/pyo/format";
 import { isActive } from "~/lib/pyo/simulation";
@@ -132,10 +132,12 @@ export function ActivityRows({
               <p className="truncate text-[12.5px] text-foreground">
                 {e.title}
               </p>
-              <p className="truncate text-[11.5px] text-muted-foreground">
-                {e.actor.name}
-                {e.details.revision ? ` · ${e.details.revision}` : ""}
-                {e.details.reason ? ` · ${e.details.reason}` : ""}
+              <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                <LabelRow>
+                  {e.actor.name}
+                  {e.details.revision ? <Badge mono>{e.details.revision}</Badge> : null}
+                  {e.details.reason ? <Badge>{e.details.reason}</Badge> : null}
+                </LabelRow>
               </p>
             </div>
             <TimeAgo
@@ -225,7 +227,7 @@ export type Issue = {
   id: string;
   severity: "critical" | "warning";
   title: string;
-  detail: string;
+  detail: ReactNode;
   href: string;
 };
 
@@ -293,7 +295,12 @@ export function collectIssues(
         id: `service-${a.id}`,
         severity: "critical",
         title: `${a.name} is down`,
-        detail: `0/${a.replicas} ready · ${a.runtime.restarts} restarts`,
+        detail: (
+          <LabelRow>
+            {`0/${a.replicas} ready`}
+            <Badge>{`${a.runtime.restarts} restarts`}</Badge>
+          </LabelRow>
+        ),
         href: servicePath(a.id),
       });
     if (a.status === "degraded")

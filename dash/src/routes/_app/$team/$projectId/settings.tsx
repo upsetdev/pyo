@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { projectPrompts } from "~/components/pyo/AgentPrompts";
 import { DeleteProjectDialog } from "~/components/pyo/VolumeDialogs";
 import { useState } from "react";
 import { DeployHooksPanel } from "~/components/pyo/DeployHooks";
@@ -13,11 +14,11 @@ import {
   HashIcon,
   InfoIcon,
   LinkSimpleIcon,
-  NotePencilIcon,
   TextAaIcon,
   TrashIcon,
   TreeStructureIcon,
   WarningIcon,
+  FileTextIcon,
 } from "@phosphor-icons/react";
 import { Input } from "~/components/ui/Field";
 import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
@@ -34,7 +35,7 @@ export const Route = createFileRoute("/_app/$team/$projectId/settings")({
     const projectId = projectIdOf(Route.useParams());
     const project = usePyo().projects.find((p) => p.id === projectId);
     return project ? (
-      <SettingsFrame items={projectSettingsNav(project.id)}>
+      <SettingsFrame items={projectSettingsNav(project.id)} prompts={projectPrompts(project.name)}>
         <ProjectSettings key={project.id} project={project} />
       </SettingsFrame>
     ) : null;
@@ -47,6 +48,7 @@ function ProjectSettings({ project }: { project: Project }) {
   const f = useProjectForm(project);
   const [deleting, setDeleting] = useState(false);
   const apps = listedServices(s).filter((a) => a.projectId === project.id);
+  const composeFile = apps.find((a) => a.compose?.file)?.compose?.file;
   const clusters = [
     ...new Set(
       apps
@@ -54,16 +56,13 @@ function ProjectSettings({ project }: { project: Project }) {
         .filter(Boolean),
     ),
   ];
-  const dirty =
-    f.name.trim() !== project.name ||
-    f.description.trim() !== project.description;
+  const dirty = f.name.trim() !== project.name;
 
   const save = () => {
     f.setTouched(true);
     if (!f.valid) return;
     api.updateProject(project.id, {
       name: f.name.trim(),
-      description: f.description.trim(),
     });
     toast({ title: "Project saved" });
   };
@@ -86,21 +85,10 @@ function ProjectSettings({ project }: { project: Project }) {
               />
             }
           />
-          <Row icon={NotePencilIcon} title="Description" subtitle="Optional.">
-            <Input
-              aria-label="Description"
-              className="!h-8 !text-[12.5px]"
-              value={f.description}
-              onChange={(e) => f.setDescription(e.target.value)}
-            />
-          </Row>
         </Group>
         {dirty ? (
           <SaveBar
-            onDiscard={() => {
-              f.setName(project.name);
-              f.setDescription(project.description);
-            }}
+            onDiscard={() => f.setName(project.name)}
             onSave={save}
           />
         ) : null}
@@ -120,6 +108,17 @@ function ProjectSettings({ project }: { project: Project }) {
             subtitle={<code className="font-mono text-[11.5px]">{project.namespace}</code>}
             right={<CopyButton value={project.namespace} label="Copy slug" />}
           />
+          {composeFile ? (
+            <Row
+              icon={FileTextIcon}
+              title="Compose file"
+              subtitle={
+                <>
+                  <code className="font-mono text-[11.5px]">{composeFile}</code>. pyo deploy -f applies changes in it.
+                </>
+              }
+            />
+          ) : null}
           <Row
             icon={TreeStructureIcon}
             title="Clusters"

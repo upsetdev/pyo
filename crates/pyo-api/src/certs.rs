@@ -112,7 +112,7 @@ pub fn parse(chain_pem: &str, key_pem: &str, now_secs: i64) -> ApiResult<Parsed>
     if self_signed {
         warnings.push("It's self-signed, so browsers warn about it.".into());
     } else if chain.len() == 1 {
-        warnings.push("No intermediate certificates are included. Some browsers and tools won't trust it. Paste the full chain from your provider.".into());
+        warnings.push("No intermediate certificates are included. Clients that don't fetch missing intermediates, like curl, won't trust it. Paste the full chain from your provider.".into());
     }
     let issuer = cert
         .issuer()
@@ -246,7 +246,7 @@ async fn warn_expiring_in(s: &AppState, table: &str, fix: &str) -> ApiResult<()>
     for (id, team, name, step, days) in due {
         let mut tx = s.db.begin().await?;
         let title = if step == 0 {
-            format!("Certificate {name} has expired; {fix}")
+            format!("Certificate {name} has expired. {fix}")
         } else {
             match days.max(1) {
                 1 => format!("Certificate {name} expires in 1 day"),
@@ -293,7 +293,7 @@ pub async fn origin_pull_finished(
     .bind(cluster_id)
     .bind(command["revision"].as_str().unwrap_or(""))
     .bind(if ok { "active" } else { "failed" })
-    .bind(if ok { None } else { Some(message.unwrap_or("The agent couldn't apply this.")) })
+    .bind(if ok { None } else { Some(message.unwrap_or("The agent couldn't apply the CDN certificate setting. Its log has the details.")) })
     .execute(&mut **tx)
     .await?;
     Ok(())

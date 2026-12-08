@@ -1,23 +1,18 @@
 import { Sparkline } from "~/components/charts/Charts";
-import { ListSection } from "~/components/ui/Layered";
-import { GlobeIcon, PlusIcon } from "@phosphor-icons/react";
+import { CircleHalfIcon, GlobeIcon, PlusIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DomainKind, DomainLock, DomainMark, DomainNote } from "~/components/pyo/DomainState";
 import { TimeAgo } from "~/components/pyo/common";
 import { AppLink } from "~/components/ui/AppLink";
+import { Badge, LabelRow, TitleCount } from "~/components/ui/Badge";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip, SortChip } from "~/components/ui/FilterChip";
+import { GroupedPage } from "~/components/ui/Grouped";
 import { Button } from "~/components/ui/Button";
 import { AddDomainDialog } from "~/components/pyo/AddDomainDialog";
-import { Select } from "~/components/ui/Field";
-import { EmptyState, Page, PageHeader, Panel } from "~/components/ui/Panel";
-import {
-  FilterChips,
-  SearchInput,
-  Table,
-  Td,
-  Th,
-  Tr,
-} from "~/components/ui/Table";
+import { EmptyState, NoMatches, Panel } from "~/components/ui/Panel";
+import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { onlyRedirects, redirectTarget } from "~/components/pyo/DomainRules";
 import { fetchDomainTraffic } from "~/lib/pyo/backend";
 import { compact } from "~/lib/pyo/format";
@@ -28,9 +23,18 @@ import { servicePath, usePyo, type PyoState } from "~/lib/pyo/store";
 import type { Application, Domain, Project } from "~/lib/pyo/types";
 import { seo } from "~/lib/seo";
 
-// Every hostname the team serves, a row each, with where it goes and its
-// requests over the last day. Opening one shows its routes, redirects and
+// Every hostname the team serves, with where it goes and its requests over
+// the last day, a row each. The projects page's bar (search, filter, sort)
+// sits above the table. There is no grid view: a hostname reads best in a
+// row. Opening one shows its routes, redirects and
 // headers. Add one here (picking its service) or on the service.
+const SORTS = {
+  domain: "Domain",
+  newest: "Newest first",
+  service: "Service",
+  attention: "Needs attention",
+} as const;
+
 export const Route = createFileRoute("/_app/$team/domains")({
   head: () => ({ meta: seo({ title: "Domains" }) }),
   component: Domains,
@@ -86,138 +90,122 @@ function Domains() {
     );
 
   return (
-    <Page>
-      <PageHeader
-        title="Domains"
-        actions={
-          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
-            <PlusIcon size={13} weight="bold" /> Add domain
-          </Button>
-        }
-      />
+    <GroupedPage
+      wide
+      title={rows.length ? <TitleCount n={rows.length}>Domains</TitleCount> : "Domains"}
+      actions={
+        <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+          <PlusIcon size={13} weight="bold" /> Add domain
+        </Button>
+      }
+    >
       {rows.length ? (
-        <ListSection
-          toolbar={
-            <>
-              <SearchInput
-                value={q}
-                onChange={setQ}
-                placeholder="Search by domain, service or project…"
-                className="min-w-0 flex-1 basis-full sm:basis-0"
-              />
-              <div className="w-36 sm:w-44">
-                <Select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as typeof sort)}
-                  aria-label="Sort domains"
-                  heading="Sort by"
-                >
-                  <option value="domain">Domain</option>
-                  <option value="newest">Newest first</option>
-                  <option value="service">Service</option>
-                  <option value="attention">Needs attention</option>
-                </Select>
-              </div>
-            </>
-          }
-        >
-          {waiting ? (
-            <div className="-mt-1">
-              <FilterChips
-                label="Show"
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  { value: "all", label: "All", count: rows.length },
-                  {
-                    value: "waiting",
-                    label: "Waiting for DNS",
-                    count: waiting,
-                  },
+        <div className="space-y-2">
+          <FilterBar
+            search={{ value: q, onChange: setQ, label: "Search by domain, service or project", shortcut: "/" }}
+            filtering={!!needle || filter !== "all"}
+            onClear={() => {
+              setQ("");
+              setFilter("all");
+            }}
+            sort={<SortChip value={sort} onChange={setSort} options={SORTS} />}
+          >
+            {waiting || filter !== "all" ? (
+              <FilterChip
+                icon={CircleHalfIcon}
+                name="Status"
+                label="Waiting for DNS"
+                items={[
+                  { value: "all", label: `All (${rows.length})` },
+                  { value: "waiting", label: `Waiting for DNS (${waiting})` },
                 ]}
+                value={filter}
+                onChange={(v) => setFilter(v as typeof filter)}
               />
-            </div>
-          ) : null}
-          <Panel>
-            <Table fluid>
-              <thead>
-                <tr>
-                  <Th>Domain</Th>
-                  <Th className="hidden sm:table-cell">Routed to</Th>
-                  <Th className="hidden md:table-cell">Requests, 24h</Th>
-                  <Th className="hidden lg:table-cell">Added</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r) => (
-                  <Tr
-                    key={r.h.hostname}
-                    onClick={() =>
-                      void navigate({
-                        to: "/$team/domains/$hostname",
-                        params: { team: currentSlug(), hostname: r.h.hostname },
-                      })
-                    }
-                  >
-                    <Td className="py-4 max-sm:w-full max-sm:max-w-0">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <DomainLock
-                          d={r.d}
-                          certs={s.certificates}
-                          notDeployed={!r.a.currentDeploymentId}
-                        />
-                        <Link
-                          to="/$team/domains/$hostname"
-                          params={{
-                            team: currentSlug(),
-                            hostname: r.h.hostname,
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          className="min-w-0 truncate text-[14px] text-foreground transition-colors hover:text-primary"
-                        >
-                          {r.d.hostname}
-                        </Link>
-                        <DomainNote
-                          d={r.d}
-                          certs={s.certificates}
-                          notDeployed={!r.a.currentDeploymentId}
-                        />
-                        <DomainMark d={r.d} clusterId={r.a.clusterId} />
-                        <DomainKind hostname={r.d.hostname} />
-                      </span>
-                      <span className="mt-1 block truncate text-[12px] text-muted-foreground sm:hidden">
-                        <RoutedTo {...r} />
-                      </span>
-                    </Td>
-                    <Td className="hidden py-4 text-[13px] sm:table-cell">
-                      <RoutedTo {...r} />
-                    </Td>
-                    <Td className="hidden w-[200px] py-4 md:table-cell">
-                      <Traffic
-                        hostname={r.h.hostname}
-                        loading={traffic.loading}
-                        byHost={traffic.byHost}
-                      />
-                    </Td>
-                    <Td className="hidden whitespace-nowrap py-4 text-[13px] text-muted-foreground lg:table-cell">
-                      <TimeAgo at={r.d.createdAt} />
-                    </Td>
-                  </Tr>
-                ))}
-                {!shown.length ? (
+            ) : null}
+          </FilterBar>
+          {!shown.length ? (
+            <NoMatches
+              query={q}
+              what="domains"
+              hint="Try another domain, service or project."
+              onClear={() => {
+                setQ("");
+                setFilter("all");
+              }}
+            />
+          ) : (
+            <Panel>
+              <Table fluid>
+                <thead>
                   <tr>
-                    <Td
-                      colSpan={4}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      No domains match.
-                    </Td>
+                    <Th>Domain</Th>
+                    <Th className="hidden sm:table-cell">Routed to</Th>
+                    <Th className="hidden md:table-cell">Requests, 24h</Th>
+                    <Th className="hidden lg:table-cell">Added</Th>
                   </tr>
-                ) : null}
-              </tbody>
-            </Table>
-          </Panel>
-        </ListSection>
+                </thead>
+                <tbody>
+                  {shown.map((r) => (
+                    <Tr
+                      key={r.h.hostname}
+                      onClick={() =>
+                        void navigate({
+                          to: "/$team/domains/$hostname",
+                          params: { team: currentSlug(), hostname: r.h.hostname },
+                        })
+                      }
+                    >
+                      <Td className="py-4 max-sm:w-full max-sm:max-w-0">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <DomainLock
+                            d={r.d}
+                            certs={s.certificates}
+                            notDeployed={!r.a.currentDeploymentId}
+                          />
+                          <Link
+                            to="/$team/domains/$hostname"
+                            params={{
+                              team: currentSlug(),
+                              hostname: r.h.hostname,
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="min-w-0 truncate text-[14px] text-foreground transition-colors hover:text-primary"
+                          >
+                            {r.d.hostname}
+                          </Link>
+                          <DomainNote
+                            d={r.d}
+                            certs={s.certificates}
+                            notDeployed={!r.a.currentDeploymentId}
+                          />
+                          <DomainMark d={r.d} clusterId={r.a.clusterId} />
+                          <DomainKind hostname={r.d.hostname} />
+                        </span>
+                        <span className="mt-1 block truncate text-[12px] text-muted-foreground sm:hidden">
+                          <RoutedTo {...r} />
+                        </span>
+                      </Td>
+                      <Td className="hidden py-4 text-[13px] sm:table-cell">
+                        <RoutedTo {...r} />
+                      </Td>
+                      <Td className="hidden w-[200px] py-4 md:table-cell">
+                        <Traffic
+                          hostname={r.h.hostname}
+                          loading={traffic.loading}
+                          byHost={traffic.byHost}
+                        />
+                      </Td>
+                      <Td className="hidden whitespace-nowrap py-4 text-[13px] text-muted-foreground lg:table-cell">
+                        <TimeAgo at={r.d.createdAt} />
+                      </Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </Table>
+            </Panel>
+          )}
+        </div>
       ) : (
         <Panel>
           <EmptyState
@@ -233,7 +221,7 @@ function Domains() {
         </Panel>
       )}
       <AddDomainDialog open={adding} onClose={() => setAdding(false)} />
-    </Page>
+    </GroupedPage>
   );
 }
 
@@ -257,7 +245,7 @@ function RoutedTo({ d, a, project, services }: Row) {
       </span>
     );
   return (
-    <>
+    <LabelRow>
       <AppLink
         href={servicePath(a.id)}
         onClick={(e) => e.stopPropagation()}
@@ -265,10 +253,8 @@ function RoutedTo({ d, a, project, services }: Row) {
       >
         {a.name}
       </AppLink>
-      {project ? (
-        <span className="text-muted-foreground"> · {project.name}</span>
-      ) : null}
-    </>
+      {project ? <Badge>{project.name}</Badge> : null}
+    </LabelRow>
   );
 }
 

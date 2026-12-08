@@ -20,6 +20,7 @@ import { ButtonLink } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { MenuPath } from "~/components/ui/MenuPath";
 import { Segmented } from "~/components/ui/Field";
+import { StatTab } from "~/components/ui/Stat";
 import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
@@ -225,7 +226,9 @@ function AnalyticsPage() {
       {view === "server" ? (
         <>
           {bar(
-            clusters.length > 1 ? (
+            // The cluster picker, also with one cluster, so the bar looks
+            // the same however many there are.
+            clusters.length ? (
               <FilterChip
                 icon={TreeStructureIcon}
                 label={clusters.find((c) => c.id === cluster)?.name ?? "All clusters"}
@@ -235,19 +238,6 @@ function AnalyticsPage() {
                 value={cluster}
                 onChange={(v) => setFilter({ cluster: v === "all" ? undefined : v })}
               />
-            ) : clusters[0] ? (
-              // One cluster: nothing to pick, so say what's shown.
-              <span className="inline-flex h-7 items-center gap-1.5 px-2 text-[12px] text-muted-foreground">
-                <TreeStructureIcon size={13} />
-                <span className="font-medium text-foreground">
-                  {clusters[0].name}
-                </span>
-                ·{" "}
-                {plural(
-                  s.servers.filter((n) => n.clusterId === clusters[0].id).length,
-                  "server",
-                )}
-              </span>
             ) : null,
           )}
           <ServerMetrics
@@ -436,7 +426,7 @@ function Loaded({
   return (
     <>
       <Section>
-        <section aria-label="Traffic" className="overflow-hidden rounded-xl bg-muted">
+        <section aria-label="Traffic" className="overflow-hidden rounded-xl border border-frame-border bg-muted">
           <div
             role="tablist"
             aria-label="Metric"
@@ -446,27 +436,20 @@ function Loaded({
               const on = m.id === metric;
               const good = m.lowerIsBetter ? m.change <= 0 : m.change >= 0;
               return (
-                <button
+                <StatTab
                   key={m.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setMetric(m.id)}
-                  className={`relative border-divider px-4 py-4 text-left transition-colors odd:border-r max-sm:[&:nth-child(-n+2)]:border-b sm:border-r sm:last:border-r-0 sm:px-6 sm:py-5 ${on ? "bg-accent/50" : "hover:bg-accent/25"}`}
-                >
-                  <span className="block text-[12.5px] font-medium text-muted-foreground">
-                    {m.label}
-                  </span>
-                  <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <span className="text-[22px] font-semibold tabular-nums tracking-tight sm:text-[26px]">
-                      {m.value}
-                    </span>
-                    {Number.isFinite(m.change) ? (
+                  selected={on}
+                  onSelect={() => setMetric(m.id)}
+                  className="border-divider odd:border-r max-sm:[&:nth-child(-n+2)]:border-b sm:border-r sm:last:border-r-0"
+                  label={m.label}
+                  value={m.value}
+                  beside={
+                    Number.isFinite(m.change) ? (
                       <span
                         title="Compared with the previous period"
                         className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
                           Math.abs(m.change) < 0.005
-                            ? "bg-muted text-muted-foreground"
+                            ? "bg-foreground/[0.06] text-muted-foreground"
                             : good
                               ? "bg-success/12 text-success"
                               : "bg-destructive/12 text-destructive"
@@ -479,12 +462,9 @@ function Loaded({
                         )}
                         {Math.abs(m.change * 100).toFixed(0)}%
                       </span>
-                    ) : null}
-                  </span>
-                  {on ? (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
-                  ) : null}
-                </button>
+                    ) : null
+                  }
+                />
               );
             })}
           </div>
@@ -672,7 +652,7 @@ function Card({
   const [all, setAll] = useState(false);
   const sorted = [...rows].sort((x, y) => y.value - x.value);
   return (
-    <section aria-label={title} className="flex h-full min-w-0 flex-col rounded-xl bg-muted">
+    <section aria-label={title} className="flex h-full min-w-0 flex-col rounded-xl border border-frame-border bg-muted">
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>

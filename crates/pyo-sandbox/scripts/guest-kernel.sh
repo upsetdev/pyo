@@ -27,12 +27,19 @@ KERNEL_SHA256=e47276bbbc8aa191c5421ff2f6e0da87e25073042bc242e4afb1e53ab4ddcd80
 CONFIG_X86_64_SHA256=153ca1b40f3312bfb40b7587b471ea548a915f98f480f0d0892a1537957a2147
 CONFIG_AARCH64_SHA256=5c73202d00b5591ad987d9f808208a318e317fd32dbc17de613c5a93fabe2939
 CI_CONFIG_SHA256=6ce47107d9fb695a873ffc4733a1d8e1b4941c4f272e20dac4bf163dfb77f47e
+# What k3s needs on top, for sandboxes in machine mode:
+# kube-proxy's comment and multiport matches, and IP sets for its network
+# policy controller. Firecracker's config leaves them out, so they're
+# turned on here.
+K3S="NETFILTER_XT_MATCH_COMMENT NETFILTER_XT_MATCH_MULTIPORT IP_SET
+  IP_SET_HASH_IP IP_SET_HASH_NET IP_SET_HASH_IPPORT IP_SET_HASH_IPPORTNET
+  IP_SET_HASH_NETPORT NETFILTER_XT_SET"
 # What sandboxes rely on, built in (there are no modules): vsock for
 # pyo-envd, virtio disks and network, ext4 and overlay for the root, and
 # what Docker inside a sandbox needs.
 REQUIRED="VIRTIO_VSOCKETS VIRTIO_BLK VIRTIO_NET EXT4_FS OVERLAY_FS DEVTMPFS
   CGROUPS MEMCG NAMESPACES USER_NS VETH BRIDGE NF_TABLES NF_NAT TUN SECCOMP
-  VIRTIO_BALLOON PAGE_REPORTING"
+  VIRTIO_BALLOON PAGE_REPORTING $K3S"
 
 out=${1:?usage: guest-kernel.sh <out dir>}
 case "$(uname -m)" in
@@ -58,6 +65,7 @@ src=$work/linux-$KERNEL_VERSION
 # settles what the newer 6.1 release added.
 awk 1 "$work/microvm.config" "$work/ci.config" > "$src/.config"
 export KBUILD_BUILD_USER=pyo KBUILD_BUILD_HOST=pyo KBUILD_BUILD_TIMESTAMP="Thu Jan  1 00:00:00 UTC 1970"
+for opt in $K3S; do echo "CONFIG_$opt=y" >> "$src/.config"; done
 make -C "$src" -s olddefconfig
 missing=""
 for opt in $REQUIRED; do

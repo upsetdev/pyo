@@ -29,6 +29,7 @@ import {
   isDesktop,
   isPyos,
   LIFETIMES,
+  MACHINE_SIZE,
   minSize,
   pyosFirst,
   lifetimeAllowed,
@@ -144,16 +145,29 @@ function NewSandboxForm() {
   const [labels, setLabels] = useState("");
   const [projectId, setProjectId] = useState("");
   const [isolation, setIsolation] = useState<"auto" | "vm">("auto");
+  // Machine mode, when one of the team's servers can boot it.
+  const up = servers.filter((v) => v.enabled && v.state === "ready");
+  const machineReady = up.some((v) => v.capability?.machine);
+  const [pickedMachine, setMachine] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const picked = (template && ready.some((t) => t.name === template && usable(t)) ? template : "") || defaultTemplate(ready);
   const pickedT = ready.find((t) => t.name === picked);
+  // The desktop starts its screen from its start script, which machine mode doesn't run.
+  const desktop = !!pickedT && isDesktop(pickedT);
+  const machine = pickedMachine && machineReady && !desktop;
   // The desktop needs room: smaller sizes are off, and it moves up to one.
   const need = minSize(pickedT);
   const fits = (x: (typeof SIZES)[number]) => !need || (x.cpus >= need.cpus && x.memoryMib >= need.memoryMib);
   const sz = [SIZES.find((x) => x.value === size)!].find(fits) ?? SIZES.find(fits)!;
-  const refusal = (x: (typeof servers)[number]) => serverRefusal(x, sz.memoryMib, network);
+  const refusal = (x: (typeof servers)[number]) => serverRefusal(x, sz.memoryMib, network, machine);
+  // Turning it on moves a smaller size up to what a Pyo install needs.
+  const pickMachine = (on: boolean) => {
+    setMachine(on);
+    const roomy = SIZES.find((x) => x.memoryMib >= MACHINE_SIZE.memoryMib);
+    if (on && roomy && sz.memoryMib < MACHINE_SIZE.memoryMib) setSize(roomy.value);
+  };
   const pinned = servers.find((x) => x.id === server && !refusal(x));
   const firstUse = pickedT && isPyos(pickedT) && !pickedT.servers.length ? pickedT : undefined;
   // While a create waits for its server to make base there.
@@ -198,10 +212,12 @@ function NewSandboxForm() {
     ...(pinned ? { server: pinned.id } : {}),
     cpus: sz.cpus,
     memoryMib: sz.memoryMib,
+    ...(machine ? { diskMib: MACHINE_SIZE.diskMib } : {}),
     ttl: ttl === "custom" ? customTtl(custom) : ttl,
-    ...(idle ? { pauseWhenIdleSecs: IDLE_SECS } : {}),
+    ...(idle && !machine ? { pauseWhenIdleSecs: IDLE_SECS } : {}),
     network,
     ...(isolation !== "auto" ? { isolation } : {}),
+    ...(machine ? { machine } : {}),
     ...(env.trim() ? { env: pairs(env) } : {}),
     ...(labels.trim() ? { labels: pairs(labels) } : {}),
     ...(projectId ? { projectId } : {}),
@@ -230,7 +246,7 @@ function NewSandboxForm() {
     !!limits && !!inUse && (inUse.cpus + cpus > limits.maxCpus || inUse.memoryMib + mib > limits.maxMemoryMib);
 
   return (
-    <Page width="max-w-5xl">
+    <Page>
       <PageHeader title="New sandbox" />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Panel>
@@ -324,6 +340,9 @@ function NewSandboxForm() {
               hint={
                 [
                   need ? `The desktop needs ${need.cpus} CPUs.` : "",
+                  machine
+                    ? `It gets a ${MACHINE_SIZE.diskMib / 1024} GB disk. A Pyo install needs ${MACHINE_SIZE.memoryMib / 1024} GB of memory.`
+                    : "",
                   limits && inUse
                     ? `In use: ${inUse.cpus} of ${limits.maxCpus} CPUs, ${+(inUse.memoryMib / 1024).toFixed(1)} of ${+(limits.maxMemoryMib / 1024).toFixed(1)} GB.`
                     : "",
@@ -370,10 +389,11 @@ function NewSandboxForm() {
                     <CustomLifetimeInput {...p} value={custom} onChange={setCustom} units={["h", "d"]} />
                   ) : null}
                   <Switch
-                    checked={idle}
+                    checked={idle && !machine}
                     onChange={setIdle}
+                    disabled={machine}
                     label="Pause when idle"
-                    description="After 5 minutes without use."
+                    description={machine ? "A sandbox in machine mode can't be paused." : "After 5 minutes without use."}
                   />
                 </div>
               )}
@@ -391,6 +411,21 @@ function NewSandboxForm() {
                 />
               )}
             </Field>
+            <Switch
+              checked={machine}
+              onChange={pickMachine}
+              disabled={!machineReady || desktop}
+              label="Machine mode"
+              description={
+                desktop
+                  ? "Machine mode doesn't work with the desktop template."
+                  : machineReady
+                    ? "Boots systemd, so it can run services, Docker, k3s and Tailscale. It starts slower."
+                    : up.some((v) => v.capability?.runtime === "firecracker")
+                      ? "Machine mode needs a newer sandbox server. Update your sandbox servers first."
+                      : "Machine mode needs a sandbox server with KVM."
+              }
+            />
             <div className="border-t border-border pt-4">
               <button
                 type="button"

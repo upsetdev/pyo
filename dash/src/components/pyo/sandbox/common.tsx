@@ -104,11 +104,14 @@ export function SandboxStatus({ state, sandbox }: { state: SandboxState; sandbox
 export function RuntimeBadge({ server }: { server: SandboxServer }) {
   const runtime = server.capability?.runtime;
   if (!runtime) return null;
+  const nested = runtime === "firecracker" && server.capability?.kvm === "nested";
   const badge = (
-    <Badge tone={runtime === "firecracker" ? "info" : runtime === "gvisor" ? "neutral" : "danger"}>
-      {RUNTIME_LABEL[runtime]}
-      {runtime === "firecracker" && server.capability?.kvm === "nested" ? " · nested" : ""}
-    </Badge>
+    <span className="inline-flex items-center gap-1.5">
+      <Badge tone={runtime === "firecracker" ? "info" : runtime === "gvisor" ? "neutral" : "danger"}>
+        {RUNTIME_LABEL[runtime]}
+      </Badge>
+      {nested ? <Badge>Nested</Badge> : null}
+    </span>
   );
   return server.summary ? <Tooltip content={server.summary}>{badge}</Tooltip> : badge;
 }
@@ -123,7 +126,7 @@ export function ServerState({ server }: { server: SandboxServer }) {
   );
 }
 
-/** "4 CPU · 16 GB · 3 sandboxes". */
+/** A server's capacity as parts: "4 CPU", "16 GB", "3 sandboxes". */
 export function serverCapacity(x: SandboxServer) {
   const c = x.capability;
   const parts = [
@@ -132,7 +135,7 @@ export function serverCapacity(x: SandboxServer) {
     x.capacity?.diskFree ? `${Math.round(x.capacity.diskFree / 1024 ** 3)} GB disk free` : "",
     `${x.sandboxes} sandbox${x.sandboxes === 1 ? "" : "es"}`,
   ];
-  return parts.filter(Boolean).join(" · ");
+  return parts.filter(Boolean);
 }
 
 /** Memory the sandboxes may still take on the server, as a share of what they may take. */
@@ -149,7 +152,7 @@ const TAILSCALE = "Set up Tailscale";
 /** Where a server stands with its join command: waiting for it to run, or joined. */
 function JoinStatus({ joining, joined }: { joining: Joining; joined: SandboxServer | undefined }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+    <div className="flex items-center gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
       {joined?.state === "ready" ? (
         <>
           <CheckCircleIcon size={16} weight="fill" className="text-success" />
@@ -201,7 +204,7 @@ export function JoinCommandView({
         </LiveCommand>
       )}
       {expired ? (
-        <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+        <div className="flex items-center gap-2 rounded-xl border border-frame-border bg-foreground/[0.04] px-3 py-2.5">
           <span className="text-muted-foreground">This command expired.</span>
           <Button size="xs" variant="secondary" className="ml-auto" disabled={busy} onClick={onAgain}>
             {busy ? "Getting…" : "Get a new command"}

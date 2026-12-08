@@ -399,7 +399,7 @@ async fn moved(
     let name = data["name"].as_str().unwrap_or("").to_owned();
     let target = json!({ "kind": "volume", "id": id, "label": name });
     if !ok {
-        let why = message.unwrap_or("The cluster couldn't move it.");
+        let why = message.unwrap_or("The cluster couldn't move it. The agent's log has the details.");
         sqlx::query("UPDATE pyo.volumes SET data = (data - 'moving') || jsonb_build_object('moveError', $2::text) WHERE id = $1").bind(id).bind(why).execute(&mut **tx).await?;
         log_activity(
             tx,
@@ -607,7 +607,7 @@ pub async fn restore(
     let short: String = snapshot_id.chars().take(8).collect();
     let title = match &stops {
         Some(svc) => format!(
-            "Restoring volume {name} from snapshot {short}; {svc} is stopped until it's done"
+            "Restoring volume {name} from snapshot {short}. {svc} is stopped until it's done"
         ),
         None => format!("Restoring volume {name} from snapshot {short}"),
     };
@@ -664,7 +664,7 @@ async fn restored(
         )
         .await?;
     } else {
-        let why = message.unwrap_or("The cluster couldn't restore it.");
+        let why = message.unwrap_or("The cluster couldn't restore it. The agent's log has the details.");
         sqlx::query("UPDATE pyo.volumes SET data = (data - 'restore') || jsonb_build_object('restoreError', $2::text) WHERE id = $1").bind(id).bind(why).execute(&mut **tx).await?;
         log_activity(
             tx,
@@ -705,7 +705,7 @@ pub(crate) struct Snapshot {
         (status = 404, description = "No such volume, or it isn't yours to see.", body = ErrorBody),
         (status = 409, description = "The team has no backups, or its backup store can't be reached from the volume's cluster.", body = ErrorBody),
         (status = 502, description = "The cluster couldn't list them.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("read"))))]
 pub(crate) async fn snapshots(
@@ -768,7 +768,7 @@ async fn answer(s: &AppState, cmd_id: &str, what: &str) -> ApiResult<CommandResu
                 return Err(ApiError::new(
                     axum::http::StatusCode::BAD_GATEWAY,
                     r.message
-                        .unwrap_or_else(|| format!("The cluster couldn't {what}.")),
+                        .unwrap_or_else(|| format!("The cluster couldn't {what}. The agent's log has the details.")),
                 ));
             }
             return Ok(r);
@@ -776,7 +776,7 @@ async fn answer(s: &AppState, cmd_id: &str, what: &str) -> ApiResult<CommandResu
         if tokio::time::Instant::now() > deadline {
             return Err(ApiError::new(
                 axum::http::StatusCode::GATEWAY_TIMEOUT,
-                "The cluster's agent didn't answer in time. Is it connected?",
+                "The cluster's agent didn't answer in time. Check that it's connected, then try again.",
             ));
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -801,7 +801,7 @@ async fn answer(s: &AppState, cmd_id: &str, what: &str) -> ApiResult<CommandResu
         (status = 404, description = "No such volume, or it isn't yours to see.", body = ErrorBody),
         (status = 409, description = "The team has no backups, or its backup store can't be reached from the volume's cluster.", body = ErrorBody),
         (status = 502, description = "The cluster couldn't delete it.", body = ErrorBody),
-        (status = 504, description = "The cluster didn't answer in time (is it connected?).", body = ErrorBody),
+        (status = 504, description = "The cluster didn't answer in time. Check that it's connected.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]
 pub(crate) async fn delete_snapshot(
@@ -982,7 +982,7 @@ async fn resize_failed(
         sqlx::query_as("UPDATE pyo.volumes SET data = (data - 'resizeTo') || jsonb_build_object('resizeError', $3::text) WHERE id = $1 AND cluster_id = $2 AND data ? 'resizeTo' RETURNING team_id, data->>'name'")
             .bind(id)
             .bind(cluster_id)
-            .bind(message.unwrap_or("The cluster couldn't grow it."))
+            .bind(message.unwrap_or("The cluster couldn't grow it. The agent's log has the details."))
             .fetch_optional(&mut **tx)
             .await?;
     if let Some((team_id, name)) = row {
@@ -1379,7 +1379,7 @@ pub async fn finished(
             .await?;
         return Ok(());
     }
-    let message = message.unwrap_or("The cluster couldn't delete it.");
+    let message = message.unwrap_or("The cluster couldn't delete it. The agent's log has the details.");
     sqlx::query("UPDATE pyo.volumes SET data = data || jsonb_build_object('deleteError', $3::text) WHERE id = $1 AND cluster_id = $2 AND deleting").bind(id).bind(cluster_id).bind(message).execute(&mut **tx).await?;
     sqlx::query(
         "UPDATE pyo.clusters SET stray_volumes = (SELECT coalesce(jsonb_agg(CASE WHEN e->>'volumeId' = $2 THEN (e - 'deleting') || jsonb_build_object('error', $3::text) ELSE e END), '[]') FROM jsonb_array_elements(stray_volumes) e)

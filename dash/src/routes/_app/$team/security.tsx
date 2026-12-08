@@ -19,7 +19,7 @@ import {
 } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { Status, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Select, Switch } from "~/components/ui/Field";
@@ -234,7 +234,7 @@ function Security() {
         : allSecretbox
           ? "Enabled"
           : anyOff
-            ? "Off on some"
+            ? `Off on ${datastoreStates.filter((d) => d.label === "Off").length} of ${reports.length}`
             : "Check clusters",
       detail: "Secrets encrypted on disk.",
       below: perCluster((_, sec) => {
@@ -472,7 +472,10 @@ function Security() {
     ["success", "warning", "danger"].includes(c.tone),
   );
   const good = counted.filter((c) => c.tone === "success").length;
-  const issues = counted.length - good;
+  // Danger first: the subtitle names the worst one.
+  const issues = counted
+    .filter((c) => c.tone !== "success")
+    .sort((a, b) => (b.tone === "danger" ? 1 : 0) - (a.tone === "danger" ? 1 : 0));
   const byTitle = (t: string) => checks.find((c) => c.title === t)!;
   const groups: { title: string; items: string[] }[] = [
     { title: "Access", items: ["Two-factor authentication", "Audit log"] },
@@ -490,7 +493,16 @@ function Security() {
         <Row
           icon={ShieldCheckIcon}
           title={`${good} of ${counted.length} protections in place`}
-          subtitle={issues ? `${plural(issues, "item")} to look at below.` : "Everything Pyo checks is in place."}
+          subtitle={
+            issues.length ? (
+              <LabelRow>
+                {`${issues[0].title}: ${issues[0].status}`}
+                {issues.length > 1 ? <Badge tone="warning">+{issues.length - 1} more below</Badge> : null}
+              </LabelRow>
+            ) : (
+              "All checks pass."
+            )
+          }
           right={
             <div className="hidden w-28 sm:block" aria-hidden>
               <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">

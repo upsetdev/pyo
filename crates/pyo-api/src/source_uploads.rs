@@ -133,7 +133,7 @@ pub struct NewSourceUpload {
         (status = 400, description = "Empty, or not a SHA-256.", body = ErrorBody),
         (status = 403, description = "You can't deploy in this team.", body = ErrorBody),
         (status = 413, description = "Bigger than this installation takes.", body = ErrorBody),
-        (status = 429, description = "Too many uploads waiting in this team.", body = ErrorBody),
+        (status = 429, description = "The team has 10 waiting uploads, its limit.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("deploy"))))]
 pub async fn create(
@@ -172,7 +172,7 @@ pub async fn create(
     if waiting >= MAX_WAITING {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
-            "Too many uploads are waiting to be built in this team. Try again in a few minutes.",
+            format!("This team has {MAX_WAITING} waiting uploads, its limit. Try again after one is built or expires."),
         ));
     }
     let id = crate::ids::new_id("src");
@@ -485,7 +485,7 @@ async fn job_upload(
     let job = job.ok_or_else(|| {
         ApiError::new(
             StatusCode::GONE,
-            "This build isn't running any more (cancelled?).",
+            "This build is no longer running. It finished, failed or was cancelled.",
         )
     })?;
     serde_json::from_value(job["sourceUpload"].clone())

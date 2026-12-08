@@ -1,14 +1,18 @@
 import {
   ArrowSquareOutIcon,
+  CircleHalfIcon,
   CubeIcon,
   DotsThreeIcon,
   HardDrivesIcon,
   MonitorIcon,
+  PackageIcon,
   PauseIcon,
   PlayIcon,
   TerminalWindowIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
+import { StatGrid, StatTile } from "~/components/ui/Stat";
+import { Facts } from "~/components/ui/Badge";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { CloudProgress } from "~/components/pyo/Hetzner";
@@ -26,29 +30,29 @@ import {
 } from "~/components/pyo/sandbox/common";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Select } from "~/components/ui/Field";
-import { ListSection } from "~/components/ui/Layered";
+import { FilterBar } from "~/components/ui/FilterBar";
+import { FilterChip } from "~/components/ui/FilterChip";
 import { Menu } from "~/components/ui/Menu";
 import { NewButton } from "~/components/ui/NewButton";
 import {
   EmptyState,
   ErrorState,
-  Metric,
-  MetricStrip,
+  
+  
   Page,
   PageHeader,
   Panel,
 } from "~/components/ui/Panel";
-import { SearchInput, Table, Td, Th, Tr } from "~/components/ui/Table";
+import { Table, Td, Th, Tr } from "~/components/ui/Table";
 import { Tooltip } from "~/components/ui/Tooltip";
-import { plural, timeAgo } from "~/lib/pyo/format";
+import { timeAgo } from "~/lib/pyo/format";
 import { currentSlug } from "~/lib/pyo/paths";
 import { useQuery } from "~/lib/pyo/query";
 import {
   ended,
   NEEDS_UPDATE,
   sandboxApi,
-  sizeLabel,
+  sizeParts,
   timeLeft,
   type Sandbox,
   type SandboxTemplate,
@@ -172,38 +176,41 @@ function SandboxesPage() {
           />
         </Panel>
       ) : (
-        <ListSection
-          toolbar={
-            <>
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                shortcut="/"
-                placeholder={`Search ${plural(all.length, "sandbox", "sandboxes")}…`}
-                className="min-w-0 flex-1 basis-full sm:basis-0"
-              />
-              <div className="w-40 sm:w-44">
-                <Select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Status" heading="Status">
-                  <option value="live">Live ({live.length})</option>
-                  <option value="running">Running</option>
-                  <option value="paused">Paused</option>
-                  <option value="ended">Ended</option>
-                </Select>
-              </div>
-              <div className="w-40 sm:w-44">
-                <Select value={template} onChange={(e) => setTemplate(e.target.value)} aria-label="Template" heading="Template">
-                  <option value="">All templates</option>
-                  {templates.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </>
-          }
-        >
+        <div className="space-y-2">
           <Panel>
+            <FilterBar
+              attached
+              search={{ value: query, onChange: setQuery, label: "Search sandboxes by name or ID", shortcut: "/" }}
+              filtering={!!query.trim() || filter !== "live" || !!template}
+              onClear={() => {
+                setQuery("");
+                setFilter("live");
+                setTemplate("");
+              }}
+            >
+              {/* No "all" choice: it shows the chosen status, in blue off the default. */}
+              <FilterChip
+                icon={CircleHalfIcon}
+                menuLabel="Status"
+                label={{ live: "Live", running: "Running", paused: "Paused", ended: "Ended" }[filter]}
+                active={filter !== "live"}
+                items={[
+                  { value: "live", label: `Live (${live.length})` },
+                  { value: "running", label: "Running" },
+                  { value: "paused", label: "Paused" },
+                  { value: "ended", label: "Ended" },
+                ]}
+                value={filter}
+                onChange={(v) => setFilter(v as Filter)}
+              />
+              <FilterChip
+                icon={PackageIcon}
+                name="Template"
+                items={[{ value: "", label: "All templates" }, ...templates.map((t) => ({ value: t, label: t }))]}
+                value={template}
+                onChange={setTemplate}
+              />
+            </FilterBar>
             <SandboxTable
               rows={shown}
               templates={tq.status === "success" ? tq.data.templates : []}
@@ -212,7 +219,7 @@ function SandboxesPage() {
               onDelete={setDeleting}
             />
           </Panel>
-        </ListSection>
+        </div>
       )}
       <ConfirmDialog
         open={!!deleting}
@@ -288,29 +295,29 @@ function Usage({
   const memoryUsed = connected.reduce((n, x) => n + (x.capacity?.memoryCommitted ?? 0), 0) / 2 ** 20;
   const offline = servers.filter((x) => x.state === "unreachable").length;
   return (
-    <MetricStrip cols="grid-cols-2 sm:grid-cols-5">
-      <Metric label="Running" value={running} />
-      <Metric label="Paused" value={paused} />
-      <Metric
+    <StatGrid cols="grid-cols-2 sm:grid-cols-5">
+      <StatTile label="Running" value={running} />
+      <StatTile label="Paused" value={paused} />
+      <StatTile
         label="Servers"
         value={`${connected.length} connected`}
         sub={offline ? `${offline} unreachable` : undefined}
       />
-      <Metric
+      <StatTile
         label="CPUs"
         value={`${cpusUsed} of ${cpus}`}
         sub={<Bar value={cpusUsed} max={cpus} />}
       />
-      <Metric
+      <StatTile
         label="Memory"
         value={`${gb(memoryUsed)} of ${gb(memoryMib)} GB`}
         sub={<Bar value={memoryUsed} max={memoryMib} />}
       />
-    </MetricStrip>
+    </StatGrid>
   );
 }
 
-/** A usage bar that fits in a Metric's line (a span, since the line is a <p>). */
+/** A usage bar that fits in a stat tile's line (a span, since the line is one). */
 function Bar({ value, max }: { value: number; max: number }) {
   const r = max > 0 ? Math.min(1, value / max) : 0;
   const color = r > 0.9 ? "bg-destructive" : r > 0.75 ? "bg-warning" : "bg-primary";
@@ -381,7 +388,7 @@ function SandboxTable({
                 <p className="text-[12px] text-muted-foreground">{NEEDS_UPDATE}</p>
               ) : null}
             </Td>
-            <Td className="tabular-nums text-muted-foreground">{sizeLabel(x.cpus, x.memoryMib)}</Td>
+            <Td className="tabular-nums text-muted-foreground"><Facts parts={sizeParts(x.cpus, x.memoryMib)} /></Td>
             <Td className="text-muted-foreground">{timeAgo(x.createdAt, now)}</Td>
             <Td className="tabular-nums text-muted-foreground">
               {ended(x) ? "—" : x.expiresAt === null ? "No limit" : (timeLeft(x.expiresAt, now) ?? "Ending")}
@@ -441,7 +448,8 @@ function SandboxTable({
                             : {
                                 label: "Pause",
                                 icon: <PauseIcon size={14} />,
-                                disabled: x.state !== "running",
+                                // Machine mode can't be paused.
+                                disabled: x.state !== "running" || !!x.machine,
                                 onSelect: () => void act("pause", x),
                               },
                           {

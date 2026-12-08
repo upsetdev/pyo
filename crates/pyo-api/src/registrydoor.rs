@@ -329,14 +329,14 @@ async fn door(State(s): State<AppState>, req: Request) -> Response {
         Ok(f) => f,
         Err(e) => {
             tracing::warn!(error = %e, "registry door: token lookup failed");
-            return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Try again.");
+            return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Pyo couldn't look up the token. Try again.");
         }
     };
     let Some((id, scope, slug, team_id)) = found else {
         return errors(
             StatusCode::UNAUTHORIZED,
             "UNAUTHORIZED",
-            "That token isn't valid (revoked or expired?).",
+            "Token not valid. It was revoked, has expired or is mistyped. Create a new one on the Registry page.",
         );
     };
     let _ = sqlx::query("UPDATE pyo.registry_tokens SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')").bind(&id).execute(&s.db).await;
@@ -351,7 +351,7 @@ async fn door(State(s): State<AppState>, req: Request) -> Response {
                 Ok(Err(why)) => return errors(StatusCode::FORBIDDEN, "DENIED", &why),
                 Err(e) => {
                     tracing::warn!(error = %e, "registry door: repository lookup failed");
-                    return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Try again.");
+                    return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Pyo couldn't look up the repository. Try again.");
                 }
             }
         }
@@ -441,14 +441,14 @@ async fn machine_door(
         Ok(f) => f,
         Err(e) => {
             tracing::warn!(error = %e, "registry door: login lookup failed");
-            return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Try again.");
+            return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Pyo couldn't look up the login. Try again.");
         }
     };
     let Some((team_id, slug)) = found else {
         return errors(
             StatusCode::UNAUTHORIZED,
             "UNAUTHORIZED",
-            "That login isn't valid (rotated, or the builder removed?).",
+            "Login not valid. The builder was removed or its login was rotated.",
         );
     };
     let path = parts.uri.path().to_owned();
@@ -466,7 +466,7 @@ async fn machine_door(
             Ok(t) => t,
             Err(e) => {
                 tracing::warn!(error = %e, "registry door: service lookup failed");
-                return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Try again.");
+                return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Pyo couldn't look up the service. Try again.");
             }
         },
         None => None,
@@ -487,7 +487,7 @@ async fn machine_door(
             Ok(Err(why)) => return errors(StatusCode::FORBIDDEN, "DENIED", &why),
             Err(e) => {
                 tracing::warn!(error = %e, "registry door: repository lookup failed");
-                return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Try again.");
+                return errors(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "Pyo couldn't look up the repository. Try again.");
             }
         }
     }

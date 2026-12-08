@@ -1,6 +1,7 @@
 import { ArrowClockwiseIcon, FileArrowUpIcon, TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Field, Input } from "~/components/ui/Field";
 import { Callout, Panel } from "~/components/ui/Panel";
@@ -118,7 +119,12 @@ export function DumpField({
         {file ? (
           <span className="min-w-0 max-w-full">
             <span className="block truncate font-mono text-[13px] text-foreground">{file.name}</span>
-            <span className="mt-0.5 block text-[12px] text-muted-foreground">{fileSize(file.size)} · Choose another</span>
+            <span className="mt-0.5 block text-[12px] text-muted-foreground">
+              <LabelRow>
+                {fileSize(file.size)}
+                <Badge>Choose another</Badge>
+              </LabelRow>
+            </span>
           </span>
         ) : (
           <span className="text-[13px] text-foreground">

@@ -13,6 +13,7 @@ import {
 import type { User } from "~/lib/pyo/types";
 import { safeNextPath } from "~/lib/validation";
 import { Alert } from "../ui/Alert";
+import { Badge, LabelRow } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeStep } from "./CodeStep";
 
@@ -213,13 +214,14 @@ export function AuthForm({
           <div>
             <div className="flex items-baseline justify-between">
               <label htmlFor="password" className={labelClass}>
-                Password
                 {signup ? (
-                  <span className="font-normal text-muted-foreground">
-                    {" "}
-                    · 10+ characters
-                  </span>
-                ) : null}
+                  <LabelRow>
+                    Password
+                    <Badge>10+ characters</Badge>
+                  </LabelRow>
+                ) : (
+                  "Password"
+                )}
               </label>
               {!signup && canReset ? (
                 <Link

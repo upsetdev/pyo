@@ -15,7 +15,7 @@ import { useTeamAdmin } from "~/components/pyo/database/NewDatabase";
 import { CoolifyMark, DokployMark, RailwayMark, VercelMark } from "~/components/pyo/platforms/Marks";
 import { GroupLabel } from "~/components/pyo/Databases";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Checkbox, Field, Input, SecretInput, Segmented, Select } from "~/components/ui/Field";
 import { Callout, EmptyState, Page, PageHeader, Panel } from "~/components/ui/Panel";
@@ -87,7 +87,7 @@ const PLATFORMS: Record<Platform, { label: string; Mark: (p: { className?: strin
 function PlatformImportPage() {
   const admin = useTeamAdmin();
   return (
-    <Page width="max-w-3xl">
+    <Page narrow>
       <PageHeader title="Import from another platform" />
       {admin ? (
         <ImportFlow />
@@ -372,13 +372,17 @@ function ImportFlow() {
 }
 
 /** What a thing is and where it comes from, in a few words. */
-function describe(item: ImportService | ImportStack | ImportDatabase): { icon: ReactNode; name: string; from: string; badges: string[] } {
+function describe(item: ImportService | ImportStack | ImportDatabase): { icon: ReactNode; name: string; from: ReactNode; badges: string[] } {
   if ("service" in item) {
     const src = item.service.source;
     const from =
-      src.type === "git"
-        ? `${src.repoUrl.replace(/^https:\/\//, "")} · ${src.branch}${item.builder === "dockerfile" ? " · Dockerfile" : ""}`
-        : src.type === "image"
+      src.type === "git" ? (
+        <LabelRow>
+          {src.repoUrl.replace(/^https:\/\//, "")}
+          <Badge>{src.branch}</Badge>
+          {item.builder === "dockerfile" ? <Badge>Dockerfile</Badge> : null}
+        </LabelRow>
+      ) : src.type === "image"
           ? `${src.image}${refLabel(src.reference)}`
           : item.sourceName;
     const badges = [
@@ -393,14 +397,26 @@ function describe(item: ImportService | ImportStack | ImportDatabase): { icon: R
     return {
       icon: <StackIcon size={15} />,
       name: item.plan.project.name || item.sourceName,
-      from: n ? `Compose · ${n} service${n === 1 ? "" : "s"} · a project of its own` : "Compose",
+      from: n ? (
+        <LabelRow>
+          Compose
+          <Badge>{`${n} service${n === 1 ? "" : "s"}`}</Badge>
+          <Badge>a project of its own</Badge>
+        </LabelRow>
+      ) : (
+        "Compose"
+      ),
       badges: item.domains.map((d) => d.hostname),
     };
   }
   const engine = { postgres: "Postgres", mysql: "MySQL", valkey: "KV" } as const;
   const target = item.target ? engine[item.target] : "";
-  const from =
-    item.action === "import" ? `${target} · data copied` : item.action === "create" ? `${target} · empty` : `${item.engine} · not imported`;
+  const from = (
+    <LabelRow>
+      {item.action === "import" || item.action === "create" ? target : item.engine}
+      <Badge>{item.action === "import" ? "data copied" : item.action === "create" ? "empty" : "not imported"}</Badge>
+    </LabelRow>
+  );
   return { icon: <DatabaseIcon size={15} />, name: item.name, from, badges: [] };
 }
 

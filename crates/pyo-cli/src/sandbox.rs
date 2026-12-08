@@ -64,6 +64,12 @@ pub enum Command {
         /// auto (Firecracker where the server has KVM, gVisor elsewhere) or vm (Firecracker only).
         #[arg(long, value_parser = ["auto", "vm"])]
         isolation: Option<String>,
+        /// Boot systemd as its first process, so it can run services,
+        /// Docker, k3s and Tailscale. Needs a sandbox server with KVM, and
+        /// doesn't work with the desktop template. A Pyo install needs
+        /// --memory 4096 and --disk 20480.
+        #[arg(long)]
+        machine: bool,
         /// A project of the team (id), as a label.
         #[arg(long)]
         project: Option<String>,
@@ -232,6 +238,7 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command, json: bool) -> Res
             labels,
             network,
             isolation,
+            machine,
             project,
         } => {
             let team = team_id(api, team).await?;
@@ -249,6 +256,7 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command, json: bool) -> Res
                 labels: &labels,
                 network: network.as_deref(),
                 isolation: isolation.as_deref(),
+                machine,
                 project: project.as_deref(),
             })?;
             let r = api.post("/api/v1/sandboxes", &body).await?;
@@ -411,6 +419,7 @@ pub struct CreateArgs<'a> {
     pub labels: &'a [String],
     pub network: Option<&'a str>,
     pub isolation: Option<&'a str>,
+    pub machine: bool,
     pub project: Option<&'a str>,
 }
 
@@ -432,6 +441,9 @@ pub fn create_body(a: CreateArgs) -> Result<Value> {
     set("pauseWhenIdleSecs", json!(a.pause_when_idle));
     set("network", json!(a.network));
     set("isolation", json!(a.isolation));
+    if a.machine {
+        set("machine", json!(true));
+    }
     set("projectId", json!(a.project));
     if !a.env.is_empty() {
         set("env", json!(pairs(a.env, "--env")?));
@@ -1189,6 +1201,7 @@ mod tests {
             labels: &[],
             network: Some("none"),
             isolation: None,
+            machine: true,
             project: None,
         })
         .unwrap();
@@ -1202,6 +1215,7 @@ mod tests {
                 "cpus": 2,
                 "ttl": "1h",
                 "network": "none",
+                "machine": true,
                 "env": { "A": "1", "B": "x=y" },
             })
         );
@@ -1223,6 +1237,7 @@ mod tests {
             labels: &[],
             network: None,
             isolation: None,
+            machine: false,
             project: None,
         })
         .unwrap();
@@ -1257,6 +1272,7 @@ mod tests {
             labels: &bad,
             network: None,
             isolation: None,
+            machine: false,
             project: None,
         })
         .unwrap_err();

@@ -10,7 +10,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { Badge, Status } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { Dialog } from "~/components/ui/Dialog";
 import { Input, Segmented, Select, Switch } from "~/components/ui/Field";
@@ -55,19 +55,19 @@ import { Arrow } from "~/components/ui/Arrow";
 // there that turns it on, and stops after the last one turns it off.
 
 const LEVELS = [
-  { value: 1, label: "Standard", hint: "" },
-  { value: 2, label: "Strict", hint: "Some false alarms." },
-  { value: 3, label: "Stricter", hint: "Expect exceptions." },
-  { value: 4, label: "Strictest", hint: "Many false alarms." },
+  { value: 1, label: "Standard", hint: "Catches common attacks. Rarely blocks legitimate requests." },
+  { value: 2, label: "Aggressive", hint: "Adds rules against evasion techniques. Blocks some legitimate requests." },
+  { value: 3, label: "Very aggressive", hint: "Adds rules for rare attacks. Most apps need exceptions." },
+  { value: 4, label: "Maximum", hint: "Runs every rule. Blocks many legitimate requests until you add exceptions." },
 ];
 
 const MODE_LABEL: Record<string, string> = { off: "Off", log: "Log only", block: "Block" };
 /** Inbound anomaly thresholds by name: how many matches block a request. */
 const THRESHOLDS = [
-  { value: 5, label: "Standard", hint: "One strong match blocks." },
-  { value: 10, label: "Relaxed", hint: "Takes two strong matches." },
-  { value: 20, label: "Lenient", hint: "Takes several matches." },
-  { value: 50, label: "Most lenient", hint: "Blocks only blatant attacks." },
+  { value: 5, label: "Standard", hint: "Blocks a request at an anomaly score of 5 (one critical rule match)." },
+  { value: 10, label: "Relaxed", hint: "Blocks a request at an anomaly score of 10 (two critical rule matches)." },
+  { value: 20, label: "Lenient", hint: "Blocks a request at an anomaly score of 20 (four critical rule matches)." },
+  { value: 50, label: "Most lenient", hint: "Blocks a request at an anomaly score of 50 (ten critical rule matches)." },
 ];
 /** Custom rules' numbers start here; the Core Rule Set's are below. */
 export const CUSTOM_FROM = 1_000_000;
@@ -203,10 +203,17 @@ function HitsStat({ status, blocked, logged }: { status: "loading" | "success" |
       {status === "loading" ? (
         <Skeleton className="inline-block h-3 w-28 align-middle" />
       ) : (
-        <>
-          <span className="tabular-nums text-foreground">{compact(blocked)}</span> blocked ·{" "}
-          <span className="tabular-nums text-foreground">{compact(logged)}</span> logged · 24h
-        </>
+        <LabelRow>
+          <span>
+            <span className="tabular-nums text-foreground">{compact(blocked)}</span> blocked
+          </span>
+          <Badge>
+            <span>
+              <span className="tabular-nums text-foreground">{compact(logged)}</span> logged
+            </span>
+          </Badge>
+          <Badge>24h</Badge>
+        </LabelRow>
       )}
     </a>
   );
@@ -244,9 +251,9 @@ function ServiceSettings({ app, disabled }: { app: Application; disabled: boolea
             ]}
           />
         </SettingRow>
-        <SettingRow label="Strictness" hint={LEVELS.find((l) => l.value === level)?.hint || "Few false alarms."}>
+        <SettingRow label="Aggressiveness" hint={LEVELS.find((l) => l.value === level)?.hint}>
           <Select
-            aria-label="Strictness"
+            aria-label="Aggressiveness"
             className="w-[168px]"
             disabled={disabled || off}
             value={level}
@@ -274,7 +281,7 @@ function ServiceSettings({ app, disabled }: { app: Application; disabled: boolea
             ))}
           </Select>
         </SettingRow>
-        <SettingRow label="Exceptions" hint="OWASP rules not applied.">
+        <SettingRow label="Exceptions" hint="OWASP rule IDs this service skips.">
           <div className="w-[168px]">
             <TagInput
               aria-label="Exceptions"
@@ -319,9 +326,9 @@ const OP_LABEL: Record<string, string> = {
 };
 const ACTIONS: ActionOption<WafAction>[] = [
   { value: "block", label: "Block", tone: "danger", hint: "Returns 403." },
-  { value: "allow", label: "Allow", tone: "success", hint: "Skips later rules and OWASP." },
-  { value: "log", label: "Log", tone: "neutral", hint: "Records it, goes on." },
-  { value: "skipOwasp", label: "Skip OWASP", tone: "warning", hint: "Later rules still run." },
+  { value: "allow", label: "Allow", tone: "success", hint: "Allows the request. Skips later rules and OWASP checks." },
+  { value: "log", label: "Log", tone: "neutral", hint: "Logs the request and continues with the next rule." },
+  { value: "skipOwasp", label: "Skip OWASP", tone: "warning", hint: "Skips OWASP checks. Later rules still run." },
 ];
 /** The operators a field offers. */
 const opsFor = (f: WafField): string[] =>
@@ -501,7 +508,7 @@ export function TryIt({ rule, action, me }: { rule: TestRule; action: WafAction;
   const hit = rule.conditions.length ? matches(rule, { method, host: "", uri: path || "/", headers: { "user-agent": ua }, client: ip.trim(), country }) : false;
   const act = actionOf(action);
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
+    <div className="space-y-3 rounded-xl border border-frame-border bg-foreground/[0.04] p-3">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px]">
         <Input aria-label="Test path" mono value={path} onChange={(e) => setPath(e.target.value)} placeholder="/path?query" />
         <Select aria-label="Test method" value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -846,7 +853,7 @@ export function WafSection({ app }: { app: Application }) {
       >
         {/* Off, only the header shows; on, the settings open below it. */}
         <Reveal open={on} id={bodyId}>
-          <div className="min-w-0 overflow-hidden rounded-xl bg-muted">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-frame-border bg-muted">
             {on && app.wafState?.state === "failed" ? (
               <div className="px-4 pt-3">
                 <Callout tone="warning">{app.wafState.message || "The WAF couldn't start on this cluster."}</Callout>

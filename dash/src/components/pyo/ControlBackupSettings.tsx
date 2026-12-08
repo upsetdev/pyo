@@ -1,15 +1,33 @@
 import {
+  ArchiveIcon,
   ArrowClockwiseIcon,
+  CalendarCheckIcon,
   CheckCircleIcon,
+  ClockCounterClockwiseIcon,
+  ClockIcon,
+  CloudIcon,
+  DatabaseIcon,
+  FolderIcon,
+  GlobeIcon,
+  HardDrivesIcon,
+  type Icon,
+  IdentificationCardIcon,
+  InfoIcon,
+  KeyIcon,
+  LinkSimpleIcon,
   LockKeyIcon,
+  LockSimpleIcon,
+  PowerIcon,
+  RepeatIcon,
+  StackIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { useState } from "react";
-import { Badge, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, type Tone } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Field, Input, Segmented, Select, Switch } from "~/components/ui/Field";
-import { Panel } from "~/components/ui/Panel";
+import { Footnotes, Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
 import { dateTime, timeAgo } from "~/lib/pyo/format";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
@@ -45,6 +63,33 @@ const PROVIDERS = [
   },
 ];
 
+/** The bucket's plain fields, in the order they're asked. The secret key follows them. */
+const S3_FIELDS: {
+  key: "endpoint" | "bucket" | "region" | "prefix" | "accessKey";
+  label: string;
+  icon: Icon;
+  placeholder?: string;
+  /** Too long for the row's right side: it gets the full width. */
+  wide?: boolean;
+}[] = [
+  {
+    key: "endpoint",
+    label: "Endpoint",
+    icon: LinkSimpleIcon,
+    placeholder: "https://s3.us-east-1.amazonaws.com",
+    wide: true,
+  },
+  { key: "bucket", label: "Bucket", icon: ArchiveIcon, placeholder: "my-backups" },
+  { key: "region", label: "Region", icon: GlobeIcon, placeholder: "us-east-1" },
+  { key: "prefix", label: "Folder", icon: FolderIcon, placeholder: "pyo-backups" },
+  { key: "accessKey", label: "Access key ID", icon: IdentificationCardIcon },
+];
+
+const SECRET_KEPT = "Saved, encrypted. Leave empty to keep it.";
+
+/** A short field on a row's right side. */
+const SHORT = "!h-8 w-56 !text-[12.5px]";
+
 const STATUS: Record<
   ControlBackupRun["status"],
   { tone: Tone; label: string }
@@ -66,34 +111,33 @@ export function ControlBackupSection() {
   const s = usePyo();
   if (!s.user.isAdmin)
     return (
-      <Panel>
-        <p className="px-4 py-4 text-[13px] text-muted-foreground">
-          Only the installation's admin manages backups.
-        </p>
-      </Panel>
+      <Footnotes
+        items={[{ icon: LockSimpleIcon, text: "Only the installation's admin manages backups." }]}
+      />
     );
   const cb = s.controlBackup;
   return (
-    <div className="space-y-4">
+    <>
       <BackupForm
         key={JSON.stringify(cb?.settings)}
         saved={cb?.settings ?? null}
         title="Backups of Pyo"
-        encryption="Encrypted with PYO_SECRET_KEY. Keep that key safe: restoring needs it."
+        encryption="Encrypted with PYO_SECRET_KEY. Restoring needs that key, so keep it safe."
         onSave={(input) => api.saveBackupSettings(input)}
         onRun={() => void api.runBackup()}
         onRemove={() => void api.removeBackupSettings()}
       />
       {cb?.settings ? <History runs={cb.history} /> : null}
-    </div>
+    </>
   );
 }
 
-/** Where backups go and when; shared by Pyo's and teams' backups. */
+type Draft = Omit<ControlBackupSettings, "hasSecret">;
+
+/** Where backups go and when. Shared by Pyo's and teams' backups. */
 export function BackupForm({
   saved,
   title,
-  description,
   encryption,
   onSave,
   onRun,
@@ -104,11 +148,11 @@ export function BackupForm({
   local = true,
 }: {
   saved: ControlBackupSettings | null;
+  /** The label over the first group (not shown when `bare`). */
   title: string;
-  description?: string;
   encryption: string;
   onSave: (
-    input: Omit<ControlBackupSettings, "hasSecret"> & { secretKey?: string },
+    input: Draft & { secretKey?: string },
   ) => Promise<{ ok: boolean } | null>;
   onRun: () => void;
   onRemove: () => void;
@@ -116,37 +160,44 @@ export function BackupForm({
   /** Only where backups go (the schedule lives elsewhere). */
   hideSchedule?: boolean;
   /**
-   * Inside a dialog that already names it: no card or title of its own, and
-   * the destination choice shown open rather than folded behind "Change".
+   * Inside a dialog that already names it: plain fields with the dialog's
+   * buttons under them, and no labels or groups of its own.
    */
   bare?: boolean;
   /** Whether "This server" is there to pick for a first destination. */
   local?: boolean;
 }) {
-  const [f, setF] = useState<Omit<ControlBackupSettings, "hasSecret">>(
-    saved ?? {
-      destination: local ? "local" : "s3",
-      localAvailable: local,
-      enabled: true,
-      schedule: "daily",
-      hour: 2,
-      keep: 14,
-      endpoint: PROVIDERS[0].endpoint,
-      region: PROVIDERS[0].region,
-      bucket: "",
-      prefix: "pyo-backups",
-      accessKey: "",
-    },
+  // What the form starts from, and what Discard goes back to.
+  const [start] = useState<Draft>(
+    () =>
+      saved ?? {
+        destination: local ? "local" : "s3",
+        localAvailable: local,
+        enabled: true,
+        schedule: "daily",
+        hour: 2,
+        keep: 14,
+        endpoint: PROVIDERS[0].endpoint,
+        region: PROVIDERS[0].region,
+        bucket: "",
+        prefix: "pyo-backups",
+        accessKey: "",
+      },
   );
+  const [f, setF] = useState(start);
   const [secret, setSecret] = useState("");
-  // Local is the default: the destination stays folded away until changed.
-  const [whereOpen, setWhere] = useState(
-    saved?.destination === "s3" && !saved.bucket,
-  );
-  const where = bare || whereOpen;
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const set = (p: Partial<Draft>) => setF((x) => ({ ...x, ...p }));
+
+  const s3 = f.destination === "s3";
+  const canPickLocal = f.localAvailable || f.destination === "local";
+  const incomplete =
+    s3 && (!f.bucket || !f.accessKey || (!secret && !saved?.hasSecret));
+  const saveLabel = saving ? "Checking" : s3 ? "Save and test" : "Save";
+  const edited = !!secret || JSON.stringify(f) !== JSON.stringify(start);
+  // Nothing saved yet counts as unsaved: the defaults still need a Save.
+  const dirty = !saved || edited;
 
   const save = async () => {
     setSaving(true);
@@ -161,335 +212,473 @@ export function BackupForm({
     }
   };
 
-  const note = (
-    <span className="inline-flex items-start gap-1.5">
-      <LockKeyIcon size={13} className="mt-[3px] shrink-0" />
-      {encryption}
-    </span>
+  const hours = Array.from({ length: 24 }, (_, h) => (
+    <option key={h} value={h}>
+      {String(h).padStart(2, "0")}:00
+    </option>
+  ));
+  const keeps = [7, 14, 30, 90].map((n) => (
+    <option key={n} value={n}>
+      {n} backups
+    </option>
+  ));
+  const confirm = (
+    <ConfirmDialog
+      open={removing}
+      onClose={() => setRemoving(false)}
+      title="Turn off backups?"
+      description="Existing backups stay."
+      confirmLabel="Turn off"
+      onConfirm={onRemove}
+    />
   );
-  const body = (
-    <>
-      <fieldset
-        disabled={!canEdit}
-        className={`min-w-0 space-y-4 disabled:opacity-70 ${bare ? "" : "p-4"}`}
-      >
-        {hideSchedule ? null : (
-          <>
-            <Switch
-              checked={f.enabled}
-              onChange={(enabled) => set({ enabled })}
-              label="Schedule"
-              description="Off: back up by hand."
-            />
-            {f.enabled ? (
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="How often">
-                  {(p) => (
-                    <Segmented
-                      label="How often"
-                      value={f.schedule}
-                      onChange={(schedule) => set({ schedule })}
-                      options={[
-                        { value: "daily", label: "Daily" },
-                        { value: "weekly", label: "Weekly" },
-                      ]}
-                      {...p}
-                    />
-                  )}
-                </Field>
-                <Field label="At (UTC)">
-                  {(p) => (
-                    <Select
-                      {...p}
-                      value={String(f.hour)}
-                      onChange={(e) => set({ hour: Number(e.target.value) })}
-                    >
-                      {Array.from({ length: 24 }, (_, h) => (
-                        <option key={h} value={h}>
-                          {String(h).padStart(2, "0")}:00
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-                <Field label="Keep the newest">
-                  {(p) => (
-                    <Select
-                      {...p}
-                      value={String(f.keep)}
-                      onChange={(e) => set({ keep: Number(e.target.value) })}
-                    >
-                      {[7, 14, 30, 90].map((n) => (
-                        <option key={n} value={n}>
-                          {n} backups
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-              </div>
-            ) : null}
-          </>
-        )}
 
-        <div className={hideSchedule ? "" : "border-t border-border pt-4"}>
-          {bare ? null : (
-          <button
-            type="button"
-            onClick={() => setWhere((w) => !w)}
-            aria-expanded={where}
-            className="flex w-full items-center justify-between gap-3 text-left"
-          >
-            <span className="min-w-0">
-              <span className="block text-[13px] font-medium">Destination</span>
-              <span className="block truncate text-[12px] text-muted-foreground">
-                {f.destination === "s3"
-                  ? `S3-compatible · ${f.bucket || "no bucket yet"} at ${f.endpoint.replace(/^https?:\/\//, "")}`
-                  : "This server · Pyo's backup store (default)"}
-              </span>
-            </span>
-            <span className="shrink-0 text-[12.5px] font-medium text-muted-foreground">
-              {where ? "Done" : "Change"}
-            </span>
-          </button>
-          )}
-          {where ? (
-            <div className={`space-y-3 ${bare ? "" : "mt-3"}`}>
-              {f.localAvailable || f.destination === "local" ? (
-                <Segmented
-                  label="Destination"
-                  value={f.destination}
-                  onChange={(destination) => set({ destination })}
-                  options={[
-                    {
-                      value: "local",
-                      label: "This server",
-                      disabled:
-                        !f.localAvailable && f.destination !== "local",
-                    },
-                    { value: "s3", label: "S3-compatible" },
-                  ]}
-                />
-              ) : null}
-              {f.destination === "local" ? (
-                <p className="text-[12.5px] text-muted-foreground">
-                  On this server only. Add an S3 bucket for off-site copies.
-                </p>
-              ) : (
-                <div>
-                  <div className="mb-3 flex flex-wrap gap-1.5">
-                    {PROVIDERS.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() =>
-                          set({ endpoint: p.endpoint, region: p.region })
-                        }
-                        className={`rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${f.endpoint === p.endpoint ? "border-foreground/20 bg-accent text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Endpoint" className="sm:col-span-2">
-                      {(p) => (
-                        <Input
-                          {...p}
-                          mono
-                          value={f.endpoint}
-                          onChange={(e) => set({ endpoint: e.target.value })}
-                          placeholder="https://s3.us-east-1.amazonaws.com"
-                        />
-                      )}
-                    </Field>
-                    <Field label="Bucket">
-                      {(p) => (
-                        <Input
-                          {...p}
-                          mono
-                          value={f.bucket}
-                          onChange={(e) => set({ bucket: e.target.value })}
-                          placeholder="my-backups"
-                        />
-                      )}
-                    </Field>
-                    <Field label="Region">
-                      {(p) => (
-                        <Input
-                          {...p}
-                          mono
-                          value={f.region}
-                          onChange={(e) => set({ region: e.target.value })}
-                          placeholder="us-east-1"
-                        />
-                      )}
-                    </Field>
-                    <Field label="Folder">
-                      {(p) => (
-                        <Input
-                          {...p}
-                          mono
-                          value={f.prefix}
-                          onChange={(e) => set({ prefix: e.target.value })}
-                          placeholder="pyo-backups"
-                        />
-                      )}
-                    </Field>
-                    <Field label="Access key ID">
-                      {(p) => (
-                        <Input
-                          {...p}
-                          mono
-                          value={f.accessKey}
-                          onChange={(e) => set({ accessKey: e.target.value })}
-                        />
-                      )}
-                    </Field>
-                    <Field
-                      label="Secret access key"
-                      hint={
-                        saved?.hasSecret
-                          ? "Saved, encrypted. Leave empty to keep it."
-                          : undefined
-                      }
-                      className="sm:col-span-2"
-                    >
-                      {(p) => (
-                        <Input
-                          {...p}
-                          mono
-                          type="password"
-                          value={secret}
-                          onChange={(e) => setSecret(e.target.value)}
-                          placeholder={saved?.hasSecret ? "••••••••" : ""}
-                        />
-                      )}
-                    </Field>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : null}
-        </div>
-      </fieldset>
-      {canEdit ? (
-        <div
-          className={`flex items-center justify-between gap-2 border-t border-border ${bare ? "mt-5 pt-4" : "px-4 py-3"}`}
-        >
-          {saved ? (
-            <Button variant="ghost" size="sm" onClick={() => setRemoving(true)}>
-              Turn off backups
-            </Button>
-          ) : (
-            <span />
-          )}
-          <Button
-            size="sm"
-            disabled={
-              saving ||
-              (f.destination === "s3" &&
-                (!f.bucket || !f.accessKey || (!secret && !saved?.hasSecret)))
-            }
-            onClick={() => void save()}
-          >
-            {saving
-              ? "Checking…"
-              : f.destination === "s3"
-                ? "Save and test"
-                : "Save"}
-          </Button>
-        </div>
-      ) : null}
-      <ConfirmDialog
-        open={removing}
-        onClose={() => setRemoving(false)}
-        title="Turn off backups?"
-        description="Existing backups stay."
-        confirmLabel="Turn off"
-        onConfirm={onRemove}
-      />
-    </>
-  );
   if (bare)
     return (
       <div>
-        {body}
-        <p className="mt-4 text-[12px] leading-5 text-muted-foreground">
-          {note}
+        <fieldset disabled={!canEdit} className="min-w-0 space-y-4 disabled:opacity-70">
+          {hideSchedule ? null : (
+            <>
+              <Switch
+                checked={f.enabled}
+                onChange={(enabled) => set({ enabled })}
+                label="Schedule"
+                description="When off, back up by hand."
+              />
+              {f.enabled ? (
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Field label="How often">
+                    {(p) => (
+                      <Segmented
+                        label="How often"
+                        value={f.schedule}
+                        onChange={(schedule) => set({ schedule })}
+                        options={[
+                          { value: "daily", label: "Daily" },
+                          { value: "weekly", label: "Weekly" },
+                        ]}
+                        {...p}
+                      />
+                    )}
+                  </Field>
+                  <Field label="At (UTC)">
+                    {(p) => (
+                      <Select
+                        {...p}
+                        value={String(f.hour)}
+                        onChange={(e) => set({ hour: Number(e.target.value) })}
+                      >
+                        {hours}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="Keep the newest">
+                    {(p) => (
+                      <Select
+                        {...p}
+                        value={String(f.keep)}
+                        onChange={(e) => set({ keep: Number(e.target.value) })}
+                      >
+                        {keeps}
+                      </Select>
+                    )}
+                  </Field>
+                </div>
+              ) : null}
+            </>
+          )}
+          <div className={`space-y-3 ${hideSchedule ? "" : "border-t border-border pt-4"}`}>
+            {canPickLocal ? (
+              <Segmented
+                label="Destination"
+                value={f.destination}
+                onChange={(destination) => set({ destination })}
+                options={[
+                  {
+                    value: "local",
+                    label: "This server",
+                    disabled: !f.localAvailable && f.destination !== "local",
+                  },
+                  { value: "s3", label: "S3-compatible" },
+                ]}
+              />
+            ) : null}
+            {s3 ? (
+              <div>
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {PROVIDERS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => set({ endpoint: p.endpoint, region: p.region })}
+                      className={`rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${f.endpoint === p.endpoint ? "border-foreground/20 bg-accent text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {S3_FIELDS.map((x) => (
+                    <Field key={x.key} label={x.label} className={x.wide ? "sm:col-span-2" : ""}>
+                      {(p) => (
+                        <Input
+                          {...p}
+                          mono
+                          value={f[x.key]}
+                          onChange={(e) => set({ [x.key]: e.target.value })}
+                          placeholder={x.placeholder}
+                        />
+                      )}
+                    </Field>
+                  ))}
+                  <Field
+                    label="Secret access key"
+                    hint={saved?.hasSecret ? SECRET_KEPT : undefined}
+                    className="sm:col-span-2"
+                  >
+                    {(p) => (
+                      <Input
+                        {...p}
+                        mono
+                        type="password"
+                        value={secret}
+                        onChange={(e) => setSecret(e.target.value)}
+                        placeholder={saved?.hasSecret ? "••••••••" : ""}
+                      />
+                    )}
+                  </Field>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[12.5px] text-muted-foreground">
+                On this server only. Add an S3 bucket for off-site copies.
+              </p>
+            )}
+          </div>
+        </fieldset>
+        {canEdit ? (
+          <div className="mt-5 flex items-center justify-between gap-2 border-t border-border pt-4">
+            {saved ? (
+              <Button variant="ghost" size="sm" onClick={() => setRemoving(true)}>
+                Turn off backups
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button size="sm" disabled={saving || incomplete} onClick={() => void save()}>
+              {saveLabel}
+            </Button>
+          </div>
+        ) : null}
+        {confirm}
+        <p className="mt-4 flex items-start gap-1.5 text-[12px] leading-5 text-muted-foreground">
+          <LockKeyIcon size={13} className="mt-[3px] shrink-0" />
+          {encryption}
         </p>
       </div>
     );
+
+  const provider = PROVIDERS.find((p) => p.endpoint === f.endpoint);
+  const destination = (
+    <fieldset disabled={!canEdit} className="min-w-0 disabled:opacity-70">
+      <Group>
+        {canPickLocal ? (
+          <Row
+            icon={HardDrivesIcon}
+            title="Destination"
+            subtitle={s3 ? "A bucket at a storage provider." : "Pyo's backup store."}
+            right={
+              <Select
+                aria-label="Destination"
+                className="w-40"
+                value={f.destination}
+                onChange={(e) => set({ destination: e.target.value as Draft["destination"] })}
+              >
+                <option value="local" disabled={!f.localAvailable && f.destination !== "local"}>
+                  This server
+                </option>
+                <option value="s3">S3-compatible</option>
+              </Select>
+            }
+          />
+        ) : null}
+        {s3 ? (
+          <Row
+            icon={CloudIcon}
+            title="Provider"
+            subtitle="Fills in the endpoint and region."
+            right={
+              <Select
+                aria-label="Provider"
+                className="w-40"
+                value={provider?.id ?? ""}
+                onChange={(e) => {
+                  const p = PROVIDERS.find((x) => x.id === e.target.value);
+                  if (p) set({ endpoint: p.endpoint, region: p.region });
+                }}
+              >
+                <option value="" hidden>
+                  Custom
+                </option>
+                {PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </Select>
+            }
+          />
+        ) : null}
+        {s3
+          ? S3_FIELDS.map((x) => {
+              const input = (
+                <Input
+                  aria-label={x.label}
+                  mono
+                  className={x.wide ? "" : SHORT}
+                  value={f[x.key]}
+                  onChange={(e) => set({ [x.key]: e.target.value })}
+                  placeholder={x.placeholder}
+                />
+              );
+              return x.wide ? (
+                <Row key={x.key} icon={x.icon} title={x.label}>
+                  {input}
+                </Row>
+              ) : (
+                <Row key={x.key} icon={x.icon} title={x.label} right={input} />
+              );
+            })
+          : null}
+        {s3 ? (
+          <Row
+            icon={KeyIcon}
+            title="Secret access key"
+            subtitle={saved?.hasSecret ? SECRET_KEPT : undefined}
+            right={
+              <Input
+                aria-label="Secret access key"
+                mono
+                type="password"
+                className={SHORT}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={saved?.hasSecret ? "••••••••" : ""}
+              />
+            }
+          />
+        ) : null}
+      </Group>
+    </fieldset>
+  );
+
   return (
-    <Panel
-      title={title}
-      description={description}
-      actions={
-        saved && !hideSchedule ? (
-          <Button variant="secondary" size="xs" onClick={onRun}>
-            Back up now
-          </Button>
-        ) : undefined
-      }
-      footer={note}
-    >
-      {body}
-    </Panel>
+    <div className="space-y-7">
+      {hideSchedule ? null : (
+        <Section
+          label={title}
+          icon={DatabaseIcon}
+          actions={
+            saved ? (
+              <Button variant="secondary" size="xs" onClick={onRun}>
+                Back up now
+              </Button>
+            ) : undefined
+          }
+        >
+          <fieldset disabled={!canEdit} className="min-w-0 disabled:opacity-70">
+            <Group>
+              <Row
+                icon={CalendarCheckIcon}
+                title="Schedule"
+                subtitle="When off, back up by hand."
+                right={
+                  <Switch
+                    ariaLabel="Schedule"
+                    checked={f.enabled}
+                    onChange={(enabled) => set({ enabled })}
+                  />
+                }
+              />
+              {f.enabled ? (
+                <Row
+                  icon={RepeatIcon}
+                  title="How often"
+                  right={
+                    <Select
+                      aria-label="How often"
+                      className="w-40"
+                      value={f.schedule}
+                      onChange={(e) => set({ schedule: e.target.value as Draft["schedule"] })}
+                    >
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                    </Select>
+                  }
+                />
+              ) : null}
+              {f.enabled ? (
+                <Row
+                  icon={ClockIcon}
+                  title="Time"
+                  subtitle="Hours are in UTC."
+                  right={
+                    <Select
+                      aria-label="Time (UTC)"
+                      className="w-40"
+                      value={String(f.hour)}
+                      onChange={(e) => set({ hour: Number(e.target.value) })}
+                    >
+                      {hours}
+                    </Select>
+                  }
+                />
+              ) : null}
+              {f.enabled ? (
+                <Row
+                  icon={StackIcon}
+                  title="Keep the newest"
+                  subtitle="Older backups are deleted."
+                  right={
+                    <Select
+                      aria-label="Keep the newest"
+                      className="w-40"
+                      value={String(f.keep)}
+                      onChange={(e) => set({ keep: Number(e.target.value) })}
+                    >
+                      {keeps}
+                    </Select>
+                  }
+                />
+              ) : null}
+            </Group>
+          </fieldset>
+        </Section>
+      )}
+      <Section label={hideSchedule ? title : "Destination"} icon={HardDrivesIcon}>
+        {destination}
+        {canEdit && edited ? (
+          <SaveBar
+            label={saveLabel}
+            disabled={saving || incomplete}
+            onDiscard={() => {
+              setF(start);
+              setSecret("");
+            }}
+            onSave={() => void save()}
+          />
+        ) : canEdit && dirty ? (
+          // Never saved and nothing changed: one button turns backups on
+          // with the defaults shown.
+          <div className="flex justify-end px-1 pt-1">
+            <Button size="sm" disabled={saving || incomplete} onClick={() => void save()}>
+              {saveLabel}
+            </Button>
+          </div>
+        ) : null}
+        <Footnotes
+          items={[
+            { icon: LockKeyIcon, text: encryption },
+            ...(s3
+              ? []
+              : [{ icon: InfoIcon, text: "On this server only. Add an S3 bucket for off-site copies." }]),
+            ...(saved ? [] : [{ icon: InfoIcon, text: "Backups are off until you save." }]),
+          ]}
+        />
+      </Section>
+      {canEdit && saved ? (
+        <Group>
+          <Row
+            icon={PowerIcon}
+            title="Turn off backups"
+            subtitle="Existing backups stay."
+            right={
+              <Button variant="secondary" size="sm" onClick={() => setRemoving(true)}>
+                Turn off
+              </Button>
+            }
+          />
+        </Group>
+      ) : null}
+      {confirm}
+    </div>
   );
 }
 
 function History({ runs }: { runs: ControlBackupRun[] }) {
   const last = runs.find((r) => r.status === "succeeded");
   return (
-    <Panel
-      title="Recent backups"
-      description={
-        last
-          ? `Last good backup ${timeAgo(last.finishedAt ?? last.createdAt)}.`
-          : "None yet."
-      }
-    >
-      {runs.length ? (
-        <ul className="list-rows">
-          {runs.map((r) => {
+    <Section label="Recent backups" icon={ClockCounterClockwiseIcon}>
+      <Group>
+        {runs.length ? (
+          runs.map((r) => {
             const st = STATUS[r.status];
-            const Icon =
+            const StatusIcon =
               r.status === "succeeded"
                 ? CheckCircleIcon
                 : r.status === "failed"
                   ? WarningCircleIcon
                   : ArrowClockwiseIcon;
             return (
-              <li key={r.id} className="flex items-start gap-3 px-4 py-3">
-                <Icon
-                  size={15}
-                  className={`mt-0.5 shrink-0 ${r.status === "succeeded" ? "text-success" : r.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 text-[13px]">
-                    <span className="font-medium">{dateTime(r.createdAt)}</span>
+              <Row
+                key={r.id}
+                iconNode={
+                  <StatusIcon
+                    size={15}
+                    className={
+                      r.status === "succeeded"
+                        ? "text-success"
+                        : r.status === "failed"
+                          ? "text-destructive"
+                          : ""
+                    }
+                  />
+                }
+                title={
+                  <LabelRow>
+                    {dateTime(r.createdAt)}
                     <Badge tone={st.tone}>{st.label}</Badge>
-                    <span className="text-muted-foreground">
-                      {r.trigger === "manual" ? "Manual" : "Scheduled"}
-                    </span>
-                  </p>
-                  <p className="truncate text-[12px] text-muted-foreground">
-                    {r.status === "failed"
-                      ? r.error
-                      : r.objectKey
-                        ? `${size(r.sizeBytes)} · ${r.tables} tables · ${r.objectKey}`
-                        : "Waiting for the worker…"}
-                  </p>
-                </div>
-              </li>
+                    <Badge>{r.trigger === "manual" ? "Manual" : "Scheduled"}</Badge>
+                  </LabelRow>
+                }
+                subtitle={
+                  r.status === "failed" ? undefined : r.objectKey ? (
+                    <LabelRow>
+                      {size(r.sizeBytes)}
+                      <Badge>{r.tables} tables</Badge>
+                      <Badge mono>{r.objectKey}</Badge>
+                    </LabelRow>
+                  ) : (
+                    "Waiting for the worker…"
+                  )
+                }
+              >
+                {r.status === "failed" && r.error ? (
+                  <p className="break-words text-[12px] text-muted-foreground">{r.error}</p>
+                ) : null}
+              </Row>
             );
-          })}
-        </ul>
-      ) : (
-        <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-          First run at the scheduled hour.
-        </p>
-      )}
-    </Panel>
+          })
+        ) : (
+          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
+            First run at the scheduled hour.
+          </p>
+        )}
+      </Group>
+      <Footnotes
+        items={
+          last
+            ? [
+                {
+                  icon: CheckCircleIcon,
+                  text: `Last good backup ${timeAgo(last.finishedAt ?? last.createdAt)}.`,
+                },
+              ]
+            : runs.length
+              ? [{ icon: WarningCircleIcon, text: "No good backup yet." }]
+              : []
+        }
+      />
+    </Section>
   );
 }

@@ -20,7 +20,7 @@ function NewProjectPage() {
   const navigate = useNavigate();
   const f = useProjectForm();
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <PageHeader title="New project" description="Group related services." />
       <form
         noValidate
@@ -30,7 +30,6 @@ function NewProjectPage() {
           if (!f.valid) return;
           const id = api.createProject({
             name: f.name,
-            description: f.description,
             namespace: f.namespace,
           });
           f.created();

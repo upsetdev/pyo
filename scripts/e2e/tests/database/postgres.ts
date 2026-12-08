@@ -3,7 +3,7 @@
 // restartDatabase), and delete it.
 
 import { newId } from "../../lib/api";
-import { deployCompose, redeploy } from "../../lib/deploy";
+import { deployCompose, redeploy, waitDeployed } from "../../lib/deploy";
 import { check, equal } from "../../lib/expect";
 import type { Ctx, Test } from "../../lib/types";
 import { waitFor } from "../../lib/wait";
@@ -29,6 +29,7 @@ export default {
           `${name} is deleted`,
           async () => {
             if (!(await db())) return true;
+            await pyo.api.op({ op: "updateDatabase", id, deletionProtection: false });
             await pyo.api.op({ op: "deleteDatabase", id });
             return false;
           },
@@ -39,9 +40,13 @@ export default {
     });
     await ctx.step("it's ready", () => waitReady(ctx, db, 15 * 60_000));
 
-    const project = await ctx.step("deploy a service with psql", () =>
-      deployCompose(ctx, ctx.name("pg-client"), `services:\n  client:\n    image: ${CLIENT_IMAGE}\n    command: ["sleep", "infinity"]\n`),
-    );
+    // The image exposes 5432, but the client only sleeps: no health check
+    // on a port nothing listens on.
+    const project = await ctx.step("deploy a service with psql", async () => {
+      const p = await deployCompose(ctx, ctx.name("pg-client"), `services:\n  client:\n    image: ${CLIENT_IMAGE}\n    command: ["sleep", "infinity"]\n    healthcheck:\n      disable: true\n`);
+      await waitDeployed(ctx, p);
+      return p;
+    });
     const client = project!.services.client;
     await ctx.step("connect it, and deploy it again for the variables", async () => {
       await pyo.api.op({ op: "connectDatabase", id, serviceId: client });
@@ -64,6 +69,8 @@ export default {
 
     await ctx.step("disconnect and delete it", async () => {
       await pyo.api.op({ op: "disconnectDatabase", id, serviceId: client });
+      // A new database has deletion protection on.
+      await pyo.api.op({ op: "updateDatabase", id, deletionProtection: false });
       await pyo.api.op({ op: "deleteDatabase", id });
       await waitFor(`${name} is gone`, async () => !(await db()), { timeoutMs: 5 * 60_000, log: ctx.log });
     });

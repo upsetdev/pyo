@@ -16,9 +16,9 @@ const base =
 
 const variants: Record<Variant, string> = {
   primary: "btn-emerge text-primary-foreground",
-  // A visible outline (3:1) and a card surface, so it reads as a button.
+  // The fields' edge and a card surface, so it reads as a button.
   secondary:
-    "border border-border-strong bg-card text-foreground shadow-card hover:border-input-hover hover:bg-accent active:bg-foreground/[0.09] active:shadow-none",
+    "border border-input bg-card text-foreground shadow-card hover:border-input-hover hover:bg-accent active:bg-foreground/[0.09] active:shadow-none",
   ghost:
     "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-foreground/[0.09]",
   danger:

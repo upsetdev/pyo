@@ -12,7 +12,7 @@ import { currentSlug } from "~/lib/pyo/paths";
 import { useState } from "react";
 import { BrandMark } from "~/components/pyo/common";
 import { BuilderCommandDialog } from "~/components/pyo/BuilderInstall";
-import { Dot, type Tone } from "~/components/ui/Badge";
+import { Badge, Dot, LabelRow, type Tone, Facts } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { Menu } from "~/components/ui/Menu";
@@ -60,7 +60,7 @@ function BuildersPage() {
 
       {builders.length ? (
         <Layered bare>
-          <ul className="list-rows overflow-hidden rounded-xl bg-muted">
+          <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-muted">
             {builders.map((b) => (
               <BuilderRow
                 key={b.id}
@@ -143,10 +143,17 @@ function BuilderRow({
           >
             {b.name}
           </Link>
-          <p className="truncate text-[12.5px] text-muted-foreground">
-            {where}
-            {b.info.cpus ? ` · ${b.info.cpus} CPU · ${b.info.memoryGi} GB` : ""}
-            {b.lastSeenAt ? ` · seen ${timeAgo(b.lastSeenAt)}` : ""}
+          <p className="text-[12.5px] text-muted-foreground">
+            <LabelRow>
+              <Facts parts={where} />
+              {b.info.cpus ? (
+                <>
+                  <Badge>{b.info.cpus} CPU</Badge>
+                  <Badge>{b.info.memoryGi} GB</Badge>
+                </>
+              ) : null}
+              {b.lastSeenAt ? <Badge>seen {timeAgo(b.lastSeenAt)}</Badge> : null}
+            </LabelRow>
           </p>
         </div>
         <span

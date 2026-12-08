@@ -341,6 +341,7 @@ pub async fn sandbox_views_matching<'e, E: sqlx::PgExecutor<'e>>(
                  WHERE e->>'name' = x.spec->>'template' AND coalesce(e->>'state', 'ready') = 'ready'),
             'cpus', x.spec->'cpus', 'memoryMib', x.spec->'memoryMib', 'diskMib', x.spec->'diskMib',
             'network', x.spec->'network', 'isolation', x.spec->'isolation',
+            'machine', coalesce((x.spec->>'machine')::boolean, false),
             'labels', coalesce(x.spec->'labels', '{}'),
             'pauseWhenIdleSecs', x.spec->'pauseWhenIdleSecs',
             'env', (SELECT coalesce(jsonb_agg(k ORDER BY k), '[]') FROM jsonb_object_keys(coalesce(x.spec->'env', '{}')) k),
@@ -651,6 +652,13 @@ pub struct CreateSandbox {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub isolation: Option<Isolation>,
+    /// Machine mode: the sandbox boots systemd as its first process, so it
+    /// can run services, Docker and Tailscale. It needs a sandbox server
+    /// with KVM and a template whose image has systemd. It starts slower
+    /// and can't be paused. `memoryMib` is 1024 at least when omitted. A
+    /// Pyo install needs a `memoryMib` of 4096 and a `diskMib` of 20480.
+    #[serde(default)]
+    pub machine: bool,
     #[serde(default)]
     pub labels: std::collections::BTreeMap<String, String>,
     /// A project of the team, as a label.
@@ -891,6 +899,16 @@ pub(crate) fn only_team(teams: &[String], field: &str) -> Result<String, String>
     }
 }
 
+const NO_DESKTOP_MACHINE: &str =
+    "Machine mode doesn't work with the desktop template. Use base, or a template made from it.";
+
+/// Why a template can't boot in machine mode, when it can't. The desktop
+/// starts its screen from the template's start script, which machine mode
+/// doesn't run.
+fn machine_refusal(builtin: Option<&base::Builtin>) -> Option<&'static str> {
+    (builtin.map(|b| b.id) == Some(base::DESKTOP.id)).then_some(NO_DESKTOP_MACHINE)
+}
+
 /// Creates a sandbox: checks the limits, picks a server, records it, then
 /// asks the server. Returns the sandbox and how to reach it.
 pub async fn create(s: &AppState, user: &User, req: CreateSandbox) -> ApiResult<Value> {
@@ -931,6 +949,9 @@ pub async fn create(s: &AppState, user: &User, req: CreateSandbox) -> ApiResult<
     let mut spec = SandboxSpec::new(new_sandbox_id(), &team_id, &template.server_name);
     // Pyo's own templates may want more room by default (desktop).
     let builtin = base::by_id(&template.id);
+    if req.machine && let Some(why) = machine_refusal(builtin) {
+        return Err(ApiError::bad_request(why));
+    }
     spec.cpus = req
         .cpus
         .unwrap_or(builtin.map_or(proto::DEFAULT_CPUS, |b| b.cpus));
@@ -943,6 +964,11 @@ pub async fn create(s: &AppState, user: &User, req: CreateSandbox) -> ApiResult<
     spec.env = req.env;
     spec.network = req.network.unwrap_or_default();
     spec.isolation = req.isolation.unwrap_or_default();
+    spec.machine = req.machine;
+    // systemd doesn't fit in the default size.
+    if req.machine && req.memory_mib.is_none() {
+        spec.memory_mib = spec.memory_mib.max(proto::MACHINE_MIN_MEMORY_MIB);
+    }
     spec.labels = req.labels;
     spec.validate().map_err(ApiError::bad_request)?;
     let lim = limits::load(&mut tx, &team_id).await?;
@@ -1994,6 +2020,13 @@ mod tests {
     }
 
     #[test]
+    fn machine_mode_refuses_the_desktop() {
+        assert!(machine_refusal(Some(&base::DESKTOP)).is_some());
+        assert!(machine_refusal(Some(&base::BASE)).is_none());
+        assert!(machine_refusal(None).is_none());
+    }
+
+    #[test]
     fn create_takes_the_sdk_shape() {
         let r: CreateSandbox = serde_json::from_value(json!({
             "teamId": "tm_one", "template": "node-22", "ttl": "1h", "memoryMib": 1024,
@@ -2003,6 +2036,10 @@ mod tests {
         assert_eq!(r.network, Some(NetworkMode::None));
         assert_eq!(r.isolation, Some(Isolation::Vm));
         assert_eq!(r.name, None);
+        assert!(!r.machine, "off when left out");
+        let r: CreateSandbox =
+            serde_json::from_value(json!({ "template": "base", "machine": true })).unwrap();
+        assert!(r.machine);
         let r: CreateSandbox = serde_json::from_value(json!({ "name": "checkout tests" })).unwrap();
         assert_eq!(r.name.as_deref(), Some("checkout tests"));
         assert!(

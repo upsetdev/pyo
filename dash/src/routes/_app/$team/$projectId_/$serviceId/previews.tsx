@@ -10,7 +10,7 @@ import { GithubPermissionsNote } from "~/components/pyo/GithubSettings";
 import { EnvEditor } from "~/components/pyo/editors";
 import { TimeAgo } from "~/components/pyo/common";
 import { AppLink } from "~/components/ui/AppLink";
-import { Badge, Status, type Tone } from "~/components/ui/Badge";
+import { Badge, LabelRow, Status, type Tone } from "~/components/ui/Badge";
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import {
@@ -170,7 +170,7 @@ function PreviewList({
                       </span>
                       <span className="truncate font-medium">{p.title}</span>
                     </a>
-                    <span className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-muted-foreground">
+                    <LabelRow className="mt-0.5 font-mono text-[11.5px] text-muted-foreground">
                       {p.previewServiceId ? (
                         <AppLink
                           href={servicePath(p.previewServiceId)}
@@ -182,12 +182,13 @@ function PreviewList({
                       ) : (
                         <span className="shrink-0">{p.name}</span>
                       )}
-                      <span aria-hidden>·</span>
-                      <span className="truncate" title="Branch">
-                        {p.branch}
-                      </span>
+                      <Badge mono className="max-w-full">
+                        <span className="min-w-0 truncate" title="Branch">
+                          {p.branch}
+                        </span>
+                      </Badge>
                       {p.fork ? <Badge className="font-sans">Fork</Badge> : null}
-                    </span>
+                    </LabelRow>
                   </Td>
                   <Td>
                     <span className="inline-flex items-center gap-2">

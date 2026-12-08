@@ -4,19 +4,15 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   BracketsCurlyIcon,
-  CaretRightIcon,
   CpuIcon,
   MapPinIcon,
   SlidersHorizontalIcon,
   DatabaseIcon,
-  GitBranchIcon,
   GlobeIcon,
   PackageIcon,
   PlugsIcon,
   RocketLaunchIcon,
-  TimerIcon,
 } from "@phosphor-icons/react";
-import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { placesOf, locationLabel } from "~/lib/pyo/location";
 import { Location } from "~/components/ui/Flag";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -28,10 +24,11 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { freeRoom, fitting, needsConfirm, roomWarning } from "~/lib/pyo/capacity";
-import { Input, Select, Segmented } from "~/components/ui/Field";
+import { Input, Select } from "~/components/ui/Field";
 import { Page } from "~/components/ui/Panel";
 import { ENGINE_LABEL } from "~/components/pyo/Databases";
 import {
@@ -66,7 +63,6 @@ import { toast } from "~/lib/pyo/toast";
 import type { DeploymentStage, Template } from "~/lib/pyo/types";
 import {
   BrandMark,
-  DOCKER_LOGO,
   GIT_LOGO,
   IconTile,
   TemplateLogo,
@@ -85,6 +81,7 @@ import {
   sizeName,
 } from "./steps";
 import { Block, DeploySummary, LogoTile, useDraftSections, type Collapsible } from "./sections";
+import { BLOCK, BLOCK_LIST } from "./style";
 import {
   dbSummary,
   initialDbChoice,
@@ -194,8 +191,6 @@ export function DeployWizard({
         initialKind={initial.source === "image" ? "image" : "git"}
         focusImport={initial.source === "git" || initial.source === "image"}
         recentIds={s.recentTemplateIds}
-        onKind={(k) => go({ source: k })}
-        compose={!initial.cron}
         notice={
           link?.kind === "invalid" ? (
             <InvalidLink title={link.title} message={link.message} />
@@ -321,14 +316,30 @@ export function imageImport(
 
 // ── Start ──────────────────────────────────────────────────────────────────
 
-/** Paste a repository or an image. Also the first step of onboarding. */
+/** Hosts whose "host/owner/name" is a repository, not an image. */
+const GIT_HOSTS = ["github.com", "gitlab.com", "bitbucket.org", "codeberg.org"];
+
+/**
+ * What a pasted value is. A repository has a scheme ("https://…"), the SSH
+ * form ("git@host:owner/repo") or a Git host. Anything else is an image:
+ * "nginx:1.27", "ghcr.io/owner/app:tag".
+ */
+export function importKind(raw: string, gitHosts: string[] = []): "git" | "image" {
+  const v = raw.trim();
+  if (/^(https?|ssh|git):\/\//i.test(v) || /^[\w.-]+@[\w.-]+:(?!\d+\/)/.test(v)) return "git";
+  const host = /^([\w-]+(?:\.[\w-]+)+)(?::\d+)?\//.exec(v)?.[1]?.toLowerCase();
+  return host && (GIT_HOSTS.includes(host) || gitHosts.includes(host)) ? "git" : "image";
+}
+
+/**
+ * One field for a repository or an image: Pyo tells which it is from what
+ * was pasted. Also the first step of onboarding.
+ */
 export function ImportPanel({
-  title = "Import",
+  title,
   hint,
   builderStep = false,
   initialKind,
-  onKind,
-  compose = false,
   focusImport,
   onImport,
   registries,
@@ -338,148 +349,72 @@ export function ImportPanel({
   hint?: ReactNode;
   /** A step of its own sets up the builder (onboarding), so no note about it here. */
   builderStep?: boolean;
+  /** What the field expects before anything is typed, for its icon and its note. */
   initialKind: "git" | "image";
-  onKind: (k: "git" | "image" | "compose") => void;
-  /** Offer a Docker Compose import (it opens a page of its own). */
-  compose?: boolean;
   focusImport: boolean;
   onImport: (patch: Partial<DeployDraft>) => void;
   registries: { id: string; host: string }[];
 }) {
   const s = usePyo();
-  const [kind, setKind] = useState<"git" | "image">(initialKind);
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
+  // The team's own GitLab hosts are repositories too.
+  const gitHosts = s.gitConnections
+    .filter((c) => c.teamId === s.currentTeamId)
+    .map((c) => c.url.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase());
+  const kind = value.trim() ? importKind(value, gitHosts) : initialKind;
+  const hasBuilder =
+    builderStep || buildersIn(s).some((b) => b.status === "ready");
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const r = imageImport(value, registries);
+    if (!value.trim()) {
+      setError("Enter a repository URL or an image, e.g. nginx:1.27.");
+      return;
+    }
+    const r = kind === "git" ? gitImport(value) : imageImport(value, registries);
     if (r.patch) onImport(r.patch);
     else setError(r.error ?? "");
   };
-
-  const [repo, setRepo] = useState("");
-  const hasBuilder =
-    builderStep || buildersIn(s).some((b) => b.status === "ready");
-  const submitGit = (e: FormEvent) => {
-    e.preventDefault();
-    const r = gitImport(repo);
-    if (r.patch) onImport(r.patch);
-    else setError(r.error ?? "");
-  };
-
-  const switchKind = (k: "git" | "image") => {
-    setKind(k);
-    setValue("");
-    setError("");
-    onKind(k);
-  };
-
-  const field = (icon: ReactNode, input: ReactNode) => (
-    <div className="flex flex-col gap-2 sm:flex-row">
-      <div className="relative flex-1">
-        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-          {icon}
-        </span>
-        {input}
-      </div>
-      <Button type="submit" size="lg">
-        Continue <ArrowRightIcon size={14} />
-      </Button>
-    </div>
-  );
 
   return (
     <Layered
+      bare
       title={title}
-      action={
-        <Segmented
-          label="Import from"
-          size="xs"
-          value={kind}
-          onChange={(k) => (k === "compose" ? onKind("compose") : switchKind(k as "git" | "image"))}
-          options={[
-            {
-              value: "git",
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <BrandMark icon={GIT_LOGO} size={13} /> Git
-                </span>
-              ),
-            },
-            {
-              value: "image",
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <BrandMark icon={DOCKER_LOGO} size={13} /> Image
-                </span>
-              ),
-            },
-            ...(compose
-              ? [
-                  {
-                    value: "compose",
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <BrandMark icon={DOCKER_LOGO} size={13} /> Docker Compose
-                      </span>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      }
       footer={
-        kind === "git" ? (
-          !hasBuilder ? (
-            <>
-              No builder is ready yet.{" "}
-              <Link
-                to="/$team/builders"
-                params={{ team: currentSlug() }}
-                className="font-medium text-foreground hover:text-primary"
-              >
-                Add a builder
-              </Link>{" "}
-              to build from Git.
-            </>
-          ) : (
-            "Built with its Dockerfile, or the framework detected."
-          )
+        kind === "git" && !hasBuilder ? (
+          <>
+            No builder is ready yet.{" "}
+            <Link
+              to="/$team/builders"
+              params={{ team: currentSlug() }}
+              className="font-medium text-foreground hover:text-primary"
+            >
+              Add a builder
+            </Link>{" "}
+            to build from Git.
+          </>
         ) : (
-          "Private images use your registry logins from Integrations."
+          (hint ??
+            (!value.trim() ? (
+              // Room for the note that comes with the first letter, so nothing under it moves.
+              <span aria-hidden>{"\u00a0"}</span>
+            ) : kind === "git"
+                ? "A repository is built with its Dockerfile, or the framework detected."
+                : "Private images use your registry logins from Integrations."))
         )
       }
     >
-      {kind === "git" ? (
-        <form onSubmit={submitGit} noValidate className="space-y-3 p-5">
-          {field(
-            <GitBranchIcon size={15} aria-hidden />,
-            <Input
-              mono
-              autoFocus={focusImport}
-              value={repo}
-              onChange={(e) => {
-                setRepo(e.target.value);
-                setError("");
-              }}
-              placeholder="https://github.com/owner/repo"
-              aria-label="Repository URL"
-              aria-invalid={error ? true : undefined}
-              className="h-11 pl-10"
-            />,
-          )}
-          {error ? (
-            <p role="alert" className="text-[12.5px] text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </form>
-      ) : (
-        <form onSubmit={submit} noValidate className="space-y-3 p-5">
-          {field(
-            <PackageIcon size={15} aria-hidden />,
+      <form onSubmit={submit} noValidate className="space-y-3">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
+              {kind === "git" ? (
+                <BrandMark icon={GIT_LOGO} size={15} tone="mono" />
+              ) : (
+                <PackageIcon size={15} aria-hidden />
+              )}
+            </span>
             <Input
               id="import-input"
               mono
@@ -489,24 +424,23 @@ export function ImportPanel({
                 setValue(e.target.value);
                 setError("");
               }}
-              placeholder="registry/org/app:tag"
-              aria-label="Image"
+              placeholder="Repository URL or image"
+              aria-label="Repository URL or image"
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? "import-error" : undefined}
               className="h-11 pl-10"
-            />,
-          )}
-          {error ? (
-            <p
-              id="import-error"
-              role="alert"
-              className="text-[12.5px] text-destructive"
-            >
-              {error}
-            </p>
-          ) : null}
-        </form>
-      )}
+            />
+          </div>
+          <Button type="submit" size="lg">
+            Continue <ArrowRightIcon size={14} />
+          </Button>
+        </div>
+        {error ? (
+          <p id="import-error" role="alert" className="text-[12.5px] text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </form>
     </Layered>
   );
 }
@@ -515,8 +449,6 @@ function StartScreen({
   cron,
   notice,
   initialKind,
-  onKind,
-  compose,
   focusImport,
   recentIds,
   onTemplate,
@@ -527,8 +459,6 @@ function StartScreen({
   /** Above the import, e.g. what's wrong with a deploy link. */
   notice?: ReactNode;
   initialKind: "git" | "image";
-  onKind: (k: "git" | "image" | "compose") => void;
-  compose: boolean;
   focusImport: boolean;
   recentIds: string[];
   onTemplate: (t: Template) => void;
@@ -536,22 +466,15 @@ function StartScreen({
   registries: { id: string; host: string }[];
 }) {
   return (
-    <Page width="max-w-3xl">
-      <div className="flex flex-col items-center pt-4 text-center">
-        <span className="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-primary shadow-sm">
-          {cron ? (
-            <TimerIcon size={26} weight="duotone" />
-          ) : (
-            <Logo showName={false} className="[&_svg]:h-7 [&_svg]:w-7" />
-          )}
-        </span>
-        <h1 className="mt-5 text-[26px] font-semibold tracking-tight">
+    <Page narrow>
+      <div className="pt-2">
+        <h1 className="text-[24px] font-semibold leading-tight tracking-tight">
           {cron ? "Create a cron job" : "Deploy something new"}
         </h1>
         <p className="mt-1.5 text-[14px] text-muted-foreground">
           {cron
-            ? "Bring a repository or an image to run on a schedule."
-            : "Bring a repository or an image, or start from a template."}
+            ? "Paste a repository or an image to run on a schedule."
+            : "Paste a repository or an image, or pick a template."}
         </p>
       </div>
 
@@ -559,8 +482,6 @@ function StartScreen({
 
       <ImportPanel
         initialKind={initialKind}
-        onKind={onKind}
-        compose={compose}
         focusImport={focusImport}
         onImport={onImport}
         registries={registries}
@@ -634,7 +555,7 @@ function Configure({
   // While it's being created the form was valid: no problems flash up.
   const showProblems = attempted && !creating;
   const sections = useDraftSections(d, set, showProblems, [], providers, ownIds);
-  const { t, all, count, shown, header, summaries, rows, icons, runsOn, project } = sections;
+  const { t, all, count, shown, header, summaries, rows, icons, runsOn } = sections;
 
   // A template's databases: each picked or made, connected on create.
   const reqs = t?.databases ?? [];
@@ -715,7 +636,7 @@ function Configure({
       setCreating(true);
       // One new project for them all, made first.
       if (target.projectId === NEW_PROJECT) {
-        const p = api.startProject({ ...newProjectFor(s, d.name, d.teamId), description: "" });
+        const p = api.startProject(newProjectFor(s, d.name, d.teamId));
         if (!(await p.done)) {
           setCreating(false);
           setDbError("Couldn't create the project.");
@@ -768,17 +689,18 @@ function Configure({
     bad(k) || (open[k] ?? ((k === "volumes" && !!t?.storage?.required) || (k === "domains" && "domains" in all.domains)));
   const toggle = (k: Collapsible) =>
     setOpen((o) => ({ ...o, [k]: !isOpen(k) }));
+  // Where it runs starts closed, on the default: its row says where. It
+  // opens on a click, or by itself when something there needs attention.
+  const [placing, setPlacing] = useState(false);
+  const badPlace = showProblems && ["clusterId", "placement"].some((k) => k in all.general);
   return (
-    <Page width="max-w-2xl">
+    <Page narrow>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack} className="-ml-3">
           <ArrowLeftIcon size={13} /> Back
         </Button>
-        <div className="mt-6 flex flex-col items-center text-center">
-          <span className="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card shadow-sm [&>*]:border-0 [&>*]:bg-transparent">
-            {header.icon}
-          </span>
-          <h1 className="mt-5 max-w-full truncate text-[24px] font-semibold tracking-tight">
+        <div className="mt-4">
+          <h1 className="max-w-full truncate text-[24px] font-semibold leading-tight tracking-tight">
             Deploy {header.title}
           </h1>
           <p className="mt-1.5 max-w-md text-[14px] text-muted-foreground">
@@ -791,25 +713,16 @@ function Configure({
         <LinkedRepoNotes provider={link.provider} />
       ) : null}
 
-      <div ref={formRef} className="space-y-4">
-        <Block
-          id="general"
-          icon={<ProjectIcon size={15} />}
-          title="Project & name"
-          description={project ? `${project.isNew ? "New project" : "In"} ${project.name}${d.name ? ` · ${d.name}` : ""}` : "Pick a project"}
-          error={showProblems && ["name", "projectId"].some((k) => k in all.general)}
+      <div ref={formRef} className="space-y-2">
+        {/* The project and the name: the first thing to fill in, so its fields show without a header. */}
+        <section
+          id="deploy-general"
+          aria-label="Project and name"
+          data-error={(showProblems && ["name", "projectId"].some((k) => k in all.general)) || undefined}
+          className={`${BLOCK} scroll-mt-20 px-3.5 py-3.5`}
         >
           <GeneralFields d={d} set={set} errors={shown("general")} part="name" />
-        </Block>
-        <Block
-          id="placement"
-          icon={<MapPinIcon size={15} />}
-          title="Where it runs"
-          description={runsOn ? `Runs ${runsOn.startsWith("anywhere") ? runsOn : `on ${runsOn}`}` : "Pick where it runs"}
-          error={showProblems && ["clusterId", "placement"].some((k) => k in all.general)}
-        >
-          <GeneralFields d={d} set={set} errors={shown("general")} part="placement" />
-        </Block>
+        </section>
         {t && t.fields.length ? (
           <Block
             id="template"
@@ -821,7 +734,7 @@ function Configure({
             <div className="space-y-4">
               <TemplateFields d={d} set={set} errors={shown("general")} />
               {t.hints.length ? (
-                <ul className="space-y-1 border-t border-border pt-3 text-[12.5px] text-muted-foreground">
+                <ul className="space-y-1 border-t border-divider pt-3 text-[12.5px] text-muted-foreground">
                   {t.hints.map((h) => (
                     <li key={h}>{h}</li>
                   ))}
@@ -867,7 +780,19 @@ function Configure({
             )
           : null}
 
-        <div className="space-y-2 pt-2">
+        {/* Everything that has a working default, as one list of closed rows. */}
+        <div className={BLOCK_LIST}>
+          <Block
+            id="placement"
+            icon={<MapPinIcon size={15} />}
+            title="Where it runs"
+            description={runsOn ? `Runs ${runsOn.startsWith("anywhere") ? runsOn : `on ${runsOn}`}` : "Pick where it runs"}
+            error={badPlace}
+            open={placing || badPlace || !runsOn}
+            onToggle={() => setPlacing((v) => !v)}
+          >
+            <GeneralFields d={d} set={set} errors={shown("general")} part="placement" />
+          </Block>
           {rows.map(({ k, title, body, action, fixed }) => (
             <Block
               key={k}
@@ -875,7 +800,6 @@ function Configure({
               icon={icons[k]}
               title={title}
               description={bad(k) ? "Needs attention" : summaries[k]}
-              optional={k !== "build" && !(fixed && body)}
               open={fixed ? !!body : isOpen(k)}
               error={bad(k)}
               onToggle={fixed ? undefined : () => toggle(k)}
@@ -886,11 +810,8 @@ function Configure({
           ))}
         </div>
 
-        <div className="pt-4">
-          <DeploySummary
-            d={d}
-            sections={sections}
-            action={
+        {/* No summary table: each row above already says what it is set to. */}
+        <div className="space-y-2 pt-4">
               <>
               <ConfirmDialog
                 open={asking}
@@ -905,88 +826,28 @@ function Configure({
                 }}
               />
               <Button size="lg" className="h-12 w-full text-[15px]" disabled={creating} onClick={() => void deploy()}>
-                <RocketLaunchIcon size={17} weight="fill" /> {creating ? "Creating…" : "Deploy"}
+                <RocketLaunchIcon size={17} weight="fill" /> {creating ? "Creating" : "Deploy"}
                 {d.name && !creating ? ` ${d.name}` : ""}
               </Button>
               </>
-            }
-            note={
-              showProblems && (count || dbProblems.some(Boolean)) ? (
+            {showProblems && (count || dbProblems.some(Boolean)) ? (
                 <p className="text-center text-[12.5px] text-destructive" role="alert">
-                  {count ? `Fix ${count} field${count === 1 ? "" : "s"} to deploy.` : dbProblems.find(Boolean)}
+                  {count ? (
+                    <LabelRow className="justify-center">
+                      {Object.values(all).flatMap((i) => Object.values(i))[0]}
+                      {count > 1 ? <Badge tone="danger">+{count - 1} more</Badge> : null}
+                    </LabelRow>
+                  ) : (
+                    dbProblems.find(Boolean)
+                  )}
                 </p>
               ) : (
                 <p className="text-center text-[12px] text-muted-foreground">
                   You can change all of this later in the service&apos;s settings.
                 </p>
-              )
-            }
-          />
+              )}
         </div>
       </div>
     </Page>
-  );
-}
-
-
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-[14px] border border-card-border bg-card p-5">
-      <h2 className="mb-4 text-[15px] font-semibold">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-/** A row of the checkout: its title and what it's set to; click to change it. */
-function Fold({
-  id,
-  icon,
-  title,
-  summary,
-  open,
-  error,
-  onToggle,
-  children,
-}: {
-  id: string;
-  icon: ReactNode;
-  title: string;
-  summary: string;
-  open: boolean;
-  error?: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      id={`deploy-${id}`}
-      data-error={error || undefined}
-      className="scroll-mt-20"
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-accent/30"
-      >
-        <span
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${error ? "border-destructive/40 text-destructive" : "border-border text-muted-foreground"}`}
-        >
-          {icon}
-        </span>
-        <span className="text-[14px] font-medium">{title}</span>
-        <span
-          className={`ml-auto min-w-0 truncate text-[12.5px] ${error ? "text-destructive" : "text-muted-foreground"}`}
-        >
-          {error ? "Needs attention" : summary}
-        </span>
-        <CaretRightIcon
-          size={13}
-          className={`shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-90" : ""}`}
-        />
-      </button>
-      {open ? <div className="px-5 pb-5 pt-1">{children}</div> : null}
-    </section>
   );
 }

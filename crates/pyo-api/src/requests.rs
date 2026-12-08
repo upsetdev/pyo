@@ -56,7 +56,7 @@ pub async fn ask(s: &AppState, cluster_id: &str, q: TrafficQuery) -> Result<Traf
         }
         if tokio::time::Instant::now() > deadline {
             forget().await;
-            return Err("The cluster didn't answer in time. Is it connected?".into());
+            return Err("The cluster didn't answer in time. Check that its agent is connected, then try again.".into());
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
