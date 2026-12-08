@@ -27,7 +27,7 @@ import {
   Outlet,
   useNavigate,
 } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
@@ -46,7 +46,7 @@ import {
   servicePath,
   serviceIdOf,
 } from "~/lib/pyo/store";
-import { toast } from "~/lib/pyo/toast";
+import { dismissToast, toast } from "~/lib/pyo/toast";
 import type { Application } from "~/lib/pyo/types";
 import { cpu, domainUrl, mem, timeAgo } from "~/lib/pyo/format";
 import { seo } from "~/lib/seo";
@@ -66,6 +66,33 @@ function AppLayout() {
   );
   const [scaling, setScaling] = useState(false);
   const app = s.services.find((a) => a.id === serviceId);
+
+  // Saved settings that need a deploy: a toast that stays until it's handled,
+  // with the deploy one click away.
+  const unapplied =
+    !!app &&
+    app.teamId === s.currentTeamId &&
+    app.pendingChanges &&
+    !activeDeploymentFor(s, app.id);
+  useEffect(() => {
+    if (!unapplied) return;
+    const id = toast({
+      tone: "warning",
+      title: "Changes not live yet",
+      description: "Redeploy to apply them.",
+      timeout: null,
+      action: {
+        label: "Redeploy",
+        onClick: () => {
+          const deployment = api.deploy(serviceId, { trigger: "config_change" });
+          void navigate({
+            href: teamPath(currentSlug(), deploymentPath(deployment)),
+          });
+        },
+      },
+    });
+    return () => dismissToast(id);
+  }, [unapplied, serviceId, navigate]);
 
   if (!app || app.teamId !== s.currentTeamId)
     return (
@@ -264,21 +291,6 @@ function AppLayout() {
         </div>
       </div>
       <div className="mt-6 space-y-4 empty:hidden">
-        {app.pendingChanges && !active ? (
-          <StatusNote
-            label="Unapplied changes"
-            tone="warning"
-            icon={<WarningIcon size={14} weight="bold" />}
-            title="Changes not live yet"
-            action={
-              <Button size="sm" onClick={deploy}>
-                Redeploy
-              </Button>
-            }
-          >
-            You changed the settings. Redeploy to apply them.
-          </StatusNote>
-        ) : null}
         {app.deleteError ? (
           <StatusNote
             label="Delete failed"
