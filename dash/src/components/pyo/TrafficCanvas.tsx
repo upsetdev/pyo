@@ -23,7 +23,7 @@ import { midIp, privateIp, tailnetIp } from "./Addresses";
 import { copyText } from "~/lib/pyo/clipboard";
 import { toast } from "~/lib/pyo/toast";
 import { FIT_PAD, Viewport } from "./canvas/Viewport";
-import { curveLR, type Dir, GraphCanvas, type GraphEdge, GraphEdges, GraphGroup, GraphNode, railTB } from "./canvas/Graph";
+import { busLR, curveLR, type Dir, GraphCanvas, type GraphEdge, GraphEdges, GraphGroup, GraphNode, railTB } from "./canvas/Graph";
 
 // A service's Traffic section: how requests reach it, and whether anything's
 // wrong, in one card.
@@ -651,7 +651,9 @@ function Canvas({ t, tail, height }: { t: ServiceTraffic; tail: Map<string, Insi
           const hot = on ? on.has(e.from) && on.has(e.to) : false;
           return [
             {
-              ...curveLR(a, b, `${e.from}>${e.to}`),
+              // Out of the server, along the gap between the columns, into
+              // the group: clear of the regions' numbers on the way.
+              ...busLR(a, b, `${e.from}>${e.to}`, "solid"),
               width: e.width,
               tone: e.tone === "bad" ? ("bad" as const) : hot ? ("hot" as const) : ("normal" as const),
               flow: e.flow,
@@ -825,7 +827,8 @@ function RegionBox({ r, b, t, cc }: { r: Region; b: Box; t: ServiceTraffic; cc: 
             <Stat label="Server errors" value={st && st.requests ? `${((st.errors / st.requests) * 100).toFixed(1)}%` : "0%"} bad={!!st && st.requests > 0 && st.errors / st.requests > 0.05} />
             <Stat label="p95" value={st && st.requests ? `${Math.round(st.p95Ms)} ms` : "—"} />
             {r.series && r.series.some((x) => x > 0) ? (
-              <span className="flex flex-col">
+              // Over the replicas, away from the lines between the columns.
+              <span className="ml-auto flex flex-col">
                 <span className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground/80">24h</span>
                 <Sparkline values={r.series} />
               </span>
