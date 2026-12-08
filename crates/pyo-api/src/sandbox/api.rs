@@ -151,12 +151,13 @@ pub(crate) async fn get_one(
 ///
 /// `machine` boots systemd as the sandbox's first process, so it can run
 /// services, Docker and Tailscale. It runs only on a sandbox server with
-/// KVM, starts slower and can't be paused.
+/// KVM, starts slower and can't be paused. It doesn't work with the
+/// `desktop` template.
 #[utoipa::path(post, path = "/sandboxes", operation_id = "createSandbox", tag = "Sandboxes",
     request_body(content = CreateSandbox),
     responses(
         (status = 201, description = "`sandbox` (as in `listSandboxes`) and `connection`: `url`, `sandboxId`, `token`, `expiresAt`, `webUrl` (on your tailnet only) and `proxied` (true for a server without Tailscale, left out otherwise).", body = Object),
-        (status = 400, description = "A size, lifetime or other value Pyo can't accept, or no `teamId` when you can use more than one team.", body = ErrorBody),
+        (status = 400, description = "A size, lifetime or other value Pyo can't accept, `machine` with the `desktop` template, or no `teamId` when you can use more than one team.", body = ErrorBody),
         (status = 403, description = "Your role, the API key's access or the team's sandbox limits don't allow it.", body = ErrorBody),
         (status = 404, description = "No such team, template, project or server.", body = ErrorBody),
         (status = 409, description = "No sandbox server can run it: none yet, none with the template, none with KVM for `isolation: vm` or `machine`, or the servers need an update.", body = ErrorBody),
