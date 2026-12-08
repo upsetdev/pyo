@@ -428,7 +428,7 @@ export function LogoTile({ icon }: { icon: Parameters<typeof BrandMark>[0]["icon
 
 /**
  * One part of the checkout: a header row (icon, title, what it's set to
- * while closed, "Optional", a problem badge) over its fields. With `onToggle` the header
+ * while closed, a problem badge) over its fields. With `onToggle` the header
  * opens and closes it.
  */
 export function Block({
@@ -436,7 +436,6 @@ export function Block({
   icon,
   title,
   description,
-  optional = false,
   error = false,
   open = true,
   onToggle,
@@ -449,7 +448,6 @@ export function Block({
   icon: ReactNode;
   title: string;
   description?: ReactNode;
-  optional?: boolean;
   error?: boolean;
   open?: boolean;
   onToggle?: () => void;
@@ -457,17 +455,11 @@ export function Block({
 }) {
   const head = (
     <>
-      <span
-        aria-hidden
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${error ? "bg-destructive/10 text-destructive" : "bg-accent text-muted-foreground"}`}
-      >
+      <span aria-hidden className={`flex w-5 shrink-0 justify-center ${error ? "text-destructive" : "text-muted-foreground"}`}>
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="truncate text-[13.5px] font-medium">{title}</span>
-          {optional && !error ? <Badge>Optional</Badge> : null}
-        </span>
+        <span className="block truncate text-[13.5px] font-medium">{title}</span>
         {/* What it's set to, only while its fields are closed: open, they say it themselves. */}
         {description && !(open && children) ? (
           <span className="block truncate text-[12.5px] text-muted-foreground">{description}</span>
