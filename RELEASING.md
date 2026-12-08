@@ -39,6 +39,8 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
    git tag v0.1.0
    git push origin v0.1.0
    ```
+8. Once the release is published, publish the SDK at the same version
+   (see [The SDK](#the-sdk)).
 
 `.github/workflows/release.yml` then checks that the tag matches `Cargo.toml`
 and that the template catalog matches pyo-templates' `main`. It runs the
@@ -144,6 +146,21 @@ as it is. The release's text can still be edited.
 Then the `site` job rebuilds pyo.dev (see
 [Install scripts on pyo.dev](#install-scripts-on-pyodev)). If it fails, run
 that job again.
+
+## The SDK
+
+`@pyodev/sandbox` ([pyo-sandbox-js](https://github.com/upsetdev/pyo-sandbox-js))
+takes Pyo's version from 0.55.0 on: its first two numbers are those of the
+Pyo it's made for. The last number is the SDK's own, so an SDK fix between
+two Pyo releases is `0.55.1`, whatever Pyo's patch releases are called.
+
+With each `X.Y.0` of Pyo, after the release is published:
+
+1. In pyo-sandbox-js, set `version` in `package.json` to `X.Y.0` and add
+   the release to `CHANGELOG.md`, also when the SDK didn't change.
+2. Commit that to `main` as `chore(release): X.Y.0`.
+3. Publish it by hand: `npm publish`. npm asks for a one-time password.
+   Publishing from a workflow isn't set up yet.
 
 ## Security patch release
 
