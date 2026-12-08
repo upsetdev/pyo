@@ -129,6 +129,9 @@ pub async fn detect(inputs: Inputs<'_>) -> CapabilityReport {
                 match test_boot(&inputs).await {
                     Ok(ms) => {
                         r.runtime = Runtime::Firecracker;
+                        // This daemon boots machine-mode sandboxes, and
+                        // its bundle's guest kernel has what k3s needs.
+                        r.machine = true;
                         r.kvm = classify_boot(ms);
                         r.boot_ms = Some(ms);
                         r.checks.push(Check {
@@ -262,6 +265,7 @@ async fn test_boot(inputs: &Inputs<'_>) -> anyhow::Result<u32> {
     let id = format!("testboot-{}", std::process::id());
     let dir = inputs.layout.vm_dir(&id);
     let m = Machine {
+        machine: false,
         id: &id,
         dir: &dir,
         rootfs: &image,
