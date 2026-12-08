@@ -4,6 +4,7 @@ import { fetchMeta } from "~/lib/pyo/backend";
 import { useQuery } from "~/lib/pyo/query";
 import {
   ArrowLeftIcon,
+  FileCodeIcon,
   TreeStructureIcon,
   BellIcon,
   CubeIcon,
@@ -852,6 +853,11 @@ function NewMenu() {
             label: "From a template",
             icon: <SquaresFourIcon size={14} />,
             href: "/templates",
+          },
+          {
+            label: "From a Compose file",
+            icon: <FileCodeIcon size={14} />,
+            href: "/deploy/new?source=compose",
           },
           ...(sandboxes && canCreateDatabase
             ? [
