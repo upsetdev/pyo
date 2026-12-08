@@ -92,6 +92,8 @@ export type Sandbox = {
   diskMib: number;
   network: "internet" | "none" | null;
   isolation: "auto" | "vm" | null;
+  /** Machine mode: it boots systemd as its first process, and can't be paused. */
+  machine?: boolean;
   labels: Record<string, string>;
   pauseWhenIdleSecs: number | null;
   /** Names only: Pyo never keeps the values. */
@@ -163,6 +165,8 @@ export type SandboxCapability = {
   memory: number;
   disk: number;
   network?: boolean;
+  /** It boots sandboxes in machine mode: Firecracker, on a daemon that knows it. */
+  machine?: boolean;
   edgeUrl?: string;
   /** The fingerprint of the certificate the edge serves. */
   edgeCert?: string;
@@ -354,6 +358,8 @@ export type CreateSandbox = {
   env?: Record<string, string>;
   network?: "internet" | "none";
   isolation?: "auto" | "vm";
+  /** Machine mode: boot systemd as its first process. */
+  machine?: boolean;
   labels?: Record<string, string>;
   projectId?: string;
 };
@@ -737,6 +743,10 @@ export const SIZES = [
   { value: "4", cpus: 4, memoryMib: 8192 },
 ] as const;
 
+/** What a new machine-mode sandbox gets from the form: the memory and
+ * disk a Pyo install needs. */
+export const MACHINE_SIZE = { memoryMib: 4096, diskMib: 20 * 1024 };
+
 export const LIFETIMES = [
   { value: "5m", label: "5 min", secs: 300 },
   { value: "30m", label: "30 min", secs: 1800 },
@@ -772,11 +782,13 @@ export function sdkSnippet(b: Omit<CreateSandbox, "teamId">) {
   if (b.server) lines.push(`  server: ${JSON.stringify(b.server)},`);
   if (b.cpus) lines.push(`  cpus: ${b.cpus},`);
   if (b.memoryMib) lines.push(`  memoryMib: ${b.memoryMib},`);
+  if (b.diskMib) lines.push(`  diskMib: ${b.diskMib},`);
   if (b.ttl) lines.push(`  ttl: ${JSON.stringify(b.ttl)},`);
   if (b.pauseWhenIdleSecs) lines.push(`  pauseWhenIdleSecs: ${b.pauseWhenIdleSecs},`);
   if (b.network) lines.push(`  network: ${JSON.stringify(b.network)},`);
   if (b.isolation && b.isolation !== "auto")
     lines.push(`  isolation: ${JSON.stringify(b.isolation)},`);
+  if (b.machine) lines.push("  machine: true,");
   if (b.env && Object.keys(b.env).length)
     lines.push(`  env: { ${Object.keys(b.env).map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: "…"`).join(", ")} },`);
   if (b.labels && Object.keys(b.labels).length)
