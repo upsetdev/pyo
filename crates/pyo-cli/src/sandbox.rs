@@ -65,8 +65,9 @@ pub enum Command {
         #[arg(long, value_parser = ["auto", "vm"])]
         isolation: Option<String>,
         /// Boot systemd as its first process, so it can run services,
-        /// Docker, k3s and Tailscale. Needs a sandbox server with KVM. A
-        /// Pyo install needs --memory 4096 and --disk 20480.
+        /// Docker, k3s and Tailscale. Needs a sandbox server with KVM, and
+        /// doesn't work with the desktop template. A Pyo install needs
+        /// --memory 4096 and --disk 20480.
         #[arg(long)]
         machine: bool,
         /// A project of the team (id), as a label.

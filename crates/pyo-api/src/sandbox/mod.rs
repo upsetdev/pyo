@@ -899,6 +899,16 @@ pub(crate) fn only_team(teams: &[String], field: &str) -> Result<String, String>
     }
 }
 
+const NO_DESKTOP_MACHINE: &str =
+    "Machine mode doesn't work with the desktop template. Use base, or a template made from it.";
+
+/// Why a template can't boot in machine mode, when it can't. The desktop
+/// starts its screen from the template's start script, which machine mode
+/// doesn't run.
+fn machine_refusal(builtin: Option<&base::Builtin>) -> Option<&'static str> {
+    (builtin.map(|b| b.id) == Some(base::DESKTOP.id)).then_some(NO_DESKTOP_MACHINE)
+}
+
 /// Creates a sandbox: checks the limits, picks a server, records it, then
 /// asks the server. Returns the sandbox and how to reach it.
 pub async fn create(s: &AppState, user: &User, req: CreateSandbox) -> ApiResult<Value> {
@@ -939,6 +949,9 @@ pub async fn create(s: &AppState, user: &User, req: CreateSandbox) -> ApiResult<
     let mut spec = SandboxSpec::new(new_sandbox_id(), &team_id, &template.server_name);
     // Pyo's own templates may want more room by default (desktop).
     let builtin = base::by_id(&template.id);
+    if req.machine && let Some(why) = machine_refusal(builtin) {
+        return Err(ApiError::bad_request(why));
+    }
     spec.cpus = req
         .cpus
         .unwrap_or(builtin.map_or(proto::DEFAULT_CPUS, |b| b.cpus));
@@ -2004,6 +2017,13 @@ mod tests {
         assert!(e.starts_with("Pass team:"), "{e}");
         let r: CreateSandbox = serde_json::from_value(json!({ "template": "node-22" })).unwrap();
         assert_eq!(r.team_id, None);
+    }
+
+    #[test]
+    fn machine_mode_refuses_the_desktop() {
+        assert!(machine_refusal(Some(&base::DESKTOP)).is_some());
+        assert!(machine_refusal(Some(&base::BASE)).is_none());
+        assert!(machine_refusal(None).is_none());
     }
 
     #[test]

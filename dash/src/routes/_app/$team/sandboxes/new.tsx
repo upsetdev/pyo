@@ -149,12 +149,14 @@ function NewSandboxForm() {
   const up = servers.filter((v) => v.enabled && v.state === "ready");
   const machineReady = up.some((v) => v.capability?.machine);
   const [pickedMachine, setMachine] = useState(false);
-  const machine = pickedMachine && machineReady;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const picked = (template && ready.some((t) => t.name === template && usable(t)) ? template : "") || defaultTemplate(ready);
   const pickedT = ready.find((t) => t.name === picked);
+  // The desktop starts its screen from its start script, which machine mode doesn't run.
+  const desktop = !!pickedT && isDesktop(pickedT);
+  const machine = pickedMachine && machineReady && !desktop;
   // The desktop needs room: smaller sizes are off, and it moves up to one.
   const need = minSize(pickedT);
   const fits = (x: (typeof SIZES)[number]) => !need || (x.cpus >= need.cpus && x.memoryMib >= need.memoryMib);
@@ -412,14 +414,16 @@ function NewSandboxForm() {
             <Switch
               checked={machine}
               onChange={pickMachine}
-              disabled={!machineReady}
+              disabled={!machineReady || desktop}
               label="Machine mode"
               description={
-                machineReady
-                  ? "Boots systemd, so it can run services, Docker, k3s and Tailscale. It starts slower."
-                  : up.some((v) => v.capability?.runtime === "firecracker")
-                    ? "Machine mode needs a newer sandbox server. Update your sandbox servers first."
-                    : "Machine mode needs a sandbox server with KVM."
+                desktop
+                  ? "Machine mode doesn't work with the desktop template."
+                  : machineReady
+                    ? "Boots systemd, so it can run services, Docker, k3s and Tailscale. It starts slower."
+                    : up.some((v) => v.capability?.runtime === "firecracker")
+                      ? "Machine mode needs a newer sandbox server. Update your sandbox servers first."
+                      : "Machine mode needs a sandbox server with KVM."
               }
             />
             <div className="border-t border-border pt-4">
