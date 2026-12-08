@@ -42,6 +42,9 @@ const PASSED: &[&str] = &[
     "LANG",
     "TERM",
 ];
+/// Debian and Ubuntu images ship this file to keep packages from starting
+/// their services while an image is built.
+const POLICY_RC_D: &str = "usr/sbin/policy-rc.d";
 
 /// Whether the kernel command line asked for machine mode.
 pub fn wanted() -> bool {
@@ -111,7 +114,19 @@ fn prepare() -> std::io::Result<()> {
     {
         write("/etc/hostname", &format!("{h}\n"))?;
     }
+    allow_service_starts(Path::new("/"))?;
     Ok(())
+}
+
+/// Lets packages start their services when they're installed, as on any
+/// machine with systemd. With the image's [`POLICY_RC_D`] in place,
+/// `apt install` enables a service (Tailscale, Docker) and leaves it
+/// stopped.
+fn allow_service_starts(root: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(root.join(POLICY_RC_D)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// A hostname systemd takes as it is: 1 to 63 lowercase letters, digits
@@ -142,6 +157,17 @@ fn symlink(target: &str, link: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// An empty directory that stands in for the sandbox's root.
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "pyo-envd-machine-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn the_unit_runs_the_server_early_and_passes_its_settings() {
         let u = unit(&[
@@ -156,6 +182,21 @@ mod tests {
         assert!(u.contains("Environment=PYO_ENVD_READY=vsock:2:1024\n"));
         assert!(u.contains("Environment=HOME=/root\n"));
         assert!(u.ends_with("WantedBy=sysinit.target\n"));
+    }
+
+    #[test]
+    fn packages_may_start_their_services() {
+        let root = temp_root("policy");
+        // An image without the file: nothing to do.
+        allow_service_starts(&root).unwrap();
+        let file = root.join("usr/sbin/policy-rc.d");
+        std::fs::create_dir_all(root.join("usr/sbin")).unwrap();
+        std::fs::write(&file, "#!/bin/sh\nexit 101\n").unwrap();
+        std::fs::write(root.join("usr/sbin/other"), "").unwrap();
+        allow_service_starts(&root).unwrap();
+        assert!(!file.exists());
+        assert!(root.join("usr/sbin/other").exists(), "only that file goes");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
