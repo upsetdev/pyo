@@ -341,6 +341,7 @@ pub async fn sandbox_views_matching<'e, E: sqlx::PgExecutor<'e>>(
                  WHERE e->>'name' = x.spec->>'template' AND coalesce(e->>'state', 'ready') = 'ready'),
             'cpus', x.spec->'cpus', 'memoryMib', x.spec->'memoryMib', 'diskMib', x.spec->'diskMib',
             'network', x.spec->'network', 'isolation', x.spec->'isolation',
+            'machine', coalesce((x.spec->>'machine')::boolean, false),
             'labels', coalesce(x.spec->'labels', '{}'),
             'pauseWhenIdleSecs', x.spec->'pauseWhenIdleSecs',
             'env', (SELECT coalesce(jsonb_agg(k ORDER BY k), '[]') FROM jsonb_object_keys(coalesce(x.spec->'env', '{}')) k),
@@ -651,6 +652,13 @@ pub struct CreateSandbox {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub isolation: Option<Isolation>,
+    /// Machine mode: the sandbox boots systemd as its first process, so it
+    /// can run services, Docker and Tailscale. It needs a sandbox server
+    /// with KVM and a template whose image has systemd. It starts slower
+    /// and can't be paused. `memoryMib` is 1024 at least when omitted. A
+    /// Pyo install needs a `memoryMib` of 4096 and a `diskMib` of 20480.
+    #[serde(default)]
+    pub machine: bool,
     #[serde(default)]
     pub labels: std::collections::BTreeMap<String, String>,
     /// A project of the team, as a label.
@@ -943,6 +951,11 @@ pub async fn create(s: &AppState, user: &User, req: CreateSandbox) -> ApiResult<
     spec.env = req.env;
     spec.network = req.network.unwrap_or_default();
     spec.isolation = req.isolation.unwrap_or_default();
+    spec.machine = req.machine;
+    // systemd doesn't fit in the default size.
+    if req.machine && req.memory_mib.is_none() {
+        spec.memory_mib = spec.memory_mib.max(proto::MACHINE_MIN_MEMORY_MIB);
+    }
     spec.labels = req.labels;
     spec.validate().map_err(ApiError::bad_request)?;
     let lim = limits::load(&mut tx, &team_id).await?;
@@ -2003,6 +2016,10 @@ mod tests {
         assert_eq!(r.network, Some(NetworkMode::None));
         assert_eq!(r.isolation, Some(Isolation::Vm));
         assert_eq!(r.name, None);
+        assert!(!r.machine, "off when left out");
+        let r: CreateSandbox =
+            serde_json::from_value(json!({ "template": "base", "machine": true })).unwrap();
+        assert!(r.machine);
         let r: CreateSandbox = serde_json::from_value(json!({ "name": "checkout tests" })).unwrap();
         assert_eq!(r.name.as_deref(), Some("checkout tests"));
         assert!(

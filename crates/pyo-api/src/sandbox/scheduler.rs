@@ -2,8 +2,9 @@
 //! latest reports. Pure, so it's tested without servers.
 //!
 //! A server qualifies when it's ready, turned on, reported recently, runs
-//! what the sandbox's `isolation` needs, has networking when the sandbox
-//! wants the internet, has its template, and has the
+//! what the sandbox's `isolation` needs, boots machine mode when the
+//! sandbox asks for it, has networking when the sandbox wants the
+//! internet, has its template, and has the
 //! memory: its headroom (available memory less the host reserve) less what
 //! Pyo placed there since the report. Of those, in order:
 //! 1. Firecracker before gVisor (`isolation: auto` tries Firecracker first);
@@ -62,6 +63,11 @@ pub enum NoServer {
     NeedsUpdate,
     /// None runs Firecracker, and `isolation: vm` needs it.
     NoVm,
+    /// None runs Firecracker, and machine mode needs it.
+    NoMachine,
+    /// The ones that run Firecracker have a daemon from before machine
+    /// mode.
+    MachineUpdate,
     /// None has networking, and the sandbox wants the internet.
     NoNetwork,
     /// None has the template yet.
@@ -83,6 +89,10 @@ impl NoServer {
             NoServer::NoVm => {
                 "No sandbox server has KVM, so isolation \"vm\" can't run. Use \"auto\".".into()
             }
+            NoServer::NoMachine => "Machine mode needs a sandbox server with KVM.".into(),
+            NoServer::MachineUpdate => {
+                "Machine mode needs a newer sandbox server. Update your sandbox servers first.".into()
+            }
             NoServer::NoNetwork => {
                 "No sandbox server has networking set up. Create the sandbox with network set to none.".into()
             }
@@ -103,6 +113,12 @@ impl NoServer {
             NoServer::NeedsUpdate => super::NEEDS_UPDATE.into(),
             NoServer::NoVm => {
                 format!("{server} has no KVM, so isolation \"vm\" can't run there.")
+            }
+            NoServer::NoMachine => {
+                format!("{server} has no KVM, so machine mode can't run there.")
+            }
+            NoServer::MachineUpdate => {
+                format!("{server} needs an update before it can run machine mode.")
             }
             NoServer::NoNetwork => {
                 format!("{server} has no networking. Pick another server, or set network to none.")
@@ -160,7 +176,7 @@ fn usable<'a>(
             NoServer::NoneUp
         });
     }
-    let isolated: Vec<&Candidate> = up
+    let mut isolated: Vec<&Candidate> = up
         .into_iter()
         .filter(|c| c.capability.allows(spec.isolation))
         .collect();
@@ -170,6 +186,22 @@ fn usable<'a>(
         } else {
             NoServer::NoneUp
         });
+    }
+    if spec.machine {
+        // Firecracker only, and a daemon that knows the field: an older
+        // one would start a plain sandbox.
+        let any_kvm = isolated
+            .iter()
+            .any(|c| c.capability.runtime == Runtime::Firecracker);
+        isolated
+            .retain(|c| c.capability.runtime == Runtime::Firecracker && c.capability.machine);
+        if isolated.is_empty() {
+            return Err(if any_kvm {
+                NoServer::MachineUpdate
+            } else {
+                NoServer::NoMachine
+            });
+        }
     }
     let networked: Vec<&Candidate> = isolated
         .into_iter()
@@ -424,6 +456,54 @@ mod tests {
             server("fc", Runtime::Firecracker, 2),
         ];
         assert_eq!(pick_id(&both, &s).unwrap(), "fc");
+    }
+
+    #[test]
+    fn machine_mode_needs_firecracker_and_a_daemon_that_knows_it() {
+        use axum::http::StatusCode;
+        let mut s = spec();
+        s.machine = true;
+        // No KVM anywhere.
+        let gv = server("gv", Runtime::Gvisor, 30);
+        assert_eq!(
+            pick_id(std::slice::from_ref(&gv), &s),
+            Err(NoServer::NoMachine)
+        );
+        // KVM, but a daemon from before machine mode.
+        let old = server("old", Runtime::Firecracker, 30);
+        assert_eq!(
+            pick_id(&[gv.clone(), old.clone()], &s),
+            Err(NoServer::MachineUpdate)
+        );
+        // The one that knows it takes it, though the others have more room.
+        let mut new = server("new", Runtime::Firecracker, 2);
+        new.capability.machine = true;
+        assert_eq!(pick_id(&[gv.clone(), old.clone(), new], &s).unwrap(), "new");
+        // A sandbox without machine mode goes where it went before.
+        assert_eq!(pick_id(&[gv.clone(), old.clone()], &spec()).unwrap(), "old");
+        // A server asked for by name says why it can't.
+        let servers = [gv, old];
+        let on = |asked: &str| {
+            place_on(&servers, "tm_one", asked, &s, "stp_node", false).unwrap_err()
+        };
+        assert_eq!(
+            on("gv"),
+            (
+                StatusCode::CONFLICT,
+                "gv-name has no KVM, so machine mode can't run there.".into()
+            )
+        );
+        assert_eq!(
+            on("old"),
+            (
+                StatusCode::CONFLICT,
+                "old-name needs an update before it can run machine mode.".into()
+            )
+        );
+        assert_eq!(
+            NoServer::NoMachine.message(),
+            "Machine mode needs a sandbox server with KVM."
+        );
     }
 
     #[test]
@@ -723,6 +803,8 @@ mod tests {
             NoServer::NoneUp,
             NoServer::NeedsUpdate,
             NoServer::NoVm,
+            NoServer::NoMachine,
+            NoServer::MachineUpdate,
             NoServer::NoNetwork,
             NoServer::NoTemplate("x".into()),
             NoServer::Full,

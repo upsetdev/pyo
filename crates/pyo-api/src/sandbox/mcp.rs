@@ -48,6 +48,7 @@ pub fn defs() -> Vec<Value> {
             "ttl": { "type": "string", "description": "How long it lives, like 30m, 1h or 7d (365d at most, and within the team's limit). none: it runs until it's deleted, when the team allows it" },
             "env": { "type": "object", "additionalProperties": { "type": "string" } },
             "network": { "type": "string", "enum": ["internet", "none"] },
+            "machine": { "type": "boolean", "description": "Machine mode: boot systemd as its first process, so it can run services, Docker, k3s and Tailscale. Needs a sandbox server with KVM. It starts slower and can't be paused. Give it a memory_mib of 4096 for a Pyo install" },
         }), &[]), "annotations": write }),
         json!({ "name": "run_code", "title": "Run code", "description": "Run a piece of code in a sandbox and wait for it: its output and exit code.", "inputSchema": schema(json!({
             "sandbox_id": sandbox,
@@ -166,6 +167,7 @@ pub async fn run(s: &AppState, user: &User, name: &str, args: &Value) -> Result<
                 ("ttl", "ttl"),
                 ("env", "env"),
                 ("network", "network"),
+                ("machine", "machine"),
             ] {
                 if !args[from].is_null() {
                     req[to] = args[from].clone();
