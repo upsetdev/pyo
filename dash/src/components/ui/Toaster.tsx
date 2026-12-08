@@ -23,11 +23,12 @@ import {
   type Toast,
   type ToastTone,
 } from "~/lib/pyo/toast";
-import { Button, ButtonLink } from "./Button";
+import { AppLink } from "./AppLink";
 
-// Toasts, bottom right. At rest the newest sits in front and up to two older
-// ones show as edges behind it; hovering or focusing the stack spreads them
-// out into a column. Escape closes the focused toast; so does a flick down.
+// Toasts, bottom centre: a dark pill in both themes, one line where the text
+// fits. At rest the newest sits in front and up to two older ones show as
+// edges behind it; hovering or focusing the stack spreads them out into a
+// column. Escape closes the focused toast; so does a flick down.
 
 /** Shown at once; older toasts wait out of sight. */
 const DEPTH = 3;
@@ -37,14 +38,25 @@ const SHRINK = 0.045;
 /** Space between spread-out cards. */
 const SPACING = 8;
 
-// Tone mark: a small tinted disc with a glyph, the card stays neutral.
-const marks: Record<ToastTone, { icon: Icon; disc: string }> = {
-  success: { icon: CheckIcon, disc: "bg-success/15 text-success" },
-  error: { icon: ExclamationMarkIcon, disc: "bg-destructive/15 text-destructive" },
-  warning: { icon: WarningIcon, disc: "bg-warning/15 text-warning" },
-  info: { icon: InfoIcon, disc: "bg-info/15 text-info" },
-  loading: { icon: CircleNotchIcon, disc: "bg-primary/12 text-primary" },
+/** The widest a pill gets. Longer text wraps. */
+const WIDEST = "min(520px, calc(100vw - 2rem))";
+
+// Tone mark: a glyph in the tone's colour, the pill stays neutral. The pill
+// is dark in both themes, so these are the dark theme's tones.
+const marks: Record<ToastTone, { icon: Icon; color: string }> = {
+  success: { icon: CheckIcon, color: "text-[hsl(152_60%_48%)]" },
+  error: { icon: ExclamationMarkIcon, color: "text-[hsl(0_75%_62%)]" },
+  warning: { icon: WarningIcon, color: "text-[hsl(38_92%_56%)]" },
+  info: { icon: InfoIcon, color: "text-[hsl(222_100%_70%)]" },
+  loading: { icon: CircleNotchIcon, color: "text-white/80" },
 };
+
+type Size = { w: number; h: number };
+
+/** A title ends its sentence before the description follows on the same line. */
+function sentence(title: string) {
+  return /[.!?…:]$/.test(title) ? title : `${title}.`;
+}
 
 function spoken(t: Toast | undefined) {
   return t ? [t.title, t.description].filter(Boolean).join(". ") : "";
@@ -54,7 +66,7 @@ export function Toaster() {
   const toasts = useToasts();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [sizes, setSizes] = useState<Record<number, number>>({});
+  const [sizes, setSizes] = useState<Record<number, Size>>({});
   const stack = useRef<HTMLOListElement>(null);
 
   const shown = toasts.filter((t) => !t.leaving);
@@ -76,8 +88,9 @@ export function Toaster() {
     if (!shown.length) setHovered(false);
   }, [shown.length]);
 
-  const size = (id: number) => sizes[id] ?? 0;
+  const size = (id: number) => sizes[id]?.h ?? 0;
   const frontSize = size(shown[0]?.id);
+  const frontWidth = sizes[shown[0]?.id]?.w ?? 0;
   // Bottom edge to each card's bottom when spread out.
   const lift: Record<number, number> = {};
   let acc = 0;
@@ -87,8 +100,10 @@ export function Toaster() {
   }
 
   const report = useCallback(
-    (id: number, h: number) =>
-      setSizes((s) => (s[id] === h ? s : { ...s, [id]: h })),
+    (id: number, w: number, h: number) =>
+      setSizes((s) =>
+        s[id]?.w === w && s[id]?.h === h ? s : { ...s, [id]: { w, h } },
+      ),
     [],
   );
 
@@ -105,7 +120,8 @@ export function Toaster() {
   return (
     <section
       aria-label="Notifications"
-      className="pointer-events-none fixed bottom-4 right-4 z-[60] w-[min(360px,calc(100vw-2rem))]"
+      className="pointer-events-none fixed inset-x-0 bottom-4 z-[60] mx-auto"
+      style={{ width: WIDEST }}
     >
       <ol
         ref={stack}
@@ -128,6 +144,7 @@ export function Toaster() {
               spread={spread}
               lift={lift[t.id] ?? 0}
               frontSize={frontSize}
+              frontWidth={frontWidth}
               onSize={report}
               onEscape={closeAndMoveOn}
             />
@@ -150,6 +167,7 @@ function ToastCard({
   spread,
   lift,
   frontSize,
+  frontWidth,
   onSize,
   onEscape,
 }: {
@@ -159,13 +177,14 @@ function ToastCard({
   spread: boolean;
   lift: number;
   frontSize: number;
-  onSize: (id: number, height: number) => void;
+  frontWidth: number;
+  onSize: (id: number, width: number, height: number) => void;
   onEscape: (id: number) => void;
 }) {
   const item = useRef<HTMLLIElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [arriving, setArriving] = useState(true);
-  const [height, setHeight] = useState<number>();
+  const [size, setSize] = useState<Size>();
   const settled = useRef({ y: 0, scale: 1, z: 0 });
   const grab = useRef<{ y0: number; t0: number; dy: number } | null>(null);
 
@@ -179,8 +198,10 @@ function ToastCard({
     const el = body.current;
     if (!el) return;
     const measure = () => {
-      setHeight(el.offsetHeight);
-      onSize(t.id, el.offsetHeight);
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      setSize((s) => (s?.w === w && s.h === h ? s : { w, h }));
+      onSize(t.id, w, h);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -242,7 +263,7 @@ function ToastCard({
     else setDrag(0);
   };
 
-  const { icon: Mark, disc } = marks[t.tone];
+  const { icon: Mark, color } = marks[t.tone];
 
   return (
     <li
@@ -267,67 +288,79 @@ function ToastCard({
           opacity,
         } as CSSProperties
       }
-      className={`absolute inset-x-0 bottom-0 origin-bottom touch-pan-x select-none [transform:translate3d(0,calc(var(--y)+var(--drag,0px)),0)_scale(var(--scale))] data-[dragging]:transition-none! motion-reduce:transform-none! motion-reduce:[transition:opacity_120ms_linear]! ${motion} ${
-        t.leaving || buried ? "pointer-events-none" : "pointer-events-auto"
-      } after:absolute after:inset-x-0 after:bottom-full after:h-2`}
+      className={`pointer-events-none absolute inset-x-0 bottom-0 flex origin-bottom touch-pan-x select-none justify-center [transform:translate3d(0,calc(var(--y)+var(--drag,0px)),0)_scale(var(--scale))] data-[dragging]:transition-none! motion-reduce:transform-none! motion-reduce:[transition:opacity_120ms_linear]! ${motion}`}
     >
+      {/* Only the pill takes the pointer: the page beside it stays clickable.
+          The strip above it joins the pills when they're spread out. */}
       <div
-        className="overflow-hidden rounded-[14px] border border-border-strong bg-popover text-foreground shadow-pop transition-[height] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
-        // Cards behind are cut to the front card's height: only an edge shows.
-        style={{
-          height:
-            height === undefined
-              ? undefined
-              : (behind && frontSize ? frontSize : height) + 2,
-        }}
+        className={`relative after:absolute after:inset-x-0 after:bottom-full after:h-2 ${
+          t.leaving || buried ? "pointer-events-none" : "pointer-events-auto"
+        }`}
       >
         <div
-          ref={body}
-          className={`group/toast flex items-start gap-3 py-3 pl-3 pr-2.5 transition-opacity duration-200 ${
-            behind ? "opacity-0" : ""
-          }`}
+          className="overflow-hidden rounded-[18px] bg-[#171717] text-white shadow-[0_6px_24px_rgb(0_0_0/0.25)] ring-1 ring-white/10 transition-[height,width] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+          // Pills behind are cut to the front pill's size: only an edge shows.
+          style={
+            size
+              ? {
+                  width: behind && frontWidth ? frontWidth : size.w,
+                  height: behind && frontSize ? frontSize : size.h,
+                }
+              : undefined
+          }
         >
-          <span
-            aria-hidden="true"
-            className={`flex size-6 shrink-0 items-center justify-center rounded-full -my-0.5 ${disc}`}
+          <div
+            ref={body}
+            style={{ maxWidth: WIDEST }}
+            className={`flex min-h-9 w-max items-center gap-2 py-[5px] pl-3.5 pr-[5px] transition-opacity duration-200 ${
+              behind ? "opacity-0" : ""
+            }`}
           >
             <Mark
-              size={13}
+              aria-hidden="true"
+              size={14}
               weight="bold"
-              className={
+              className={`shrink-0 ${color} ${
                 t.tone === "loading"
                   ? "animate-spin motion-reduce:animate-none"
                   : ""
-              }
+              }`}
             />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium leading-5 text-foreground">
-              {t.title}
+            <p
+              title={t.description}
+              className="line-clamp-3 min-w-0 break-words py-0.5 text-[12.5px] font-medium leading-[18px] text-white"
+            >
+              {t.description ? (
+                <>
+                  {sentence(t.title)}{" "}
+                  <span className="font-normal text-white/70">
+                    {t.description}
+                  </span>
+                </>
+              ) : (
+                t.title
+              )}
             </p>
-            {t.description ? (
-              <p
-                title={t.description}
-                className="mt-0.5 line-clamp-2 break-words text-[12px] leading-[18px] text-muted-foreground"
-              >
-                {t.description}
-              </p>
-            ) : null}
+            {t.action ? <ToastAction toast={t} /> : null}
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => dismissToast(t.id)}
+              className={`flex size-[26px] shrink-0 items-center justify-center rounded-full text-white/55 transition-[background-color,color] duration-150 hover:bg-white/10 hover:text-white ${FOCUS} ${
+                t.action ? "" : "-ml-1"
+              }`}
+            >
+              <XIcon size={12} weight="bold" />
+            </button>
           </div>
-          {t.action ? <ToastAction toast={t} /> : null}
-          <button
-            type="button"
-            aria-label="Dismiss"
-            onClick={() => dismissToast(t.id)}
-            className="-my-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/toast:opacity-100 group-focus-within/toast:opacity-100 [@media(hover:none)]:opacity-100"
-          >
-            <XIcon size={12} weight="bold" />
-          </button>
         </div>
       </div>
     </li>
   );
 }
+
+const FOCUS =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80";
 
 function ToastAction({ toast: t }: { toast: Toast }) {
   const { label, href, onClick } = t.action!;
@@ -335,13 +368,15 @@ function ToastAction({ toast: t }: { toast: Toast }) {
     onClick?.();
     dismissToast(t.id);
   };
+  // The demo note's button: white on the dark pill.
+  const look = `ml-1 inline-flex h-[26px] shrink-0 items-center whitespace-nowrap rounded-full bg-white px-[11px] text-[12.5px] font-semibold text-[#111] transition-colors duration-150 hover:bg-white/85 active:bg-white/75 ${FOCUS} focus-visible:ring-offset-2 focus-visible:ring-offset-[#171717]`;
   return href ? (
-    <ButtonLink href={href} variant="secondary" size="xs" className="-my-1" onClick={go}>
+    <AppLink href={href} className={look} onClick={go}>
       {label}
-    </ButtonLink>
+    </AppLink>
   ) : (
-    <Button variant="secondary" size="xs" className="-my-1" onClick={go}>
+    <button type="button" className={look} onClick={go}>
       {label}
-    </Button>
+    </button>
   );
 }
