@@ -108,7 +108,6 @@ fn prepare() -> std::io::Result<()> {
     // Each sandbox gets its own machine id: systemd makes one when the
     // file is empty. A template's would be the same in all of them.
     write("/etc/machine-id", "")?;
-    link_dbus_machine_id(Path::new("/"))?;
     // Its hostname, which systemd reads from here (k3s names its node by it).
     let hostname = std::env::var("PYO_ENVD_HOSTNAME")
         .ok()
@@ -116,8 +115,18 @@ fn prepare() -> std::io::Result<()> {
     if let Some(h) = &hostname {
         write("/etc/hostname", &format!("{h}\n"))?;
     }
-    write_hosts(Path::new("/"), hostname.as_deref())?;
-    allow_service_starts(Path::new("/"))?;
+    // These three make the machine easier to use. One that fails is logged
+    // and passed over, so it can't keep systemd from starting.
+    let root = Path::new("/");
+    for (what, done) in [
+        ("link the D-Bus machine id", link_dbus_machine_id(root)),
+        ("write /etc/hosts", write_hosts(root, hostname.as_deref())),
+        ("let packages start their services", allow_service_starts(root)),
+    ] {
+        if let Err(e) = done {
+            eprintln!("pyo-envd: machine mode can't {what}: {e}");
+        }
+    }
     Ok(())
 }
 
