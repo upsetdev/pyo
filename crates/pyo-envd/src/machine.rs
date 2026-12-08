@@ -108,6 +108,7 @@ fn prepare() -> std::io::Result<()> {
     // Each sandbox gets its own machine id: systemd makes one when the
     // file is empty. A template's would be the same in all of them.
     write("/etc/machine-id", "")?;
+    link_dbus_machine_id(Path::new("/"))?;
     // Its hostname, which systemd reads from here (k3s names its node by it).
     let hostname = std::env::var("PYO_ENVD_HOSTNAME")
         .ok()
@@ -118,6 +119,21 @@ fn prepare() -> std::io::Result<()> {
     write_hosts(Path::new("/"), hostname.as_deref())?;
     allow_service_starts(Path::new("/"))?;
     Ok(())
+}
+
+/// D-Bus keeps a machine id of its own. An image that installed dbus in
+/// a Docker build has it as a file, the same in every sandbox. It becomes
+/// a link to `/etc/machine-id`, as on an installed Debian. A link or no
+/// file at all is left alone.
+fn link_dbus_machine_id(root: &Path) -> std::io::Result<()> {
+    let path = root.join("var/lib/dbus/machine-id");
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => {
+            std::fs::remove_file(&path)?;
+            std::os::unix::fs::symlink("/etc/machine-id", &path)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// `/etc/hosts` as Debian writes it: localhost, and the machine's own name
@@ -249,6 +265,32 @@ mod tests {
         );
         // Without a name, localhost only.
         assert_eq!(hosts(None), "127.0.0.1 localhost\n::1 localhost\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dbus_takes_the_machines_own_id() {
+        let root = temp_root("dbus");
+        let file = root.join("var/lib/dbus/machine-id");
+        // Missing: left alone.
+        link_dbus_machine_id(&root).unwrap();
+        assert!(std::fs::symlink_metadata(&file).is_err());
+        // An id from the image's build: replaced by a link.
+        std::fs::create_dir_all(root.join("var/lib/dbus")).unwrap();
+        std::fs::write(&file, "0123456789abcdef0123456789abcdef\n").unwrap();
+        link_dbus_machine_id(&root).unwrap();
+        assert_eq!(
+            std::fs::read_link(&file).unwrap(),
+            std::path::PathBuf::from("/etc/machine-id")
+        );
+        // Already a link: left as it is.
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink("../../../etc/machine-id", &file).unwrap();
+        link_dbus_machine_id(&root).unwrap();
+        assert_eq!(
+            std::fs::read_link(&file).unwrap(),
+            std::path::PathBuf::from("../../../etc/machine-id")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
