@@ -109,13 +109,40 @@ fn prepare() -> std::io::Result<()> {
     // file is empty. A template's would be the same in all of them.
     write("/etc/machine-id", "")?;
     // Its hostname, which systemd reads from here (k3s names its node by it).
-    if let Ok(h) = std::env::var("PYO_ENVD_HOSTNAME")
-        && valid_hostname(&h)
-    {
+    let hostname = std::env::var("PYO_ENVD_HOSTNAME")
+        .ok()
+        .filter(|h| valid_hostname(h));
+    if let Some(h) = &hostname {
         write("/etc/hostname", &format!("{h}\n"))?;
     }
+    write_hosts(Path::new("/"), hostname.as_deref())?;
     allow_service_starts(Path::new("/"))?;
     Ok(())
+}
+
+/// `/etc/hosts` as Debian writes it: localhost, and the machine's own name
+/// on 127.0.1.1, so the name resolves without asking a resolver.
+fn hosts(hostname: Option<&str>) -> String {
+    let mut h = String::from("127.0.0.1 localhost\n");
+    if let Some(name) = hostname {
+        h.push_str(&format!("127.0.1.1 {name}\n"));
+    }
+    h.push_str("::1 localhost\n");
+    h
+}
+
+/// Writes `/etc/hosts` when the image has none or an empty one, as an
+/// image built with Docker does. Without it `sudo` warns that it can't
+/// resolve the host. A template's own file is kept.
+fn write_hosts(root: &Path, hostname: Option<&str>) -> std::io::Result<()> {
+    let path = root.join("etc/hosts");
+    match std::fs::read(&path) {
+        Ok(b) if !b.trim_ascii().is_empty() => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::write(&path, hosts(hostname))
 }
 
 /// Lets packages start their services when they're installed, as on any
@@ -196,6 +223,32 @@ mod tests {
         allow_service_starts(&root).unwrap();
         assert!(!file.exists());
         assert!(root.join("usr/sbin/other").exists(), "only that file goes");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_machine_resolves_its_own_name() {
+        let root = temp_root("hosts");
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        let file = root.join("etc/hosts");
+        let name = "sbx-a7k5otqkd5c6";
+        let want = "127.0.0.1 localhost\n127.0.1.1 sbx-a7k5otqkd5c6\n::1 localhost\n";
+        // Missing: written.
+        write_hosts(&root, Some(name)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), want);
+        // Empty, as Docker leaves it in an image: written.
+        std::fs::write(&file, "\n").unwrap();
+        write_hosts(&root, Some(name)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), want);
+        // A template's own: kept.
+        std::fs::write(&file, "127.0.0.1 localhost mine\n").unwrap();
+        write_hosts(&root, Some(name)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "127.0.0.1 localhost mine\n"
+        );
+        // Without a name, localhost only.
+        assert_eq!(hosts(None), "127.0.0.1 localhost\n::1 localhost\n");
         let _ = std::fs::remove_dir_all(&root);
     }
 
