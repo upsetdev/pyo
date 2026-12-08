@@ -1,0 +1,171 @@
+//! Machine mode: after the usual setup, PID 1 hands over to systemd.
+//!
+//! The daemon asks for it with `PYO_ENVD_MACHINE=1` on the kernel command
+//! line. PID 1 mounts the writable root as always ([`crate::init`]), then
+//! writes a unit that runs the server (`pyo-envd serve`) into it, turns
+//! off what would fight envd over the network or the console, and execs
+//! systemd. systemd keeps PID 1 and starts the server like any service, so
+//! the terminal, exec, files and ports work as before, and the sandbox can
+//! run what needs systemd: Docker, k3s, Tailscale.
+//!
+//! Everything it writes goes to the sandbox's own writable layer. The
+//! template stays as it is.
+
+use std::ffi::CString;
+use std::path::Path;
+
+/// systemd, where Ubuntu and Debian have it.
+pub const SYSTEMD: &str = "/lib/systemd/systemd";
+const UNIT: &str = "/etc/systemd/system/pyo-envd.service";
+const WANTS: &str = "/etc/systemd/system/sysinit.target.wants/pyo-envd.service";
+/// envd sets the address, the route and resolv.conf, and the daemon
+/// talks to it over vsock, not a console. These would undo or wait on that.
+const MASKED: &[&str] = &[
+    "systemd-networkd.service",
+    "systemd-networkd.socket",
+    "systemd-networkd-wait-online.service",
+    "systemd-resolved.service",
+    "serial-getty@ttyS0.service",
+    "getty@tty1.service",
+];
+/// Under `/var/lib`: where container runtimes keep their layers. On the
+/// scratch disk in machine mode (see `init::container_storage`).
+pub const CONTAINER_DIRS: &[&str] = &["rancher", "docker", "containerd", "kubelet"];
+/// What the server's unit gets from PID 1: the settings the server reads,
+/// and the environment commands run with ([`crate::init`] sets it), which
+/// systemd would leave out.
+const PASSED: &[&str] = &[
+    "PYO_ENVD_LISTEN",
+    "PYO_ENVD_READY",
+    "PATH",
+    "HOME",
+    "LANG",
+    "TERM",
+];
+
+/// Whether the kernel command line asked for machine mode.
+pub fn wanted() -> bool {
+    std::env::var("PYO_ENVD_MACHINE").is_ok_and(|v| v == "1")
+}
+
+/// The server's unit. It starts early and outside the default ordering, so
+/// the daemon hears from it as soon as it would without systemd. Stopping
+/// or restarting it leaves the commands it started running.
+pub fn unit(env: &[(String, String)]) -> String {
+    let mut u = String::from(
+        "[Unit]\n\
+         Description=Pyo sandbox agent\n\
+         DefaultDependencies=no\n\
+         After=local-fs.target\n\
+         \n\
+         [Service]\n\
+         ExecStart=/sbin/pyo-envd serve\n\
+         Restart=always\n\
+         RestartSec=100ms\n\
+         KillMode=process\n",
+    );
+    for (k, v) in env {
+        u.push_str(&format!("Environment={k}={v}\n"));
+    }
+    u.push_str("\n[Install]\nWantedBy=sysinit.target\n");
+    u
+}
+
+/// Hands PID 1 to systemd. Returns only when it can't, after saying why:
+/// then PID 1 goes on as in a sandbox without machine mode.
+pub fn hand_over() {
+    if !Path::new(SYSTEMD).is_file() {
+        eprintln!("pyo-envd: machine mode needs systemd at {SYSTEMD}, which this template doesn't have");
+        return;
+    }
+    if let Err(e) = prepare() {
+        eprintln!("pyo-envd: can't prepare machine mode: {e}");
+        return;
+    }
+    let path = CString::new(SYSTEMD).expect("no NUL");
+    let argv = [path.as_ptr(), std::ptr::null()];
+    // SAFETY: a NUL-terminated argv of valid C strings.
+    unsafe { libc::execv(path.as_ptr(), argv.as_ptr()) };
+    eprintln!(
+        "pyo-envd: can't start systemd: {}",
+        std::io::Error::last_os_error()
+    );
+}
+
+fn prepare() -> std::io::Result<()> {
+    let env: Vec<(String, String)> = PASSED
+        .iter()
+        .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+        .collect();
+    write(UNIT, &unit(&env))?;
+    symlink(UNIT, WANTS)?;
+    for m in MASKED {
+        symlink("/dev/null", &format!("/etc/systemd/system/{m}"))?;
+    }
+    // Each sandbox gets its own machine id: systemd makes one when the
+    // file is empty. A template's would be the same in all of them.
+    write("/etc/machine-id", "")?;
+    // Its hostname, which systemd reads from here (k3s names its node by it).
+    if let Ok(h) = std::env::var("PYO_ENVD_HOSTNAME")
+        && valid_hostname(&h)
+    {
+        write("/etc/hostname", &format!("{h}\n"))?;
+    }
+    Ok(())
+}
+
+/// A hostname systemd takes as it is: 1 to 63 lowercase letters, digits
+/// and dashes, not starting or ending with a dash.
+pub fn valid_hostname(h: &str) -> bool {
+    (1..=63).contains(&h.len())
+        && !h.starts_with('-')
+        && !h.ends_with('-')
+        && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn write(path: &str, body: &str) -> std::io::Result<()> {
+    if let Some(dir) = Path::new(path).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, body)
+}
+
+fn symlink(target: &str, link: &str) -> std::io::Result<()> {
+    if let Some(dir) = Path::new(link).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let _ = std::fs::remove_file(link);
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unit_runs_the_server_early_and_passes_its_settings() {
+        let u = unit(&[
+            ("PYO_ENVD_LISTEN".into(), "vsock:52".into()),
+            ("PYO_ENVD_READY".into(), "vsock:2:1024".into()),
+            ("HOME".into(), "/root".into()),
+        ]);
+        assert!(u.contains("ExecStart=/sbin/pyo-envd serve\n"));
+        assert!(u.contains("DefaultDependencies=no\n"));
+        assert!(u.contains("KillMode=process\n"));
+        assert!(u.contains("Environment=PYO_ENVD_LISTEN=vsock:52\n"));
+        assert!(u.contains("Environment=PYO_ENVD_READY=vsock:2:1024\n"));
+        assert!(u.contains("Environment=HOME=/root\n"));
+        assert!(u.ends_with("WantedBy=sysinit.target\n"));
+    }
+
+    #[test]
+    fn hostnames() {
+        assert!(valid_hostname("sbx-a7k5otqkd5c6"));
+        assert!(!valid_hostname(""));
+        assert!(!valid_hostname("-a"));
+        assert!(!valid_hostname("a-"));
+        assert!(!valid_hostname("Sbx"));
+        assert!(!valid_hostname("a.b"));
+        assert!(!valid_hostname(&"a".repeat(64)));
+    }
+}
