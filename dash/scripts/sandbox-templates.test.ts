@@ -111,6 +111,12 @@ test("a server is offered with its room, or why it can't take the sandbox", () =
   const offline = { ...ok, capability: { runtime: "gvisor", network: false } };
   expect(serverRefusal(offline, 512, "internet")).toBe("No networking");
   expect(serverRefusal(offline, 512, "none")).toBe("");
+  // Machine mode: Firecracker, on a daemon that knows it.
+  expect(serverRefusal(ok, 2048, "internet", true)).toBe("Needs an update");
+  expect(serverRefusal(offline, 512, "none", true)).toBe("No KVM");
+  const machine = { ...ok, capability: { ...ok.capability, machine: true } };
+  expect(serverRefusal(machine, 2048, "internet", true)).toBe("");
+  expect(serverRefusal(machine, 8192, "internet", true)).toBe("No room");
 });
 
 const desktop = {

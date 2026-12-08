@@ -448,7 +448,8 @@ function SandboxTable({
                             : {
                                 label: "Pause",
                                 icon: <PauseIcon size={14} />,
-                                disabled: x.state !== "running",
+                                // Machine mode can't be paused.
+                                disabled: x.state !== "running" || !!x.machine,
                                 onSelect: () => void act("pause", x),
                               },
                           {

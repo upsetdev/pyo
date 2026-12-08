@@ -166,7 +166,7 @@ function SandboxPage() {
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run("resume")}>
                   <PlayIcon size={13} /> Resume
                 </Button>
-              ) : (
+              ) : x.machine ? null : (
                 <Button size="sm" variant="secondary" disabled={busy || x.state !== "running"} onClick={() => void run("pause")}>
                   <PauseIcon size={13} /> Pause
                 </Button>
@@ -368,6 +368,7 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
             ["Disk", `${+(x.diskMib / 1024).toFixed(1)} GB`],
             ["Network", x.network === "internet" ? "Internet" : "No network"],
             ["Pause when idle", x.pauseWhenIdleSecs ? `After ${Math.round(x.pauseWhenIdleSecs / 60)} min` : "Off"],
+            ...(x.machine ? ([["Machine mode", "On"]] as [string, string][]) : []),
             ["Created", `${dateTime(x.createdAt)}${x.createdBy ? ` by ${x.createdBy}` : ""}`],
             ...(project ? ([["Project", project.name]] as [string, string][]) : []),
           ]}

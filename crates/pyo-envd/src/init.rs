@@ -66,6 +66,9 @@ pub fn setup() {
         "mode=0755",
     );
     if root != "/" {
+        if crate::machine::wanted() {
+            container_storage(&root);
+        }
         switch_root(&root);
     }
     // SAFETY: the setters run before any other thread starts.
@@ -104,6 +107,20 @@ fn writable_root() -> Option<String> {
     }
     let opts = format!("lowerdir=/,upperdir={upper},workdir={work}");
     mount("overlay", &root, "overlay", 0, &opts).then_some(root)
+}
+
+/// Machine mode: container runtimes keep their layers on the scratch disk
+/// itself, bound over their usual places. overlayfs can't stack on the
+/// overlay root, so k3s and Docker would fail there. The template has
+/// nothing in those places, so nothing is hidden.
+fn container_storage(root: &str) {
+    let scratch = root.trim_end_matches("/root");
+    for d in crate::machine::CONTAINER_DIRS {
+        let src = format!("{scratch}/var-lib/{d}");
+        let dst = format!("{}/var/lib/{d}", root.trim_end_matches('/'));
+        let _ = std::fs::create_dir_all(&src);
+        mount(&src, &dst, "", libc::MS_BIND, "");
+    }
 }
 
 /// Moves `root` to `/` and chroots into it, like switch_root.
