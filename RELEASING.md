@@ -159,7 +159,8 @@ With each `X.Y.0` of Pyo, after the release is published:
 1. In pyo-sandbox-js, set `version` in `package.json` to `X.Y.0` and add
    the release to `CHANGELOG.md`, also when the SDK didn't change.
 2. Commit that to `main` as `chore(release): X.Y.0`.
-3. Publish it by hand: `npm publish`. npm asks for a one-time password.
+3. Publish it by hand: `bun publish`. npm's registry asks for a one-time
+   password.
    Publishing from a workflow isn't set up yet.
 
 ## Security patch release
