@@ -159,10 +159,6 @@ function Onboarding() {
               builderStep
               initialKind={search.source === "image" ? "image" : "git"}
               focusImport
-              onKind={(source) =>
-                source !== "compose" &&
-                void navigate({ search: { source }, replace: true })
-              }
               onImport={(p) =>
                 void navigate({
                   search:

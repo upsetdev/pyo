@@ -40,12 +40,31 @@ export function TemplateCard({
   onSelect,
   onPreview,
   action = "Deploy",
+  compact = false,
 }: {
   t: Template;
   onSelect: (t: Template) => void;
   onPreview?: (t: Template) => void;
   action?: string;
+  /** A small tile: the logo, the name and the category. */
+  compact?: boolean;
 }) {
+  if (compact)
+    return (
+      <article className={`group relative flex items-center gap-3 rounded-xl border border-frame-border bg-muted p-3 ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
+        <button
+          type="button"
+          onClick={() => onSelect(t)}
+          aria-label={`${action} ${t.name}`}
+          className="absolute inset-0 rounded-xl focus:outline-none"
+        />
+        <TemplateLogo template={t} />
+        <div className="min-w-0">
+          <h3 className="truncate text-[13.5px] font-semibold">{t.name}</h3>
+          <p className="truncate text-[12px] text-muted-foreground">{categoryLabel(t.category)}</p>
+        </div>
+      </article>
+    );
   return (
     <article className={`group relative flex flex-col rounded-xl border border-frame-border bg-muted p-5 min-h-[150px] ${CARD_HOVER} has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-primary/40`}>
       {/* The whole card is the target; the Details button sits above it. */}
@@ -193,7 +212,7 @@ export function TemplateGallery({
       <section aria-label="Templates">
         {shown.length ? (
           <div
-            className={`grid sm:grid-cols-2 ${simple ? "gap-1.5" : "gap-3 xl:grid-cols-3"}`}
+            className={`grid ${simple ? "grid-cols-2 gap-1.5 sm:grid-cols-3" : "gap-3 sm:grid-cols-2 xl:grid-cols-3"}`}
           >
             {shown.map((t) => (
               <TemplateCard
@@ -202,6 +221,7 @@ export function TemplateGallery({
                 onSelect={onSelect}
                 onPreview={previews ? setPreview : undefined}
                 action={action}
+                compact={simple}
               />
             ))}
           </div>
@@ -219,7 +239,7 @@ export function TemplateGallery({
             onClick={() => setExpanded(true)}
             className="mt-1.5 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl text-[13px] font-medium text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground"
           >
-            Show all {filtered.length} templates
+            Show all templates
             <CaretDownIcon size={12} weight="bold" />
           </button>
         ) : null}
@@ -241,7 +261,7 @@ export function TemplateGallery({
   );
 }
 
-const SIMPLE_LIMIT = 8;
+const SIMPLE_LIMIT = 9;
 
 const CATEGORY_ICON: Record<TemplateCategory, Icon> = {
   databases: DatabaseIcon,
