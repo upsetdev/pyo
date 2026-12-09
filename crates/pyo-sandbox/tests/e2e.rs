@@ -1463,5 +1463,79 @@ async fn boots_real_microvms() {
         "Firecracker processes are left"
     );
 
+    // ── An update brings another envd, and templates get it ──
+    let exec = |cmd: &str| -> pyo_proto::sandbox::ExecRequest {
+        serde_json::from_value(serde_json::json!({ "cmd": cmd })).unwrap()
+    };
+    let before = spec(30);
+    let st = mgr.create(before.clone()).await.unwrap();
+    assert!(st.from_snapshot);
+    mgr.exec(&before.id, &exec("echo kept > /root/kept"))
+        .await
+        .unwrap();
+    mgr.pause(&before.id).await.unwrap();
+    // Trailing bytes keep it a working program, but not the same file.
+    let newer = run.join("pyo-envd-newer");
+    let mut newer_bytes = std::fs::read(&envd).unwrap();
+    newer_bytes.extend_from_slice(b"newer envd");
+    std::fs::write(&newer, &newer_bytes).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&newer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let updated = Arc::new(Manager::new(
+        Config {
+            envd: newer.clone(),
+            ..cfg.clone()
+        },
+        layout.clone(),
+        fc.clone(),
+        mgr.capability(),
+    ));
+    updated.adopt().await;
+    let t = Instant::now();
+    updated.refresh_envd().await;
+    note("envd_refresh_ms", (t.elapsed().as_millis() as u64).into());
+    let disk = layout.template_rootfs("busybox");
+    assert_eq!(
+        pyo_sandbox::rootfs::envd_in(&disk, &run.join("envd-dump")).unwrap(),
+        Some(newer_bytes.clone())
+    );
+    let busybox = updated.template_report("busybox").unwrap();
+    assert!(
+        busybox.has_snapshot(NetworkMode::None, 1, 256, 256),
+        "made again after the envd changed: {busybox:?}"
+    );
+    // A new sandbox starts from the new snapshot and runs the new envd.
+    let after = spec(31);
+    let st = updated.create(after.clone()).await.unwrap();
+    assert!(st.from_snapshot);
+    let r = updated
+        .exec(
+            &after.id,
+            &exec("cmp /sbin/pyo-envd /proc/1/exe && tail -c 10 /sbin/pyo-envd"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.stdout, "newer envd", "{r:?}");
+    // The paused one resumes on the disk it was paused with.
+    updated.resume(&before.id).await.unwrap();
+    let r = updated
+        .exec(
+            &before.id,
+            &exec("cat /root/kept; tail -c 10 /sbin/pyo-envd | grep -c newer"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.stdout, "kept\n0\n", "{r:?}");
+    // Nothing changes when the envd is the same.
+    let t = Instant::now();
+    updated.refresh_envd().await;
+    note(
+        "envd_refresh_unchanged_ms",
+        (t.elapsed().as_millis() as u64).into(),
+    );
+    updated.delete_all().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(vms_under(&run), Vec::<u32>::new());
+
     println!("e2e summary: {}", serde_json::Value::Object(summary));
 }

@@ -294,6 +294,24 @@ impl Gvisor {
         Ok(dir)
     }
 
+    /// Lets go of a template's disk after it was replaced, so the next
+    /// sandbox mounts the new one. Sandboxes on the old one keep it: a lazy
+    /// unmount only takes the mount out of sight.
+    pub async fn release_template_root(&self, rootfs: &Path) {
+        let Some(dir) = rootfs.parent().map(|d| d.join("root")) else {
+            return;
+        };
+        let _turn = self.mounting.lock().await;
+        if is_mount(&dir) {
+            let _ = Command::new("umount")
+                .arg("-l")
+                .arg(&dir)
+                .stdin(Stdio::null())
+                .output()
+                .await;
+        }
+    }
+
     /// The root and the files runsc reads: the writable layer on its own
     /// disk, the overlay, `resolv.conf` and `config.json`. Done again
     /// after a reboot, for a paused sandbox.

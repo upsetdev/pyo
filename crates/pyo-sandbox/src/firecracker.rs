@@ -309,7 +309,13 @@ impl Firecracker {
     async fn prepare(&self, m: &Machine<'_>, with_kernel: bool) -> anyhow::Result<()> {
         tokio::fs::create_dir_all(m.dir).await?;
         let dev = self.jailer.is_none();
-        storage::link(m.rootfs, &m.dir.join(ROOTFS), dev)?;
+        // A resume keeps the disk it was paused with: the template's may
+        // have been replaced since (`refresh_envd`), and the paused memory
+        // holds the old one's files.
+        let root = m.dir.join(ROOTFS);
+        if std::fs::symlink_metadata(&root).is_err() {
+            storage::link(m.rootfs, &root, dev)?;
+        }
         if with_kernel {
             storage::link(&self.kernel, &m.dir.join(KERNEL), dev)?;
         }

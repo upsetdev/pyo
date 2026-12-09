@@ -148,6 +148,9 @@ pub struct Manager {
     pub(crate) build_gate: tokio::sync::Semaphore,
     /// Starting a build: two asks at once start one.
     pub(crate) starting: StdMutex<()>,
+    /// Held to read templates' disks and snapshots (a sandbox start, a
+    /// snapshot), and taken alone to replace them (`refresh_envd`).
+    pub(crate) template_files: tokio::sync::RwLock<()>,
 }
 
 impl Manager {
@@ -171,6 +174,7 @@ impl Manager {
             builds: StdMutex::new(HashMap::new()),
             build_gate: tokio::sync::Semaphore::new(1),
             starting: StdMutex::new(()),
+            template_files: tokio::sync::RwLock::new(()),
         }
     }
 
@@ -366,6 +370,8 @@ impl Manager {
             })?),
             NetworkMode::None => None,
         };
+        // The template's disk and snapshot stay as they are until it runs.
+        let _files = self.template_files.read().await;
         let rootfs = self.layout.template_rootfs(&spec.template);
         match self.template_report(&spec.template).map(|t| t.state) {
             Some(TemplateState::Ready) if rootfs.exists() => {}
@@ -650,18 +656,23 @@ impl Manager {
         }
     }
 
-    /// After a Firecracker or kernel update: makes each template snapshot
-    /// again, of the same shape, in the background, one at a time beside
-    /// template builds. Until each is done, sandboxes restore the older
-    /// one (same Firecracker), so starts don't slow down.
-    pub fn spawn_snapshot_refresh(self: &Arc<Self>) {
-        if self.capability().runtime == Runtime::Gvisor {
-            return;
-        }
+    /// After an update, in the background: puts this daemon's envd into
+    /// templates made before it (`refresh_envd`), then makes snapshots from
+    /// before a Firecracker or kernel update again.
+    pub fn spawn_template_refresh(self: &Arc<Self>) {
         let me = self.clone();
-        tokio::spawn(async move { me.refresh_snapshots().await });
+        tokio::spawn(async move {
+            me.refresh_envd().await;
+            if me.capability().runtime != Runtime::Gvisor {
+                me.refresh_snapshots().await;
+            }
+        });
     }
 
+    /// Makes each template snapshot from before a Firecracker or kernel
+    /// update again, of the same shape, one at a time beside template
+    /// builds. Until each is done, sandboxes restore the older one (same
+    /// Firecracker), so starts don't slow down.
     async fn refresh_snapshots(&self) {
         let current = self.snapshot_prefix();
         for name in storage::dir_names(&self.layout.root.join("templates")) {
@@ -775,6 +786,7 @@ impl Manager {
                 "Template snapshots need Firecracker.",
             ));
         }
+        let _files = self.template_files.read().await;
         let rootfs = self.layout.template_rootfs(template);
         if !rootfs.exists() {
             return Err(err(
