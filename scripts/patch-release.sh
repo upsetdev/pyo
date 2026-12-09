@@ -30,7 +30,12 @@ cd "$(git rev-parse --show-toplevel)"
 git fetch --quiet --tags origin 2>/dev/null || echo "Couldn't fetch tags from origin. Using the local ones." >&2
 
 if [ -z "$from" ]; then
-  from=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+  # Releases only: the glob also matches release candidates (v0.5.0-rc.1).
+  from=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+fi
+if [ -n "$from" ] && ! [[ $from =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "$from isn't a release tag. Pass one like v0.5.0, not a release candidate." >&2
+  exit 1
 fi
 if [ -z "$from" ] || ! git rev-parse -q --verify "refs/tags/$from" >/dev/null; then
   echo "No release tag ${from:-found}." >&2
