@@ -1,6 +1,8 @@
 {
-  "version": "0.55.1",
+  "version": "0.55.2",
   "minFrom": null,
   "manualOnly": false,
-  "beforeYouUpdate": []
+  "beforeYouUpdate": [
+    "Machine mode needs sandbox servers on 0.55.2. On each one, run sudo pyo-server update --version 0.55.2. Its sandboxes keep running. It puts the new pyo-envd into its templates and makes their snapshots again in the background, and new sandboxes start a little slower until that's done."
+  ]
 }
