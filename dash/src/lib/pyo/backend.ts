@@ -686,12 +686,14 @@ export const fetchCronRuns = (service: string, cron = "") =>
     `/api/v1/cron-runs?${new URLSearchParams({ service, cron })}`,
   );
 
-/** CPU and memory over time for a team's servers and services (sampled every minute). */
+/** CPU and memory over time for a team's servers and services (sampled every minute).
+ * Asked at `/usage`, never `/metrics`: ad blockers' lists block a browser's
+ * request to `/api/v1/metrics` (EasyPrivacy). The API serves both. */
 export const fetchMetrics = (q: {
   team: string;
   cluster: string;
   range: string;
-}) => request<MetricsResponse>(`/api/v1/metrics?${new URLSearchParams(q)}`);
+}) => request<MetricsResponse>(`/api/v1/usage?${new URLSearchParams(q)}`);
 
 /** A Docker Compose file as Pyo would import it (crates/pyo-api/src/compose.rs). */
 export type ComposePlan = {
