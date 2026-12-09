@@ -21,8 +21,9 @@
 //! sandbox cgroup. Internet with the host and cloud metadata blocked, and
 //! "no network" with no interface. Pause and resume keep files and
 //! processes. A daemon restart adopts running and paused sandboxes. The
-//! lifetime ends a sandbox. Delete leaves no mount, namespace or runsc
-//! state behind.
+//! lifetime ends a sandbox. A daemon with another envd puts it into the
+//! template, and only new sandboxes get it. Delete leaves no mount,
+//! namespace or runsc state behind.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -448,8 +449,46 @@ async fn gvisor_end_to_end() {
     mgr.sweep().await;
     assert!(mgr.find(&paused_c.id).is_err(), "its lifetime is over");
 
+    // ── An update brings another envd, and the template gets it ──
+    // Trailing bytes keep it a working program, but not the same file.
+    let newer = root.join("pyo-envd-newer");
+    let mut newer_bytes = std::fs::read(&envd).unwrap();
+    newer_bytes.extend_from_slice(b"newer envd");
+    std::fs::write(&newer, &newer_bytes).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&newer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let updated = Env {
+        cfg: Config {
+            envd: newer.clone(),
+            ..env.cfg.clone()
+        },
+        layout: layout.clone(),
+        fc: env.fc.clone(),
+        envd: newer.clone(),
+    };
+    drop(mgr);
+    let mgr = updated.daemon().await;
+    mgr.refresh_envd().await;
+    // A running sandbox keeps the disk it started on.
+    assert_eq!(
+        ok(
+            &mgr,
+            &a.id,
+            "tail -c 10 /sbin/pyo-envd | grep -c newer; true"
+        )
+        .await
+        .trim(),
+        "0"
+    );
+    let c = spec(4, NetworkMode::None);
+    mgr.create(c.clone()).await.unwrap();
+    assert_eq!(
+        ok(&mgr, &c.id, "tail -c 10 /sbin/pyo-envd").await,
+        "newer envd"
+    );
+
     // ── Delete leaves nothing behind ──
-    for x in [&a, &b] {
+    for x in [&a, &b, &c] {
         mgr.delete(&x.id).await.unwrap();
     }
     let sandboxes = layout.sandboxes();
