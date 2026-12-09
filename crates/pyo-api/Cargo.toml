@@ -10,7 +10,7 @@ anyhow = "1.0.104"
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
-pyo-proto = { version = "0.55.1-rc.1", path = "../pyo-proto", features = ["openapi", "sandbox-token", "command-signing", "agent-ca", "setup"] }
+pyo-proto = { version = "0.55.1", path = "../pyo-proto", features = ["openapi", "sandbox-token", "command-signing", "agent-ca", "setup"] }
 pyo-sigstore = { path = "../pyo-sigstore" }
 hex = "0.4.3"
 hmac = "0.13.0"
