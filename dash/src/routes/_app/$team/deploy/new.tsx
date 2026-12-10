@@ -17,6 +17,8 @@ export const Route = createFileRoute("/_app/$team/deploy/new")({
     image: textParam.catch(undefined),
     /** Create a cron job: starts with its schedule on. */
     cron: z.boolean().optional().catch(undefined),
+    /** repo was picked from the team's GitHub or GitLab repositories: it deploys through that connection. */
+    via: z.enum(["github", "gitlab"]).optional().catch(undefined),
     /** repo or image came from a "Deploy with Pyo" link (through /new). */
     link: z.boolean().optional().catch(undefined),
   }),
@@ -46,7 +48,7 @@ function NewDeployPage() {
   return (
     // Remount when the entry point changes (e.g. a template link while open).
     <DeployWizard
-      key={`${initial.cron}:${initial.source}:${initial.template}:${initial.project}:${initial.repo}:${initial.image}:${JSON.stringify(link)}`}
+      key={`${initial.cron}:${initial.source}:${initial.template}:${initial.project}:${initial.repo}:${initial.via}:${initial.image}:${JSON.stringify(link)}`}
       initial={initial}
       link={link}
     />

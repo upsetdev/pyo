@@ -60,7 +60,7 @@ import {
 } from "~/lib/pyo/store";
 import { companionService, findTemplate, getTemplate } from "~/lib/pyo/templates";
 import { toast } from "~/lib/pyo/toast";
-import type { DeploymentStage, Template } from "~/lib/pyo/types";
+import type { DeploymentStage, Template, TemplateDatabase } from "~/lib/pyo/types";
 import {
   BrandMark,
   GIT_LOGO,
@@ -74,6 +74,8 @@ import {
   GeneralFields,
   NetworkingStep,
   ResourcesStep,
+  GithubRepoPicker,
+  GitlabRepoPicker,
   ScheduleStep,
   SourceStep,
   TemplateFields,
@@ -98,8 +100,8 @@ import { ComposeImport } from "./ComposeImport";
 import { InvalidLink, LinkedRepoNotes, useConnectedRepo } from "./DeployLink";
 import type { DeployLink } from "~/lib/pyo/deploy-link";
 
-// New deploy in two screens. Start: paste a repository or image, or pick a
-// template. Configure: one page where only name, project and cluster need a
+// New deploy in two screens. Start: pick one of the team's repositories,
+// paste a repository or image, or pick a template. Configure: one page where only name, project and cluster need a
 // decision; everything else has defaults and sits in collapsed sections
 // whose summary shows what will be used.
 
@@ -109,6 +111,8 @@ type Initial = {
   template?: string;
   project?: string;
   repo?: string;
+  /** repo was picked from the team's own repositories on this host. */
+  via?: "github" | "gitlab";
   image?: string;
   cron?: boolean;
 };
@@ -206,6 +210,9 @@ export function DeployWizard({
               : { image: imageParam(patch) },
           )
         }
+        onRepo={(repo, branch, via) =>
+          go({ repo: `${repo}${branch ? `/tree/${branch}` : ""}`, via })
+        }
         registries={s.registries}
       />
     );
@@ -215,6 +222,11 @@ export function DeployWizard({
       key={draft.sourceType + (draft.templateId ?? "")}
       initial={draft}
       link={link}
+      connect={
+        initial.via && draft.sourceType === "git"
+          ? { kind: "git", provider: initial.via, repo: draft.git.repoUrl, branch: "", path: "" }
+          : null
+      }
       onBack={() =>
         go({
           source:
@@ -453,6 +465,7 @@ function StartScreen({
   recentIds,
   onTemplate,
   onImport,
+  onRepo,
   registries,
 }: {
   cron: boolean;
@@ -463,29 +476,67 @@ function StartScreen({
   recentIds: string[];
   onTemplate: (t: Template) => void;
   onImport: (patch: Partial<DeployDraft>) => void;
+  /** One of the team's own repositories was picked. */
+  onRepo: (repoUrl: string, branch: string, via: "github" | "gitlab") => void;
   registries: { id: string; host: string }[];
 }) {
+  const s = usePyo();
+  const github = s.githubInstallations.some((x) => x.teamId === s.currentTeamId);
+  const gitlab = s.gitConnections.some((x) => x.teamId === s.currentTeamId);
+  const connected = github || gitlab;
   return (
     <Page narrow>
       <div className="pt-2">
         <h1 className="text-[24px] font-semibold leading-tight tracking-tight">
-          {cron ? "Create a cron job" : "Deploy something new"}
+          {cron ? "Create a cron job" : "Deploy a service"}
         </h1>
         <p className="mt-1.5 text-[14px] text-muted-foreground">
           {cron
-            ? "Paste a repository or an image to run on a schedule."
-            : "Paste a repository or an image, or pick a template."}
+            ? connected
+              ? "Pick a repository, or paste one or an image, to run on a schedule."
+              : "Paste a repository or an image to run on a schedule."
+            : connected
+              ? "Pick a repository, paste an image, or start from a template."
+              : "Paste a repository or an image, or pick a template."}
         </p>
       </div>
 
       {notice}
 
+      {/* The team's own repositories first: one click, and it deploys on push. */}
+      {github ? (
+        <GithubRepoPicker
+          selected=""
+          onPick={(r) => onRepo(r.htmlUrl, r.defaultBranch || "", "github")}
+        />
+      ) : null}
+      {gitlab ? (
+        <GitlabRepoPicker
+          selected=""
+          onPick={(r) => onRepo(r.htmlUrl, r.defaultBranch || "", "gitlab")}
+        />
+      ) : null}
+
       <ImportPanel
+        title={connected ? "Or paste a repository URL or an image" : undefined}
         initialKind={initialKind}
         focusImport={focusImport}
         onImport={onImport}
         registries={registries}
       />
+
+      {connected ? null : (
+        <p className="px-1 text-[12.5px] text-muted-foreground">
+          <Link
+            to="/$team/integrations"
+            params={{ team: currentSlug() }}
+            className="font-medium text-foreground hover:text-primary"
+          >
+            Connect GitHub or GitLab
+          </Link>{" "}
+          to pick from your repositories here.
+        </p>
+      )}
 
       {cron ? null : (
         <Layered
@@ -515,14 +566,24 @@ function StartScreen({
 
 // ── Configure ──────────────────────────────────────────────────────────────
 
+/**
+ * The Postgres database a repository or an image can ask for. With no names
+ * of its own, the API gives the service the database's: DATABASE_URL and
+ * DATABASE_URL_DIRECT.
+ */
+const OWN_DATABASE: TemplateDatabase = { engine: "postgres", env: {} };
+
 function Configure({
   initial,
   link,
+  connect,
   onBack,
 }: {
   initial: DeployDraft;
   /** The "Deploy with Pyo" link it came from. */
   link?: DeployLink | null;
+  /** A repository picked from the team's own: found again through its connection. */
+  connect?: DeployLink | null;
   onBack: () => void;
 }) {
   const s = usePyo();
@@ -534,7 +595,7 @@ function Configure({
     setDraft((cur) => ({ ...cur, ...patch }));
   // A linked repository the team's connection sees: deploy through it.
   // Not once the repository was changed by hand.
-  useConnectedRepo(link, (git, repoUrl) =>
+  useConnectedRepo(link ?? connect, (git, repoUrl) =>
     setDraft((cur) =>
       cur.git.repoUrl !== repoUrl || cur.git.installationId || cur.git.gitConnectionId
         ? cur
@@ -557,11 +618,18 @@ function Configure({
   const sections = useDraftSections(d, set, showProblems, [], providers, ownIds);
   const { t, all, count, shown, header, summaries, rows, icons, runsOn } = sections;
 
-  // A template's databases: each picked or made, connected on create.
-  const reqs = t?.databases ?? [];
+  // A template's databases: each picked or made, connected on create. A
+  // repository or an image can ask for one Postgres database of its own.
+  const [ownDb, setOwnDb] = useState(false);
+  const reqs = t ? t.databases : ownDb ? [OWN_DATABASE] : [];
   const [dbs, setDbs] = useState<DbChoice[]>(() =>
     (getTemplate(initial.templateId)?.databases ?? []).map(initialDbChoice),
   );
+  const toggleOwnDb = () => {
+    setDbs(ownDb ? [] : [initialDbChoice(OWN_DATABASE)]);
+    setDbError("");
+    setOwnDb(!ownDb);
+  };
   const catalog = useExtensionCatalog();
   const dbProblems = useDbProblems(reqs, dbs, d.clusterId, d.name, catalog);
   const [dbError, setDbError] = useState("");
@@ -598,7 +666,7 @@ function Configure({
       return;
     }
     const databases: { id: string; env: Record<string, string> }[] = [];
-    if (t && reqs.length) {
+    if (reqs.length) {
       setCreating(true);
       setDbError("");
       const next = [...dbs];
@@ -779,6 +847,54 @@ function Configure({
               ) : null,
             )
           : null}
+
+        {/* A database of its own, for a repository or an image: added and
+            removed from the header, as a cron job is. */}
+        {t ? null : (
+          <Block
+            id="database-0"
+            icon={<DatabaseIcon size={15} />}
+            title="Database"
+            description={
+              ownDb && dbs[0]
+                ? dbSummary(OWN_DATABASE, dbs[0], d.name, s.databases.find((x) => x.id === dbs[0].existingId))
+                : "None"
+            }
+            error={ownDb && ((showProblems && !!dbProblems[0]) || !!dbError)}
+            open={ownDb}
+            action={
+              <Button size="xs" variant={ownDb ? "ghost" : "secondary"} onClick={toggleOwnDb}>
+                {ownDb ? "Remove" : "Add Postgres"}
+              </Button>
+            }
+          >
+            {ownDb && dbs[0] ? (
+              <div className="space-y-3">
+                <TemplateDatabaseFields
+                  req={OWN_DATABASE}
+                  clusterId={d.clusterId}
+                  clusterName={clusterName}
+                  service={d.name}
+                  value={dbs[0]}
+                  onChange={(v) => {
+                    setDbs([v]);
+                    setDbError("");
+                  }}
+                  problem={showProblems ? dbProblems[0] : ""}
+                  catalog={catalog}
+                />
+                <p className="text-[12px] text-muted-foreground">
+                  The service gets its address as DATABASE_URL.
+                </p>
+                {dbError ? (
+                  <p className="text-[12.5px] text-destructive" role="alert">
+                    {dbError}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </Block>
+        )}
 
         {/* Everything that has a working default, as one list of closed rows. */}
         <div className={BLOCK_LIST}>
