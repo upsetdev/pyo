@@ -3,6 +3,7 @@ import { Layered } from "~/components/ui/Layered";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowUpRightIcon,
   CircleNotchIcon,
   BracketsCurlyIcon,
   CaretRightIcon,
@@ -27,6 +28,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { AppLink } from "~/components/ui/AppLink";
 import { Badge, LabelRow } from "~/components/ui/Badge";
 import { FilterBar } from "~/components/ui/FilterBar";
 import { Tabs } from "~/components/ui/Tabs";
@@ -758,10 +760,20 @@ function ImageTab({
             </li>
           )}
         </ul>
+        {/* As the repository list ends: where to go for one that isn't here. */}
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 border-t border-divider px-3 py-2 text-[12px]">
+          <span className="text-muted-foreground">Private image?</span>
+          <AppLink
+            href="/integrations#registries"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-primary hover:text-primary/80"
+          >
+            Add a registry login
+            <ArrowUpRightIcon size={12} />
+          </AppLink>
+        </div>
       </div>
-      <p className="px-1 text-[12.5px] text-muted-foreground">
-        Private images use your registry logins from Integrations.
-      </p>
     </form>
   );
 }
