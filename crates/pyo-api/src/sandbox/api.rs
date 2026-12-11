@@ -327,6 +327,7 @@ pub struct Resize {
         (status = 403, description = "Past the team's sandbox limits.", body = ErrorBody),
         (status = 404, description = "No such sandbox.", body = ErrorBody),
         (status = 409, description = "It isn't running, has ended, or its server needs an update.", body = ErrorBody),
+        (status = 500, description = "The sandbox runtime failed during resize. The error says why.", body = ErrorBody),
         (status = 501, description = "It started before Pyo could grow disks.", body = ErrorBody),
         (status = 503, description = "Its server has no room for the new memory.", body = ErrorBody),
     ),
