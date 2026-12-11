@@ -25,11 +25,14 @@ login. The [install guide](https://pyo.dev/docs/install) lists what it needs.
   <img src="./docs/assets/dashboard-light.png" alt="The Pyo dashboard overview, showing projects, recent deployments and domains" />
 </picture>
 
-## What it does
+## What is Pyo
 
-- **Apps:** deploy a Git repository, a container image or a template. Pyo
+Pyo is the open-source agentic PaaS that turns your own machines into your own
+cloud.
+
+- **Deploy anything:** a Git repository, a container image or a template. Pyo
   builds it, runs it and serves it over HTTPS. Connect GitHub to deploy on
-  every push. A failed deploy puts the previous version back.
+  every push.
 - **Databases:** Postgres, MySQL and KV (Redis-compatible), with automatic
   failover and backups.
 - **Sandboxes:** isolated machines for AI agents, code interpreters and CI.
@@ -40,9 +43,6 @@ login. The [install guide](https://pyo.dev/docs/install) lists what it needs.
   goes down.
 - **Operations:** logs, metrics, analytics, a terminal into any service,
   encrypted secrets, a firewall for each service and scheduled backups.
-
-You never have to touch Kubernetes. What Pyo deploys is standard Kubernetes,
-and your services keep running when Pyo itself is down.
 
 ## For AI agents
 
