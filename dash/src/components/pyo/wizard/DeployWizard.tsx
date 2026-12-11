@@ -5,6 +5,7 @@ import {
   ArrowRightIcon,
   CircleNotchIcon,
   BracketsCurlyIcon,
+  CaretRightIcon,
   CpuIcon,
   MapPinIcon,
   SlidersHorizontalIcon,
@@ -957,6 +958,30 @@ function Configure({
   // opens on a click, or by itself when something there needs attention.
   const [placing, setPlacing] = useState(false);
   const badPlace = showProblems && ["clusterId", "placement"].some((k) => k in all.general);
+  // What most deploys set shows from the start: variables and domains, and
+  // the volumes of a template that keeps data. The rest has working
+  // defaults and waits under Advanced options, which opens by itself when
+  // something in there needs attention or there's no place to run yet.
+  const upFront = (k: Collapsible) =>
+    k === "env" || k === "domains" || (k === "volumes" && !!t?.storage?.required);
+  const mainRows = rows.filter((r) => upFront(r.k));
+  const moreRows = rows.filter((r) => !upFront(r.k));
+  const [more, setMore] = useState(false);
+  const showMore = more || badPlace || !runsOn || moreRows.some((r) => bad(r.k));
+  const row = ({ k, title, body }: (typeof rows)[number]) => (
+    <Block
+      key={k}
+      id={k}
+      icon={icons[k]}
+      title={title}
+      description={bad(k) ? "Needs attention" : summaries[k]}
+      open={isOpen(k)}
+      error={bad(k)}
+      onToggle={() => toggle(k)}
+    >
+      {body}
+    </Block>
+  );
   return (
     <Page narrow>
       <div>
@@ -1092,34 +1117,36 @@ function Configure({
           </Block>
         )}
 
-        {/* Everything that has a working default, as one list of closed rows. */}
-        <div className={BLOCK_LIST}>
-          <Block
-            id="placement"
-            icon={<MapPinIcon size={15} />}
-            title="Where it runs"
-            description={runsOn ? `Runs ${runsOn.startsWith("anywhere") ? runsOn : `on ${runsOn}`}` : "Pick where it runs"}
-            error={badPlace}
-            open={placing || badPlace || !runsOn}
-            onToggle={() => setPlacing((v) => !v)}
-          >
-            <GeneralFields d={d} set={set} errors={shown("general")} part="placement" />
-          </Block>
-          {rows.map(({ k, title, body }) => (
+        {/* What most deploys set, as one list of closed rows. */}
+        <div className={BLOCK_LIST}>{mainRows.map(row)}</div>
+
+        {/* Everything else has a working default. */}
+        <button
+          type="button"
+          aria-expanded={showMore}
+          aria-controls="deploy-advanced"
+          onClick={() => setMore(!showMore)}
+          className="flex items-center gap-1.5 px-1 py-1.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <CaretRightIcon size={12} className={`transition-transform ${showMore ? "rotate-90" : ""}`} />
+          Advanced options
+        </button>
+        {showMore ? (
+          <div id="deploy-advanced" className={BLOCK_LIST}>
             <Block
-              key={k}
-              id={k}
-              icon={icons[k]}
-              title={title}
-              description={bad(k) ? "Needs attention" : summaries[k]}
-              open={isOpen(k)}
-              error={bad(k)}
-              onToggle={() => toggle(k)}
+              id="placement"
+              icon={<MapPinIcon size={15} />}
+              title="Where it runs"
+              description={runsOn ? `Runs ${runsOn.startsWith("anywhere") ? runsOn : `on ${runsOn}`}` : "Pick where it runs"}
+              error={badPlace}
+              open={placing || badPlace || !runsOn}
+              onToggle={() => setPlacing((v) => !v)}
             >
-              {body}
+              <GeneralFields d={d} set={set} errors={shown("general")} part="placement" />
             </Block>
-          ))}
-        </div>
+            {moreRows.map(row)}
+          </div>
+        ) : null}
 
         {/* No summary table: each row above already says what it is set to. */}
         <div className="space-y-2 pt-4">
