@@ -25,8 +25,10 @@ import { refsIn } from "~/lib/pyo/refs";
 import { CaretRightIcon } from "@phosphor-icons/react";
 import { BLOCK } from "./style";
 import { getTemplate } from "~/lib/pyo/templates";
-import { BrandMark, DOCKER_LOGO, GIT_LOGO, IconTile, TemplateLogo } from "../common";
-import { imageHost, imageRefLabel } from "~/components/pyo/ProjectCard";
+import { BrandMark, DOCKER_LOGO, GIT_LOGO, GITHUB_LOGO, IconTile, TemplateLogo } from "../common";
+import { siGitlab } from "simple-icons";
+import { imageHost,
+  registryIcon, imageRefLabel } from "~/components/pyo/ProjectCard";
 import {
   DomainsStep,
   EnvStep,
@@ -34,6 +36,7 @@ import {
   NetworkingStep,
   ResourcesStep,
   SourceStep,
+  hostLogo,
   VolumesStep,
   sizeName,
 } from "./steps";
@@ -187,8 +190,16 @@ export function useDraftSections(
   );
   const shown = (k: keyof typeof all) => (attempted ? all[k] : {});
 
+  // The repository as its logo and its path: "acme/web" on GitHub, GitLab
+  // or a connected host. Any other host stays in the name.
+  const repoLogo = d.git.installationId
+    ? GITHUB_LOGO
+    : d.git.gitConnectionId
+      ? siGitlab
+      : hostLogo(d.git.repoUrl);
   const repo = d.git.repoUrl
-    .replace(/^https:\/\/(www\.)?github\.com\//, "")
+    .replace(/^https?:\/\/(www\.)?/, "")
+    .replace(repoLogo ? /^[^/]+\// : /^$/, "")
     .replace(/\.git$/, "");
   const imageShort = imageRefLabel(d.image.image, d.image.reference);
   const header =
@@ -204,17 +215,20 @@ export function useDraftSections(
         }
       : d.sourceType === "git"
         ? {
-            icon: <LogoTile icon={GIT_LOGO} />,
+            icon: <LogoTile icon={repoLogo ?? GIT_LOGO} />,
             title: repo,
             sub: (
               <LabelRow>
-                {d.git.branch || "Default branch"}
+                <span className="inline-flex items-center gap-1">
+                  <GitBranchIcon size={13} aria-hidden />
+                  {d.git.branch || "Default branch"}
+                </span>
                 <Badge>{buildText}</Badge>
               </LabelRow>
             ),
           }
         : {
-            icon: <LogoTile icon={DOCKER_LOGO} />,
+            icon: <LogoTile icon={registryIcon(imageHost(d.image.image)) ?? DOCKER_LOGO} />,
             title: imageShort,
             sub:
               s.registries.find((r) => r.host === imageHost(d.image.image))
