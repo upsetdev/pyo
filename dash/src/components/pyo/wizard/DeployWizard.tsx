@@ -1000,13 +1000,18 @@ function Configure({
         <Button variant="ghost" size="sm" onClick={onBack} className="-ml-3">
           <ArrowLeftIcon size={13} /> Back
         </Button>
-        <div className="mt-4">
-          <h1 className="max-w-full truncate text-[24px] font-semibold leading-tight tracking-tight">
-            Deploy {header.title}
-          </h1>
-          <p className="mt-1.5 max-w-md text-[14px] text-muted-foreground">
-            {header.sub}
-          </p>
+        {/* What's being deployed: its logo, its name, and where it comes from. */}
+        <div className="mt-4 flex items-start gap-3.5">
+          <span className="mt-1 flex shrink-0">{header.icon}</span>
+          <div className="min-w-0 flex-1">
+            {/* A long name takes a second line before it's cut. */}
+            <h1 className="line-clamp-2 text-[24px] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]">
+              Deploy {header.title}
+            </h1>
+            <div className="mt-1 truncate text-[13px] text-muted-foreground">
+              {header.sub}
+            </div>
+          </div>
         </div>
       </div>
 

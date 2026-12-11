@@ -124,7 +124,7 @@ export type TeamRepo = RepoItem & {
 };
 
 /** A repository's host, from its URL, for its logo. */
-function hostLogo(url: string) {
+export function hostLogo(url: string) {
   const host = url.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
   return host === "github.com" ? GITHUB_LOGO : /(^|\.)gitlab\./.test(host) ? siGitlab : undefined;
 }
