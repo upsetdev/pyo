@@ -2209,8 +2209,8 @@ pub fn gateway_kept() -> bool {
 /// install refuses them (its admission policy is older than this agent's),
 /// they're written as that install accepts, so the gateway's other
 /// settings still follow and public traffic can still be switched: as the
-/// release before wrote them (no bootstrap, Envoy's and the shutdown
-/// manager's images as the cluster has them now), then also without their
+/// release before wrote them (no network hold, bootstrap and images
+/// as the cluster has them now), then also without their
 /// pods' priority (0.5.5's). That's said once ([`GATEWAY_KEPT`],
 /// [`PRIORITY_LEFT_OUT`]), and [`ensure`] writes them whole once the
 /// install changes.
@@ -6899,6 +6899,9 @@ mod tests {
         let mut p = system::envoy_proxy(&system::geoip_image_from_env(), public);
         p["spec"].as_object_mut().unwrap().remove("bootstrap");
         let ds = &mut p["spec"]["provider"]["kubernetes"]["envoyDaemonSet"];
+        let pod = &mut ds["patch"]["value"]["spec"]["template"]["spec"];
+        pod.as_object_mut().unwrap().remove("terminationGracePeriodSeconds");
+        pod["containers"].as_array_mut().unwrap().truncate(1);
         ds["container"]["image"] = json!("docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84");
         ds["patch"]["value"]["spec"]["template"]["spec"]["containers"][0]["image"] =
             json!("docker.io/envoyproxy/gateway:v1.9.3@sha256:192f");

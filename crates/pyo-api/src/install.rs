@@ -500,7 +500,7 @@ pub const HEADERS_KEPT: &str = "This cluster's install is older than Pyo's. Run 
 /// An outdated install that refused Pyo Gateway's new version and
 /// settings: its agent kept the proxies and client policies as the
 /// release before wrote them (`AgentScope::gateway_kept`).
-pub const GATEWAY_KEPT: &str = "This cluster's install is older than Pyo's. Pyo Gateway keeps its previous version and has no post-quantum key exchange on HTTPS yet. Run the command under Refresh this cluster in the cluster's settings.";
+pub const GATEWAY_KEPT: &str = "Pyo Gateway still uses its previous settings. Run the command under Refresh this cluster in the cluster's settings.";
 
 /// What an install that's current except for some of its roles needs (a
 /// refresh brought the admission policy and the image pins, and couldn't

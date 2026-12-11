@@ -1330,7 +1330,9 @@ proxies restart once, with the Envoy update.
 Their admission policy still pins the release before's forms. The agent
 writes this release's first. On a refusal it writes:
 
-- The proxies without the bootstrap, with Envoy's and the shutdown
+- On 0.56.0, the proxies keep their bootstrap but omit the network hold
+  and its termination grace period. On older installs without the
+  bootstrap, the proxies also omit it, with Envoy's and the shutdown
   manager's images read from the cluster's own EnvoyProxy
   (`envoy_proxy_as_stored`). Then also without their priority, for
   0.5.5's policy.
@@ -1340,10 +1342,15 @@ writes this release's first. On a refusal it writes:
 
 So nothing changes on such a cluster. The agent reports `gatewayKept`
 with each heartbeat, and the cluster's settings show "Update needed" with
-"This cluster's install is older than Pyo's. Pyo Gateway keeps its
-previous version and has no post-quantum key exchange on HTTPS yet. Run
-the command under Refresh this cluster in the cluster's settings." Once
-the install changes, the agent writes everything whole.
+"Pyo Gateway still uses its previous settings. Run the command under
+Refresh this cluster in the cluster's settings." Once the install changes,
+the agent writes everything whole.
+
+The gateway rolls once when it picks up the new settings. Open WebSockets
+need to reconnect. The network hold container waits 18 seconds from the
+start of shutdown, in parallel with Envoy's six-second drain. Clients can
+finish closing connections after Envoy exits. This reduces the chance of
+a new connection reusing a port still mapped to the old pod.
 
 The new admission policy lists only this release's forms. The old ones
 are written only under an old policy, which lists them itself.

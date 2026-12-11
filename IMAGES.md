@@ -59,6 +59,7 @@ Pulled straight from Docker Hub, pinned by tag and digest.
 | [`docker.io/envoyproxy/gateway-helm`](https://hub.docker.com/r/envoyproxy/gateway-helm) | `v1.9.4` | `sha256:34ea35e4e799…` | Pyo Gateway: Envoy Gateway's Helm chart |
 | [`docker.io/envoyproxy/gateway`](https://hub.docker.com/r/envoyproxy/gateway) | `v1.9.4` | `sha256:defcc385af09…` | Pyo Gateway: Envoy Gateway's controller |
 | [`docker.io/envoyproxy/envoy`](https://hub.docker.com/r/envoyproxy/envoy) | `distroless-v1.39.6` | `sha256:1cac8b3a2f72…` | Pyo Gateway: the proxies |
+| [`docker.io/rancher/mirrored-pause`](https://hub.docker.com/r/rancher/mirrored-pause) | `3.10` | `sha256:ee6521f290b2…` | Keeps the gateway pod's network up during shutdown |
 
 ## Old names
 
