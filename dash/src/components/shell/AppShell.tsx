@@ -5,15 +5,12 @@ import { useQuery } from "~/lib/pyo/query";
 import {
   ArrowLeftIcon,
   FileCodeIcon,
-  TreeStructureIcon,
   BellIcon,
   CubeIcon,
   DesktopIcon,
   ArrowSquareInIcon,
-  DownloadSimpleIcon,
   GearSixIcon,
   GlobeIcon,
-  HammerIcon,
   HardDrivesIcon,
   DatabaseIcon,
   KeyIcon,
@@ -22,11 +19,8 @@ import {
   PlugsConnectedIcon,
   RocketLaunchIcon,
   SignOutIcon,
-  SquaresFourIcon,
   SunIcon,
-  TimerIcon,
   UserCircleIcon,
-  UserPlusIcon,
   type Icon,
 } from "@phosphor-icons/react";
 import { SidebarIcon } from "./SidebarIcon";
@@ -47,7 +41,6 @@ import { useTheme } from "~/components/site/ThemeProvider";
 import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Menu } from "~/components/ui/Menu";
 import { NewButton } from "~/components/ui/NewButton";
-import { InviteDialog } from "~/components/pyo/InviteDialog";
 import { NewDomainDialog } from "~/components/pyo/NewDomainDialog";
 import { useUpdateAvailable } from "~/components/pyo/UpdateSettings";
 import { UpdateNotice } from "~/components/pyo/UpdateNotice";
@@ -786,7 +779,11 @@ function Notifications() {
   );
 }
 
-/** The top bar's New button: everything you can create, in one menu. */
+/**
+ * The top bar's New button: what a team makes most. Anything else is made on
+ * its own page (cron jobs, clusters, builders, members, a database import).
+ * The two imports stay: nothing else leads to them.
+ */
 function NewMenu() {
   const s = usePyo();
   const navigate = useNavigate();
@@ -795,18 +792,15 @@ function NewMenu() {
   // Viewers can't create databases (the API needs developers and up).
   const me = s.members.find((m) => m.teamId === s.currentTeamId && m.email === s.user.email);
   const canCreateDatabase = !me || me.role !== "viewer";
-  // Domains need developers and up too; invites need admins and owners.
+  // Domains need developers and up too.
   const canAddDomain = canCreateDatabase;
-  const canInvite = !me || me.role === "owner" || me.role === "admin";
   // Imports need admins and owners (the Import page's own check).
   const canImport = !!me && (me.role === "owner" || me.role === "admin");
   const sandboxes = sandboxServersIn(s).length > 0;
-  const [dialog, setDialog] = useState<"domain" | "invite" | null>(null);
+  const [dialog, setDialog] = useState<"domain" | null>(null);
   // A new database: the engine of the section you're in, else Postgres.
   const section = useTeamPathname().split("/")[1];
   const newDatabase = `/${isDbSection(section) ? section : "postgres"}/new`;
-  // Import: Postgres or MySQL, the section's engine when in one.
-  const importDatabase = section === "mysql" || section === "postgres" ? `/import?engine=${section}` : "/import";
   return (
     <>
       <NewButton
@@ -815,16 +809,6 @@ function NewMenu() {
             label: "Service",
             icon: <RocketLaunchIcon size={14} />,
             href: "/deploy/new",
-          },
-          {
-            label: "Cron job",
-            icon: <TimerIcon size={14} />,
-            href: "/cron-jobs/new",
-          },
-          {
-            label: "Project",
-            icon: <ProjectIcon size={14} />,
-            href: "/projects/new",
           },
           ...(canCreateDatabase
             ? [
@@ -835,30 +819,6 @@ function NewMenu() {
                 },
               ]
             : []),
-          ...(canImport
-            ? [
-                {
-                  label: "Import database",
-                  icon: <DownloadSimpleIcon size={14} />,
-                  href: importDatabase,
-                },
-                {
-                  label: "Import from a platform",
-                  icon: <ArrowSquareInIcon size={14} />,
-                  href: "/import/platform",
-                },
-              ]
-            : []),
-          {
-            label: "From a template",
-            icon: <SquaresFourIcon size={14} />,
-            href: "/templates",
-          },
-          {
-            label: "From a Compose file",
-            icon: <FileCodeIcon size={14} />,
-            href: "/deploy/new?source=compose",
-          },
           ...(sandboxes && canCreateDatabase
             ? [
                 {
@@ -868,9 +828,13 @@ function NewMenu() {
                 },
               ]
             : []),
+          {
+            label: "Project",
+            icon: <ProjectIcon size={14} />,
+            href: "/projects/new",
+          },
           ...(canAddDomain
             ? [
-                { type: "separator" as const },
                 {
                   label: "Domain",
                   icon: <GlobeIcon size={14} />,
@@ -897,23 +861,18 @@ function NewMenu() {
                 : navigate({ to: "/$team/clusters/new", params: { team } }));
             },
           },
+          { type: "separator" },
           {
-            label: "Cluster",
-            icon: <TreeStructureIcon size={14} />,
-            href: "/clusters/new",
+            label: "From a Compose file",
+            icon: <FileCodeIcon size={14} />,
+            href: "/deploy/new?source=compose",
           },
-          {
-            label: "Builder",
-            icon: <HammerIcon size={14} />,
-            href: "/builders/new",
-          },
-          ...(canInvite
+          ...(canImport
             ? [
-                { type: "separator" as const },
                 {
-                  label: "Invite member",
-                  icon: <UserPlusIcon size={14} />,
-                  onSelect: () => setDialog("invite"),
+                  label: "Import from a platform",
+                  icon: <ArrowSquareInIcon size={14} />,
+                  href: "/import/platform",
                 },
               ]
             : []),
@@ -921,10 +880,6 @@ function NewMenu() {
       />
       <NewDomainDialog
         open={dialog === "domain"}
-        onClose={() => setDialog(null)}
-      />
-      <InviteDialog
-        open={dialog === "invite"}
         onClose={() => setDialog(null)}
       />
     </>

@@ -207,6 +207,20 @@ impl Vm {
         .await
     }
 
+    /// Makes the writable disk `mib` MiB and has Firecracker read its size
+    /// again, which tells the guest. The guest's filesystem grows after
+    /// (envd's `growDisk`).
+    pub async fn grow_scratch(&self, mib: u32) -> anyhow::Result<()> {
+        storage::grow_file(&self.handle.path(SCRATCH), mib).context("growing the disk")?;
+        api(
+            &self.api(),
+            "PATCH",
+            "/drives/scratch",
+            Some(json!({"drive_id": "scratch", "path_on_host": SCRATCH})),
+        )
+        .await
+    }
+
     /// Pauses the VM and writes a full snapshot into its directory, as
     /// `<name>.snap` and `<name>.mem`. The VM stays paused.
     pub async fn snapshot(&self, name: &str) -> anyhow::Result<()> {
@@ -319,7 +333,8 @@ impl Firecracker {
         if with_kernel {
             storage::link(&self.kernel, &m.dir.join(KERNEL), dev)?;
         }
-        if let Some(src) = m.scratch {
+        // A restart in place boots on the disk the sandbox has.
+        if let Some(src) = m.scratch.filter(|s| *s != m.dir.join(SCRATCH)) {
             storage::copy_sparse(src, &m.dir.join(SCRATCH)).await?;
         }
         for s in [API_SOCK, VSOCK, READY_SOCK] {

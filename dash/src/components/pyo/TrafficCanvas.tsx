@@ -2,6 +2,7 @@ import {
   ArrowsOutSimpleIcon,
   CaretRightIcon,
   CubeIcon,
+  FileHtmlIcon,
   GlobeSimpleIcon,
   HardDrivesIcon,
 } from "@phosphor-icons/react";
@@ -23,7 +24,7 @@ import { midIp, privateIp, tailnetIp } from "./Addresses";
 import { copyText } from "~/lib/pyo/clipboard";
 import { toast } from "~/lib/pyo/toast";
 import { FIT_PAD, Viewport } from "./canvas/Viewport";
-import { curveLR, type Dir, GraphCanvas, type GraphEdge, GraphEdges, GraphGroup, GraphNode, railTB } from "./canvas/Graph";
+import { busLR, curveLR, curveTB, type Dir, GraphCanvas, type GraphEdge, GraphEdges, GraphGroup, GraphNode, railTB } from "./canvas/Graph";
 
 // A service's Traffic section: how requests reach it, and whether anything's
 // wrong, in one card.
@@ -81,12 +82,30 @@ export function TrafficCanvas({ app }: { app: Application }) {
   const tail = useInsideEntry(t);
   const [big, setBig] = useState(false);
   const simple = t ? isSimple(t, tail) : true;
+  // A static site has no replicas of its own: the cluster's static server
+  // answers for it instead (pyo-static), so its diagram is that one.
+  const stat = !!app.runtime.static;
+  // Static sites have no replicas to check, so "All good" would be a claim
+  // about a server this panel doesn't see.
+  const healthy = stat ? (
+    issues && issues.count ? (
+      <Health tone="warn" title={issues.all}>{issues.label}</Health>
+    ) : (
+      <Health tone="muted" title="No replicas: the cluster's static server serves this site's files.">
+        Served as files
+      </Health>
+    )
+  ) : issues ? (
+    <Health tone={issues.down ? "bad" : issues.count ? "warn" : "ok"} title={issues.all || undefined}>
+      {issues.label}
+    </Health>
+  ) : null;
   return (
     <Panel
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
           Traffic
-          {t ? (
+          {t && !stat ? (
             <Link
               to="/$team/clusters/$clusterId/settings"
               params={{ team: currentSlug(), clusterId: t.cluster }}
@@ -101,11 +120,9 @@ export function TrafficCanvas({ app }: { app: Application }) {
       actions={
         !deployed ? (
           <Health tone="muted">Not deployed yet</Health>
-        ) : issues ? (
-          <Health tone={issues.down ? "bad" : issues.count ? "warn" : "ok"} title={issues.all || undefined}>
-            {issues.label}
-          </Health>
-        ) : null
+        ) : (
+          healthy
+        )
       }
     >
       {q.status === "loading" ? (
@@ -118,6 +135,8 @@ export function TrafficCanvas({ app }: { app: Application }) {
             <p className="px-4 py-6 text-[13px] text-muted-foreground">
               Not deployed yet.
             </p>
+          ) : stat ? (
+            <StaticFlow t={q.data} tail={tail} />
           ) : simple ? (
             <CompactFlow t={q.data} tail={tail} address={internalAddress(app)} />
           ) : (
@@ -134,7 +153,7 @@ export function TrafficCanvas({ app }: { app: Application }) {
           )}
         </div>
       )}
-      {t && !simple ? (
+      {t && !simple && !stat ? (
         <Dialog open={big} onClose={() => setBig(false)} title={`Traffic of ${app.name}`} width="max-w-[min(1200px,calc(100vw-2rem))]">
           <Canvas t={t} tail={tail} height={Math.max(480, Math.round((typeof window === "undefined" ? 800 : window.innerHeight) * 0.7))} />
         </Dialog>
@@ -472,6 +491,165 @@ function CompactFlow({ t, tail, address }: { t: ServiceTraffic; tail: Map<string
   );
 }
 
+/**
+ * A static site: requests enter at the cluster's entry servers and the
+ * gateway sends them to `pyo-static`, the cluster's one static server,
+ * which serves the deploy's files. There are no replicas of the site.
+ */
+const ST_PAD = 24;
+const ST_SERVER_W = 272;
+const ST_SERVER_H = 64;
+const ST_STATIC_W = 232;
+const ST_STATIC_H = 84;
+const ST_GAP_X = 64;
+const ST_GAP_Y = 10;
+
+function staticLayout(heights: number[], dir: Dir) {
+  const listH =
+    heights.reduce((n, h) => n + h, 0) +
+    Math.max(0, heights.length - 1) * ST_GAP_Y;
+  if (dir === "lr") {
+    if (!heights.length) {
+      return {
+        width: ST_STATIC_W + 2 * ST_PAD,
+        height: ST_STATIC_H + 2 * ST_PAD,
+        servers: [],
+        stat: { x: ST_PAD, y: ST_PAD, w: ST_STATIC_W, h: ST_STATIC_H },
+      };
+    }
+    const height = Math.max(listH, ST_STATIC_H) + 2 * ST_PAD;
+    let y = (height - listH) / 2;
+    const servers = heights.map((h) => {
+      const box = { x: ST_PAD, y, w: ST_SERVER_W, h };
+      y += h + ST_GAP_Y;
+      return box;
+    });
+    const stat = {
+      x: ST_PAD + ST_SERVER_W + ST_GAP_X,
+      y: (height - ST_STATIC_H) / 2,
+      w: ST_STATIC_W,
+      h: ST_STATIC_H,
+    };
+    return {
+      width: stat.x + ST_STATIC_W + ST_PAD,
+      height,
+      servers,
+      stat,
+    };
+  }
+  const width = Math.max(ST_SERVER_W, ST_STATIC_W) + 2 * ST_PAD;
+  let y = ST_PAD;
+  const servers = heights.map((h) => {
+    const box = { x: ST_PAD, y, w: ST_SERVER_W, h };
+    y += h + ST_GAP_Y;
+    return box;
+  });
+  const stat = {
+    x: (width - ST_STATIC_W) / 2,
+    y: heights.length ? y - ST_GAP_Y + ST_GAP_X : ST_PAD,
+    w: ST_STATIC_W,
+    h: ST_STATIC_H,
+  };
+  return { width, height: stat.y + ST_STATIC_H + ST_PAD, servers, stat };
+}
+
+function StaticFlow({ t, tail }: { t: ServiceTraffic; tail: Map<string, Inside> }) {
+  const s = usePyo();
+  // Every server that takes requests, wherever its region.
+  const entries = t.regions
+    .flatMap((r) => r.servers.map((sv) => ({ r, sv })))
+    .filter(({ sv }) => isEntry(sv, tail));
+  const rows = entries.map(({ sv }) => addressesOf(sv, tail));
+  // The numbers are the cluster's, not a replica's; the region with requests
+  // says the most, else the first.
+  const region =
+    t.regions.find((r) => (r.stats?.requests ?? 0) > 0) ?? t.regions[0];
+  return (
+    <div>
+      <GraphCanvas
+        build={(dir) =>
+          staticLayout(
+            rows.map((x) => ST_SERVER_H + 16 * (lineCount(x) - 1)),
+            dir,
+          )
+        }
+      >
+        {(g, dir) => {
+          const edges: GraphEdge[] = entries.map(({ sv }, i) => {
+            const a = g.servers[i];
+            const key = `srv-static:${sv.name}`;
+            return {
+              ...(dir === "lr"
+                ? curveLR(a, g.stat, key)
+                : curveTB(a, g.stat, key)),
+              flow: (sv.stats?.requests ?? 0) > 0,
+            };
+          });
+          return (
+            <>
+              <GraphEdges edges={edges} width={g.width} height={g.height} />
+              {entries.map(({ r, sv }, i) => (
+                <GraphNode
+                  key={sv.name}
+                  box={g.servers[i]}
+                  icon={HardDrivesIcon}
+                  emphasis={sv.ready}
+                  tone={sv.ready ? undefined : "bad"}
+                  role={
+                    <>
+                      Entry server
+                      <InsideMark at={tail.get(sv.name)} />
+                      <RegionFlag
+                        cc={regionCountry(r.name, s.servers, s.clusters)}
+                        region={r.name}
+                      />
+                    </>
+                  }
+                  name={
+                    <>
+                      <AppLink
+                        href={`/clusters/${t.cluster}/${sv.name}`}
+                        className="hover:text-primary"
+                        title={`Open ${sv.name}`}
+                      >
+                        {sv.name}
+                      </AppLink>
+                      {!sv.ready ? (
+                        <span className="ml-1.5 font-sans text-[11px] text-destructive">
+                          Offline
+                        </span>
+                      ) : null}
+                    </>
+                  }
+                  ready={sv.ready}
+                >
+                  <AddressLines rows={rows[i]} inside={tail.has(sv.name)} />
+                </GraphNode>
+              ))}
+              <GraphNode
+                box={g.stat}
+                icon={FileHtmlIcon}
+                role="Static server"
+                name="pyo-static"
+                detail={
+                  <span className="block text-[11px] text-muted-foreground">
+                    Serves this site's files
+                  </span>
+                }
+              />
+            </>
+          );
+        }}
+      </GraphCanvas>
+      {region ? (
+        <div className="border-t border-divider px-4 py-3">
+          <Numbers t={t} r={region} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** A region's numbers as small aligned stats, with the 24h sparkline. */
 function Numbers({ t, r }: { t: ServiceTraffic; r: Region }) {
   const st = r.stats;
@@ -651,7 +829,9 @@ function Canvas({ t, tail, height }: { t: ServiceTraffic; tail: Map<string, Insi
           const hot = on ? on.has(e.from) && on.has(e.to) : false;
           return [
             {
-              ...curveLR(a, b, `${e.from}>${e.to}`),
+              // Out of the server, along the gap between the columns, into
+              // the group: clear of the regions' numbers on the way.
+              ...busLR(a, b, `${e.from}>${e.to}`, "solid"),
               width: e.width,
               tone: e.tone === "bad" ? ("bad" as const) : hot ? ("hot" as const) : ("normal" as const),
               flow: e.flow,
@@ -825,7 +1005,8 @@ function RegionBox({ r, b, t, cc }: { r: Region; b: Box; t: ServiceTraffic; cc: 
             <Stat label="Server errors" value={st && st.requests ? `${((st.errors / st.requests) * 100).toFixed(1)}%` : "0%"} bad={!!st && st.requests > 0 && st.errors / st.requests > 0.05} />
             <Stat label="p95" value={st && st.requests ? `${Math.round(st.p95Ms)} ms` : "—"} />
             {r.series && r.series.some((x) => x > 0) ? (
-              <span className="flex flex-col">
+              // Over the replicas, away from the lines between the columns.
+              <span className="ml-auto flex flex-col">
                 <span className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground/80">24h</span>
                 <Sparkline values={r.series} />
               </span>

@@ -743,7 +743,7 @@ pub fn replace_envd(disk: &Path, envd: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn e2fs(tool: &str) -> String {
+pub(crate) fn e2fs(tool: &str) -> String {
     for dir in ["/usr/sbin", "/sbin"] {
         let p = Path::new(dir).join(tool);
         if p.exists() {

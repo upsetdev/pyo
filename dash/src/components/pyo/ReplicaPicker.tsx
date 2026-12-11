@@ -5,7 +5,10 @@ const PRESETS = [1, 2, 3, 5];
 
 /**
  * How many replicas: a stepper and one-click presets.
- * Shared by the Scale dialog and the deploy checkout.
+ * Shared by the Scale dialog and the deploy checkout. In the dialog they
+ * stack, centred, with the unit under the number. In the checkout they are
+ * one row under a "Replicas" heading, so the unit isn't repeated: a word
+ * under the stepper alone would push it out of line with the presets.
  */
 export function ReplicaPicker({
   value,
@@ -22,7 +25,7 @@ export function ReplicaPicker({
   const n = value;
   return (
     <div
-      className={`flex flex-wrap items-center gap-x-6 gap-y-3 ${align === "center" ? "flex-col justify-center" : ""}`}
+      className={`flex flex-wrap items-center gap-y-3 ${align === "center" ? "flex-col justify-center gap-x-6" : "gap-x-3"}`}
     >
       <div className="flex flex-col items-center gap-1.5">
         <Stepper
@@ -33,9 +36,11 @@ export function ReplicaPicker({
           onChange={(v) => onChange(clamp(v))}
           className="w-[132px]"
         />
-        <span className="text-[12px] text-muted-foreground">
-          {n === 1 ? "replica" : "replicas"}
-        </span>
+        {align === "center" ? (
+          <span className="text-[12px] text-muted-foreground">
+            {n === 1 ? "replica" : "replicas"}
+          </span>
+        ) : null}
       </div>
       <div className="flex gap-2">
         {PRESETS.filter((p) => p <= max).map((p) => (

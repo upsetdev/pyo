@@ -189,6 +189,10 @@ pub struct CapabilityReport {
     /// it. Daemons before it leave it out.
     #[serde(default)]
     pub machine: bool,
+    /// Whether this server's daemon can resize its sandboxes
+    /// ([`DaemonCommand::Resize`]). Daemons before it leave it out.
+    #[serde(default)]
+    pub resize: bool,
     /// The edge proxy's base URL, like `https://sbx.example.com`, when it
     /// runs. A port's URL comes from [`CapabilityReport::port_url`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -822,6 +826,19 @@ pub enum DaemonCommand {
         id: String,
         ttl_secs: Option<u64>,
     },
+    /// Changes a running sandbox's size. Left-out fields stay. The disk
+    /// only grows, while the sandbox runs. New CPUs or memory restart it on
+    /// the same disk: its files stay, its processes end.
+    #[serde(rename_all = "camelCase")]
+    Resize {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cpus: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_mib: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disk_mib: Option<u32>,
+    },
     Get {
         id: String,
     },
@@ -952,6 +969,7 @@ impl DaemonCommand {
             | DaemonCommand::Pause { id }
             | DaemonCommand::Resume { id }
             | DaemonCommand::SetTtl { id, .. }
+            | DaemonCommand::Resize { id, .. }
             | DaemonCommand::OpenPort { id, .. }
             | DaemonCommand::ClosePort { id, .. }
             | DaemonCommand::Get { id }
@@ -1359,6 +1377,12 @@ mod tests {
                 id: "sbx_abcdefghijklmnop".into(),
                 ttl_secs: None,
             },
+            DaemonCommand::Resize {
+                id: "sbx_abcdefghijklmnop".into(),
+                cpus: Some(2),
+                memory_mib: None,
+                disk_mib: Some(40960),
+            },
             DaemonCommand::List,
             DaemonCommand::SnapshotTemplate {
                 template: "node-22".into(),
@@ -1394,6 +1418,18 @@ mod tests {
         let j = serde_json::to_value(DaemonCommand::Pause { id: "x".into() }).unwrap();
         assert_eq!(j, serde_json::json!({"type": "pause", "id": "x"}));
         assert_eq!(DaemonCommand::List.sandbox_id(), None);
+        // What Pyo sends: camelCase, left-out sizes stay out.
+        let j = serde_json::to_value(DaemonCommand::Resize {
+            id: "x".into(),
+            cpus: None,
+            memory_mib: Some(2048),
+            disk_mib: None,
+        })
+        .unwrap();
+        assert_eq!(
+            j,
+            serde_json::json!({"type": "resize", "id": "x", "memoryMib": 2048})
+        );
 
         let e = DaemonResult::Error {
             error: DaemonError::new(ErrorCode::NoCapacity, "full"),

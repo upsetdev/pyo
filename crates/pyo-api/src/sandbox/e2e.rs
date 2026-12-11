@@ -279,6 +279,29 @@ fn the_control_plane_drives_a_real_daemon() {
         .unwrap();
         assert!(secs.unwrap_or(0) >= 1, "{secs:?}");
 
+        // Resize: the disk grows in place, the stored size follows, and
+        // the team's limits and grow-only hold.
+        assert_eq!(srv["capability"]["resize"], true, "{srv}");
+        let v = super::resize(&s, &user, &id, None, None, Some(512)).await.unwrap();
+        assert_eq!((v["diskMib"].as_u64(), v["state"].as_str()), (Some(512), Some("running")), "{v}");
+        let r = rig.exec(token, &id, "df -m / | tail -1 | awk '{print $2}'").await;
+        assert!(r.stdout.trim().parse::<u64>().unwrap() > 400, "{r:?}");
+        let e = super::resize(&s, &user, &id, None, None, Some(256)).await.unwrap_err();
+        assert_eq!(e.status, axum::http::StatusCode::BAD_REQUEST, "{}", e.message);
+        let e = super::resize(&s, &user, &id, None, Some(20_000), None).await.unwrap_err();
+        assert_eq!(e.status, axum::http::StatusCode::FORBIDDEN, "{}", e.message);
+        let v = super::resize(&s, &user, &id, Some(2), None, None).await.unwrap();
+        assert_eq!((v["cpus"].as_u64(), v["diskMib"].as_u64()), (Some(2), Some(512)), "{v}");
+        let kept: serde_json::Value =
+            sqlx::query_scalar("SELECT spec FROM pyo.sandboxes WHERE id = $1")
+                .bind(&id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!((kept["cpus"].as_u64(), kept["diskMib"].as_u64()), (Some(2), Some(512)));
+        let t3 = super::token(&s, &user, &id).await.unwrap();
+        assert_eq!(rig.exec(&t3.token, &id, "nproc").await.stdout, "2\n");
+
         // Extend within the limit, then delete.
         let v = super::extend(&s, &user, &id, Some(&json!("10m")))
             .await

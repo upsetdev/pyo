@@ -31,6 +31,12 @@ ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa (Marvin attack) is reached only through webauthn-rs, which verifies signatures with RSA public keys. Pyo never decrypts or signs with an RSA private key there. crypto-glue 0.2.2 can't use the fixed rsa 0.10.0 yet." },
     { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys is in Cargo.lock only as a weak optional dependency of sqlx. Pyo uses sqlx's Postgres driver alone and never builds it." },
     { id = "RUSTSEC-2026-0600", reason = "kube-client's openssl-tls connector. Pyo's kube dependencies use rustls-tls only, and openssl isn't in Cargo.lock. The fixed 4.2.1 comes as a normal update once it is two weeks old." },
+    { id = "RUSTSEC-2026-0662", reason = "p521 (a key leaks when it signs long prehashes with ecdsa 0.17.0) is reached only through webauthn-rs, which verifies signatures with public keys. Pyo never signs with a P-521 key: its own signatures are Ed25519, by ring. The fixed p521 0.14.1 and ecdsa 0.17.1 (2026-12-10) come as a normal update once they are two weeks old." },
+    { id = "RUSTSEC-2026-0665", reason = "lettre's FileTransport::read. Pyo sends over SMTP only and doesn't turn on the file-transport features. The fixed lettre 0.11.26 (2026-12-09) comes as a normal update once it is two weeks old." },
+    { id = "RUSTSEC-2026-0666", reason = "lettre's slow conversion of line endings in long String bodies. Pyo's emails are its own fixed text with a person's, team's or API key's name, each 80 characters at most. The fixed lettre 0.11.26 (2026-12-09) comes as a normal update once it is two weeks old." },
+    { id = "RUSTSEC-2026-0667", reason = "lettre's MIME boundaries on wasm32-unknown-unknown. Pyo isn't built for WebAssembly. The fixed lettre 0.11.26 (2026-12-09) comes as a normal update once it is two weeks old." },
+    { id = "RUSTSEC-2026-0668", reason = "lettre's HeaderName::new_from_ascii. Pyo sets no custom headers. The fixed lettre 0.11.26 (2026-12-09) comes as a normal update once it is two weeks old." },
+    { id = "RUSTSEC-2026-0669", reason = "lettre's SMTP command arguments (VRFY, EXPN, HELP, hello_name, custom MAIL FROM and RCPT TO parameters). Pyo passes none of them: it only sends messages, to addresses lettre parsed. The fixed lettre 0.11.26 (2026-12-09) comes as a normal update once it is two weeks old." },
 ]
 
 [licenses]

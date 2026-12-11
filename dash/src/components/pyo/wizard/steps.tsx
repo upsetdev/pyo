@@ -3,7 +3,7 @@ import {
   ArrowUpRightIcon,
   CaretDownIcon,
   CaretRightIcon,
-  CheckCircleIcon,
+  CheckIcon,
   CircleNotchIcon,
   GitBranchIcon,
   GlobeHemisphereEastIcon,
@@ -26,7 +26,7 @@ import { ReplicaPicker } from "~/components/pyo/ReplicaPicker";
 import { RoomNote } from "~/components/pyo/RoomNote";
 import { MAX_REPLICAS, freeRoom, roomWarning } from "~/lib/pyo/capacity";
 import { Tags } from "~/components/ui/TagInput";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { locationLabel, parseLocation, placesOf } from "~/lib/pyo/location";
 import { Flag } from "~/components/ui/Flag";
 import {
@@ -39,9 +39,8 @@ import {
   noFreeDomain,
   tailnetHostname,
 } from "~/lib/pyo/freeDomain";
-import { BrandMark, GITHUB_LOGO } from "~/components/pyo/common";
+import { BrandMark, GIT_LOGO, GITHUB_LOGO } from "~/components/pyo/common";
 import { CloudflareFields } from "~/components/pyo/Cloudflare";
-import { SearchInput } from "~/components/ui/Table";
 import {
   fetchGitBranches,
   fetchGitRepos,
@@ -49,7 +48,7 @@ import {
 } from "~/lib/pyo/backend";
 import { cpu, describeCron, mem, timeAgo } from "~/lib/pyo/format";
 import { useQuery } from "~/lib/pyo/query";
-import type { GitRepo, GithubRepo, TlsMode } from "~/lib/pyo/types";
+import type { TlsMode } from "~/lib/pyo/types";
 import { Link } from "@tanstack/react-router";
 import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
@@ -93,7 +92,7 @@ import {
 } from "../editors";
 import { currentSlug } from "~/lib/pyo/paths";
 import type { ClusterServer, Resources } from "~/lib/pyo/types";
-import { siGithub, siGitlab } from "simple-icons";
+import { siGitlab, siTailscale } from "simple-icons";
 
 export type StepProps = {
   d: DeployDraft;
@@ -113,188 +112,268 @@ type RepoItem = {
   pushedAt?: string;
 };
 
-/** A searchable list of repositories, newest push first. */
-function RepoPicker<T extends RepoItem>({
-  icon,
-  title,
-  repos,
+/** A repository of the team's own, from either host. */
+export type TeamRepo = RepoItem & {
+  provider: "github" | "gitlab";
+  htmlUrl: string;
+  defaultBranch: string;
+  /** GitHub: the installation that sees it. */
+  installationId?: number;
+  /** GitLab: the connection that sees it. */
+  connectionId?: string;
+};
+
+/** A repository's host, from its URL, for its logo. */
+export function hostLogo(url: string) {
+  const host = url.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
+  return host === "github.com" ? GITHUB_LOGO : /(^|\.)gitlab\./.test(host) ? siGitlab : undefined;
+}
+
+/**
+ * The team's GitHub repositories and GitLab projects as one list, newest
+ * push first, narrowed by `query`. `search` is the box's top strip, and
+ * `first` a row above the rest (a pasted URL). The list keeps its height
+ * while it loads, so nothing under it moves.
+ *
+ * With `selected` (a repository's URL) it picks one: each row has a radio
+ * mark, and the selected one is first. A repository the team's connections
+ * don't list (a public URL) is still shown, as the selected row.
+ */
+export function TeamRepoList({
+  query = "",
+  search,
+  first,
   selected,
   onPick,
-  empty,
 }: {
-  icon: typeof siGithub;
-  title: string;
-  repos:
-    | { status: "loading" }
-    | { status: "error"; error: string }
-    | { status: "success"; items: T[]; note?: string };
-  selected: string;
-  onPick: (r: T) => void;
-  empty: string;
+  query?: string;
+  search?: ReactNode;
+  first?: ReactNode;
+  selected?: string;
+  onPick: (r: TeamRepo) => void;
 }) {
-  const [q, setQ] = useState("");
-  const list =
-    repos.status === "success"
-      ? repos.items
-          .filter(
-            (r) =>
-              !q.trim() ||
-              `${r.account}/${r.name}`
-                .toLowerCase()
-                .includes(q.trim().toLowerCase()),
-          )
-          .sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""))
-      : [];
-  return (
-    <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
-      <div className="flex items-center gap-2 border-b border-divider px-3 py-2">
-        <BrandMark icon={icon} size={14} />
-        <span className="text-[13px] font-medium">{title}</span>
-        <SearchInput
-          value={q}
-          onChange={setQ}
-          placeholder="Search"
-          className="ml-auto w-48"
-        />
+  const s = usePyo();
+  const team = s.currentTeamId;
+  const github = s.githubInstallations.some((x) => x.teamId === team);
+  const gitlab = s.gitConnections.some((x) => x.teamId === team);
+  const gh = useQuery(github ? `gh-repos:${team}` : "gh-repos:none", () =>
+    github ? fetchGithubRepos(team) : Promise.resolve({ repositories: [] }),
+  );
+  const gl = useQuery(gitlab ? `gl-repos:${team}` : "gl-repos:none", () =>
+    gitlab ? fetchGitRepos(team) : Promise.resolve({ repositories: [], errors: [] }),
+  );
+  const loading = gh.status === "loading" || gl.status === "loading";
+  // Back from GitHub, where a repository was just shared: the list follows.
+  const reload = useRef(() => {});
+  reload.current = () => {
+    if (github) gh.retry();
+    if (gitlab) gl.retry();
+  };
+  useEffect(() => {
+    const onFocus = () => reload.current();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+  // GitHub accounts that share only chosen repositories: one that's missing
+  // is added there.
+  const chosen = s.githubInstallations.filter(
+    (x) => x.teamId === team && x.repositorySelection === "selected",
+  );
+  const problems = [
+    gh.status === "error" ? gh.error : "",
+    gl.status === "error" ? gl.error : "",
+    gl.status === "success" ? gl.data.errors.map((e) => e.message).join(" ") : "",
+  ].filter(Boolean);
+  const q = query.trim().toLowerCase();
+  const picking = selected !== undefined;
+  const want = (selected ?? "").toLowerCase();
+  const all: TeamRepo[] = [
+    ...(gh.status === "success"
+      ? gh.data.repositories.map((r) => ({ ...r, key: r.htmlUrl, provider: "github" as const }))
+      : []),
+    ...(gl.status === "success"
+      ? gl.data.repositories.map((r) => ({
+          ...r,
+          key: r.htmlUrl,
+          provider: "gitlab" as const,
+          account: r.group || r.fullName.split("/")[0],
+        }))
+      : []),
+  ];
+  const isOn = (r: TeamRepo) => picking && r.key.toLowerCase() === want;
+  // First is the one it opened with: picking another doesn't move the rows.
+  const [lead] = useState(want);
+  const leads = (r: TeamRepo) => picking && r.key.toLowerCase() === lead;
+  const list = all
+    .filter((r) => !q || `${r.account}/${r.name}`.toLowerCase().includes(q))
+    .sort(
+      (a, b) =>
+        Number(leads(b)) - Number(leads(a)) || (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""),
+    );
+  const row = (o: {
+    key: string;
+    on: boolean;
+    logo: ReturnType<typeof hostLogo>;
+    account: string;
+    name: string;
+    private?: boolean;
+    pushedAt?: string;
+    onClick?: () => void;
+  }) => (
+    <li key={o.key}>
+      <button
+        type="button"
+        aria-pressed={picking ? o.on : undefined}
+        onClick={o.onClick}
+        className={`flex w-full items-center gap-3 px-3 text-left text-[13px] transition-colors ${
+          picking ? "h-11" : "py-2.5"
+        } ${o.on ? "bg-primary/[0.07]" : "hover:bg-accent/40"}`}
+      >
+        {picking ? (
+          <span
+            aria-hidden
+            className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+              o.on ? "border-primary bg-primary" : "border-border-strong"
+            }`}
+          >
+            {o.on ? <span className="size-1.5 rounded-full bg-white" /> : null}
+          </span>
+        ) : null}
+        {o.logo ? <BrandMark icon={o.logo} size={14} /> : <BrandMark icon={GIT_LOGO} size={14} tone="mono" />}
+        <span className="min-w-0 flex-1 truncate">
+          {o.account ? (
+            <span className={picking ? "font-medium" : "text-muted-foreground"}>{o.account}/</span>
+          ) : null}
+          <span className="font-medium">{o.name}</span>
+        </span>
+        {o.private ? (
+          <LockSimpleIcon size={12} className="shrink-0 text-muted-foreground" aria-label="Private" />
+        ) : null}
+        {o.pushedAt ? (
+          <span className="hidden shrink-0 text-[12px] text-muted-foreground sm:block">
+            {timeAgo(Date.parse(o.pushedAt))}
+          </span>
+        ) : null}
+      </button>
+    </li>
+  );
+  const rows = list.slice(0, 100).map((r) =>
+    row({
+      key: r.key,
+      on: isOn(r),
+      logo: r.provider === "github" ? GITHUB_LOGO : siGitlab,
+      account: r.account,
+      name: r.name,
+      private: r.private,
+      pushedAt: r.pushedAt,
+      onClick: () => onPick(r),
+    }),
+  );
+  // The selected repository when no connection lists it: its URL's path.
+  const unlisted =
+    picking && want && !all.some(isOn)
+      ? row({
+          key: want,
+          on: true,
+          logo: hostLogo(want),
+          account: "",
+          name: (selected ?? "").replace(/^https?:\/\/[^/]+\//, ""),
+        })
+      : null;
+  const box = "overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]";
+  if (picking)
+    return (
+      <div className={box}>
+        <ul aria-label="Repository" className="max-h-[264px] list-rows overflow-y-auto">
+          {unlisted}
+          {rows}
+          {loading ? (
+            <li className="flex h-11 items-center gap-2 px-3 text-[12.5px] text-muted-foreground">
+              <CircleNotchIcon size={13} className="animate-spin" /> Loading
+              repositories…
+            </li>
+          ) : null}
+          {problems.map((m) => (
+            <li key={m} className="px-3 py-2 text-[12px] text-destructive">
+              {m}
+            </li>
+          ))}
+        </ul>
       </div>
-      <ul className="max-h-64 list-rows overflow-y-auto">
-        {repos.status === "loading" ? (
+    );
+  if (!github && !gitlab)
+    return (
+      <div className={box}>
+        {search}
+        {first ? <ul className="list-rows border-b border-divider">{first}</ul> : null}
+        <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+          <span className="flex items-center gap-2 text-muted-foreground">
+            <BrandMark icon={GITHUB_LOGO} size={18} />
+            <BrandMark icon={siGitlab} size={18} />
+          </span>
+          <p className="text-[13px] text-muted-foreground">
+            Connect GitHub or GitLab to pick from your repositories.
+          </p>
+          <Link to="/$team/integrations" params={{ team: currentSlug() }}>
+            <Button variant="secondary" size="sm">
+              Connect
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  return (
+    <div className={box}>
+      {search}
+      <ul aria-label="Your repositories" className="h-[344px] list-rows overflow-y-auto">
+        {first}
+        {/* A pasted URL is the one thing to pick. */}
+        {first ? null : loading ? (
           <li className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-muted-foreground">
             <CircleNotchIcon size={13} className="animate-spin" /> Loading
             repositories…
           </li>
-        ) : repos.status === "error" ? (
-          <li className="px-3 py-4 text-[12.5px] text-destructive">
-            {repos.error}
-          </li>
         ) : list.length ? (
-          list.slice(0, 100).map((r) => {
-            const on = selected === r.key;
-            return (
-              <li key={r.key}>
-                <button
-                  type="button"
-                  onClick={() => onPick(r)}
-                  className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] transition-colors ${on ? "bg-primary/10" : "hover:bg-accent/40"}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className="text-muted-foreground">{r.account}/</span>
-                    <span className="font-medium">{r.name}</span>
-                  </span>
-                  {r.private ? (
-                    <LockSimpleIcon
-                      size={12}
-                      className="shrink-0 text-muted-foreground"
-                      aria-label="Private"
-                    />
-                  ) : null}
-                  {r.pushedAt ? (
-                    <span className="hidden shrink-0 text-[12px] text-muted-foreground sm:block">
-                      {timeAgo(Date.parse(r.pushedAt))}
-                    </span>
-                  ) : null}
-                  {on ? (
-                    <CheckCircleIcon
-                      size={15}
-                      weight="fill"
-                      className="shrink-0 text-primary"
-                    />
-                  ) : null}
-                </button>
-              </li>
-            );
-          })
-        ) : (
+          rows
+        ) : problems.length ? null : (
           <li className="px-3 py-4 text-[12.5px] text-muted-foreground">
-            {q ? "No repositories match." : `${empty} `}
-            {q ? null : (
-              <Link
-                to="/$team/integrations"
-                params={{ team: currentSlug() }}
-                className="underline"
-              >
-                Integrations
-              </Link>
+            {q ? (
+              "No repositories match. Paste a repository's URL to deploy one that isn't listed."
+            ) : (
+              <>
+                No repositories shared with Pyo yet. Check the connection in{" "}
+                <Link to="/$team/integrations" params={{ team: currentSlug() }} className="underline">
+                  Integrations
+                </Link>
+                .
+              </>
             )}
           </li>
         )}
-        {repos.status === "success" && repos.note ? (
-          <li className="px-3 py-2 text-[12px] text-destructive">
-            {repos.note}
+        {(first ? [] : problems).map((m) => (
+          <li key={m} className="px-3 py-2 text-[12px] text-destructive">
+            {m}
           </li>
-        ) : null}
+        ))}
       </ul>
+      {chosen.length ? (
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 border-t border-divider px-3 py-2 text-[12px]">
+          <span className="text-muted-foreground">Missing a repository?</span>
+          {chosen.map((g) => (
+            <a
+              key={g.id}
+              href={`https://github.com/settings/installations/${g.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-primary hover:text-primary/80"
+            >
+              {chosen.length > 1 ? `Add it for ${g.account}` : "Add it on GitHub"}
+              <ArrowUpRightIcon size={12} />
+            </a>
+          ))}
+        </div>
+      ) : null}
     </div>
-  );
-}
-
-/** Repositories of the team's GitHub connections. */
-function GithubRepoPicker({
-  selected,
-  onPick,
-}: {
-  selected: string;
-  onPick: (r: GithubRepo) => void;
-}) {
-  const s = usePyo();
-  const repos = useQuery(`gh-repos:${s.currentTeamId}`, () =>
-    fetchGithubRepos(s.currentTeamId),
-  );
-  return (
-    <RepoPicker
-      icon={GITHUB_LOGO}
-      title="Your GitHub repositories"
-      repos={
-        repos.status === "success"
-          ? {
-              status: "success",
-              items: repos.data.repositories.map((r) => ({
-                ...r,
-                key: r.htmlUrl,
-              })),
-            }
-          : repos
-      }
-      selected={selected}
-      onPick={onPick}
-      empty="No repositories shared with Pyo yet. Choose some on GitHub, or connect another account in"
-    />
-  );
-}
-
-/** Projects of the team's GitLab connections. */
-function GitlabRepoPicker({
-  selected,
-  onPick,
-}: {
-  selected: string;
-  onPick: (r: GitRepo) => void;
-}) {
-  const s = usePyo();
-  const repos = useQuery(`gl-repos:${s.currentTeamId}`, () =>
-    fetchGitRepos(s.currentTeamId),
-  );
-  return (
-    <RepoPicker
-      icon={siGitlab}
-      title="Your GitLab projects"
-      repos={
-        repos.status === "success"
-          ? {
-              status: "success",
-              items: repos.data.repositories.map((r) => ({
-                ...r,
-                key: r.htmlUrl,
-                account: r.group || r.fullName.split("/")[0],
-              })),
-              note: repos.data.errors.map((e) => e.message).join(" "),
-            }
-          : repos
-      }
-      selected={selected}
-      onPick={onPick}
-      empty="No projects with the Maintainer role. Check the token in"
-    />
   );
 }
 
@@ -351,87 +430,29 @@ export function SourceStep({ d, set, errors }: StepProps) {
     const g = d.git;
     const setGit = (patch: Partial<DeployDraft["git"]>) =>
       set({ git: { ...g, ...patch } });
-    const github = s.githubInstallations.some(
-      (x) => x.teamId === s.currentTeamId,
-    );
-    const gitlab = s.gitConnections.some((x) => x.teamId === s.currentTeamId);
-    const connected = github || gitlab;
     return (
       <div className="space-y-5">
-        {github ? (
-          <GithubRepoPicker
-            selected={g.installationId ? g.repoUrl : ""}
+        <div className="space-y-1.5">
+          <TeamRepoList
+            selected={g.repoUrl}
             onPick={(r) =>
               setGit({
                 repoUrl: r.htmlUrl,
                 branch: r.defaultBranch || "main",
-                installationId: r.installationId,
-                gitConnectionId: undefined,
+                installationId: r.provider === "github" ? r.installationId : undefined,
+                gitConnectionId: r.provider === "gitlab" ? r.connectionId : undefined,
                 private: r.private,
                 commit: "",
               })
             }
           />
-        ) : null}
-        {gitlab ? (
-          <GitlabRepoPicker
-            selected={g.gitConnectionId ? g.repoUrl : ""}
-            onPick={(r) =>
-              setGit({
-                repoUrl: r.htmlUrl,
-                branch: r.defaultBranch || "main",
-                gitConnectionId: r.connectionId,
-                installationId: undefined,
-                private: r.private,
-                commit: "",
-              })
-            }
-          />
-        ) : null}
+          {err(errors, "repoUrl") ? (
+            <p role="alert" className="text-[12.5px] text-destructive">
+              {err(errors, "repoUrl")}
+            </p>
+          ) : null}
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label={connected ? "Or a public repository URL" : "Repository URL"}
-            required={!connected}
-            error={err(errors, "repoUrl")}
-            className="sm:col-span-2"
-            hint={
-              g.installationId || g.gitConnectionId
-                ? "Deploys on push."
-                : connected
-                  ? "Any public HTTPS Git URL."
-                  : "A public HTTPS URL. Connect GitHub or GitLab for private repos."
-            }
-          >
-            {(p) => (
-              <div className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-foreground/80">
-                  <BrandMark
-                    icon={
-                      g.gitConnectionId || /gitlab\.com/.test(g.repoUrl)
-                        ? siGitlab
-                        : siGithub
-                    }
-                    size={15}
-                  />
-                </span>
-                <Input
-                  {...p}
-                  mono
-                  className="pl-9"
-                  value={g.repoUrl}
-                  onChange={(e) =>
-                    setGit({
-                      repoUrl: e.target.value.trim(),
-                      installationId: undefined,
-                      gitConnectionId: undefined,
-                      private: false,
-                    })
-                  }
-                  placeholder="https://github.com/acme/storefront"
-                />
-              </div>
-            )}
-          </Field>
           <Field
             label="Branch"
             required={!!(g.gitConnectionId || g.installationId)}
@@ -1183,13 +1204,18 @@ export function DomainsStep({ d, set, errors }: StepProps) {
   const tailnetFree = tailnet
     ? tailnetHostname(s, { name: d.name || "app" }, tailnet)
     : "";
-  // The tunnel one isn't a nip.io name: matched by its hostname.
-  const hasPublic = d.domains.some(
+  // One free domain and one on the tailnet, each a row to tick. The tunnel
+  // one isn't a nip.io name: matched by its hostname. The rest are the
+  // team's own, each with its fields.
+  const freeEntry = d.domains.find(
     (x) =>
       (isFreeDomain(x.hostname) && !isTailnetDomain(x.hostname)) ||
       (!!free && x.hostname === free),
   );
-  const hasTailnet = d.domains.some((x) => isTailnetDomain(x.hostname));
+  const tailEntry = d.domains.find((x) => isTailnetDomain(x.hostname));
+  const own = d.domains.filter((x) => x !== freeEntry && x !== tailEntry);
+  const remove = (id: string) =>
+    set({ domains: d.domains.filter((x) => x.id !== id) });
   const add = (hostname = "") =>
     set({
       domains: [
@@ -1209,216 +1235,220 @@ export function DomainsStep({ d, set, errors }: StepProps) {
         Add an HTTP port in Networking to give it a domain.
       </p>
     );
+  type Entry = (typeof d.domains)[number];
+  const setD = (id: string, patch: Partial<Entry>) =>
+    set({ domains: d.domains.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+  const port = (dm: Entry) =>
+    httpPorts.length > 1 ? (
+      <div className="w-36 shrink-0">
+        <Select
+          aria-label="Route to port"
+          value={dm.portName}
+          onChange={(e) => setD(dm.id, { portName: e.target.value })}
+        >
+          {httpPorts.map((x) => (
+            <option key={x.id} value={x.name}>
+              {x.name} · {x.containerPort}
+            </option>
+          ))}
+        </Select>
+      </div>
+    ) : null;
+  // A domain Pyo names itself: a row to tick, with the name it gets.
+  const option = (o: {
+    key: string;
+    icon: ReactNode;
+    label: string;
+    /** The name it gets, or in a few words why there's none. */
+    host: string;
+    entry?: Entry;
+    onAdd?: () => void;
+    /** Beside a row that can't be ticked: where to set it up. */
+    link?: ReactNode;
+  }) => {
+    const on = !!o.entry;
+    const can = on || !!o.onAdd;
+    const error = o.entry ? errors[`domain.${o.entry.id}`] : undefined;
+    return (
+      <li key={o.key} data-error={error ? true : undefined}>
+        <div
+          className={`flex min-h-11 items-center gap-3 px-3 transition-colors ${
+            on ? "bg-primary/[0.07]" : can ? "hover:bg-accent/40" : ""
+          }`}
+        >
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            disabled={!can}
+            onClick={() => (o.entry ? remove(o.entry.id) : o.onAdd?.())}
+            className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left text-[13px] disabled:cursor-default"
+          >
+            <CheckMark on={on} dim={!can} />
+            <span className={`flex shrink-0 ${can ? "" : "opacity-50"}`}>{o.icon}</span>
+            <span className={`shrink-0 font-medium ${can ? "" : "text-muted-foreground"}`}>
+              {o.label}
+            </span>
+            <span
+              title={o.host}
+              className={`min-w-0 flex-1 truncate text-right text-[12px] text-muted-foreground ${
+                can ? "font-mono" : ""
+              }`}
+            >
+              {o.host}
+            </span>
+          </button>
+          {o.link}
+          {o.entry ? port(o.entry) : null}
+        </div>
+        {error ? (
+          <p className="px-3 pb-2 text-[11.5px] text-destructive">{error}</p>
+        ) : null}
+      </li>
+    );
+  };
   return (
     <div className="space-y-3">
-      <p className="text-[12.5px] text-muted-foreground">
-        Without a domain, only the cluster can reach it.
-      </p>
-      {d.domains.length ? (
-        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
-          {d.domains.map((dm) => {
-            const setD = (patch: Partial<typeof dm>) =>
-              set({
-                domains: d.domains.map((x) =>
-                  x.id === dm.id ? { ...x, ...patch } : x,
-                ),
-              });
-            const freeOne = isFreeDomain(dm.hostname);
-            const tailnetOne = isTailnetDomain(dm.hostname);
-            const tls = dm.tlsMode ?? "auto";
-            const error = errors[`domain.${dm.id}`];
-            return (
-              <li
-                key={dm.id}
-                className="space-y-2 px-3 py-3"
-                data-error={error ? true : undefined}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-0 flex-[3_1_16rem]">
-                    <Input
-                      mono
-                      aria-label="Hostname"
-                      aria-invalid={error ? true : undefined}
-                      value={dm.hostname}
-                      placeholder="app.example.com"
-                      className={
-                        tailnetOne ? "pr-20" : freeOne ? "pr-14" : undefined
-                      }
-                      onChange={(e) =>
-                        setD({ hostname: e.target.value.trim().toLowerCase() })
-                      }
-                    />
-                    {freeOne ? (
-                      <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center">
-                        <span className="rounded bg-success/15 px-1.5 text-[10.5px] font-medium text-success">
-                          {tailnetOne ? "tailscale" : "free"}
-                        </span>
-                      </span>
-                    ) : null}
-                  </div>
-                  {/* Tailscale serves a tailnet domain's HTTPS. */}
-                  {tailnetOne ? null : (
-                    <div className="flex-[1_1_9rem]">
-                      <Select
-                        aria-label="HTTPS"
-                        value={tls}
-                        onChange={(e) =>
-                          setD({ tlsMode: e.target.value as TlsMode })
-                        }
-                      >
-                        {TLS_CHOICES.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  )}
-                  {httpPorts.length > 1 ? (
-                    <div className="flex-[1_1_8rem]">
-                      <Select
-                        aria-label="Route to port"
-                        value={dm.portName}
-                        onChange={(e) => setD({ portName: e.target.value })}
-                      >
-                        {httpPorts.map((x) => (
-                          <option key={x.id} value={x.name}>
-                            {x.name} · {x.containerPort}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  ) : null}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Remove ${dm.hostname || "domain"}`}
-                    onClick={() =>
-                      set({ domains: d.domains.filter((x) => x.id !== dm.id) })
-                    }
-                  >
-                    <TrashIcon size={14} />
-                  </Button>
-                </div>
-                <CloudflareFields
-                  hostname={error ? "" : dm.hostname}
-                  clusterId={d.clusterId}
-                  tunnel
-                  value={{
-                    create: dm.cloudflare !== false,
-                    proxied: !!dm.proxied,
-                    tunnel: dm.tunnel,
-                  }}
-                  onChange={(v) =>
-                    setD({ cloudflare: v.create, proxied: v.proxied, tunnel: v.tunnel })
-                  }
-                />
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11.5px]">
-                  <span
-                    className={
-                      error ? "text-destructive" : "text-muted-foreground"
-                    }
-                  >
-                    {error ??
-                      (tailnetOne ? (
-                        "Only devices on your tailnet can open it."
-                      ) : freeOne ? (
-                        "No DNS record needed."
-                      ) : dm.hostname && tunnelOn(dm) ? (
-                        "Goes through Cloudflare Tunnel."
-                      ) : dm.hostname &&
-                        dm.cloudflare !== false &&
-                        cfFor(dm.hostname) ? (
-                        "Pyo creates the DNS record in Cloudflare."
-                      ) : dm.hostname ? (
-                        `Point its DNS to ${cluster?.publicIp ?? "the cluster's public address"}.`
-                      ) : free && !hasPublic ? (
-                        <button
-                          type="button"
-                          onClick={() => setD({ hostname: free })}
-                          className="font-medium text-primary hover:text-primary/80"
-                        >
-                          Use the {freeNoun.toLowerCase()} instead
-                        </button>
-                      ) : (
-                        "Enter your domain, like app.example.com."
-                      ))}
-                  </span>
-                  {tls !== "off" && !tailnetOne ? (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={dm.redirectHttps}
-                        onChange={(e) =>
-                          setD({ redirectHttps: e.target.checked })
-                        }
-                        className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"
-                      />
-                      Redirect HTTP to HTTPS
-                    </label>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      {errors.domains ? (
-        <p className="text-[11.5px] text-destructive">{errors.domains}</p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="xs" onClick={() => add()}>
-          <PlusIcon size={12} /> Your domain
-        </Button>
-        {free && !d.domains.some((x) => x.hostname === free) ? (
-          <Button variant="secondary" size="xs" onClick={() => add(free)}>
-            <PlusIcon size={12} /> {freeNoun}
-          </Button>
-        ) : null}
-        {!hasTailnet && d.clusterId ? (
-          <Button
-            variant="secondary"
-            size="xs"
-            disabled={!tailnetFree}
-            onClick={() => add(tailnetFree)}
-          >
-            <PlusIcon size={12} /> Tailscale
-          </Button>
-        ) : null}
-      </div>
-      {free && !hasPublic ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          {freeNoun}, ready instantly:{" "}
-          <span className="font-mono text-foreground/85">{free}</span>
-        </p>
-      ) : !free && d.clusterId ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          {noFreeDomain(s, d.clusterId)}
-        </p>
-      ) : null}
-      {tailnetFree && !hasTailnet ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          On Tailscale:{" "}
-          <span className="font-mono text-foreground/85">{tailnetFree}</span>
-        </p>
-      ) : !tailnet && d.clusterId ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          {cluster?.tailscale ? (
-            "Joining your tailnet."
-          ) : (
-            <>
-              Tailscale isn't set up on this cluster.{" "}
+      <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+        {option({
+          key: "free",
+          icon: <GlobeHemisphereEastIcon size={15} />,
+          label: freeNoun,
+          host:
+            freeEntry?.hostname ||
+            free ||
+            (d.clusterId
+              ? noFreeDomain(s, d.clusterId).replace(/, so no .*$/, "")
+              : "Pick a cluster first"),
+          entry: freeEntry,
+          onAdd: free ? () => add(free) : undefined,
+        })}
+        {option({
+          key: "tailscale",
+          icon: <BrandMark icon={siTailscale} size={14} />,
+          label: "Tailscale",
+          host:
+            tailEntry?.hostname ||
+            tailnetFree ||
+            (!d.clusterId
+              ? "Pick a cluster first"
+              : cluster?.tailscale
+                ? "Joining your tailnet"
+                : "Not set up"),
+          entry: tailEntry,
+          onAdd: tailnetFree ? () => add(tailnetFree) : undefined,
+          link:
+            !tailEntry && !tailnet && d.clusterId && !cluster?.tailscale ? (
               <AppLink
                 href="/integrations#tailscale"
                 target="_blank"
                 rel="noreferrer"
-                className="font-medium text-primary hover:text-primary/80"
+                className="shrink-0 text-[12px] font-medium text-primary hover:text-primary/80"
               >
-                Set up Tailscale
+                Set up
               </AppLink>
-            </>
-          )}
-        </p>
+            ) : undefined,
+        })}
+        {own.map((dm) => {
+          const tls = dm.tlsMode ?? "auto";
+          const error = errors[`domain.${dm.id}`];
+          return (
+            <li
+              key={dm.id}
+              className="space-y-2 px-3 py-3"
+              data-error={error ? true : undefined}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-[3_1_16rem]">
+                  <Input
+                    mono
+                    aria-label="Your domain"
+                    aria-invalid={error ? true : undefined}
+                    value={dm.hostname}
+                    placeholder="app.example.com"
+                    onChange={(e) =>
+                      setD(dm.id, { hostname: e.target.value.trim().toLowerCase() })
+                    }
+                  />
+                </div>
+                <div className="flex-[1_1_9rem]">
+                  <Select
+                    aria-label="HTTPS"
+                    value={tls}
+                    onChange={(e) => setD(dm.id, { tlsMode: e.target.value as TlsMode })}
+                  >
+                    {TLS_CHOICES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                {port(dm)}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove ${dm.hostname || "domain"}`}
+                  onClick={() => remove(dm.id)}
+                >
+                  <TrashIcon size={14} />
+                </Button>
+              </div>
+              <CloudflareFields
+                hostname={error ? "" : dm.hostname}
+                clusterId={d.clusterId}
+                tunnel
+                value={{
+                  create: dm.cloudflare !== false,
+                  proxied: !!dm.proxied,
+                  tunnel: dm.tunnel,
+                }}
+                onChange={(v) =>
+                  setD(dm.id, { cloudflare: v.create, proxied: v.proxied, tunnel: v.tunnel })
+                }
+              />
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11.5px]">
+                {/* What its DNS needs, once there's a name to say it about. */}
+                <span className={error ? "text-destructive" : "text-muted-foreground"}>
+                  {error ??
+                    (!dm.hostname
+                      ? ""
+                      : tunnelOn(dm)
+                        ? "Goes through Cloudflare Tunnel."
+                        : dm.cloudflare !== false && cfFor(dm.hostname)
+                          ? "Pyo creates the DNS record in Cloudflare."
+                          : `Point its DNS to ${cluster?.publicIp ?? "the cluster's public address"}.`)}
+                </span>
+                {tls !== "off" ? (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={dm.redirectHttps}
+                      onChange={(e) => setD(dm.id, { redirectHttps: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"
+                    />
+                    Redirect HTTP to HTTPS
+                  </label>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+        <li>
+          <button
+            type="button"
+            onClick={() => add()}
+            className="flex h-11 w-full items-center gap-3 px-3 text-left text-[13px] font-medium transition-colors hover:bg-accent/40"
+          >
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              <PlusIcon size={13} weight="bold" />
+            </span>
+            Your domain
+          </button>
+        </li>
+      </ul>
+      {errors.domains ? (
+        <p className="text-[11.5px] text-destructive">{errors.domains}</p>
       ) : null}
     </div>
   );
@@ -1575,23 +1605,37 @@ const cpuFree = (n: ClusterServer) =>
     ? null
     : Math.max(0, 1 - n.usage.cpu / n.capacity.cpu);
 
-/** A server as a row: status, name, place, tags and free CPU. */
+/** A tick box drawn like the rest of the form: filled in primary when on. */
+function CheckMark({ on, dim = false }: { on: boolean; dim?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+        on ? "border-primary bg-primary text-white" : "border-border-strong"
+      } ${dim ? "opacity-50" : ""}`}
+    >
+      {on ? <CheckIcon size={10} weight="bold" /> : null}
+    </span>
+  );
+}
+
+/** A server on one line: status, name, tags and place, then its free CPU. */
 function ServerLine({ n }: { n: ClusterServer }) {
   const free = cpuFree(n);
   return (
     <>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2 text-[13.5px] font-medium">
-          <Dot
-            tone={n.status === "ready" ? "success" : "danger"}
-            className="h-2 w-2"
-          />
-          <span className="truncate">{n.name}</span>
-          <Tags tags={n.tags} />
-        </span>
-        <span className="flex items-center gap-1.5 pl-4 text-[11.5px] text-muted-foreground">
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
+        <Dot
+          tone={n.status === "ready" ? "success" : "danger"}
+          className="h-2 w-2 shrink-0"
+        />
+        <span className="max-w-[60%] shrink-0 truncate font-medium">{n.name}</span>
+        <Tags tags={n.tags} />
+        <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
           <Flag country={parseLocation(n.location ?? "").country} size={13} />
-          {n.location ? locationLabel(n.location) : "Region unknown"}
+          <span className="truncate">
+            {n.location ? locationLabel(n.location) : "Region unknown"}
+          </span>
         </span>
       </span>
       <span className="shrink-0 text-right text-[12px] text-muted-foreground">
@@ -1721,10 +1765,7 @@ function TagPlacement({
             {matches
               .filter((n) => n.clusterId === cluster?.id)
               .map((n) => (
-                <li
-                  key={n.id}
-                  className="flex items-center gap-3 px-3.5 py-2.5"
-                >
+                <li key={n.id} className="flex min-h-11 items-center gap-3 px-3">
                   <ServerLine n={n} />
                 </li>
               ))}
@@ -1770,20 +1811,24 @@ function ServerPlacement({
                 {c.name}
               </p>
             ) : null}
-            <ul className="space-y-2">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
               {nodes.map((n) => {
                 const on =
                   d.clusterId === c.id && d.serverNames.includes(n.name);
                 return (
                   <li key={n.id}>
                     <label
-                      className={`${optionClass({ selected: on })} flex cursor-pointer items-center gap-3 px-3.5 py-2.5 focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/20`}
+                      className={`flex min-h-11 cursor-pointer items-center gap-3 px-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-primary ${
+                        on ? "bg-primary/[0.07]" : "hover:bg-accent/40"
+                      }`}
                     >
                       <input
                         type="checkbox"
                         checked={on}
                         onChange={() => toggle(n)}
+                        className="sr-only"
                       />
+                      <CheckMark on={on} />
                       <ServerLine n={n} />
                     </label>
                   </li>
@@ -1793,11 +1838,12 @@ function ServerPlacement({
           </div>
         );
       })}
-      <p className="text-[12px] text-muted-foreground">
-        {d.serverNames.length
-          ? `Runs only on ${d.serverNames.join(", ")}.${d.replicas > 1 ? ` Its ${d.replicas} replicas are spread across them.` : ""}`
-          : "Pick servers from one cluster."}
-      </p>
+      {/* The ticks say where it runs. Only the one rule needs words. */}
+      {clusters.length > 1 ? (
+        <p className="text-[12px] text-muted-foreground">
+          Pick servers from one cluster.
+        </p>
+      ) : null}
     </div>
   );
 }

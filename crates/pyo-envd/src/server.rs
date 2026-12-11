@@ -256,6 +256,12 @@ impl Conn {
             Request::PortConnect { port } => self.port(id, port).err(),
             Request::SetTime { unix_ms } => Some(ok_or(set_time(unix_ms))),
             Request::SetNetwork(n) => Some(ok_or(crate::net::apply(&n))),
+            Request::GrowDisk { mib } => {
+                // It may wait for the guest to see the new size.
+                let out = self.out.clone();
+                std::thread::spawn(move || out.respond(id, &ok_or(crate::init::grow_disk(mib))));
+                None
+            }
         };
         if let Some(r) = res {
             self.out.respond(id, &r);

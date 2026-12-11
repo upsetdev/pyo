@@ -278,7 +278,7 @@ impl AppState {
     fn check_team(&self, claims: &Claims, sandbox: Option<&str>) -> ApiResult<()> {
         if let Some(id) = sandbox
             && let Ok(sbx) = self.mgr.find(id)
-            && sbx.spec.team != claims.team
+            && sbx.spec().team != claims.team
         {
             return Err(fail(
                 ErrorCode::Forbidden,
@@ -395,6 +395,17 @@ pub async fn run(st: &AppState, who: Caller<'_>, cmd: DaemonCommand) -> ApiResul
             who.check(st, Some(&id), Scope::Lifecycle)?;
             DaemonResult::Sandbox {
                 sandbox: mgr.set_ttl(&id, ttl_secs).await?,
+            }
+        }
+        DaemonCommand::Resize {
+            id,
+            cpus,
+            memory_mib,
+            disk_mib,
+        } => {
+            who.check(st, Some(&id), Scope::Lifecycle)?;
+            DaemonResult::Sandbox {
+                sandbox: mgr.resize(&id, cpus, memory_mib, disk_mib).await?,
             }
         }
         DaemonCommand::OpenPort { id, port, public } => {
@@ -890,7 +901,7 @@ async fn connect(
     let opened = async {
         let claims = st.authorize_any(token.as_deref(), &id)?;
         let (sbx, conn) = st.mgr.envd(&id).await?;
-        Ok::<_, ApiError>((claims, sbx.spec.env.clone(), conn))
+        Ok::<_, ApiError>((claims, sbx.spec().env, conn))
     }
     .await;
     match opened {

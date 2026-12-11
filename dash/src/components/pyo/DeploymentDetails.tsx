@@ -15,6 +15,7 @@ import {
   ArrowUpRightIcon,
   CaretRightIcon,
   CheckCircleIcon,
+  CheckIcon,
   CircleNotchIcon,
   CopyIcon,
   DotsThreeIcon,
@@ -61,6 +62,7 @@ import {
   timeAgo,
 } from "~/lib/pyo/format";
 import { currentSlug, teamPath } from "~/lib/pyo/paths";
+import { deploymentSteps, type DeploymentStep } from "~/lib/pyo/deploymentSteps";
 import { isActive, STAGE_LABEL } from "~/lib/pyo/simulation";
 import {
   activeDeploymentFor,
@@ -70,7 +72,7 @@ import {
   serviceParams,
   servicePath,
 } from "~/lib/pyo/store";
-import type { Deployment, DeploymentStage } from "~/lib/pyo/types";
+import type { Deployment, DeploymentStage, LogEntry } from "~/lib/pyo/types";
 import { buildFileOf } from "~/lib/pyo/detect";
 import { lanUrl } from "~/lib/pyo/freeDomain";
 
@@ -87,23 +89,6 @@ function useNow(active: boolean) {
   }, [active]);
   return now;
 }
-
-/** The eight stages, as the three steps a person thinks in. */
-const PHASES: { label: string; stages: DeploymentStage[] }[] = [
-  { label: "Build", stages: ["building", "pushing"] },
-  {
-    label: "Deploy",
-    stages: [
-      "queued",
-      "waiting_database",
-      "applying",
-      "scheduling",
-      "pulling",
-      "starting",
-    ],
-  },
-  { label: "Health check", stages: ["waiting_ready"] },
-];
 
 /**
  * One deployment's details. `inService`: shown in its service's Deployments
@@ -326,7 +311,7 @@ export function DeploymentDetails({
         </StatusNote>
       ) : null}
 
-      <Logs d={d} />
+      <Steps d={d} now={now} />
 
       <MoreDetails d={d} />
       {actions.dialogs}
@@ -487,19 +472,14 @@ function StatusCard({
       </LabelRow>
     );
   } else if (isActive(d.status)) {
-    const phases = PHASES.filter((p) =>
-      p.stages.some((st) => d.stages.some((x) => x.stage === st)),
-    );
-    const at = Math.max(
-      0,
-      phases.findIndex((p) => p.stages.includes(d.status as DeploymentStage)),
-    );
+    const steps = deploymentSteps(d);
+    const at = Math.max(0, steps.findIndex((x) => x.state === "running"));
     tone = "progress";
     icon = <CircleNotchIcon size={15} className="animate-spin" />;
     title = `${STAGE_LABEL[d.status as DeploymentStage]}…`;
     body = (
       <LabelRow>
-        {`Step ${at + 1} of ${phases.length}: ${phases[at]?.label ?? "Deploy"}`}
+        {steps[at]?.label ?? "Deploying"}
         <Badge>{took} so far</Badge>
       </LabelRow>
     );
@@ -578,20 +558,36 @@ function StatusCard({
   );
 }
 
-function Logs({ d }: { d: Deployment }) {
+/**
+ * The rollout, step by step: how each went, how long it took and what it
+ * logged. The step it's at is open, and so is one that failed. A finished
+ * deployment opens its first step with lines.
+ */
+function Steps({ d, now }: { d: Deployment; now: number }) {
   const [query, setQuery] = useState("");
   const [zoomed, setZoomed] = useState(false);
   const [wrap, setWrap] = useWrapLines();
-  const shown = useMemo(() => {
-    const q = query.toLowerCase();
-    return q
-      ? d.logs.filter((l) => stripAnsi(l.message).toLowerCase().includes(q))
-      : d.logs;
-  }, [d.logs, query]);
+  /** Steps opened or closed by hand. */
+  const [picked, setPicked] = useState<Record<number, boolean>>({});
+  const steps = useMemo(
+    () => deploymentSteps(d),
+    [d.status, d.stages, d.logs, d.failure, d.finishedAt],
+  );
+  const q = query.toLowerCase();
+  const matching = (logs: LogEntry[]) =>
+    q ? logs.filter((l) => stripAnsi(l.message).toLowerCase().includes(q)) : logs;
+  const shown = matching(d.logs);
+  const busy = steps.some((x) => x.state === "running" || x.state === "failed" || x.state === "stopped");
+  const firstWithLines = steps.findIndex((x) => x.logs.length);
+  const isOpen = (x: DeploymentStep, i: number) =>
+    q
+      ? matching(x.logs).length > 0
+      : (picked[i] ??
+        (busy ? x.state === "running" || x.state === "failed" || x.state === "stopped" : i === firstWithLines));
   return (
-    <Layered bare title={<><ScrollIcon size={14} weight="fill" /> Logs</>}>
+    <Layered bare title={<><ScrollIcon size={14} weight="fill" /> Steps and logs</>}>
       <section
-        aria-label="Logs"
+        aria-label="Steps and logs"
         className="overflow-hidden rounded-xl border border-frame-border bg-muted"
       >
         <Zoomable
@@ -601,7 +597,7 @@ function Logs({ d }: { d: Deployment }) {
         >
           <div className={zoomed ? "flex min-h-0 flex-1 flex-col" : ""}>
             <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-2.5">
-              {zoomed ? <h2 className="text-[14px] font-medium">Logs</h2> : null}
+              {zoomed ? <h2 className="text-[14px] font-medium">Steps and logs</h2> : null}
               <SearchInput
                 value={query}
                 onChange={setQuery}
@@ -621,15 +617,89 @@ function Logs({ d }: { d: Deployment }) {
                 onClick={() => setZoomed((z) => !z)}
               />
             </div>
-            <LogLines
-              entries={shown}
-              query={query}
-              wrap={wrap}
-              height={zoomed ? "min-h-0 flex-1" : undefined}
-              empty={
-                query ? "No lines match." : "Waiting for the first log line…"
-              }
-            />
+            {steps.length ? (
+              // The steps down one line, each with its mark on it and
+              // its log lines in a box of their own beside it.
+              <ol className={`px-4 pt-4 ${zoomed ? "min-h-0 flex-1 overflow-y-auto" : ""}`}>
+                {steps.map((x, i) => {
+                  const lines = matching(x.logs);
+                  const open = isOpen(x, i);
+                  const can = x.state !== "waiting";
+                  const took =
+                    x.startedAt == null
+                      ? ""
+                      : duration((x.finishedAt ?? (x.state === "running" ? now : x.startedAt)) - x.startedAt);
+                  return (
+                    <li key={x.label} className="relative flex gap-3 pb-4">
+                      {i < steps.length - 1 ? (
+                        <span
+                          aria-hidden
+                          className="absolute bottom-1 left-[9px] top-6 w-0.5 rounded-full bg-border"
+                        />
+                      ) : null}
+                      <StepMark state={x.state} />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          disabled={!can}
+                          aria-expanded={can ? open : undefined}
+                          onClick={() => setPicked((p) => ({ ...p, [i]: !open }))}
+                          className={`group flex min-h-5 w-full items-center gap-3 text-left text-[13px] ${can ? "" : "cursor-default"}`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <LabelRow>
+                              <span
+                                className={`font-medium ${x.state === "waiting" ? "text-muted-foreground" : "group-hover:text-primary"}`}
+                              >
+                                {x.label}
+                              </span>
+                              {x.stage ? <Badge>{STAGE_LABEL[x.stage]}</Badge> : null}
+                              {x.state === "failed" ? <Badge tone="danger">Failed</Badge> : null}
+                              {x.state === "stopped" ? <Badge>Stopped</Badge> : null}
+                            </LabelRow>
+                          </span>
+                          {took ? (
+                            <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">{took}</span>
+                          ) : null}
+                          {can ? (
+                            <CaretRightIcon
+                              size={12}
+                              className={`shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+                            />
+                          ) : null}
+                        </button>
+                        {can && open ? (
+                          <div className="mt-2.5 overflow-hidden rounded-xl border border-frame-border bg-canvas">
+                            <LogLines
+                              entries={lines}
+                              query={query}
+                              wrap={wrap}
+                              height={zoomed ? "" : "max-h-[360px]"}
+                              empty={
+                                query
+                                  ? "No lines match."
+                                  : x.state === "running"
+                                    ? "Waiting for the first log line…"
+                                    : "This step logged nothing."
+                              }
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              // An old record with no stages: its lines, as one list.
+              <LogLines
+                entries={shown}
+                query={query}
+                wrap={wrap}
+                height={zoomed ? "min-h-0 flex-1" : undefined}
+                empty={query ? "No lines match." : "Waiting for the first log line…"}
+              />
+            )}
             <div className="hidden justify-end border-t border-divider px-4 py-1.5 sm:flex">
               <WrapSwitch wrap={wrap} onChange={setWrap} />
             </div>
@@ -638,6 +708,23 @@ function Logs({ d }: { d: Deployment }) {
       </section>
     </Layered>
   );
+}
+
+/** How a step went, as its mark. */
+function StepMark({ state }: { state: DeploymentStep["state"] }) {
+  if (state === "done")
+    return (
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-background">
+        <CheckIcon size={11} weight="bold" />
+      </span>
+    );
+  if (state === "running")
+    return <CircleNotchIcon size={20} className="shrink-0 animate-spin text-primary" />;
+  if (state === "failed")
+    return <WarningCircleIcon size={20} weight="fill" className="shrink-0 text-destructive" />;
+  if (state === "stopped")
+    return <StopCircleIcon size={20} className="shrink-0 text-muted-foreground" />;
+  return <span className="size-5 shrink-0 rounded-full border-2 border-border-strong" />;
 }
 
 /** Everything that's useful sometimes: IDs, timing, events, configuration. */

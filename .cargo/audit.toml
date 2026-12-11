@@ -21,4 +21,33 @@ ignore = [
     # Cargo.lock. The fixed kube-client 4.2.1 (2026-11-24) is taken as a
     # normal update once it is two weeks old.
     "RUSTSEC-2026-0600",
+    # p521 (a P-521 key leaks when it deterministically signs prehashes of
+    # 66 bytes or more with ecdsa 0.17.0). Only reached through webauthn-rs
+    # (crypto-glue), which verifies passkey and attestation signatures with
+    # public keys. Pyo never signs with a P-521 key: its own signatures
+    # (sandbox tokens, commands) are Ed25519, by ring. The fixed p521
+    # 0.14.1 and ecdsa 0.17.1 (2026-12-10) are taken as a normal update
+    # once they are two weeks old.
+    "RUSTSEC-2026-0662",
+    # lettre 0.11.24, five advisories fixed in 0.11.26 (2026-12-09), which
+    # is taken as a normal update once it is two weeks old. Pyo uses lettre
+    # in crates/pyo-api/src/mail.rs only, to send its own emails over SMTP.
+    #
+    # FileTransport::read reads files outside its directory. Pyo doesn't
+    # turn on the file-transport features.
+    "RUSTSEC-2026-0665",
+    # Converting a long String body's line endings takes quadratic time.
+    # Pyo's bodies are its own fixed text with a person's, team's or API
+    # key's name, each 80 characters at most (require_text).
+    "RUSTSEC-2026-0666",
+    # MIME boundaries are predictable on wasm32-unknown-unknown. Pyo isn't
+    # built for WebAssembly.
+    "RUSTSEC-2026-0667",
+    # HeaderName::new_from_ascii takes CR and LF. Pyo sets no custom
+    # headers.
+    "RUSTSEC-2026-0668",
+    # Line breaks in SMTP command arguments (VRFY, EXPN, HELP, hello_name,
+    # custom MAIL FROM and RCPT TO parameters). Pyo passes none of them:
+    # it only sends messages, to addresses lettre parsed.
+    "RUSTSEC-2026-0669",
 ]

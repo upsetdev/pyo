@@ -41,7 +41,8 @@ Kubernetes, so you're never locked in.
   and CI, on dedicated sandbox servers. Each one runs in its own Firecracker
   microVM, or in gVisor on servers without KVM. Run commands, read and write
   files and open ports as live URLs from the TypeScript SDK
-  (`@pyodev/sandbox`), MCP, the CLI or the dashboard.
+  (`@pyodev/sandbox`), MCP, the CLI or the dashboard. Grow a sandbox's disk
+  while it runs, or give it more CPUs and memory with a restart.
 - **Templates:** WordPress, Ghost, MongoDB, ClickHouse, n8n, Ollama and more,
   in one click.
 - **Volumes:** back them up, restore them, resize them and move them between

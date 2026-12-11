@@ -8,7 +8,6 @@ import {
   HeartbeatIcon,
   PackageIcon,
   PlugsIcon,
-  TimerIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchBuildFile, fetchGitBuildFile } from "~/lib/pyo/backend";
@@ -18,25 +17,26 @@ import {
   type Issues,
   type Section,
 } from "~/lib/pyo/draft";
-import { cpu, describeCron, mem } from "~/lib/pyo/format";
+import { cpu, mem } from "~/lib/pyo/format";
 import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
-import { Button } from "~/components/ui/Button";
 import { clustersIn, draftProject, usePyo } from "~/lib/pyo/store";
 import { locationLabel, placesOf } from "~/lib/pyo/location";
 import { refsIn } from "~/lib/pyo/refs";
 import { CaretRightIcon } from "@phosphor-icons/react";
 import { BLOCK } from "./style";
 import { getTemplate } from "~/lib/pyo/templates";
-import { BrandMark, DOCKER_LOGO, GIT_LOGO, IconTile, TemplateLogo } from "../common";
-import { imageHost, imageRefLabel } from "~/components/pyo/ProjectCard";
+import { BrandMark, DOCKER_LOGO, GIT_LOGO, GITHUB_LOGO, IconTile, TemplateLogo } from "../common";
+import { siGitlab } from "simple-icons";
+import { imageHost,
+  registryIcon, imageRefLabel } from "~/components/pyo/ProjectCard";
 import {
   DomainsStep,
   EnvStep,
   HealthStep,
   NetworkingStep,
   ResourcesStep,
-  ScheduleStep,
   SourceStep,
+  hostLogo,
   VolumesStep,
   sizeName,
 } from "./steps";
@@ -47,7 +47,6 @@ import {
 
 export type Collapsible =
   | "build"
-  | "schedule"
   | "env"
   | "resources"
   | "health"
@@ -59,7 +58,6 @@ export const SECTION_CHECKS: Record<Collapsible | "general", Section[]> = {
   general: ["basics", "target"],
   build: ["source"],
   env: ["env"],
-  schedule: ["schedule"],
   resources: ["resources"],
   health: ["health"],
   volumes: ["volumes"],
@@ -179,7 +177,6 @@ export function useDraftSections(
   const all = {
     general: issuesOf("general"),
     build: issuesOf("build"),
-    schedule: issuesOf("schedule"),
     env: issuesOf("env"),
     resources: issuesOf("resources"),
     health: issuesOf("health"),
@@ -193,8 +190,16 @@ export function useDraftSections(
   );
   const shown = (k: keyof typeof all) => (attempted ? all[k] : {});
 
+  // The repository as its logo and its path: "acme/web" on GitHub, GitLab
+  // or a connected host. Any other host stays in the name.
+  const repoLogo = d.git.installationId
+    ? GITHUB_LOGO
+    : d.git.gitConnectionId
+      ? siGitlab
+      : hostLogo(d.git.repoUrl);
   const repo = d.git.repoUrl
-    .replace(/^https:\/\/(www\.)?github\.com\//, "")
+    .replace(/^https?:\/\/(www\.)?/, "")
+    .replace(repoLogo ? /^[^/]+\// : /^$/, "")
     .replace(/\.git$/, "");
   const imageShort = imageRefLabel(d.image.image, d.image.reference);
   const header =
@@ -210,17 +215,20 @@ export function useDraftSections(
         }
       : d.sourceType === "git"
         ? {
-            icon: <LogoTile icon={GIT_LOGO} />,
+            icon: <LogoTile icon={repoLogo ?? GIT_LOGO} />,
             title: repo,
             sub: (
               <LabelRow>
-                {d.git.branch || "Default branch"}
+                <span className="inline-flex items-center gap-1">
+                  <GitBranchIcon size={13} aria-hidden />
+                  {d.git.branch || "Default branch"}
+                </span>
                 <Badge>{buildText}</Badge>
               </LabelRow>
             ),
           }
         : {
-            icon: <LogoTile icon={DOCKER_LOGO} />,
+            icon: <LogoTile icon={registryIcon(imageHost(d.image.image)) ?? DOCKER_LOGO} />,
             title: imageShort,
             sub:
               s.registries.find((r) => r.host === imageHost(d.image.image))
@@ -234,7 +242,6 @@ export function useDraftSections(
       (p) => p.exposure === "nodeport" || p.exposure === "loadbalancer",
     );
   const summaries: Record<Collapsible, ReactNode> = {
-    schedule: d.cron ? describeCron(d.schedule) || `${d.schedule} UTC` : "Not a cron job: it runs continuously",
     build:
       d.sourceType === "git"
         ? (
@@ -292,38 +299,13 @@ export function useDraftSections(
       : "No ports",
   };
 
-  // A cron job is added and removed from its block's header; once added its
-  // fields show straight away (no switch inside).
-  const cronAction = (
-    <Button
-      size="xs"
-      variant={d.cron ? "ghost" : "secondary"}
-      onClick={(e) => {
-        e.stopPropagation();
-        set({ cron: !d.cron });
-      }}
-    >
-      {d.cron ? "Remove" : "Add cron job"}
-    </Button>
-  );
-  const sections: { k: Collapsible; title: string; body: ReactNode; action?: ReactNode; fixed?: boolean }[] = [
+  const sections: { k: Collapsible; title: string; body: ReactNode }[] = [
     ...(d.sourceType !== "template"
       ? [
           {
             k: "build" as const,
             title: d.sourceType === "git" ? "Build" : "Image",
             body: <SourceStep d={d} set={set} errors={shown("build")} />,
-          },
-        ]
-      : []),
-    ...(d.sourceType !== "template"
-      ? [
-          {
-            k: "schedule" as const,
-            title: "Cron job",
-            body: d.cron ? <ScheduleStep d={d} set={set} errors={shown("schedule")} /> : null,
-            action: cronAction,
-            fixed: true,
           },
         ]
       : []),
@@ -358,10 +340,7 @@ export function useDraftSections(
       body: <NetworkingStep d={d} set={set} errors={shown("networking")} />,
     },
   ];
-  // Nothing can reach a cron job, and it needs no health check.
-  const rows = sections.filter(
-    (r) => !d.cron || (r.k !== "domains" && r.k !== "networking" && r.k !== "health"),
-  );
+  const rows = sections;
 
   const icons: Record<Collapsible, ReactNode> = {
     build:
@@ -370,7 +349,6 @@ export function useDraftSections(
       ) : (
         <PackageIcon size={15} />
       ),
-    schedule: <TimerIcon size={15} />,
     env: <BracketsCurlyIcon size={15} />,
     resources: <CpuIcon size={15} />,
     health: <HeartbeatIcon size={15} />,
@@ -455,11 +433,12 @@ export function Block({
 }) {
   const head = (
     <>
-      <span aria-hidden className={`flex w-5 shrink-0 justify-center ${error ? "text-destructive" : "text-muted-foreground"}`}>
+      {/* On the title's line, not centred between it and what's under it. */}
+      <span aria-hidden className={`flex h-5 w-5 shrink-0 items-center justify-center self-start ${error ? "text-destructive" : "text-muted-foreground"}`}>
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium">{title}</span>
+        <span className="block truncate text-[13.5px] font-medium leading-5">{title}</span>
         {/* What it's set to, only while its fields are closed: open, they say it themselves. */}
         {description && !(open && children) ? (
           <span className="block truncate text-[12.5px] text-muted-foreground">{description}</span>
@@ -543,7 +522,6 @@ export function DeploySummary({
       ),
     ],
     ["Reachable", domains.length ? domains.join(", ") : exposed ? "Public" : "Inside the project only"],
-    ...(d.cron ? ([["Cron job", describeCron(d.schedule) || `${d.schedule} UTC`]] as [string, ReactNode][]) : []),
     ["Replicas", String(d.replicas)],
     [
       "CPU",
