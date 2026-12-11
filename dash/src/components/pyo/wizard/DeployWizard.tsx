@@ -3,6 +3,7 @@ import { Layered } from "~/components/ui/Layered";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  CircleNotchIcon,
   BracketsCurlyIcon,
   CpuIcon,
   MapPinIcon,
@@ -49,7 +50,7 @@ import {
   type SourceType,
   imageDefaults,
 } from "~/lib/pyo/draft";
-import { cpu, mem } from "~/lib/pyo/format";
+import { cpu, mem, timeAgo } from "~/lib/pyo/format";
 import { STAGE_LABEL, stagePlan } from "~/lib/pyo/simulation";
 import {
   deploymentPath,
@@ -95,7 +96,9 @@ import {
   useExtensionCatalog,
   type DbChoice,
 } from "./TemplateDatabase";
-import { fetchDatabaseExtensions } from "~/lib/pyo/backend";
+import { fetchDatabaseExtensions, fetchImages } from "~/lib/pyo/backend";
+import { useQuery } from "~/lib/pyo/query";
+import { imageHost, imageLabel, registryIcon } from "~/components/pyo/ProjectCard";
 import { providerOfService } from "~/lib/pyo/refs";
 import { Logo } from "~/components/site/Logo";
 import { ComposeImport } from "./ComposeImport";
@@ -627,7 +630,11 @@ function RepositoryTab({
   );
 }
 
-/** An image reference: "nginx:1.27", "ghcr.io/owner/app:tag". */
+/**
+ * One field that searches the images the team's services have run and takes
+ * a typed one: "nginx:1.27", "ghcr.io/owner/app:tag". Listed are the ones
+ * pulled from a registry; an image Pyo built belongs to its own service.
+ */
 function ImageTab({
   onImport,
   registries,
@@ -635,50 +642,125 @@ function ImageTab({
   onImport: (patch: Partial<DeployDraft>) => void;
   registries: { id: string; host: string }[];
 }) {
+  const s = usePyo();
   const [value, setValue] = useState("");
-  const [error, setError] = useState("");
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const r = imageImport(value, registries);
-    if (r.patch) onImport(r.patch);
-    else setError(r.error ?? "");
+  const images = useQuery(`images:${s.currentTeamId}`, () => fetchImages(s.currentTeamId));
+  const v = value.trim();
+  // What's typed, as something to deploy. A repository pasted here works too.
+  const gitHosts = s.gitConnections
+    .filter((c) => c.teamId === s.currentTeamId)
+    .map((c) => c.url.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase());
+  const typed = !v
+    ? null
+    : importKind(v, gitHosts) === "git"
+      ? gitImport(v)
+      : imageImport(v, registries);
+  // The name alone narrows the list: "nginx:1.27" still finds nginx.
+  const q = v.toLowerCase().replace(/[:@][^/]*$/, "");
+  const rows = (images.status === "success" ? images.data.images : [])
+    .filter((i) => !i.built && !i.pushed && i.versions.length)
+    .map((i) => ({
+      i,
+      latest: i.versions.reduce((a, b) => (b.lastDeployed > a.lastDeployed ? b : a)),
+    }))
+    .filter((r) => !q || r.i.repository.toLowerCase().includes(q))
+    .sort((a, b) => b.latest.lastDeployed - a.latest.lastDeployed);
+  const mark = (image: string) => {
+    const icon = registryIcon(imageHost(image));
+    return icon ? (
+      <BrandMark icon={icon} size={14} />
+    ) : (
+      <PackageIcon size={14} className="shrink-0 text-muted-foreground" aria-hidden />
+    );
   };
+  const row = "flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] transition-colors";
   return (
-    <form onSubmit={submit} noValidate className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
-          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-            <PackageIcon size={15} aria-hidden />
-          </span>
-          <Input
-            id="import-input"
-            mono
-            autoFocus
-            value={value}
-            onChange={(e) => {
-              setValue(e.target.value);
-              setError("");
-            }}
-            placeholder="nginx:1.27"
-            aria-label="Image"
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? "import-error" : undefined}
-            className="h-11 pl-10"
-          />
-        </div>
-        <Button type="submit" size="lg">
-          Continue <ArrowRightIcon size={14} />
-        </Button>
+    <form
+      noValidate
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (typed?.patch) onImport(typed.patch);
+      }}
+    >
+      <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+        <FilterBar
+          attached
+          search={{
+            value,
+            onChange: setValue,
+            label: "Search your images or type one",
+            placeholder: "Search your images or type one, e.g. nginx:1.27",
+          }}
+        />
+        <ul aria-label="Your images" className="h-[344px] list-rows overflow-y-auto">
+          {typed?.patch ? (
+            <li>
+              <button type="submit" className={`${row} bg-primary/10 hover:bg-primary/15`}>
+                {typed.patch.image ? (
+                  mark(typed.patch.image.image)
+                ) : (
+                  <BrandMark icon={GIT_LOGO} size={14} tone="mono" />
+                )}
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate font-medium">
+                    {typed.patch.image
+                      ? imageLabel(typed.patch.image.image)
+                      : typed.patch.git?.repoUrl.replace(/^https?:\/\//, "")}
+                  </span>
+                  {typed.patch.image ? (
+                    <Badge mono>{typed.patch.image.reference.replace(/^sha256:(.{12}).*$/, "$1")}</Badge>
+                  ) : null}
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-primary">
+                  Continue <ArrowRightIcon size={13} />
+                </span>
+              </button>
+            </li>
+          ) : null}
+          {images.status === "loading" ? (
+            <li className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-muted-foreground">
+              <CircleNotchIcon size={13} className="animate-spin" /> Loading images…
+            </li>
+          ) : rows.length ? (
+            rows.slice(0, 100).map(({ i, latest }) => (
+              <li key={i.repository}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const r = imageImport(latest.image, registries);
+                    if (r.patch) onImport(r.patch);
+                  }}
+                  className={`${row} hover:bg-accent/40`}
+                >
+                  {mark(i.repository)}
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="truncate font-medium">{imageLabel(i.repository)}</span>
+                    <Badge mono>{latest.label}</Badge>
+                  </span>
+                  <span className="hidden shrink-0 text-[12px] text-muted-foreground sm:block">
+                    {timeAgo(latest.lastDeployed)}
+                  </span>
+                </button>
+              </li>
+            ))
+          ) : typed?.patch ? null : (
+            <li
+              role={typed?.error ? "alert" : undefined}
+              className={`px-3 py-4 text-[12.5px] ${typed?.error ? "text-destructive" : "text-muted-foreground"}`}
+            >
+              {typed?.error
+                ? typed.error
+                : images.status === "error"
+                  ? images.error
+                  : "No images deployed yet. Type one to deploy it."}
+            </li>
+          )}
+        </ul>
       </div>
-      {error ? (
-        <p id="import-error" role="alert" className="text-[12.5px] text-destructive">
-          {error}
-        </p>
-      ) : (
-        <p className="px-1 text-[12.5px] text-muted-foreground">
-          Private images use your registry logins from Integrations.
-        </p>
-      )}
+      <p className="px-1 text-[12.5px] text-muted-foreground">
+        Private images use your registry logins from Integrations.
+      </p>
     </form>
   );
 }
