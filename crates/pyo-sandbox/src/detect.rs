@@ -132,6 +132,7 @@ pub async fn detect(inputs: Inputs<'_>) -> CapabilityReport {
                         // This daemon boots machine-mode sandboxes, and
                         // its bundle's guest kernel has what k3s needs.
                         r.machine = true;
+                        r.resize = true;
                         r.kvm = classify_boot(ms);
                         r.boot_ms = Some(ms);
                         r.checks.push(Check {
@@ -159,6 +160,7 @@ pub async fn detect(inputs: Inputs<'_>) -> CapabilityReport {
     match gvisor(inputs.runsc).await {
         Ok(version) => {
             r.runtime = Runtime::Gvisor;
+            r.resize = true;
             r.kvm = Kvm::None;
             r.checks.push(Check {
                 name: "gvisor".into(),

@@ -41,7 +41,7 @@
 //!
 //! | Request | Frames back |
 //! |---|---|
-//! | `ping`, `stat`, `list`, `mkdir`, `remove`, `setTime`, `setNetwork` | one response |
+//! | `ping`, `stat`, `list`, `mkdir`, `remove`, `setTime`, `setNetwork`, `growDisk` | one response |
 //! | `exec` | `started`, then `Stdout` and `Stderr`, then `exit` last. With `stdin: true` the host sends `Stdin` frames and `Eof` closes stdin |
 //! | `pty` | `started`, then `Stdout` (the terminal), then `exit`. `Stdin` frames are typed into the terminal |
 //! | `writeFile` | the host sends `Stdin` frames and `Eof` right after the request, without waiting. envd answers `written` at the end |
@@ -54,8 +54,10 @@ use std::io::{self, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// The newest protocol version this side speaks.
-pub const WIRE_PROTOCOL: u16 = 1;
+/// The newest protocol version this side speaks. 2 added `growDisk`.
+pub const WIRE_PROTOCOL: u16 = 2;
+/// The first protocol version with [`Request::GrowDisk`].
+pub const GROW_DISK_PROTOCOL: u16 = 2;
 /// The oldest protocol version this side speaks.
 pub const MIN_WIRE_PROTOCOL: u16 = 1;
 
@@ -422,6 +424,12 @@ pub enum Request {
     /// restore, so a sandbox restored from a template snapshot gets its own
     /// address and not the template's.
     SetNetwork(GuestNetwork),
+    /// Grows the writable disk's filesystem to the disk's size, while it's
+    /// mounted. The daemon makes the disk `mib` MiB first, and envd waits
+    /// for the guest to see that size. Since protocol 2.
+    GrowDisk {
+        mib: u32,
+    },
 }
 
 /// A sandbox's address on its tap link. Each sandbox has its own /30: the
@@ -479,7 +487,9 @@ impl Request {
             | Request::Mkdir { .. }
             | Request::Remove { .. } => Some(Scope::Files),
             Request::PortConnect { .. } => Some(Scope::Ports),
-            Request::SetTime { .. } | Request::SetNetwork(_) => Some(Scope::Admin),
+            Request::SetTime { .. } | Request::SetNetwork(_) | Request::GrowDisk { .. } => {
+                Some(Scope::Admin)
+            }
         }
     }
 
@@ -751,6 +761,8 @@ mod tests {
         );
         // Only Pyo may set the clock.
         assert_eq!(Request::SetTime { unix_ms: 0 }.scope(), Some(Scope::Admin));
+        // Only the daemon grows a disk, never a client.
+        assert_eq!(Request::GrowDisk { mib: 4096 }.scope(), Some(Scope::Admin));
         let net = Request::SetNetwork(GuestNetwork {
             iface: "eth0".into(),
             address: [198, 18, 0, 2].into(),

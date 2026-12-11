@@ -156,6 +156,67 @@ fn switch_root(root: &str) {
     let _ = std::env::set_current_dir("/");
 }
 
+/// Where [`grow_disk`] mounts the writable disk a second time.
+const GROW_DIR: &str = "/run/pyo-grow";
+/// How long [`grow_disk`] waits for the guest to see the bigger disk.
+const GROW_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// `_IOR(0x12, 114, size_t)`: a block device's size in bytes.
+const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
+/// `_IOW('f', 16, __u64)`: grows a mounted ext4 filesystem to a block count.
+const EXT4_IOC_RESIZE_FS: libc::c_ulong = 0x4008_6610;
+
+/// Grows the writable disk's filesystem to the disk's size while it's in
+/// use. The daemon made the disk `mib` MiB, so this waits until the guest
+/// sees that. After the switch the disk's mount is out of reach under the
+/// overlay, so it's mounted a second time (the kernel shares the one
+/// filesystem) for the resize call.
+pub fn grow_disk(mib: u32) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::AsRawFd;
+    let want = (mib as u64) << 20;
+    let until = std::time::Instant::now() + GROW_WAIT;
+    let bytes = loop {
+        let dev = std::fs::File::open(SCRATCH_DEV)?;
+        let mut size: u64 = 0;
+        // SAFETY: BLKGETSIZE64 writes one u64.
+        if unsafe { libc::ioctl(dev.as_raw_fd(), BLKGETSIZE64 as libc::Ioctl, &mut size) } != 0 {
+            return Err(Error::last_os_error());
+        }
+        if size >= want {
+            break size;
+        }
+        if std::time::Instant::now() >= until {
+            return Err(Error::new(
+                ErrorKind::TimedOut,
+                format!("the disk is still {} MiB, not {mib} MiB", size >> 20),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    if !mount(SCRATCH_DEV, GROW_DIR, "ext4", libc::MS_NOATIME, "") {
+        return Err(Error::other("can't mount the disk to grow it"));
+    }
+    let res = (|| {
+        let dir = std::fs::File::open(GROW_DIR)?;
+        // SAFETY: a zeroed statfs that fstatfs fills.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstatfs(dir.as_raw_fd(), &mut st) } != 0 {
+            return Err(Error::last_os_error());
+        }
+        let blocks: u64 = bytes / st.f_bsize as u64;
+        // SAFETY: EXT4_IOC_RESIZE_FS reads one u64.
+        if unsafe { libc::ioctl(dir.as_raw_fd(), EXT4_IOC_RESIZE_FS as libc::Ioctl, &blocks) } != 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok(())
+    })();
+    let t = CString::new(GROW_DIR).expect("no NUL");
+    // SAFETY: a valid C string.
+    unsafe { libc::umount2(t.as_ptr(), libc::MNT_DETACH) };
+    let _ = std::fs::remove_dir(GROW_DIR);
+    res
+}
+
 /// Mounts and logs a failure. Returns whether it worked.
 fn mount(src: &str, target: &str, fstype: &str, flags: libc::c_ulong, data: &str) -> bool {
     let _ = std::fs::create_dir_all(target);

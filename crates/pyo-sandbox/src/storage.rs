@@ -240,6 +240,16 @@ pub async fn ext4_from_dir(dir: &Path, out: &Path, mib: u32, label: &str) -> any
     .await
 }
 
+/// Makes a disk image `mib` MiB, sparse, when it's smaller. Never shrinks it.
+pub fn grow_file(path: &Path, mib: u32) -> std::io::Result<()> {
+    let f = std::fs::OpenOptions::new().write(true).open(path)?;
+    let want = (mib as u64) << 20;
+    if f.metadata()?.len() < want {
+        f.set_len(want)?;
+    }
+    Ok(())
+}
+
 /// Punches holes where a file is all zeroes. A 256 MiB snapshot memory
 /// file goes to about 67 MiB.
 pub async fn dig_holes(path: &Path) -> anyhow::Result<()> {

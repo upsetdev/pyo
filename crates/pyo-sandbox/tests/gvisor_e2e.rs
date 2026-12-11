@@ -21,9 +21,11 @@
 //! sandbox cgroup. Internet with the host and cloud metadata blocked, and
 //! "no network" with no interface. Pause and resume keep files and
 //! processes. A daemon restart adopts running and paused sandboxes. The
-//! lifetime ends a sandbox. A daemon with another envd puts it into the
-//! template, and only new sandboxes get it. Delete leaves no mount,
-//! namespace or runsc state behind.
+//! lifetime ends a sandbox. A resize grows the disk while the sandbox
+//! runs, and restarts it on the same disk for new CPUs and memory. A
+//! daemon with another envd puts it into the template, and only new
+//! sandboxes get it. Delete leaves no mount, namespace or runsc state
+//! behind.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -449,6 +451,24 @@ async fn gvisor_end_to_end() {
     mgr.sweep().await;
     assert!(mgr.find(&paused_c.id).is_err(), "its lifetime is over");
 
+    // ── Resize: the disk grows while it runs, CPUs and memory restart it ──
+    let r = spec(5, NetworkMode::None);
+    mgr.create(r.clone()).await.unwrap();
+    ok(&mgr, &r.id, "echo kept > /root/kept").await;
+    let st = mgr.resize(&r.id, None, None, Some(384)).await.unwrap();
+    assert_eq!(st.disk_mib, 384);
+    // The disk was 128 MiB: 200 MiB fits now.
+    ok(&mgr, &r.id, "dd if=/dev/zero of=/root/big bs=1M count=200 2>/dev/null").await;
+    let e = mgr.resize(&r.id, None, None, Some(256)).await.unwrap_err();
+    assert!(e.message.contains("only grow"), "{}", e.message);
+    let st = mgr.resize(&r.id, Some(2), Some(512), Some(448)).await.unwrap();
+    assert_eq!((st.cpus, st.memory_mib, st.disk_mib), (2, 512, 448));
+    assert_eq!(
+        ok(&mgr, &r.id, "cat /root/kept; test -e /root/big && echo big").await,
+        "kept\nbig\n"
+    );
+    println!("gvisor after a resize: {}", ok(&mgr, &r.id, "nproc; df -m / | tail -1").await);
+
     // ── An update brings another envd, and the template gets it ──
     // Trailing bytes keep it a working program, but not the same file.
     let newer = root.join("pyo-envd-newer");
@@ -488,7 +508,7 @@ async fn gvisor_end_to_end() {
     );
 
     // ── Delete leaves nothing behind ──
-    for x in [&a, &b, &c] {
+    for x in [&a, &b, &c, &r] {
         mgr.delete(&x.id).await.unwrap();
     }
     let sandboxes = layout.sandboxes();
