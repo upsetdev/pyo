@@ -229,6 +229,9 @@ fn install_add(user: &User, shared: bool) -> ApiResult<()> {
 /// which says why itself.
 pub fn daemon_error(e: DaemonError) -> ApiError {
     let status = match e.code {
+        // Cloudflare replaces a 502 body. Keep the daemon's explanation
+        // on the public API without changing the daemon protocol.
+        ErrorCode::Runtime => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::Forbidden if e.message.starts_with(proto::outbound::COMMAND_REFUSED) => {
             return ApiError::new(StatusCode::BAD_GATEWAY, e.message);
         }
@@ -2050,6 +2053,9 @@ mod tests {
 
     #[test]
     fn daemon_errors_keep_their_meaning() {
+        let e = daemon_error(DaemonError::new(ErrorCode::Runtime, "The sandbox couldn't restart."));
+        assert_eq!(e.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(e.message, "The sandbox couldn't restart.");
         let e = daemon_error(DaemonError::new(ErrorCode::NoCapacity, "full"));
         assert_eq!(
             (e.status, e.message.as_str()),

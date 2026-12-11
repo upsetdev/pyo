@@ -49,3 +49,5 @@ docker.io/envoyproxy/gateway-helm:v1.9.4@sha256:34ea35e4e79924115ed18f454caaa26d
 docker.io/envoyproxy/gateway:v1.9.4@sha256:defcc385af0998a5e879d56c2760825cd6f107b2ddd62002166c3731f8173164
 # Pyo Gateway: the proxies (pyo-proto system.rs).
 docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994
+# Keeps the gateway pod's network up during shutdown.
+docker.io/rancher/mirrored-pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a

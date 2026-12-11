@@ -968,10 +968,22 @@ pub fn envoy_proxy(geoip_image: &str, public: bool) -> Value {
                         // ([`CHART_SHUTDOWN_MANAGER_IMAGE`]): only this changes the pods.
                         "patch": { "type": "StrategicMerge", "value": { "spec": { "template": { "spec": {
                             "automountServiceAccountToken": false,
+                            "terminationGracePeriodSeconds": 40,
                             "containers": [{
                                 "name": "shutdown-manager",
                                 "image": ENVOY_GATEWAY_IMAGE,
                                 "resources": { "requests": { "cpu": "10m", "memory": "16Mi" } },
+                            }, {
+                                // PreStop runs alongside the drain. Keep the network
+                                // up after Envoy exits so clients' FINs can reach it.
+                                // Otherwise conntrack can send a reused port to a dead pod.
+                                "name": "network-hold",
+                                "image": "docker.io/rancher/mirrored-pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a",
+                                "lifecycle": { "preStop": { "sleep": { "seconds": 18 } } },
+                                "securityContext": {
+                                    "runAsUser": 65535, "runAsNonRoot": true, "allowPrivilegeEscalation": false,
+                                    "capabilities": { "drop": ["ALL"] }, "seccompProfile": { "type": "RuntimeDefault" },
+                                },
                             }],
                         } } } } },
                     },
@@ -1052,14 +1064,17 @@ pub fn envoy_proxy_without_priority(proxy: &Value) -> Option<Value> {
 }
 
 /// [`envoy_proxy`] as an install whose admission policy is older than this
-/// release lists it: without the bootstrap ([`OVERLOAD_BOOTSTRAP`]), and
+/// release lists it: without the network hold, with the bootstrap only
+/// if the install already has it, and
 /// with Envoy's and the shutdown manager's images as the cluster's
 /// EnvoyProxy has them now (`stored`, its spec: the release before wrote
 /// it). So the proxies keep running what they run until the cluster is
 /// refreshed. An image `stored` doesn't set is left out too.
 pub fn envoy_proxy_as_stored(proxy: &Value, stored: &Value) -> Option<Value> {
     let mut older = proxy.clone();
-    older["spec"].as_object_mut()?.remove("bootstrap");
+    if stored.get("bootstrap").is_none() {
+        older["spec"].as_object_mut()?.remove("bootstrap");
+    }
     let ds = &mut older["spec"]["provider"]["kubernetes"]["envoyDaemonSet"];
     let was = &stored["provider"]["kubernetes"]["envoyDaemonSet"];
     let container = ds["container"].as_object_mut()?;
@@ -1075,7 +1090,10 @@ pub fn envoy_proxy_as_stored(proxy: &Value, stored: &Value) -> Option<Value> {
             .and_then(|c| c.get("image").cloned())
     };
     let was_shutdown = shutdown(&was["patch"]["value"]);
-    let containers = ds["patch"]["value"]["spec"]["template"]["spec"]["containers"].as_array_mut()?;
+    let pod = &mut ds["patch"]["value"]["spec"]["template"]["spec"];
+    pod.as_object_mut()?.remove("terminationGracePeriodSeconds");
+    let containers = pod["containers"].as_array_mut()?;
+    containers.retain(|c| c["name"] != "network-hold");
     let c = containers
         .iter_mut()
         .find(|c| c["name"] == "shutdown-manager")?
@@ -2927,6 +2945,10 @@ mod tests {
         let shutdown = &p["spec"]["shutdown"];
         assert!(secs(&shutdown["minDrainDuration"]) < secs(&shutdown["drainTimeout"]));
         assert!(secs(&shutdown["drainTimeout"]) + 2 < 10);
+        let pod = &ds["patch"]["value"]["spec"]["template"]["spec"];
+        let hold = pod["containers"].as_array().unwrap().iter().find(|c| c["name"] == "network-hold").unwrap();
+        let delay = hold["lifecycle"]["preStop"]["sleep"]["seconds"].as_u64().unwrap();
+        assert!(delay > 10 && delay < pod["terminationGracePeriodSeconds"].as_u64().unwrap());
     }
 
     /// A connector's stop: cloudflared leaves Cloudflare's edge at once and
@@ -3715,6 +3737,15 @@ mod tests {
         for public in [true, false] {
             let now = envoy_proxy("g", public);
             let mut stored = now["spec"].clone();
+            let pod = &mut stored["provider"]["kubernetes"]["envoyDaemonSet"]["patch"]["value"]["spec"]["template"]["spec"];
+            pod.as_object_mut().unwrap().remove("terminationGracePeriodSeconds");
+            pod["containers"].as_array_mut().unwrap().truncate(1);
+            // 0.56.0 has the bootstrap. Switching public traffic before
+            // a refresh must keep it and pass the old admission policy.
+            let switched = envoy_proxy_as_stored(&envoy_proxy("g", !public), &stored).unwrap();
+            assert_eq!(switched["spec"]["bootstrap"], stored["bootstrap"]);
+            assert_eq!(switched["spec"]["provider"]["kubernetes"]["envoyDaemonSet"], stored["provider"]["kubernetes"]["envoyDaemonSet"]);
+            assert_eq!(envoy_proxy_public(&switched["spec"]), !public);
             stored.as_object_mut().unwrap().remove("bootstrap");
             let ds = &mut stored["provider"]["kubernetes"]["envoyDaemonSet"];
             ds["container"]["image"] = json!(old_envoy);

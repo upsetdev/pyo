@@ -1246,13 +1246,14 @@ impl Manager {
                         self.persist(&sbx, pid);
                         return Err(err(
                             ErrorCode::Runtime,
-                            format!("The sandbox didn't start at its new size, so it runs at its old size again. {e:#}"),
+                            "The sandbox couldn't start at its new size. It's running at its old size. Try resizing again.",
                         ));
                     }
                     Err(e2) => {
+                        tracing::warn!(id, error = %format!("{e2:#}"), "sandbox didn't restart at its old size");
                         let st = sbx.update(|s| {
                             s.state = SandboxState::Failed;
-                            s.error = Some(format!("The sandbox didn't start again after a resize: {e2:#}"));
+                            s.error = Some("The sandbox couldn't restart after resizing. Ask the server admin to check the sandbox logs.".into());
                         });
                         self.persist(&sbx, None);
                         return Err(err(ErrorCode::Runtime, st.error.unwrap_or_default()));
