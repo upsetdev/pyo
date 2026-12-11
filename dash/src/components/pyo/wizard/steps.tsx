@@ -237,15 +237,18 @@ export type TeamRepo = RepoItem & {
 
 /**
  * The team's GitHub repositories and GitLab projects as one list, newest
- * push first, narrowed by `query`. `first` is a row above them (a pasted
- * URL). The list keeps its height while it loads, so nothing under it moves.
+ * push first, narrowed by `query`. `search` is the box's top strip, and
+ * `first` a row above the rest (a pasted URL). The list keeps its height
+ * while it loads, so nothing under it moves.
  */
 export function TeamRepoList({
   query,
+  search,
   first,
   onPick,
 }: {
   query: string;
+  search?: ReactNode;
   first?: ReactNode;
   onPick: (r: TeamRepo) => void;
 }) {
@@ -285,6 +288,7 @@ export function TeamRepoList({
   if (!github && !gitlab)
     return (
       <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+        {search}
         {first ? <ul className="list-rows border-b border-divider">{first}</ul> : null}
         <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
           <span className="flex items-center gap-2 text-muted-foreground">
@@ -304,6 +308,7 @@ export function TeamRepoList({
     );
   return (
     <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+      {search}
       <ul aria-label="Your repositories" className="h-[344px] list-rows overflow-y-auto">
         {first}
         {/* A pasted URL is the one thing to pick. */}
