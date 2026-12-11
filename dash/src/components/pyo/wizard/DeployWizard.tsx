@@ -9,8 +9,10 @@ import {
   SlidersHorizontalIcon,
   DatabaseIcon,
   GlobeIcon,
+  MagnifyingGlassIcon,
   PackageIcon,
   PlugsIcon,
+  SquaresFourIcon,
   RocketLaunchIcon,
 } from "@phosphor-icons/react";
 import { placesOf, locationLabel } from "~/lib/pyo/location";
@@ -25,6 +27,7 @@ import {
   type ReactNode,
 } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
+import { Tabs } from "~/components/ui/Tabs";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
 import { freeRoom, fitting, needsConfirm, roomWarning } from "~/lib/pyo/capacity";
@@ -74,9 +77,7 @@ import {
   GeneralFields,
   NetworkingStep,
   ResourcesStep,
-  GithubRepoPicker,
-  GitlabRepoPicker,
-  ScheduleStep,
+  TeamRepoList,
   SourceStep,
   TemplateFields,
   VolumesStep,
@@ -100,8 +101,8 @@ import { ComposeImport } from "./ComposeImport";
 import { InvalidLink, LinkedRepoNotes, useConnectedRepo } from "./DeployLink";
 import type { DeployLink } from "~/lib/pyo/deploy-link";
 
-// New deploy in two screens. Start: pick one of the team's repositories,
-// paste a repository or image, or pick a template. Configure: one page where only name, project and cluster need a
+// New deploy in two screens. Start: a tab each for a repository (the team's
+// own, or a pasted URL), an image and a template. Configure: one page where only name, project and cluster need a
 // decision; everything else has defaults and sits in collapsed sections
 // whose summary shows what will be used.
 
@@ -114,7 +115,6 @@ type Initial = {
   /** repo was picked from the team's own repositories on this host. */
   via?: "github" | "gitlab";
   image?: string;
-  cron?: boolean;
 };
 
 export function DeployWizard({
@@ -163,7 +163,7 @@ export function DeployWizard({
         ...patch,
         git: { ...patch.git, branch: link.branch, buildContext: link.path || "." },
       };
-    const d = { ...base(), ...patch, cron: !!initial.cron };
+    const d = { ...base(), ...patch };
     return { ...d, name: suggestName(d) };
   };
   const [draft] = useState<DeployDraft | null>(() =>
@@ -181,19 +181,18 @@ export function DeployWizard({
   const navigate = useNavigate({ from: "/$team/deploy/new" });
   const go = (p: Partial<Initial>) =>
     void navigate({
-      search: (prev) => ({ project: prev.project, cron: prev.cron, ...p }),
+      search: (prev) => ({ project: prev.project, ...p }),
       replace: true,
     });
 
-  if (!draft && initial.source === "compose" && !initial.cron)
+  if (!draft && initial.source === "compose")
     return <ComposeImport onBack={() => go({ source: undefined })} />;
 
   if (!draft)
     return (
       <StartScreen
-        cron={!!initial.cron}
-        initialKind={initial.source === "image" ? "image" : "git"}
-        focusImport={initial.source === "git" || initial.source === "image"}
+        tab={initial.source === "image" || initial.source === "template" ? initial.source : "git"}
+        onTab={(source) => go({ source })}
         recentIds={s.recentTemplateIds}
         notice={
           link?.kind === "invalid" ? (
@@ -228,10 +227,8 @@ export function DeployWizard({
           : null
       }
       onBack={() =>
-        go({
-          source:
-            draft.sourceType === "template" ? undefined : draft.sourceType,
-        })
+        // Back on the tab it came from.
+        go({ source: draft.sourceType })
       }
     />
   );
@@ -457,22 +454,26 @@ export function ImportPanel({
   );
 }
 
+type StartTab = "git" | "image" | "template";
+
+/**
+ * Start: what to deploy, one kind at a time. Repository: the team's own, or a
+ * pasted URL. Image: a reference. Template: the gallery.
+ */
 function StartScreen({
-  cron,
   notice,
-  initialKind,
-  focusImport,
+  tab,
+  onTab,
   recentIds,
   onTemplate,
   onImport,
   onRepo,
   registries,
 }: {
-  cron: boolean;
-  /** Above the import, e.g. what's wrong with a deploy link. */
+  /** Above the tabs, e.g. what's wrong with a deploy link. */
   notice?: ReactNode;
-  initialKind: "git" | "image";
-  focusImport: boolean;
+  tab: StartTab;
+  onTab: (t: StartTab) => void;
   recentIds: string[];
   onTemplate: (t: Template) => void;
   onImport: (patch: Partial<DeployDraft>) => void;
@@ -480,87 +481,192 @@ function StartScreen({
   onRepo: (repoUrl: string, branch: string, via: "github" | "gitlab") => void;
   registries: { id: string; host: string }[];
 }) {
-  const s = usePyo();
-  const github = s.githubInstallations.some((x) => x.teamId === s.currentTeamId);
-  const gitlab = s.gitConnections.some((x) => x.teamId === s.currentTeamId);
-  const connected = github || gitlab;
   return (
     <Page narrow>
-      <div className="pt-2">
-        <h1 className="text-[24px] font-semibold leading-tight tracking-tight">
-          {cron ? "Create a cron job" : "Deploy a service"}
-        </h1>
-        <p className="mt-1.5 text-[14px] text-muted-foreground">
-          {cron
-            ? connected
-              ? "Pick a repository, or paste one or an image, to run on a schedule."
-              : "Paste a repository or an image to run on a schedule."
-            : connected
-              ? "Pick a repository, paste an image, or start from a template."
-              : "Paste a repository or an image, or pick a template."}
-        </p>
-      </div>
+      <h1 className="pt-2 text-[24px] font-semibold leading-tight tracking-tight">
+        Deploy a service
+      </h1>
 
       {notice}
 
-      {/* The team's own repositories first: one click, and it deploys on push. */}
-      {github ? (
-        <GithubRepoPicker
-          selected=""
-          onPick={(r) => onRepo(r.htmlUrl, r.defaultBranch || "", "github")}
-        />
-      ) : null}
-      {gitlab ? (
-        <GitlabRepoPicker
-          selected=""
-          onPick={(r) => onRepo(r.htmlUrl, r.defaultBranch || "", "gitlab")}
-        />
-      ) : null}
-
-      <ImportPanel
-        title={connected ? "Or paste a repository URL or an image" : undefined}
-        initialKind={initialKind}
-        focusImport={focusImport}
-        onImport={onImport}
-        registries={registries}
+      <Tabs<StartTab>
+        label="What to deploy"
+        size="md"
+        value={tab}
+        onChange={onTab}
+        items={[
+          { value: "git", label: <><BrandMark icon={GIT_LOGO} size={14} tone="mono" /> Repository</> },
+          { value: "image", label: <><PackageIcon size={15} /> Image</> },
+          { value: "template", label: <><SquaresFourIcon size={15} /> Template</> },
+        ]}
       />
 
-      {connected ? null : (
+      {tab === "git" ? (
+        <RepositoryTab onImport={onImport} onRepo={onRepo} />
+      ) : tab === "image" ? (
+        <ImageTab onImport={onImport} registries={registries} />
+      ) : (
+        <TemplateGallery
+          previews={false}
+          simple
+          recentIds={recentIds}
+          onSelect={onTemplate}
+        />
+      )}
+    </Page>
+  );
+}
+
+/** One field that searches the team's repositories and takes a pasted URL. */
+function RepositoryTab({
+  onImport,
+  onRepo,
+}: {
+  onImport: (patch: Partial<DeployDraft>) => void;
+  onRepo: (repoUrl: string, branch: string, via: "github" | "gitlab") => void;
+}) {
+  const s = usePyo();
+  const [value, setValue] = useState("");
+  const connected =
+    s.githubInstallations.some((x) => x.teamId === s.currentTeamId) ||
+    s.gitConnections.some((x) => x.teamId === s.currentTeamId);
+  // The team's own GitLab hosts are repositories too.
+  const gitHosts = s.gitConnections
+    .filter((c) => c.teamId === s.currentTeamId)
+    .map((c) => c.url.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase());
+  // A pasted URL, not a search.
+  const pasted =
+    value.trim() && importKind(value, gitHosts) === "git" && /[/:]/.test(value.trim())
+      ? gitImport(value).patch
+      : undefined;
+  const hasBuilder = buildersIn(s).some((b) => b.status === "ready");
+  // A pasted repository on a connected host deploys through the connection
+  // when it can see it.
+  const host = pasted?.git?.repoUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
+  const via =
+    host === "github.com" && s.githubInstallations.some((x) => x.teamId === s.currentTeamId)
+      ? "github"
+      : host && gitHosts.includes(host)
+        ? "gitlab"
+        : undefined;
+  return (
+    <form
+      noValidate
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!pasted?.git) return;
+        if (via) onRepo(pasted.git.repoUrl, pasted.git.branch, via);
+        else onImport(pasted);
+      }}
+    >
+      <div className="relative">
+        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
+          <MagnifyingGlassIcon size={15} aria-hidden />
+        </span>
+        <Input
+          id="import-input"
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={connected ? "Search your repositories or paste a URL" : "Paste a repository URL"}
+          aria-label={connected ? "Search your repositories or paste a URL" : "Repository URL"}
+          className="h-11 pl-10"
+        />
+      </div>
+      <TeamRepoList
+        query={pasted ? "" : value}
+        onPick={(r) => onRepo(r.htmlUrl, r.defaultBranch || "", r.provider)}
+        first={
+          pasted?.git ? (
+            <li>
+              <button
+                type="submit"
+                className="flex w-full items-center gap-3 bg-primary/10 px-3 py-2.5 text-left text-[13px] transition-colors hover:bg-primary/15"
+              >
+                <BrandMark icon={GIT_LOGO} size={14} tone="mono" />
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {pasted.git.repoUrl.replace(/^https?:\/\//, "")}
+                </span>
+                {pasted.git.branch ? <Badge mono>{pasted.git.branch}</Badge> : null}
+                <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-primary">
+                  Continue <ArrowRightIcon size={13} />
+                </span>
+              </button>
+            </li>
+          ) : undefined
+        }
+      />
+      {hasBuilder ? null : (
         <p className="px-1 text-[12.5px] text-muted-foreground">
+          No builder is ready yet.{" "}
           <Link
-            to="/$team/integrations"
+            to="/$team/builders"
             params={{ team: currentSlug() }}
             className="font-medium text-foreground hover:text-primary"
           >
-            Connect GitHub or GitLab
+            Add a builder
           </Link>{" "}
-          to pick from your repositories here.
+          to build from Git.
         </p>
       )}
+    </form>
+  );
+}
 
-      {cron ? null : (
-        <Layered
-          title="Start from a template"
-          action={
-            <Link
-              to="/$team/templates"
-              params={{ team: currentSlug() }}
-              className="text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              Browse with details
-            </Link>
-          }
-          bare
-        >
-          <TemplateGallery
-            previews={false}
-            simple
-            recentIds={recentIds}
-            onSelect={onTemplate}
+/** An image reference: "nginx:1.27", "ghcr.io/owner/app:tag". */
+function ImageTab({
+  onImport,
+  registries,
+}: {
+  onImport: (patch: Partial<DeployDraft>) => void;
+  registries: { id: string; host: string }[];
+}) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const r = imageImport(value, registries);
+    if (r.patch) onImport(r.patch);
+    else setError(r.error ?? "");
+  };
+  return (
+    <form onSubmit={submit} noValidate className="space-y-3">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="relative flex-1">
+          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
+            <PackageIcon size={15} aria-hidden />
+          </span>
+          <Input
+            id="import-input"
+            mono
+            autoFocus
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError("");
+            }}
+            placeholder="nginx:1.27"
+            aria-label="Image"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "import-error" : undefined}
+            className="h-11 pl-10"
           />
-        </Layered>
+        </div>
+        <Button type="submit" size="lg">
+          Continue <ArrowRightIcon size={14} />
+        </Button>
+      </div>
+      {error ? (
+        <p id="import-error" role="alert" className="text-[12.5px] text-destructive">
+          {error}
+        </p>
+      ) : (
+        <p className="px-1 text-[12.5px] text-muted-foreground">
+          Private images use your registry logins from Integrations.
+        </p>
       )}
-    </Page>
+    </form>
   );
 }
 
@@ -637,15 +743,13 @@ function Configure({
   const clusterName = s.clusters.find((c) => c.id === d.clusterId)?.name ?? "the cluster";
 
   // A very large replica count asks first (the API holds it back otherwise).
-  const free = d.cron
-    ? null
-    : freeRoom(s.servers, d.clusterId, {
-        servers: d.placement === "servers" ? d.serverNames : [],
-        tags: d.placement === "tags" ? draftServerTags(s, d) : [],
-        gpu: d.resources.gpu,
-      });
+  const free = freeRoom(s.servers, d.clusterId, {
+    servers: d.placement === "servers" ? d.serverNames : [],
+    tags: d.placement === "tags" ? draftServerTags(s, d) : [],
+    gpu: d.resources.gpu,
+  });
   const big =
-    !d.cron && needsConfirm(d.replicas, 0, free ? fitting(d.resources, 0, free) : null)
+    needsConfirm(d.replicas, 0, free ? fitting(d.resources, 0, free) : null)
       ? (roomWarning("run", d.replicas, d.resources, 0, free) ?? "")
       : null;
   const [asking, setAsking] = useState(false);
@@ -748,10 +852,7 @@ function Configure({
 
   // Rows open on a click; one with a problem (after Deploy) opens by itself,
   // and so does Volumes for a template that keeps data.
-  // A new cron job starts at its schedule.
-  const [open, setOpen] = useState<Partial<Record<Collapsible, boolean>>>(
-    initial.cron ? { schedule: true } : {},
-  );
+  const [open, setOpen] = useState<Partial<Record<Collapsible, boolean>>>({});
   const bad = (k: Collapsible) => showProblems && !!Object.keys(all[k]).length;
   const isOpen = (k: Collapsible) =>
     bad(k) || (open[k] ?? ((k === "volumes" && !!t?.storage?.required) || (k === "domains" && "domains" in all.domains)));
@@ -849,7 +950,7 @@ function Configure({
           : null}
 
         {/* A database of its own, for a repository or an image: added and
-            removed from the header, as a cron job is. */}
+            removed from the header. */}
         {t ? null : (
           <Block
             id="database-0"
@@ -909,17 +1010,16 @@ function Configure({
           >
             <GeneralFields d={d} set={set} errors={shown("general")} part="placement" />
           </Block>
-          {rows.map(({ k, title, body, action, fixed }) => (
+          {rows.map(({ k, title, body }) => (
             <Block
               key={k}
               id={k}
               icon={icons[k]}
               title={title}
               description={bad(k) ? "Needs attention" : summaries[k]}
-              open={fixed ? !!body : isOpen(k)}
+              open={isOpen(k)}
               error={bad(k)}
-              onToggle={fixed ? undefined : () => toggle(k)}
-              action={action}
+              onToggle={() => toggle(k)}
             >
               {body}
             </Block>

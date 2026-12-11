@@ -228,8 +228,141 @@ function RepoPicker<T extends RepoItem>({
   );
 }
 
+/** A repository of the team's own, from either host. */
+export type TeamRepo = RepoItem & {
+  provider: "github" | "gitlab";
+  htmlUrl: string;
+  defaultBranch: string;
+};
+
+/**
+ * The team's GitHub repositories and GitLab projects as one list, newest
+ * push first, narrowed by `query`. `first` is a row above them (a pasted
+ * URL). The list keeps its height while it loads, so nothing under it moves.
+ */
+export function TeamRepoList({
+  query,
+  first,
+  onPick,
+}: {
+  query: string;
+  first?: ReactNode;
+  onPick: (r: TeamRepo) => void;
+}) {
+  const s = usePyo();
+  const team = s.currentTeamId;
+  const github = s.githubInstallations.some((x) => x.teamId === team);
+  const gitlab = s.gitConnections.some((x) => x.teamId === team);
+  const gh = useQuery(github ? `gh-repos:${team}` : "gh-repos:none", () =>
+    github ? fetchGithubRepos(team) : Promise.resolve({ repositories: [] }),
+  );
+  const gl = useQuery(gitlab ? `gl-repos:${team}` : "gl-repos:none", () =>
+    gitlab ? fetchGitRepos(team) : Promise.resolve({ repositories: [], errors: [] }),
+  );
+  const loading = gh.status === "loading" || gl.status === "loading";
+  const problems = [
+    gh.status === "error" ? gh.error : "",
+    gl.status === "error" ? gl.error : "",
+    gl.status === "success" ? gl.data.errors.map((e) => e.message).join(" ") : "",
+  ].filter(Boolean);
+  const q = query.trim().toLowerCase();
+  const all: TeamRepo[] = [
+    ...(gh.status === "success"
+      ? gh.data.repositories.map((r) => ({ ...r, key: r.htmlUrl, provider: "github" as const }))
+      : []),
+    ...(gl.status === "success"
+      ? gl.data.repositories.map((r) => ({
+          ...r,
+          key: r.htmlUrl,
+          provider: "gitlab" as const,
+          account: r.group || r.fullName.split("/")[0],
+        }))
+      : []),
+  ];
+  const list = all
+    .filter((r) => !q || `${r.account}/${r.name}`.toLowerCase().includes(q))
+    .sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""));
+  if (!github && !gitlab)
+    return (
+      <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+        {first ? <ul className="list-rows border-b border-divider">{first}</ul> : null}
+        <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+          <span className="flex items-center gap-2 text-muted-foreground">
+            <BrandMark icon={GITHUB_LOGO} size={18} />
+            <BrandMark icon={siGitlab} size={18} />
+          </span>
+          <p className="text-[13px] text-muted-foreground">
+            Connect GitHub or GitLab to pick from your repositories.
+          </p>
+          <Link to="/$team/integrations" params={{ team: currentSlug() }}>
+            <Button variant="secondary" size="sm">
+              Connect
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  return (
+    <div className="overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+      <ul aria-label="Your repositories" className="h-[344px] list-rows overflow-y-auto">
+        {first}
+        {/* A pasted URL is the one thing to pick. */}
+        {first ? null : loading ? (
+          <li className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-muted-foreground">
+            <CircleNotchIcon size={13} className="animate-spin" /> Loading
+            repositories…
+          </li>
+        ) : list.length ? (
+          list.slice(0, 100).map((r) => (
+            <li key={r.key}>
+              <button
+                type="button"
+                onClick={() => onPick(r)}
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] transition-colors hover:bg-accent/40"
+              >
+                <BrandMark icon={r.provider === "github" ? GITHUB_LOGO : siGitlab} size={14} />
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="text-muted-foreground">{r.account}/</span>
+                  <span className="font-medium">{r.name}</span>
+                </span>
+                {r.private ? (
+                  <LockSimpleIcon size={12} className="shrink-0 text-muted-foreground" aria-label="Private" />
+                ) : null}
+                {r.pushedAt ? (
+                  <span className="hidden shrink-0 text-[12px] text-muted-foreground sm:block">
+                    {timeAgo(Date.parse(r.pushedAt))}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          ))
+        ) : problems.length ? null : (
+          <li className="px-3 py-4 text-[12.5px] text-muted-foreground">
+            {q ? (
+              "No repositories match. Paste a repository's URL to deploy one that isn't listed."
+            ) : (
+              <>
+                No repositories shared with Pyo yet. Check the connection in{" "}
+                <Link to="/$team/integrations" params={{ team: currentSlug() }} className="underline">
+                  Integrations
+                </Link>
+                .
+              </>
+            )}
+          </li>
+        )}
+        {(first ? [] : problems).map((m) => (
+          <li key={m} className="px-3 py-2 text-[12px] text-destructive">
+            {m}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Repositories of the team's GitHub connections. */
-export function GithubRepoPicker({
+function GithubRepoPicker({
   selected,
   onPick,
 }: {
@@ -263,7 +396,7 @@ export function GithubRepoPicker({
 }
 
 /** Projects of the team's GitLab connections. */
-export function GitlabRepoPicker({
+function GitlabRepoPicker({
   selected,
   onPick,
 }: {
