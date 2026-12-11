@@ -1251,14 +1251,7 @@ export function DomainsStep({ d, set, errors }: StepProps) {
             onClick={() => (o.entry ? remove(o.entry.id) : o.onAdd?.())}
             className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left text-[13px] disabled:cursor-default"
           >
-            <span
-              aria-hidden
-              className={`flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
-                on ? "border-primary bg-primary text-white" : "border-border-strong"
-              } ${can ? "" : "opacity-50"}`}
-            >
-              {on ? <CheckIcon size={10} weight="bold" /> : null}
-            </span>
+            <CheckMark on={on} dim={!can} />
             <span className={`flex shrink-0 ${can ? "" : "opacity-50"}`}>{o.icon}</span>
             <span className={`shrink-0 font-medium ${can ? "" : "text-muted-foreground"}`}>
               {o.label}
@@ -1579,23 +1572,37 @@ const cpuFree = (n: ClusterServer) =>
     ? null
     : Math.max(0, 1 - n.usage.cpu / n.capacity.cpu);
 
-/** A server as a row: status, name, place, tags and free CPU. */
+/** A tick box drawn like the rest of the form: filled in primary when on. */
+function CheckMark({ on, dim = false }: { on: boolean; dim?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+        on ? "border-primary bg-primary text-white" : "border-border-strong"
+      } ${dim ? "opacity-50" : ""}`}
+    >
+      {on ? <CheckIcon size={10} weight="bold" /> : null}
+    </span>
+  );
+}
+
+/** A server on one line: status, name, tags and place, then its free CPU. */
 function ServerLine({ n }: { n: ClusterServer }) {
   const free = cpuFree(n);
   return (
     <>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2 text-[13.5px] font-medium">
-          <Dot
-            tone={n.status === "ready" ? "success" : "danger"}
-            className="h-2 w-2"
-          />
-          <span className="truncate">{n.name}</span>
-          <Tags tags={n.tags} />
-        </span>
-        <span className="flex items-center gap-1.5 pl-4 text-[11.5px] text-muted-foreground">
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
+        <Dot
+          tone={n.status === "ready" ? "success" : "danger"}
+          className="h-2 w-2 shrink-0"
+        />
+        <span className="max-w-[60%] shrink-0 truncate font-medium">{n.name}</span>
+        <Tags tags={n.tags} />
+        <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
           <Flag country={parseLocation(n.location ?? "").country} size={13} />
-          {n.location ? locationLabel(n.location) : "Region unknown"}
+          <span className="truncate">
+            {n.location ? locationLabel(n.location) : "Region unknown"}
+          </span>
         </span>
       </span>
       <span className="shrink-0 text-right text-[12px] text-muted-foreground">
@@ -1725,10 +1732,7 @@ function TagPlacement({
             {matches
               .filter((n) => n.clusterId === cluster?.id)
               .map((n) => (
-                <li
-                  key={n.id}
-                  className="flex items-center gap-3 px-3.5 py-2.5"
-                >
+                <li key={n.id} className="flex min-h-11 items-center gap-3 px-3">
                   <ServerLine n={n} />
                 </li>
               ))}
@@ -1774,20 +1778,24 @@ function ServerPlacement({
                 {c.name}
               </p>
             ) : null}
-            <ul className="space-y-2">
+            <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
               {nodes.map((n) => {
                 const on =
                   d.clusterId === c.id && d.serverNames.includes(n.name);
                 return (
                   <li key={n.id}>
                     <label
-                      className={`${optionClass({ selected: on })} flex cursor-pointer items-center gap-3 px-3.5 py-2.5 focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/20`}
+                      className={`flex min-h-11 cursor-pointer items-center gap-3 px-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-primary ${
+                        on ? "bg-primary/[0.07]" : "hover:bg-accent/40"
+                      }`}
                     >
                       <input
                         type="checkbox"
                         checked={on}
                         onChange={() => toggle(n)}
+                        className="sr-only"
                       />
+                      <CheckMark on={on} />
                       <ServerLine n={n} />
                     </label>
                   </li>
@@ -1797,11 +1805,12 @@ function ServerPlacement({
           </div>
         );
       })}
-      <p className="text-[12px] text-muted-foreground">
-        {d.serverNames.length
-          ? `Runs only on ${d.serverNames.join(", ")}.${d.replicas > 1 ? ` Its ${d.replicas} replicas are spread across them.` : ""}`
-          : "Pick servers from one cluster."}
-      </p>
+      {/* The ticks say where it runs. Only the one rule needs words. */}
+      {clusters.length > 1 ? (
+        <p className="text-[12px] text-muted-foreground">
+          Pick servers from one cluster.
+        </p>
+      ) : null}
     </div>
   );
 }
