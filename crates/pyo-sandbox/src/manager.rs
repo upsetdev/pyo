@@ -59,6 +59,26 @@ async fn grow_guest(conn: &mut envd::Conn, mib: u32) -> anyhow::Result<()> {
     }
 }
 
+/// Has the guest write everything it holds for its disk out to it.
+async fn sync_guest(inst: &Instance) -> anyhow::Result<()> {
+    let mut conn = match inst {
+        Instance::Vm(vm) => envd::Conn::connect(&vm.vsock(), ENVD_TIMEOUT).await?,
+        Instance::Gvisor(c) => c.door.accept(ENVD_TIMEOUT).await?,
+    };
+    let req = ExecRequest {
+        cmd: pyo_proto::sandbox::wire::Cmd::Argv(vec!["sync".into()]),
+        cwd: None,
+        env: Default::default(),
+        stdin: None,
+        timeout_ms: Some(60_000),
+    };
+    let r = conn.exec(&req, &Default::default()).await?;
+    if r.exit_code != Some(0) {
+        anyhow::bail!("sync failed: {}", r.stderr.trim());
+    }
+    Ok(())
+}
+
 fn inst_is_vm(i: &Instance) -> bool {
     matches!(i, Instance::Vm(_))
 }
@@ -1191,7 +1211,12 @@ impl Manager {
         }
 
         // A restart: stop it, grow the disk while nothing uses it, start it
-        // again at the new size. When that fails, at the old size.
+        // again at the new size. When that fails, at the old size. The
+        // guest writes its files out first: stopping it loses what's only
+        // in its memory.
+        sync_guest(inst)
+            .await
+            .map_err(|e| runtime(e.context("writing the sandbox's files to its disk before the restart")))?;
         let mut inst = slot.take().expect("checked above");
         sbx.update(|s| s.state = SandboxState::Resuming);
         match &mut inst {
