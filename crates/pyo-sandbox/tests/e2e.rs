@@ -1525,6 +1525,12 @@ async fn boots_real_microvms() {
     again.adopt().await;
     let st = again.status(&r.id).unwrap();
     assert_eq!((st.cpus, st.memory_mib, st.disk_mib), (1, 512, 768));
+    // And the daemon that took it over restarts it at a new size: it waits
+    // for the old VM's process, which isn't its child, to be gone.
+    let st = again.resize(&r.id, Some(2), None, None).await.unwrap();
+    assert_eq!((st.cpus, st.state), (2, pyo_proto::sandbox::SandboxState::Running));
+    assert_eq!(ok(again.exec(&r.id, &cmd("nproc; cat /root/kept")).await), "2\nkept\n");
+    again.delete(&r.id).await.unwrap();
     mgr.delete(&r.id).await.unwrap();
 
     // ── An update brings another envd, and templates get it ──
