@@ -287,13 +287,8 @@ pub fn warnings(
         }
         if !strangers.is_empty() {
             let them = strangers.join(", ");
-            let what = if strangers.len() == 1 {
-                "isn't one of"
-            } else {
-                "aren't"
-            };
             out.push(format!(
-                "{host} points at {them}, which {what} {cluster}'s servers. Requests there don't reach this service unless it's a load balancer or proxy in front of them."
+                "{host} points at {them}, not at a server in {cluster}."
             ));
         }
         if !spread && pointed.len() == 1 && replica_regions.len() > 1 {
@@ -716,7 +711,7 @@ mod tests {
             &[],
             "region",
         );
-        assert!(w[0].contains("isn't one of main's servers"));
+        assert!(w[0].contains("not at a server in main"));
         assert!(
             warnings(
                 "main",
