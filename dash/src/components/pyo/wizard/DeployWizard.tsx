@@ -67,6 +67,7 @@ import type { DeploymentStage, Template, TemplateDatabase } from "~/lib/pyo/type
 import {
   BrandMark,
   GIT_LOGO,
+  GITHUB_LOGO,
   IconTile,
   TemplateLogo,
 } from "../common";
@@ -99,6 +100,7 @@ import { providerOfService } from "~/lib/pyo/refs";
 import { Logo } from "~/components/site/Logo";
 import { ComposeImport } from "./ComposeImport";
 import { InvalidLink, LinkedRepoNotes, useConnectedRepo } from "./DeployLink";
+import { siGitlab } from "simple-icons";
 import type { DeployLink } from "~/lib/pyo/deploy-link";
 
 // New deploy in two screens. Start: a tab each for a repository (the team's
@@ -543,10 +545,19 @@ function RepositoryTab({
   // A pasted repository on a connected host deploys through the connection
   // when it can see it.
   const host = pasted?.git?.repoUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
-  const via =
-    host === "github.com" && s.githubInstallations.some((x) => x.teamId === s.currentTeamId)
+  // Which host it's on, for its logo and name: GitHub, or GitLab (its own
+  // site, the team's hosts, or a host named gitlab).
+  const provider =
+    host === "github.com"
       ? "github"
-      : host && gitHosts.includes(host)
+      : host && (host === "gitlab.com" || gitHosts.includes(host) || /(^|\.)gitlab\./.test(host))
+        ? "gitlab"
+        : undefined;
+  const logo = provider === "github" ? GITHUB_LOGO : provider === "gitlab" ? siGitlab : GIT_LOGO;
+  const via =
+    provider === "github" && s.githubInstallations.some((x) => x.teamId === s.currentTeamId)
+      ? "github"
+      : provider === "gitlab" && host && gitHosts.includes(host)
         ? "gitlab"
         : undefined;
   return (
@@ -562,7 +573,11 @@ function RepositoryTab({
     >
       <div className="relative">
         <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-          <MagnifyingGlassIcon size={15} aria-hidden />
+          {pasted ? (
+            <BrandMark icon={logo} size={15} tone={provider ? "auto" : "mono"} />
+          ) : (
+            <MagnifyingGlassIcon size={15} aria-hidden />
+          )}
         </span>
         <Input
           id="import-input"
@@ -584,11 +599,14 @@ function RepositoryTab({
                 type="submit"
                 className="flex w-full items-center gap-3 bg-primary/10 px-3 py-2.5 text-left text-[13px] transition-colors hover:bg-primary/15"
               >
-                <BrandMark icon={GIT_LOGO} size={14} tone="mono" />
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {pasted.git.repoUrl.replace(/^https?:\/\//, "")}
+                <BrandMark icon={logo} size={14} tone={provider ? "auto" : "mono"} />
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate font-medium">
+                    {pasted.git.repoUrl.replace(/^https?:\/\//, "")}
+                  </span>
+                  {provider ? <Badge>{provider === "github" ? "GitHub" : "GitLab"}</Badge> : null}
+                  {pasted.git.branch ? <Badge mono>{pasted.git.branch}</Badge> : null}
                 </span>
-                {pasted.git.branch ? <Badge mono>{pasted.git.branch}</Badge> : null}
                 <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-primary">
                   Continue <ArrowRightIcon size={13} />
                 </span>
