@@ -135,6 +135,10 @@ pub fn routes() -> Router<AppState> {
         .route("/observability/domains", get(domain_traffic))
         .route("/access-logs", get(access_logs))
         .route("/metrics", get(metrics))
+        // The dashboard's name for `/metrics`: ad blockers' lists block a
+        // browser's request to `/api/v1/metrics` (EasyPrivacy). Not in the
+        // API reference: scripts use `/metrics`.
+        .route("/usage", get(metrics))
         .route("/observability/settings", get(observability_settings))
         .route("/cron-runs", get(crate::cronruns::list))
         .route("/services/{id}/traffic", get(crate::traffic::get))
@@ -12298,6 +12302,43 @@ mod saved_reference_tests {
             saved(json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main", "reference": "x y" })),
             Ok(())
         );
+    }
+}
+
+#[cfg(test)]
+mod usage_route_tests {
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    use crate::teamsec_tests::run_big;
+
+    /// The dashboard reads usage at `/usage`, since ad blockers' lists block
+    /// a browser's request to `/api/v1/metrics`. It's the same handler, so
+    /// it asks for a session like `/metrics`. A path nothing serves is 404.
+    #[test]
+    fn usage_is_served_beside_metrics() {
+        run_big(async {
+            let db = sqlx::postgres::PgPoolOptions::new()
+                .acquire_timeout(std::time::Duration::from_millis(200))
+                .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+                .unwrap();
+            let app = Router::new()
+                .nest("/api/v1", super::routes())
+                .with_state(crate::sandbox::e2e::test_state(db));
+            for (path, expected) in [
+                ("/api/v1/usage?team=team_1", StatusCode::UNAUTHORIZED),
+                ("/api/v1/metrics?team=team_1", StatusCode::UNAUTHORIZED),
+                ("/api/v1/no-such-path?team=team_1", StatusCode::NOT_FOUND),
+            ] {
+                let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+                let res = app.clone().oneshot(req).await.unwrap();
+                assert_eq!(res.status(), expected, "{path}");
+            }
+        });
     }
 }
 
