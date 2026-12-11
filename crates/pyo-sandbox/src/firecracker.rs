@@ -40,6 +40,8 @@ pub const GUEST_CID: u32 = 3;
 /// Memory a VM's cgroup may use past its guest memory: Firecracker itself,
 /// page tables and kernel memory.
 const CGROUP_OVERHEAD: u64 = 128 << 20;
+/// How long a killed VM that isn't the daemon's child may take to exit.
+const ADOPTED_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct Jailer {
@@ -169,6 +171,9 @@ impl Vm {
         }
     }
 
+    /// Kills the VM and waits until its process is gone. Only then are its
+    /// tap and its memory free: a VM started right after on the same tap
+    /// would fail with "Resource busy".
     pub async fn kill(&mut self) {
         // SAFETY: plain kill on our VM's pid.
         unsafe { libc::kill(self.pid as i32, libc::SIGKILL) };
@@ -176,9 +181,13 @@ impl Vm {
             Some(c) => {
                 let _ = c.wait().await;
             }
+            // A VM taken over from an earlier daemon isn't our child, so
+            // its exit is watched. A VM with a lot of memory takes seconds.
             None => {
-                for _ in 0..200 {
-                    if !process_alive(self.pid) {
+                let until = Instant::now() + ADOPTED_EXIT_TIMEOUT;
+                while process_alive(self.pid) {
+                    if Instant::now() >= until {
+                        tracing::warn!(id = %self.id, pid = self.pid, "the VM's process is still there after it was killed");
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(5)).await;
