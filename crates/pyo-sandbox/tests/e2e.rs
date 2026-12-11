@@ -1500,7 +1500,7 @@ async fn boots_real_microvms() {
     note("resize_restart_ms", (t.elapsed().as_millis() as u64).into());
     assert_eq!((st.cpus, st.memory_mib, st.disk_mib), (2, 512, 512));
     let out = ok(mgr
-        .exec(&r.id, &cmd("nproc; cat /root/kept; test -e /root/big && echo big; kill -0 $(cat /root/pid) 2>/dev/null || echo gone"))
+        .exec(&r.id, &cmd("nproc; cat /root/kept; test -e /root/big && echo big; ps | grep -q '[s]leep 1000' || echo gone"))
         .await);
     assert_eq!(out, "2\nkept\nbig\ngone\n");
     let mem: u64 = ok(mgr.exec(&r.id, &cmd("awk '/MemTotal/ {print $2}' /proc/meminfo")).await)
