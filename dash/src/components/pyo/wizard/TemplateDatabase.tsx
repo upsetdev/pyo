@@ -234,7 +234,8 @@ export function TemplateDatabaseFields({
         </>
       )}
       <p className="text-[12px] text-muted-foreground">
-        Connected on deploy: {Object.keys(req.env).join(", ")}.
+        {/* With no names of its own, the service gets the database's. */}
+        Connected on deploy{Object.keys(req.env).length ? `: ${Object.keys(req.env).join(", ")}` : ""}.
         {c.mode === "new" && managed.length ? ` Made with ${list(managed)} on.` : ""}
       </p>
     </div>

@@ -229,7 +229,7 @@ function RepoPicker<T extends RepoItem>({
 }
 
 /** Repositories of the team's GitHub connections. */
-function GithubRepoPicker({
+export function GithubRepoPicker({
   selected,
   onPick,
 }: {
@@ -263,7 +263,7 @@ function GithubRepoPicker({
 }
 
 /** Projects of the team's GitLab connections. */
-function GitlabRepoPicker({
+export function GitlabRepoPicker({
   selected,
   onPick,
 }: {
