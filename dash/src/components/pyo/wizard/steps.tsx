@@ -3,6 +3,7 @@ import {
   ArrowUpRightIcon,
   CaretDownIcon,
   CaretRightIcon,
+  CheckIcon,
   CircleNotchIcon,
   GitBranchIcon,
   GlobeHemisphereEastIcon,
@@ -91,7 +92,7 @@ import {
 } from "../editors";
 import { currentSlug } from "~/lib/pyo/paths";
 import type { ClusterServer, Resources } from "~/lib/pyo/types";
-import { siGitlab } from "simple-icons";
+import { siGitlab, siTailscale } from "simple-icons";
 
 export type StepProps = {
   d: DeployDraft;
@@ -1170,13 +1171,18 @@ export function DomainsStep({ d, set, errors }: StepProps) {
   const tailnetFree = tailnet
     ? tailnetHostname(s, { name: d.name || "app" }, tailnet)
     : "";
-  // The tunnel one isn't a nip.io name: matched by its hostname.
-  const hasPublic = d.domains.some(
+  // One free domain and one on the tailnet, each a row to tick. The tunnel
+  // one isn't a nip.io name: matched by its hostname. The rest are the
+  // team's own, each with its fields.
+  const freeEntry = d.domains.find(
     (x) =>
       (isFreeDomain(x.hostname) && !isTailnetDomain(x.hostname)) ||
       (!!free && x.hostname === free),
   );
-  const hasTailnet = d.domains.some((x) => isTailnetDomain(x.hostname));
+  const tailEntry = d.domains.find((x) => isTailnetDomain(x.hostname));
+  const own = d.domains.filter((x) => x !== freeEntry && x !== tailEntry);
+  const remove = (id: string) =>
+    set({ domains: d.domains.filter((x) => x.id !== id) });
   const add = (hostname = "") =>
     set({
       domains: [
@@ -1196,216 +1202,227 @@ export function DomainsStep({ d, set, errors }: StepProps) {
         Add an HTTP port in Networking to give it a domain.
       </p>
     );
+  type Entry = (typeof d.domains)[number];
+  const setD = (id: string, patch: Partial<Entry>) =>
+    set({ domains: d.domains.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+  const port = (dm: Entry) =>
+    httpPorts.length > 1 ? (
+      <div className="w-36 shrink-0">
+        <Select
+          aria-label="Route to port"
+          value={dm.portName}
+          onChange={(e) => setD(dm.id, { portName: e.target.value })}
+        >
+          {httpPorts.map((x) => (
+            <option key={x.id} value={x.name}>
+              {x.name} · {x.containerPort}
+            </option>
+          ))}
+        </Select>
+      </div>
+    ) : null;
+  // A domain Pyo names itself: a row to tick, with the name it gets.
+  const option = (o: {
+    key: string;
+    icon: ReactNode;
+    label: string;
+    /** The name it gets, or in a few words why there's none. */
+    host: string;
+    entry?: Entry;
+    onAdd?: () => void;
+    /** Beside a row that can't be ticked: where to set it up. */
+    link?: ReactNode;
+  }) => {
+    const on = !!o.entry;
+    const can = on || !!o.onAdd;
+    const error = o.entry ? errors[`domain.${o.entry.id}`] : undefined;
+    return (
+      <li key={o.key} data-error={error ? true : undefined}>
+        <div
+          className={`flex min-h-11 items-center gap-3 px-3 transition-colors ${
+            on ? "bg-primary/[0.07]" : can ? "hover:bg-accent/40" : ""
+          }`}
+        >
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            disabled={!can}
+            onClick={() => (o.entry ? remove(o.entry.id) : o.onAdd?.())}
+            className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left text-[13px] disabled:cursor-default"
+          >
+            <span
+              aria-hidden
+              className={`flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                on ? "border-primary bg-primary text-white" : "border-border-strong"
+              } ${can ? "" : "opacity-50"}`}
+            >
+              {on ? <CheckIcon size={10} weight="bold" /> : null}
+            </span>
+            <span className={`flex shrink-0 ${can ? "" : "opacity-50"}`}>{o.icon}</span>
+            <span className={`shrink-0 font-medium ${can ? "" : "text-muted-foreground"}`}>
+              {o.label}
+            </span>
+            <span
+              title={o.host}
+              className={`min-w-0 flex-1 truncate text-right text-[12px] text-muted-foreground ${
+                can ? "font-mono" : ""
+              }`}
+            >
+              {o.host}
+            </span>
+          </button>
+          {o.link}
+          {o.entry ? port(o.entry) : null}
+        </div>
+        {error ? (
+          <p className="px-3 pb-2 text-[11.5px] text-destructive">{error}</p>
+        ) : null}
+      </li>
+    );
+  };
   return (
     <div className="space-y-3">
-      <p className="text-[12.5px] text-muted-foreground">
-        Without a domain, only the cluster can reach it.
-      </p>
-      {d.domains.length ? (
-        <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
-          {d.domains.map((dm) => {
-            const setD = (patch: Partial<typeof dm>) =>
-              set({
-                domains: d.domains.map((x) =>
-                  x.id === dm.id ? { ...x, ...patch } : x,
-                ),
-              });
-            const freeOne = isFreeDomain(dm.hostname);
-            const tailnetOne = isTailnetDomain(dm.hostname);
-            const tls = dm.tlsMode ?? "auto";
-            const error = errors[`domain.${dm.id}`];
-            return (
-              <li
-                key={dm.id}
-                className="space-y-2 px-3 py-3"
-                data-error={error ? true : undefined}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-0 flex-[3_1_16rem]">
-                    <Input
-                      mono
-                      aria-label="Hostname"
-                      aria-invalid={error ? true : undefined}
-                      value={dm.hostname}
-                      placeholder="app.example.com"
-                      className={
-                        tailnetOne ? "pr-20" : freeOne ? "pr-14" : undefined
-                      }
-                      onChange={(e) =>
-                        setD({ hostname: e.target.value.trim().toLowerCase() })
-                      }
-                    />
-                    {freeOne ? (
-                      <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center">
-                        <span className="rounded bg-success/15 px-1.5 text-[10.5px] font-medium text-success">
-                          {tailnetOne ? "tailscale" : "free"}
-                        </span>
-                      </span>
-                    ) : null}
-                  </div>
-                  {/* Tailscale serves a tailnet domain's HTTPS. */}
-                  {tailnetOne ? null : (
-                    <div className="flex-[1_1_9rem]">
-                      <Select
-                        aria-label="HTTPS"
-                        value={tls}
-                        onChange={(e) =>
-                          setD({ tlsMode: e.target.value as TlsMode })
-                        }
-                      >
-                        {TLS_CHOICES.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  )}
-                  {httpPorts.length > 1 ? (
-                    <div className="flex-[1_1_8rem]">
-                      <Select
-                        aria-label="Route to port"
-                        value={dm.portName}
-                        onChange={(e) => setD({ portName: e.target.value })}
-                      >
-                        {httpPorts.map((x) => (
-                          <option key={x.id} value={x.name}>
-                            {x.name} · {x.containerPort}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  ) : null}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Remove ${dm.hostname || "domain"}`}
-                    onClick={() =>
-                      set({ domains: d.domains.filter((x) => x.id !== dm.id) })
-                    }
-                  >
-                    <TrashIcon size={14} />
-                  </Button>
-                </div>
-                <CloudflareFields
-                  hostname={error ? "" : dm.hostname}
-                  clusterId={d.clusterId}
-                  tunnel
-                  value={{
-                    create: dm.cloudflare !== false,
-                    proxied: !!dm.proxied,
-                    tunnel: dm.tunnel,
-                  }}
-                  onChange={(v) =>
-                    setD({ cloudflare: v.create, proxied: v.proxied, tunnel: v.tunnel })
-                  }
-                />
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11.5px]">
-                  <span
-                    className={
-                      error ? "text-destructive" : "text-muted-foreground"
-                    }
-                  >
-                    {error ??
-                      (tailnetOne ? (
-                        "Only devices on your tailnet can open it."
-                      ) : freeOne ? (
-                        "No DNS record needed."
-                      ) : dm.hostname && tunnelOn(dm) ? (
-                        "Goes through Cloudflare Tunnel."
-                      ) : dm.hostname &&
-                        dm.cloudflare !== false &&
-                        cfFor(dm.hostname) ? (
-                        "Pyo creates the DNS record in Cloudflare."
-                      ) : dm.hostname ? (
-                        `Point its DNS to ${cluster?.publicIp ?? "the cluster's public address"}.`
-                      ) : free && !hasPublic ? (
-                        <button
-                          type="button"
-                          onClick={() => setD({ hostname: free })}
-                          className="font-medium text-primary hover:text-primary/80"
-                        >
-                          Use the {freeNoun.toLowerCase()} instead
-                        </button>
-                      ) : (
-                        "Enter your domain, like app.example.com."
-                      ))}
-                  </span>
-                  {tls !== "off" && !tailnetOne ? (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={dm.redirectHttps}
-                        onChange={(e) =>
-                          setD({ redirectHttps: e.target.checked })
-                        }
-                        className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"
-                      />
-                      Redirect HTTP to HTTPS
-                    </label>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      {errors.domains ? (
-        <p className="text-[11.5px] text-destructive">{errors.domains}</p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="xs" onClick={() => add()}>
-          <PlusIcon size={12} /> Your domain
-        </Button>
-        {free && !d.domains.some((x) => x.hostname === free) ? (
-          <Button variant="secondary" size="xs" onClick={() => add(free)}>
-            <PlusIcon size={12} /> {freeNoun}
-          </Button>
-        ) : null}
-        {!hasTailnet && d.clusterId ? (
-          <Button
-            variant="secondary"
-            size="xs"
-            disabled={!tailnetFree}
-            onClick={() => add(tailnetFree)}
-          >
-            <PlusIcon size={12} /> Tailscale
-          </Button>
-        ) : null}
-      </div>
-      {free && !hasPublic ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          {freeNoun}, ready instantly:{" "}
-          <span className="font-mono text-foreground/85">{free}</span>
-        </p>
-      ) : !free && d.clusterId ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          {noFreeDomain(s, d.clusterId)}
-        </p>
-      ) : null}
-      {tailnetFree && !hasTailnet ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          On Tailscale:{" "}
-          <span className="font-mono text-foreground/85">{tailnetFree}</span>
-        </p>
-      ) : !tailnet && d.clusterId ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          {cluster?.tailscale ? (
-            "Joining your tailnet."
-          ) : (
-            <>
-              Tailscale isn't set up on this cluster.{" "}
+      <ul className="list-rows overflow-hidden rounded-xl border border-frame-border bg-foreground/[0.04]">
+        {option({
+          key: "free",
+          icon: <GlobeHemisphereEastIcon size={15} />,
+          label: freeNoun,
+          host:
+            freeEntry?.hostname ||
+            free ||
+            (d.clusterId
+              ? noFreeDomain(s, d.clusterId).replace(/, so no .*$/, "")
+              : "Pick a cluster first"),
+          entry: freeEntry,
+          onAdd: free ? () => add(free) : undefined,
+        })}
+        {option({
+          key: "tailscale",
+          icon: <BrandMark icon={siTailscale} size={14} />,
+          label: "Tailscale",
+          host:
+            tailEntry?.hostname ||
+            tailnetFree ||
+            (!d.clusterId
+              ? "Pick a cluster first"
+              : cluster?.tailscale
+                ? "Joining your tailnet"
+                : "Not set up"),
+          entry: tailEntry,
+          onAdd: tailnetFree ? () => add(tailnetFree) : undefined,
+          link:
+            !tailEntry && !tailnet && d.clusterId && !cluster?.tailscale ? (
               <AppLink
                 href="/integrations#tailscale"
                 target="_blank"
                 rel="noreferrer"
-                className="font-medium text-primary hover:text-primary/80"
+                className="shrink-0 text-[12px] font-medium text-primary hover:text-primary/80"
               >
-                Set up Tailscale
+                Set up
               </AppLink>
-            </>
-          )}
-        </p>
+            ) : undefined,
+        })}
+        {own.map((dm) => {
+          const tls = dm.tlsMode ?? "auto";
+          const error = errors[`domain.${dm.id}`];
+          return (
+            <li
+              key={dm.id}
+              className="space-y-2 px-3 py-3"
+              data-error={error ? true : undefined}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-[3_1_16rem]">
+                  <Input
+                    mono
+                    aria-label="Your domain"
+                    aria-invalid={error ? true : undefined}
+                    value={dm.hostname}
+                    placeholder="app.example.com"
+                    onChange={(e) =>
+                      setD(dm.id, { hostname: e.target.value.trim().toLowerCase() })
+                    }
+                  />
+                </div>
+                <div className="flex-[1_1_9rem]">
+                  <Select
+                    aria-label="HTTPS"
+                    value={tls}
+                    onChange={(e) => setD(dm.id, { tlsMode: e.target.value as TlsMode })}
+                  >
+                    {TLS_CHOICES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                {port(dm)}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove ${dm.hostname || "domain"}`}
+                  onClick={() => remove(dm.id)}
+                >
+                  <TrashIcon size={14} />
+                </Button>
+              </div>
+              <CloudflareFields
+                hostname={error ? "" : dm.hostname}
+                clusterId={d.clusterId}
+                tunnel
+                value={{
+                  create: dm.cloudflare !== false,
+                  proxied: !!dm.proxied,
+                  tunnel: dm.tunnel,
+                }}
+                onChange={(v) =>
+                  setD(dm.id, { cloudflare: v.create, proxied: v.proxied, tunnel: v.tunnel })
+                }
+              />
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11.5px]">
+                {/* What its DNS needs, once there's a name to say it about. */}
+                <span className={error ? "text-destructive" : "text-muted-foreground"}>
+                  {error ??
+                    (!dm.hostname
+                      ? ""
+                      : tunnelOn(dm)
+                        ? "Goes through Cloudflare Tunnel."
+                        : dm.cloudflare !== false && cfFor(dm.hostname)
+                          ? "Pyo creates the DNS record in Cloudflare."
+                          : `Point its DNS to ${cluster?.publicIp ?? "the cluster's public address"}.`)}
+                </span>
+                {tls !== "off" ? (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={dm.redirectHttps}
+                      onChange={(e) => setD(dm.id, { redirectHttps: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"
+                    />
+                    Redirect HTTP to HTTPS
+                  </label>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+        <li>
+          <button
+            type="button"
+            onClick={() => add()}
+            className="flex h-11 w-full items-center gap-3 px-3 text-left text-[13px] font-medium transition-colors hover:bg-accent/40"
+          >
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              <PlusIcon size={13} weight="bold" />
+            </span>
+            Your domain
+          </button>
+        </li>
+      </ul>
+      {errors.domains ? (
+        <p className="text-[11.5px] text-destructive">{errors.domains}</p>
       ) : null}
     </div>
   );
