@@ -43,6 +43,10 @@
     {
       "date": "2026-12-12",
       "note": "Keep the gateway pod network up while clients finish closing connections"
+    },
+    {
+      "date": "2026-12-19",
+      "note": "golang.org/x/net 0.64.0 in the WAF (CVE-2026-97047, CVE-2026-97044)"
     }
   ],
   "pods": {
@@ -53,7 +57,7 @@
     },
     "images": {
       "geoip": "2026-11-06",
-      "waf": "9a8a95aa5758ce70"
+      "waf": "1bf4e6476c049eef"
     },
     "proxies": {
       "bootstrap": {
