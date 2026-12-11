@@ -479,7 +479,7 @@ function StatusCard({
     title = `${STAGE_LABEL[d.status as DeploymentStage]}…`;
     body = (
       <LabelRow>
-        {steps.length ? `Step ${at + 1} of ${steps.length}: ${steps[at].label}` : "Deploying"}
+        {steps[at]?.label ?? "Deploying"}
         <Badge>{took} so far</Badge>
       </LabelRow>
     );
@@ -618,7 +618,9 @@ function Steps({ d, now }: { d: Deployment; now: number }) {
               />
             </div>
             {steps.length ? (
-              <ol className={zoomed ? "min-h-0 flex-1 overflow-y-auto" : ""}>
+              // The steps down one line, each with its mark on it and
+              // its log lines in a box of their own beside it.
+              <ol className={`px-4 pt-4 ${zoomed ? "min-h-0 flex-1 overflow-y-auto" : ""}`}>
                 {steps.map((x, i) => {
                   const lines = matching(x.logs);
                   const open = isOpen(x, i);
@@ -628,53 +630,62 @@ function Steps({ d, now }: { d: Deployment; now: number }) {
                       ? ""
                       : duration((x.finishedAt ?? (x.state === "running" ? now : x.startedAt)) - x.startedAt);
                   return (
-                    <li key={x.label} className="border-b border-divider last:border-b-0">
-                      <button
-                        type="button"
-                        disabled={!can}
-                        aria-expanded={can ? open : undefined}
-                        onClick={() => setPicked((p) => ({ ...p, [i]: !open }))}
-                        className={`flex w-full items-center gap-3 px-4 py-3 text-left text-[13px] ${can ? "transition-colors hover:bg-accent/40" : "cursor-default"}`}
-                      >
-                        <StepMark state={x.state} />
-                        <span className="min-w-0 flex-1">
-                          <LabelRow>
-                            <span className="text-muted-foreground">{`Step ${i + 1} of ${steps.length}`}</span>
-                            <span className={`font-medium ${x.state === "waiting" ? "text-muted-foreground" : ""}`}>
-                              {x.label}
-                            </span>
-                            {x.stage ? <Badge>{STAGE_LABEL[x.stage]}</Badge> : null}
-                            {x.state === "failed" ? <Badge tone="danger">Failed</Badge> : null}
-                            {x.state === "stopped" ? <Badge>Stopped</Badge> : null}
-                          </LabelRow>
-                        </span>
-                        {took ? (
-                          <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">{took}</span>
-                        ) : null}
-                        {can ? (
-                          <CaretRightIcon
-                            size={12}
-                            className={`shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
-                          />
-                        ) : null}
-                      </button>
-                      {can && open ? (
-                        <div className="border-t border-divider">
-                          <LogLines
-                            entries={lines}
-                            query={query}
-                            wrap={wrap}
-                            height={zoomed ? "" : "max-h-[360px]"}
-                            empty={
-                              query
-                                ? "No lines match."
-                                : x.state === "running"
-                                  ? "Waiting for the first log line…"
-                                  : "This step logged nothing."
-                            }
-                          />
-                        </div>
+                    <li key={x.label} className="relative flex gap-3 pb-4">
+                      {i < steps.length - 1 ? (
+                        <span
+                          aria-hidden
+                          className="absolute bottom-1 left-[9px] top-6 w-0.5 rounded-full bg-border"
+                        />
                       ) : null}
+                      <StepMark state={x.state} />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          disabled={!can}
+                          aria-expanded={can ? open : undefined}
+                          onClick={() => setPicked((p) => ({ ...p, [i]: !open }))}
+                          className={`group flex min-h-5 w-full items-center gap-3 text-left text-[13px] ${can ? "" : "cursor-default"}`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <LabelRow>
+                              <span
+                                className={`font-medium ${x.state === "waiting" ? "text-muted-foreground" : "group-hover:text-primary"}`}
+                              >
+                                {x.label}
+                              </span>
+                              {x.stage ? <Badge>{STAGE_LABEL[x.stage]}</Badge> : null}
+                              {x.state === "failed" ? <Badge tone="danger">Failed</Badge> : null}
+                              {x.state === "stopped" ? <Badge>Stopped</Badge> : null}
+                            </LabelRow>
+                          </span>
+                          {took ? (
+                            <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">{took}</span>
+                          ) : null}
+                          {can ? (
+                            <CaretRightIcon
+                              size={12}
+                              className={`shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+                            />
+                          ) : null}
+                        </button>
+                        {can && open ? (
+                          <div className="mt-2.5 overflow-hidden rounded-xl border border-frame-border bg-canvas">
+                            <LogLines
+                              entries={lines}
+                              query={query}
+                              wrap={wrap}
+                              height={zoomed ? "" : "max-h-[360px]"}
+                              empty={
+                                query
+                                  ? "No lines match."
+                                  : x.state === "running"
+                                    ? "Waiting for the first log line…"
+                                    : "This step logged nothing."
+                              }
+                            />
+                          </div>
+                        ) : null}
+                      </div>
                     </li>
                   );
                 })}
