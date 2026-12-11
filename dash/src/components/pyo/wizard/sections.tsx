@@ -419,11 +419,12 @@ export function Block({
 }) {
   const head = (
     <>
-      <span aria-hidden className={`flex w-5 shrink-0 justify-center ${error ? "text-destructive" : "text-muted-foreground"}`}>
+      {/* On the title's line, not centred between it and what's under it. */}
+      <span aria-hidden className={`flex h-5 w-5 shrink-0 items-center justify-center self-start ${error ? "text-destructive" : "text-muted-foreground"}`}>
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium">{title}</span>
+        <span className="block truncate text-[13.5px] font-medium leading-5">{title}</span>
         {/* What it's set to, only while its fields are closed: open, they say it themselves. */}
         {description && !(open && children) ? (
           <span className="block truncate text-[12.5px] text-muted-foreground">{description}</span>
