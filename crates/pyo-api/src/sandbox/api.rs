@@ -162,7 +162,7 @@ pub(crate) async fn get_one(
         (status = 403, description = "Your role, the API key's access or the team's sandbox limits don't allow it.", body = ErrorBody),
         (status = 404, description = "No such team, template, project or server.", body = ErrorBody),
         (status = 409, description = "No sandbox server can run it: none yet, none with the template, none with KVM for `isolation: vm` or `machine`, or the servers need an update.", body = ErrorBody),
-        (status = 502, description = "The server couldn't make `base` or `desktop`, or the template's image has no systemd for `machine`. The error says why.", body = ErrorBody),
+        (status = 500, description = "The server couldn't make `base` or `desktop`, the template's image has no systemd for `machine`, or the sandbox didn't start. The error says why.", body = ErrorBody),
         (status = 503, description = "Every sandbox server is full or down, the server asked for has no room, or `base` or `desktop` is still being made there. Try again once a sandbox ends or the template is made.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("sandboxes"))))]
@@ -327,7 +327,7 @@ pub struct Resize {
         (status = 403, description = "Past the team's sandbox limits.", body = ErrorBody),
         (status = 404, description = "No such sandbox.", body = ErrorBody),
         (status = 409, description = "It isn't running, has ended, or its server needs an update.", body = ErrorBody),
-        (status = 500, description = "The sandbox runtime failed during resize. The error says why.", body = ErrorBody),
+        (status = 500, description = "The sandbox didn't restart at its new size. The error says why.", body = ErrorBody),
         (status = 501, description = "It started before Pyo could grow disks.", body = ErrorBody),
         (status = 503, description = "Its server has no room for the new memory.", body = ErrorBody),
     ),

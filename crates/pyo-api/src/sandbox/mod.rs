@@ -226,22 +226,22 @@ fn install_add(user: &User, shared: bool) -> ApiResult<()> {
 
 /// A daemon's error as the API's. A token the server refuses is Pyo's
 /// problem, not the caller's. So is a command it refused over the channel,
-/// which says why itself.
+/// which says why itself. Never a 502: Cloudflare replaces a 502's body
+/// with its own page, and the reason is lost. The daemon's own mapping
+/// (`ErrorCode::http_status`) stays as it is.
 pub fn daemon_error(e: DaemonError) -> ApiError {
     let status = match e.code {
-        // Cloudflare replaces a 502 body. Keep the daemon's explanation
-        // on the public API without changing the daemon protocol.
-        ErrorCode::Runtime => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::Forbidden if e.message.starts_with(proto::outbound::COMMAND_REFUSED) => {
-            return ApiError::new(StatusCode::BAD_GATEWAY, e.message);
+            return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.message);
         }
         ErrorCode::Unauthorized | ErrorCode::Forbidden => {
             return ApiError::new(
-                StatusCode::BAD_GATEWAY,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 format!("The sandbox server refused Pyo's token. {}", e.message),
             );
         }
-        c => StatusCode::from_u16(c.http_status()).unwrap_or(StatusCode::BAD_GATEWAY),
+        ErrorCode::Runtime => StatusCode::INTERNAL_SERVER_ERROR,
+        c => StatusCode::from_u16(c.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
     };
     ApiError::new(status, e.message)
 }
@@ -1974,10 +1974,10 @@ mod tests {
     fn a_refused_command_isnt_called_a_refused_token() {
         let why = format!("{}: it was changed after it was signed.", proto::outbound::COMMAND_REFUSED);
         let e = daemon_error(DaemonError::new(ErrorCode::Forbidden, why.clone()));
-        assert_eq!(e.status, StatusCode::BAD_GATEWAY);
+        assert_eq!(e.status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(e.message, why);
         let e = daemon_error(DaemonError::new(ErrorCode::Forbidden, "Not this sandbox."));
-        assert_eq!(e.status, StatusCode::BAD_GATEWAY);
+        assert_eq!(e.status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(e.message.starts_with("The sandbox server refused Pyo's token."));
     }
 
@@ -2062,7 +2062,7 @@ mod tests {
             (StatusCode::SERVICE_UNAVAILABLE, "full")
         );
         let e = daemon_error(DaemonError::new(ErrorCode::Unauthorized, "bad"));
-        assert_eq!(e.status, StatusCode::BAD_GATEWAY, "never the caller's 401");
+        assert_eq!(e.status, StatusCode::INTERNAL_SERVER_ERROR, "never the caller's 401");
         let e = daemon_error(DaemonError::new(ErrorCode::NotFound, "gone"));
         assert_eq!(e.status, StatusCode::NOT_FOUND);
         let e = daemon_error(DaemonError::new(ErrorCode::PermissionDenied, "no"));
