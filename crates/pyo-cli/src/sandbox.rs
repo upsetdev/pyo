@@ -114,6 +114,25 @@ pub enum Command {
         /// Like 30m, 1h or 7d. "none" keeps it until you delete it.
         ttl: String,
     },
+    /// Change a running sandbox's CPUs, memory or disk. The disk only
+    /// grows, while it runs. New CPUs or memory restart it: its files stay,
+    /// its running processes and /tmp end.
+    Resize {
+        /// The sandbox's id, sbx_….
+        id: String,
+        /// CPUs. Restarts the sandbox.
+        #[arg(long)]
+        cpus: Option<u32>,
+        /// Memory in MiB. Restarts the sandbox.
+        #[arg(long)]
+        memory: Option<u32>,
+        /// Disk in MiB. Only grows, without a restart.
+        #[arg(long)]
+        disk: Option<u32>,
+        /// Don't ask before a restart.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// A new token for the sandbox's server, valid an hour.
     Token {
         /// The sandbox's id, sbx_….
@@ -327,6 +346,49 @@ pub async fn run(api: &Api, team: Option<&str>, cmd: Command, json: bool) -> Res
             });
             Ok(())
         }
+        Command::Resize {
+            id,
+            cpus,
+            memory,
+            disk,
+            yes,
+        } => {
+            if cpus.is_none() && memory.is_none() && disk.is_none() {
+                bail!("Say what to change: --cpus, --memory or --disk.");
+            }
+            let now = api
+                .get(&format!("/api/v1/sandboxes/{}", seg(&id)))
+                .await?;
+            let restarts = cpus.is_some_and(|c| Some(c as u64) != now["cpus"].as_u64())
+                || memory.is_some_and(|m| Some(m as u64) != now["memoryMib"].as_u64());
+            if restarts && !yes {
+                let a = ui::ask(&format!(
+                    "Restart {id} at its new size? Its files stay, its running processes and /tmp end. [y/N] "
+                ))?;
+                if !matches!(a.to_lowercase().as_str(), "y" | "yes") {
+                    println!("Nothing was changed.");
+                    return Ok(());
+                }
+            }
+            let mut body = serde_json::Map::new();
+            for (k, v) in [("cpus", cpus), ("memoryMib", memory), ("diskMib", disk)] {
+                if let Some(v) = v {
+                    body.insert(k.into(), json!(v));
+                }
+            }
+            let r = api
+                .post(
+                    &format!("/api/v1/sandboxes/{}/resize", seg(&id)),
+                    &Value::Object(body),
+                )
+                .await?;
+            ui::ok(&format!(
+                "{id} is now {}, {} disk.",
+                size(&r),
+                disk_size(&r)
+            ));
+            Ok(())
+        }
         Command::Token { id } => {
             let c = connection(api, &id).await?;
             if json {
@@ -489,6 +551,15 @@ fn size(v: &Value) -> String {
         format!("{mib} MB")
     };
     format!("{} CPU, {mem}", v["cpus"].as_u64().unwrap_or(0))
+}
+
+fn disk_size(v: &Value) -> String {
+    let mib = v["diskMib"].as_u64().unwrap_or(0);
+    if mib >= 1024 {
+        format!("{} GB", mib as f64 / 1024.0)
+    } else {
+        format!("{mib} MB")
+    }
 }
 
 fn print_sandboxes(list: &Value) {

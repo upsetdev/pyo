@@ -1245,6 +1245,91 @@ pub async fn extend(s: &AppState, user: &User, id: &str, ttl: Option<&Value>) ->
     .await
 }
 
+/// Changes a running sandbox's size. Left-out fields stay. The disk only
+/// grows, while the sandbox runs. New CPUs or memory restart it on the same
+/// disk: its files stay, its processes end. Within the team's limits.
+pub async fn resize(
+    s: &AppState,
+    user: &User,
+    id: &str,
+    cpus: Option<u32>,
+    memory_mib: Option<u32>,
+    disk_mib: Option<u32>,
+) -> ApiResult<Value> {
+    let f = find(s, user, id, Need::Use).await?;
+    let (d, server) = f.daemon()?;
+    let mut c = s.db.acquire().await?;
+    let capability: Option<Value> =
+        sqlx::query_scalar("SELECT capability FROM pyo.sandbox_servers WHERE id = $1")
+            .bind(&server)
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten();
+    let cap: proto::CapabilityReport = capability
+        .and_then(|c| serde_json::from_value(c).ok())
+        .unwrap_or_default();
+    if !cap.resize {
+        return Err(ApiError::conflict(
+            "Resizing needs a newer sandbox server. Update the sandbox's server first.",
+        ));
+    }
+    let spec: Value = sqlx::query_scalar("SELECT spec FROM pyo.sandboxes WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *c)
+        .await?;
+    let old: SandboxSpec = serde_json::from_value(spec).map_err(|e| {
+        tracing::warn!(%id, error = %e, "a sandbox's stored spec doesn't parse");
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Pyo couldn't read the sandbox's size.",
+        )
+    })?;
+    let mut new = old.clone();
+    new.cpus = cpus.unwrap_or(old.cpus);
+    new.memory_mib = memory_mib.unwrap_or(old.memory_mib);
+    new.disk_mib = disk_mib.unwrap_or(old.disk_mib);
+    new.validate().map_err(ApiError::bad_request)?;
+    if new.disk_mib < old.disk_mib {
+        return Err(ApiError::bad_request(format!(
+            "The disk can only grow. It has {} MiB.",
+            old.disk_mib
+        )));
+    }
+    let lim = limits::load(&mut c, &f.team_id).await?;
+    let used = limits::in_use(&mut c, &f.team_id).await?;
+    limits::check_resize(&lim, &used, &old, &new).map_err(ApiError::forbidden)?;
+    drop(c);
+    let st = d
+        .sandbox(&DaemonCommand::Resize {
+            id: id.to_owned(),
+            cpus,
+            memory_mib,
+            disk_mib,
+        })
+        .await
+        .map_err(daemon_error)?;
+    let mut c = s.db.acquire().await?;
+    save_status(&mut c, &st).await?;
+    save_size(&mut c, &st).await?;
+    view(s, user, &f).await
+}
+
+/// Keeps the size the daemon reports in the sandbox's spec, which lists
+/// and team limits read.
+async fn save_size(db: &mut PgConnection, st: &SandboxStatus) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE pyo.sandboxes SET spec = spec || jsonb_build_object('cpus', $2::int, 'memoryMib', $3::int, 'diskMib', $4::int)
+          WHERE id = $1",
+    )
+    .bind(&st.id)
+    .bind(st.cpus as i32)
+    .bind(st.memory_mib as i32)
+    .bind(st.disk_mib as i32)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn lifecycle(
     s: &AppState,
     user: &User,

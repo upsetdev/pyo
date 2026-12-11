@@ -29,6 +29,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sandboxes/{id}/pause", post(pause))
         .route("/sandboxes/{id}/resume", post(resume))
         .route("/sandboxes/{id}/extend", post(extend))
+        .route("/sandboxes/{id}/resize", post(resize))
         .route("/sandboxes/{id}/token", post(token))
         .route("/sandboxes/{id}/ports", post(open_port))
         .route(
@@ -295,6 +296,50 @@ pub(crate) async fn extend(
     Json(b): Json<Extend>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(super::extend(&s, &user, &id, Some(&b.ttl)).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Resize {
+    /// CPUs, 1 to 32. Restarts the sandbox.
+    #[serde(default)]
+    cpus: Option<u32>,
+    /// Memory in MiB, 128 to 65536. Restarts the sandbox.
+    #[serde(default)]
+    memory_mib: Option<u32>,
+    /// Disk in MiB, up to 262144. Only grows, while the sandbox runs.
+    #[serde(default)]
+    disk_mib: Option<u32>,
+}
+
+/// Resize a sandbox
+///
+/// Changes a running sandbox's CPUs, memory or disk. Fields left out stay.
+/// The disk only grows, and grows while the sandbox runs. New CPUs or
+/// memory restart the sandbox on the same disk: its files stay, its
+/// running processes and what's in `/tmp` end. Within the team's limits.
+#[utoipa::path(post, path = "/sandboxes/{id}/resize", operation_id = "resizeSandbox", tag = "Sandboxes",
+    params(("id" = String, Path, description = "The sandbox's id.")),
+    request_body(content = Resize),
+    responses(
+        (status = 200, description = "The sandbox at its new size.", body = Object),
+        (status = 400, description = "A size out of range, or a smaller disk.", body = ErrorBody),
+        (status = 403, description = "Past the team's sandbox limits.", body = ErrorBody),
+        (status = 404, description = "No such sandbox.", body = ErrorBody),
+        (status = 409, description = "It isn't running, has ended, or its server needs an update.", body = ErrorBody),
+        (status = 501, description = "It started before Pyo could grow disks.", body = ErrorBody),
+        (status = 503, description = "Its server has no room for the new memory.", body = ErrorBody),
+    ),
+    extensions(("x-pyo-access" = json!("sandboxes"))))]
+pub(crate) async fn resize(
+    State(s): State<AppState>,
+    SessionUser(user): SessionUser,
+    Path(id): Path<String>,
+    Json(b): Json<Resize>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        super::resize(&s, &user, &id, b.cpus, b.memory_mib, b.disk_mib).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

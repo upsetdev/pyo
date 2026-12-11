@@ -1,5 +1,6 @@
 import {
   ArrowSquareOutIcon,
+  ArrowsOutSimpleIcon,
   ClockClockwiseIcon,
   CubeIcon,
   MonitorIcon,
@@ -25,8 +26,8 @@ import {
 } from "~/components/pyo/sandbox/common";
 import { Badge, Facts } from "~/components/ui/Badge";
 import { Button } from "~/components/ui/Button";
-import { ConfirmDialog } from "~/components/ui/Dialog";
-import { Input, Segmented } from "~/components/ui/Field";
+import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
+import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Menu } from "~/components/ui/Menu";
 import {
   Callout,
@@ -326,8 +327,25 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
     }
   };
   const labels = Object.entries(x.labels ?? {});
+  const [resizing, setResizing] = useState(false);
+  // Why it can't be resized now, or null when it can.
+  const noResize = ended(x)
+    ? "It has ended."
+    : x.state !== "running"
+      ? "Resume it first."
+      : !server?.capability?.resize
+        ? "Its server needs an update to resize sandboxes."
+        : null;
+  const resizeButton = canUse && !ended(x) ? (
+    <Tooltip content={noResize ?? "Change its CPUs, memory or disk"} focusable={false}>
+      <Button size="xs" variant="secondary" disabled={!!noResize} onClick={() => setResizing(true)}>
+        <ArrowsOutSimpleIcon size={12} /> Resize
+      </Button>
+    </Tooltip>
+  ) : null;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
+      <ResizeDialog x={x} open={resizing} onClose={() => setResizing(false)} onDone={onChange} />
       <Panel title="Sandbox">
         <KeyValue
           items={[
@@ -364,7 +382,13 @@ function Overview({ x, canUse, onChange }: { x: Sandbox; canUse: boolean; onChan
               ),
             ],
             ["Template", x.template],
-            ["CPU and memory", <Facts key="size" parts={sizeParts(x.cpus, x.memoryMib)} />],
+            [
+              "CPU and memory",
+              <span key="size" className="inline-flex items-center gap-2">
+                <Facts parts={sizeParts(x.cpus, x.memoryMib)} />
+                {resizeButton}
+              </span>,
+            ],
             ["Disk", `${+(x.diskMib / 1024).toFixed(1)} GB`],
             ["Network", x.network === "internet" ? "Internet" : "No network"],
             ["Pause when idle", x.pauseWhenIdleSecs ? `After ${Math.round(x.pauseWhenIdleSecs / 60)} min` : "Off"],
@@ -650,5 +674,116 @@ function Commands({ x, canUse }: { x: Sandbox; canUse: boolean }) {
         <EmptyState compact title="No commands yet" description="Pyo doesn't keep a history yet." />
       )}
     </Panel>
+  );
+}
+
+/** CPUs, memory and disk of a running sandbox. The disk only grows, while
+ * it runs. New CPUs or memory restart it, which the dialog says first. */
+function ResizeDialog({
+  x,
+  open,
+  onClose,
+  onDone,
+}: {
+  x: Sandbox;
+  open: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const gb = (mib: number) => String(+(mib / 1024).toFixed(1));
+  const [cpus, setCpus] = useState(String(x.cpus));
+  const [memory, setMemory] = useState(gb(x.memoryMib));
+  const [disk, setDisk] = useState(gb(x.diskMib));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shownFor, setShownFor] = useState(false);
+  // Starts from the sandbox's size each time it opens.
+  if (open !== shownFor) {
+    setShownFor(open);
+    if (open) {
+      setCpus(String(x.cpus));
+      setMemory(gb(x.memoryMib));
+      setDisk(gb(x.diskMib));
+      setError(null);
+    }
+  }
+  const want = {
+    cpus: Math.round(Number(cpus)),
+    memoryMib: Math.round(Number(memory) * 1024),
+    diskMib: Math.round(Number(disk) * 1024),
+  };
+  const restarts = want.cpus !== x.cpus || want.memoryMib !== x.memoryMib;
+  const changed = restarts || want.diskMib !== x.diskMib;
+  const invalid =
+    !(want.cpus >= 1 && want.cpus <= 32)
+      ? "CPUs must be 1 to 32."
+      : !(want.memoryMib >= 128 && want.memoryMib <= 65536)
+        ? "Memory must be 0.125 to 64 GB."
+        : want.diskMib < x.diskMib
+          ? `The disk can only grow. It has ${gb(x.diskMib)} GB.`
+          : want.diskMib > 256 * 1024
+            ? "The disk can be 256 GB at most."
+            : null;
+  const submit = async () => {
+    if (invalid || !changed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await sandboxApi.resize(x.id, {
+        ...(want.cpus !== x.cpus ? { cpus: want.cpus } : {}),
+        ...(want.memoryMib !== x.memoryMib ? { memoryMib: want.memoryMib } : {}),
+        ...(want.diskMib !== x.diskMib ? { diskMib: want.diskMib } : {}),
+      });
+      toast({ title: restarts ? `${x.name} restarted at its new size` : `${x.name} has a bigger disk` });
+      onClose();
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={`Resize ${x.name}`}
+      description="The disk only grows, and grows while the sandbox runs."
+      onSubmit={() => void submit()}
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || !changed || !!invalid}>
+            {restarts ? "Resize and restart" : "Resize"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="CPUs">
+          {(p) => <Input {...p} type="number" min={1} max={32} step={1} value={cpus} onChange={(e) => setCpus(e.target.value)} />}
+        </Field>
+        <Field label="Memory (GB)">
+          {(p) => <Input {...p} type="number" min={0.125} max={64} step={0.5} value={memory} onChange={(e) => setMemory(e.target.value)} />}
+        </Field>
+        <Field label="Disk (GB)">
+          {(p) => <Input {...p} type="number" min={gb(x.diskMib)} max={256} step={1} value={disk} onChange={(e) => setDisk(e.target.value)} />}
+        </Field>
+      </div>
+      {restarts ? (
+        <div className="mt-4">
+          <Callout tone="warning">
+            New CPUs or memory restart the sandbox. Its files stay. Its running processes and what's in /tmp end.
+          </Callout>
+        </div>
+      ) : null}
+      {invalid || error ? (
+        <div className="mt-4">
+          <Callout tone="danger">{invalid ?? error}</Callout>
+        </div>
+      ) : null}
+    </Dialog>
   );
 }
