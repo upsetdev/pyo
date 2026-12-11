@@ -26,7 +26,7 @@ import { ReplicaPicker } from "~/components/pyo/ReplicaPicker";
 import { RoomNote } from "~/components/pyo/RoomNote";
 import { MAX_REPLICAS, freeRoom, roomWarning } from "~/lib/pyo/capacity";
 import { Tags } from "~/components/ui/TagInput";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { locationLabel, parseLocation, placesOf } from "~/lib/pyo/location";
 import { Flag } from "~/components/ui/Flag";
 import {
@@ -163,6 +163,22 @@ export function TeamRepoList({
     gitlab ? fetchGitRepos(team) : Promise.resolve({ repositories: [], errors: [] }),
   );
   const loading = gh.status === "loading" || gl.status === "loading";
+  // Back from GitHub, where a repository was just shared: the list follows.
+  const reload = useRef(() => {});
+  reload.current = () => {
+    if (github) gh.retry();
+    if (gitlab) gl.retry();
+  };
+  useEffect(() => {
+    const onFocus = () => reload.current();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+  // GitHub accounts that share only chosen repositories: one that's missing
+  // is added there.
+  const chosen = s.githubInstallations.filter(
+    (x) => x.teamId === team && x.repositorySelection === "selected",
+  );
   const problems = [
     gh.status === "error" ? gh.error : "",
     gl.status === "error" ? gl.error : "",
@@ -340,6 +356,23 @@ export function TeamRepoList({
           </li>
         ))}
       </ul>
+      {chosen.length ? (
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 border-t border-divider px-3 py-2 text-[12px]">
+          <span className="text-muted-foreground">Missing a repository?</span>
+          {chosen.map((g) => (
+            <a
+              key={g.id}
+              href={`https://github.com/settings/installations/${g.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-primary hover:text-primary/80"
+            >
+              {chosen.length > 1 ? `Add it for ${g.account}` : "Add it on GitHub"}
+              <ArrowUpRightIcon size={12} />
+            </a>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
