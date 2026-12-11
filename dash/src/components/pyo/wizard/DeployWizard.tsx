@@ -9,7 +9,6 @@ import {
   SlidersHorizontalIcon,
   DatabaseIcon,
   GlobeIcon,
-  MagnifyingGlassIcon,
   PackageIcon,
   PlugsIcon,
   SquaresFourIcon,
@@ -27,6 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
+import { FilterBar } from "~/components/ui/FilterBar";
 import { Tabs } from "~/components/ui/Tabs";
 import { Button } from "~/components/ui/Button";
 import { ConfirmDialog } from "~/components/ui/Dialog";
@@ -546,7 +546,7 @@ function RepositoryTab({
   // A pasted repository on a connected host deploys through the connection
   // when it can see it.
   const host = pasted?.git?.repoUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
-  // Which host it's on, for its logo and name: GitHub, or GitLab (its own
+  // Which host it's on, for its row's logo and name: GitHub, or GitLab (its own
   // site, the team's hosts, or a host named gitlab).
   const provider =
     host === "github.com"
@@ -572,26 +572,20 @@ function RepositoryTab({
         else onImport(pasted);
       }}
     >
-      <div className="relative">
-        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-          {pasted ? (
-            <BrandMark icon={logo} size={15} tone={provider ? "auto" : "mono"} />
-          ) : (
-            <MagnifyingGlassIcon size={15} aria-hidden />
-          )}
-        </span>
-        <Input
-          id="import-input"
-          autoFocus
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={connected ? "Search your repositories or paste a URL" : "Paste a repository URL"}
-          aria-label={connected ? "Search your repositories or paste a URL" : "Repository URL"}
-          className="h-11 pl-10"
-        />
-      </div>
       <TeamRepoList
         query={pasted ? "" : value}
+        // The search every list has, as the top strip of the list's box.
+        search={
+          <FilterBar
+            attached
+            search={{
+              value,
+              onChange: setValue,
+              label: connected ? "Search your repositories or paste a URL" : "Repository URL",
+              placeholder: connected ? "Search your repositories or paste a URL" : "Paste a repository URL",
+            }}
+          />
+        }
         onPick={(r) => onRepo(r.htmlUrl, r.defaultBranch || "", r.provider)}
         first={
           pasted?.git ? (
