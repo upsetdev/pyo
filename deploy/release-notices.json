@@ -1,8 +1,9 @@
 {
-  "version": "0.56.0",
+  "version": "0.56.1",
   "minFrom": null,
-  "manualOnly": false,
+  "manualOnly": true,
   "beforeYouUpdate": [
-    "Resizing a sandbox needs its sandbox server on 0.56.0. On each one, run sudo pyo-server update --version 0.56.0. Its sandboxes keep running. A sandbox made before that update can change its CPUs and memory, but its disk can't grow."
+    "On each sandbox server, run sudo pyo-server update --version 0.56.1 to fix resizing after a server update. Running sandboxes stay up.",
+    "Pyo Gateway restarts once on each server. Open WebSockets reconnect."
   ]
 }
