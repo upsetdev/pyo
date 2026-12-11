@@ -494,6 +494,7 @@ function StartScreen({
       <Tabs<StartTab>
         label="What to deploy"
         size="md"
+        pill
         value={tab}
         onChange={onTab}
         items={[
