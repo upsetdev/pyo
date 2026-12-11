@@ -55,8 +55,9 @@ impl NotReady {
     /// As the create answers it.
     pub fn error(self, template: &str, server: &str) -> ApiError {
         match self {
+            // Not a 502: Cloudflare replaces its body, and the reason is lost.
             NotReady::Failed(why) => ApiError::new(
-                axum::http::StatusCode::BAD_GATEWAY,
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 format!(
                     "{server} couldn't get {template} ready: {}",
                     why.trim_end_matches('.')
@@ -332,7 +333,7 @@ mod tests {
             api.message,
             "sandbox-1 couldn't get base ready: no space left on device."
         );
-        assert_eq!(api.status, axum::http::StatusCode::BAD_GATEWAY);
+        assert_eq!(api.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         get_ready(&f, LIMIT, QUICK).await.unwrap_err();
         assert_eq!(
             (*f.builds.lock().unwrap(), *f.deletes.lock().unwrap()),
