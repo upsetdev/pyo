@@ -8,7 +8,6 @@ import {
   HeartbeatIcon,
   PackageIcon,
   PlugsIcon,
-  TimerIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchBuildFile, fetchGitBuildFile } from "~/lib/pyo/backend";
@@ -18,9 +17,8 @@ import {
   type Issues,
   type Section,
 } from "~/lib/pyo/draft";
-import { cpu, describeCron, mem } from "~/lib/pyo/format";
+import { cpu, mem } from "~/lib/pyo/format";
 import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
-import { Button } from "~/components/ui/Button";
 import { clustersIn, draftProject, usePyo } from "~/lib/pyo/store";
 import { locationLabel, placesOf } from "~/lib/pyo/location";
 import { refsIn } from "~/lib/pyo/refs";
@@ -35,7 +33,6 @@ import {
   HealthStep,
   NetworkingStep,
   ResourcesStep,
-  ScheduleStep,
   SourceStep,
   VolumesStep,
   sizeName,
@@ -47,7 +44,6 @@ import {
 
 export type Collapsible =
   | "build"
-  | "schedule"
   | "env"
   | "resources"
   | "health"
@@ -59,7 +55,6 @@ export const SECTION_CHECKS: Record<Collapsible | "general", Section[]> = {
   general: ["basics", "target"],
   build: ["source"],
   env: ["env"],
-  schedule: ["schedule"],
   resources: ["resources"],
   health: ["health"],
   volumes: ["volumes"],
@@ -179,7 +174,6 @@ export function useDraftSections(
   const all = {
     general: issuesOf("general"),
     build: issuesOf("build"),
-    schedule: issuesOf("schedule"),
     env: issuesOf("env"),
     resources: issuesOf("resources"),
     health: issuesOf("health"),
@@ -234,7 +228,6 @@ export function useDraftSections(
       (p) => p.exposure === "nodeport" || p.exposure === "loadbalancer",
     );
   const summaries: Record<Collapsible, ReactNode> = {
-    schedule: d.cron ? describeCron(d.schedule) || `${d.schedule} UTC` : "Not a cron job: it runs continuously",
     build:
       d.sourceType === "git"
         ? (
@@ -292,38 +285,13 @@ export function useDraftSections(
       : "No ports",
   };
 
-  // A cron job is added and removed from its block's header; once added its
-  // fields show straight away (no switch inside).
-  const cronAction = (
-    <Button
-      size="xs"
-      variant={d.cron ? "ghost" : "secondary"}
-      onClick={(e) => {
-        e.stopPropagation();
-        set({ cron: !d.cron });
-      }}
-    >
-      {d.cron ? "Remove" : "Add cron job"}
-    </Button>
-  );
-  const sections: { k: Collapsible; title: string; body: ReactNode; action?: ReactNode; fixed?: boolean }[] = [
+  const sections: { k: Collapsible; title: string; body: ReactNode }[] = [
     ...(d.sourceType !== "template"
       ? [
           {
             k: "build" as const,
             title: d.sourceType === "git" ? "Build" : "Image",
             body: <SourceStep d={d} set={set} errors={shown("build")} />,
-          },
-        ]
-      : []),
-    ...(d.sourceType !== "template"
-      ? [
-          {
-            k: "schedule" as const,
-            title: "Cron job",
-            body: d.cron ? <ScheduleStep d={d} set={set} errors={shown("schedule")} /> : null,
-            action: cronAction,
-            fixed: true,
           },
         ]
       : []),
@@ -358,10 +326,7 @@ export function useDraftSections(
       body: <NetworkingStep d={d} set={set} errors={shown("networking")} />,
     },
   ];
-  // Nothing can reach a cron job, and it needs no health check.
-  const rows = sections.filter(
-    (r) => !d.cron || (r.k !== "domains" && r.k !== "networking" && r.k !== "health"),
-  );
+  const rows = sections;
 
   const icons: Record<Collapsible, ReactNode> = {
     build:
@@ -370,7 +335,6 @@ export function useDraftSections(
       ) : (
         <PackageIcon size={15} />
       ),
-    schedule: <TimerIcon size={15} />,
     env: <BracketsCurlyIcon size={15} />,
     resources: <CpuIcon size={15} />,
     health: <HeartbeatIcon size={15} />,
@@ -543,7 +507,6 @@ export function DeploySummary({
       ),
     ],
     ["Reachable", domains.length ? domains.join(", ") : exposed ? "Public" : "Inside the project only"],
-    ...(d.cron ? ([["Cron job", describeCron(d.schedule) || `${d.schedule} UTC`]] as [string, ReactNode][]) : []),
     ["Replicas", String(d.replicas)],
     [
       "CPU",
