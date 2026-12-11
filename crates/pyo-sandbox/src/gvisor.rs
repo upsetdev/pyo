@@ -52,7 +52,7 @@ pub const HOST_SOCK: &str = "host.sock";
 /// Where envd dials, inside the sandbox.
 pub const DIAL: &str = "unix:/pyo/host.sock";
 const ROOTFS_DIR: &str = "rootfs";
-const SCRATCH_IMG: &str = "scratch.ext4";
+pub const SCRATCH_IMG: &str = "scratch.ext4";
 const SCRATCH_DIR: &str = "scratch";
 const RESOLV: &str = "resolv.conf";
 /// The checkpoint of a paused sandbox.
@@ -294,6 +294,24 @@ impl Gvisor {
         Ok(dir)
     }
 
+    /// Lets go of a template's disk after it was replaced, so the next
+    /// sandbox mounts the new one. Sandboxes on the old one keep it: a lazy
+    /// unmount only takes the mount out of sight.
+    pub async fn release_template_root(&self, rootfs: &Path) {
+        let Some(dir) = rootfs.parent().map(|d| d.join("root")) else {
+            return;
+        };
+        let _turn = self.mounting.lock().await;
+        if is_mount(&dir) {
+            let _ = Command::new("umount")
+                .arg("-l")
+                .arg(&dir)
+                .stdin(Stdio::null())
+                .output()
+                .await;
+        }
+    }
+
     /// The root and the files runsc reads: the writable layer on its own
     /// disk, the overlay, `resolv.conf` and `config.json`. Done again
     /// after a reboot, for a paused sandbox.
@@ -517,6 +535,40 @@ pub fn resolv_conf(dns: &[Ipv4Addr]) -> String {
         s.push_str(&format!("nameserver {d}\n"));
     }
     s
+}
+
+/// Makes a sandbox's writable disk `mib` MiB while it's mounted: its image,
+/// the loop device the image is on, then the filesystem.
+pub async fn grow_scratch(dir: &Path, mib: u32) -> anyhow::Result<()> {
+    storage::grow_file(&dir.join(SCRATCH_IMG), mib).context("growing the disk")?;
+    let out = Command::new("findmnt")
+        .args(["-n", "-o", "SOURCE"])
+        .arg(dir.join(SCRATCH_DIR))
+        .output()
+        .await
+        .context("running findmnt")?;
+    let dev = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !dev.starts_with("/dev/loop") {
+        bail!("the sandbox's disk isn't mounted");
+    }
+    for (tool, args) in [
+        ("losetup".to_string(), vec!["-c", dev.as_str()]),
+        (crate::rootfs::e2fs("resize2fs"), vec![dev.as_str()]),
+    ] {
+        let out = Command::new(&tool)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .with_context(|| format!("running {tool}"))?;
+        if !out.status.success() {
+            bail!(
+                "{tool} failed: {}",
+                last_line(&String::from_utf8_lossy(&out.stderr))
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The OCI runtime spec runsc starts the sandbox from.

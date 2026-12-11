@@ -651,6 +651,108 @@ fn clean(p: &Path) -> anyhow::Result<Vec<OsString>> {
     Ok(out)
 }
 
+/// Where every template has envd. `/sbin` may be a symlink, as on Ubuntu.
+pub const ENVD_PATH: &str = "/sbin/pyo-envd";
+/// Room added to a disk before its envd is replaced, since a template's
+/// disk has little free space. Sparse, so it takes none until used.
+const ENVD_ROOM: u64 = 64 << 20;
+
+/// The envd a template's disk holds, or None when it has none. `scratch`
+/// is a file it may write and remove.
+pub fn envd_in(disk: &Path, scratch: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    let _ = fs::remove_file(scratch);
+    let out = Command::new(debugfs())
+        .arg("-R")
+        .arg(format!("dump {ENVD_PATH} {}", scratch.display()))
+        .arg(disk)
+        .output()
+        .context("running debugfs")?;
+    if !out.status.success() {
+        bail!(
+            "debugfs failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let found = fs::read(scratch).ok();
+    let _ = fs::remove_file(scratch);
+    Ok(found)
+}
+
+/// Puts `envd` in place of the envd on `disk`, an unused copy of a
+/// template's disk. Grows it a little first.
+pub fn replace_envd(disk: &Path, envd: &Path) -> anyhow::Result<()> {
+    let f = fs::OpenOptions::new().write(true).open(disk)?;
+    f.set_len(f.metadata()?.len() + ENVD_ROOM)?;
+    drop(f);
+    // resize2fs wants a checked disk. 0 and 1 mean clean or fixed.
+    let check = Command::new(e2fs("e2fsck"))
+        .arg("-fp")
+        .arg(disk)
+        .output()
+        .context("running e2fsck")?;
+    if !matches!(check.status.code(), Some(0 | 1)) {
+        bail!(
+            "e2fsck failed: {}",
+            String::from_utf8_lossy(&check.stdout).trim()
+        );
+    }
+    let grow = Command::new(e2fs("resize2fs"))
+        .arg(disk)
+        .output()
+        .context("running resize2fs")?;
+    if !grow.status.success() {
+        bail!(
+            "resize2fs failed: {}",
+            String::from_utf8_lossy(&grow.stderr).trim()
+        );
+    }
+    let src = debugfs_path(envd.strip_prefix("/").unwrap_or(envd))
+        .ok_or_else(|| anyhow::anyhow!("debugfs can't take the path {}", envd.display()))?;
+    // `write` makes the file in the current directory, so go to the real
+    // one first: `/sbin/.` follows a symlinked /sbin.
+    let script = format!(
+        "cd \"{dir}/.\"\nrm pyo-envd\nwrite {src} pyo-envd\nsif \"{ENVD_PATH}\" mode 0100755\nsif \"{ENVD_PATH}\" uid 0\nsif \"{ENVD_PATH}\" gid 0\n",
+        dir = ENVD_PATH.rsplit_once('/').map_or("", |(d, _)| d),
+    );
+    let script_file = disk.with_extension("debugfs");
+    fs::write(&script_file, script)?;
+    let res = Command::new(debugfs())
+        .arg("-w")
+        .arg("-f")
+        .arg(&script_file)
+        .arg(disk)
+        .output()
+        .context("running debugfs");
+    let _ = fs::remove_file(&script_file);
+    let res = res?;
+    // debugfs exits 0 when a command fails, and says so on stderr. A disk
+    // without an envd has nothing to remove.
+    let err: Vec<String> = String::from_utf8_lossy(&res.stderr)
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("debugfs ") && !l.starts_with("rm: "))
+        .take(5)
+        .map(str::to_string)
+        .collect();
+    if !res.status.success() || !err.is_empty() {
+        bail!("replacing envd with debugfs failed: {}", err.join(" / "));
+    }
+    let want = fs::read(envd)?;
+    if envd_in(disk, &disk.with_extension("envd"))?.as_deref() != Some(&want[..]) {
+        bail!("the disk doesn't hold the new envd after replacing it");
+    }
+    Ok(())
+}
+
+pub(crate) fn e2fs(tool: &str) -> String {
+    for dir in ["/usr/sbin", "/sbin"] {
+        let p = Path::new(dir).join(tool);
+        if p.exists() {
+            return p.display().to_string();
+        }
+    }
+    tool.into()
+}
+
 /// A path as a debugfs argument, quoted. None for names debugfs can't take.
 fn debugfs_path(rel: &Path) -> Option<String> {
     let s = rel.to_str()?;
@@ -1014,6 +1116,62 @@ mod tests {
         }
         assert_eq!(debugfs_cat(&img, "/home/app/my file"), "spaces");
         assert_eq!(debugfs_cat(&img, "/sbin/pyo-envd"), "envd");
+    }
+
+    /// After an update the daemon puts its envd into templates made before
+    /// it (see `templates::refresh_envd`).
+    #[test]
+    fn a_disks_envd_is_replaced() {
+        if !Path::new(crate::storage::mkfs()).exists() && which("mkfs.ext4").is_none() {
+            eprintln!("skipping: no mkfs.ext4");
+            return;
+        }
+        let t = tmp("envd");
+        let mut u = unpacker(&t);
+        // Ubuntu's /sbin is a symlink to usr/sbin.
+        u.apply(&layer(&[E::Dir("usr/sbin", 0o755), E::Sym("sbin", "usr/sbin")])[..])
+            .unwrap();
+        let old = t.0.join("old-envd");
+        fs::write(&old, "old envd").unwrap();
+        u.add_file("sbin/pyo-envd", &old, 0o755).unwrap();
+        let img = t.0.join("rootfs.ext4");
+        u.build_ext4(&img, "test").unwrap();
+        let scratch = t.0.join("dump");
+        assert_eq!(
+            envd_in(&img, &scratch).unwrap().as_deref(),
+            Some(&b"old envd"[..])
+        );
+
+        // Bigger than the free space the disk was made with.
+        let new = t.0.join("new-envd");
+        fs::write(&new, vec![7u8; 3 << 20]).unwrap();
+        let before = fs::metadata(&img).unwrap().len();
+        replace_envd(&img, &new).unwrap();
+        assert_eq!(
+            envd_in(&img, &scratch).unwrap(),
+            Some(fs::read(&new).unwrap())
+        );
+        assert!(fs::metadata(&img).unwrap().len() > before);
+        let s = debugfs_stat(&img, "/usr/sbin/pyo-envd");
+        assert!(
+            s.contains("Mode:  0755") && s.contains("User:     0"),
+            "{s}"
+        );
+        assert!(debugfs_stat(&img, "/sbin").contains("Type: symlink"));
+        assert!(!scratch.exists());
+
+        // A disk without one gets one.
+        let bare = t.0.join("bare.ext4");
+        let t2 = tmp("envd-bare");
+        let mut u = unpacker(&t2);
+        u.ensure_dir("sbin").unwrap();
+        u.build_ext4(&bare, "test").unwrap();
+        assert_eq!(envd_in(&bare, &scratch).unwrap(), None);
+        replace_envd(&bare, &new).unwrap();
+        assert_eq!(
+            envd_in(&bare, &scratch).unwrap(),
+            Some(fs::read(&new).unwrap())
+        );
     }
 
     fn which(b: &str) -> Option<PathBuf> {

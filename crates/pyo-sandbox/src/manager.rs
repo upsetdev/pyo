@@ -17,6 +17,7 @@ use pyo_proto::sandbox::{
     NetworkMode, OpenPort, Runtime, SANDBOX_PROTOCOL, SandboxSpec, SandboxState, SandboxStatus,
     ServerReport, TemplateReport, TemplateState,
 };
+use pyo_proto::sandbox::wire::{GROW_DISK_PROTOCOL, Request, Response, negotiate};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -47,6 +48,39 @@ async fn systemd_runs(vm: &Vm) -> bool {
     conn.read_file("/proc/1/comm", 64)
         .await
         .is_ok_and(|name| name.trim_ascii() == b"systemd")
+}
+
+/// Has envd grow the guest's filesystem to its disk, `mib` MiB.
+async fn grow_guest(conn: &mut envd::Conn, mib: u32) -> anyhow::Result<()> {
+    match conn.call(Request::GrowDisk { mib }).await? {
+        Response::Ok => Ok(()),
+        Response::Error { message, .. } => anyhow::bail!("growing the guest's filesystem: {message}"),
+        other => anyhow::bail!("growing the guest's filesystem: unexpected answer {other:?}"),
+    }
+}
+
+/// Has the guest write everything it holds for its disk out to it.
+async fn sync_guest(inst: &Instance) -> anyhow::Result<()> {
+    let mut conn = match inst {
+        Instance::Vm(vm) => envd::Conn::connect(&vm.vsock(), ENVD_TIMEOUT).await?,
+        Instance::Gvisor(c) => c.door.accept(ENVD_TIMEOUT).await?,
+    };
+    let req = ExecRequest {
+        cmd: pyo_proto::sandbox::wire::Cmd::Argv(vec!["sync".into()]),
+        cwd: None,
+        env: Default::default(),
+        stdin: None,
+        timeout_ms: Some(60_000),
+    };
+    let r = conn.exec(&req, &Default::default()).await?;
+    if r.exit_code != Some(0) {
+        anyhow::bail!("sync failed: {}", r.stderr.trim());
+    }
+    Ok(())
+}
+
+fn inst_is_vm(i: &Instance) -> bool {
+    matches!(i, Instance::Vm(_))
 }
 
 type Result<T> = std::result::Result<T, DaemonError>;
@@ -96,7 +130,8 @@ enum Dial {
 }
 
 pub struct Sandbox {
-    pub spec: SandboxSpec,
+    /// What it was asked for, with its size as it is now (see `resize`).
+    spec: StdMutex<SandboxSpec>,
     status: StdMutex<SandboxStatus>,
     vm: Mutex<Option<Instance>>,
     /// The tap and addresses of a sandbox with network. Kept while paused.
@@ -104,6 +139,10 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    pub fn spec(&self) -> SandboxSpec {
+        self.spec.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     pub fn status(&self) -> SandboxStatus {
         self.status
             .lock()
@@ -148,6 +187,9 @@ pub struct Manager {
     pub(crate) build_gate: tokio::sync::Semaphore,
     /// Starting a build: two asks at once start one.
     pub(crate) starting: StdMutex<()>,
+    /// Held to read templates' disks and snapshots (a sandbox start, a
+    /// snapshot), and taken alone to replace them (`refresh_envd`).
+    pub(crate) template_files: tokio::sync::RwLock<()>,
 }
 
 impl Manager {
@@ -171,6 +213,7 @@ impl Manager {
             builds: StdMutex::new(HashMap::new()),
             build_gate: tokio::sync::Semaphore::new(1),
             starting: StdMutex::new(()),
+            template_files: tokio::sync::RwLock::new(()),
         }
     }
 
@@ -273,7 +316,7 @@ impl Manager {
         let mut v: Vec<SandboxStatus> = self
             .all()
             .iter()
-            .filter_map(|s| self.status(&s.spec.id).ok())
+            .filter_map(|s| self.status(&s.spec().id).ok())
             .collect();
         v.sort_by_key(|s| s.created_at);
         v
@@ -366,6 +409,8 @@ impl Manager {
             })?),
             NetworkMode::None => None,
         };
+        // The template's disk and snapshot stay as they are until it runs.
+        let _files = self.template_files.read().await;
         let rootfs = self.layout.template_rootfs(&spec.template);
         match self.template_report(&spec.template).map(|t| t.state) {
             Some(TemplateState::Ready) if rootfs.exists() => {}
@@ -453,7 +498,7 @@ impl Manager {
             ports: Vec::new(),
         };
         let sbx = Arc::new(Sandbox {
-            spec: spec.clone(),
+            spec: StdMutex::new(spec.clone()),
             status: StdMutex::new(status),
             vm: Mutex::new(None),
             lease: lease.clone(),
@@ -560,7 +605,8 @@ impl Manager {
             .ok_or_else(|| anyhow::anyhow!("this server has no runsc"))?;
         tokio::fs::create_dir_all(dir).await?;
         let template_root = gv.template_root(rootfs).await?;
-        let scratch = if resume {
+        // A restart in place keeps the disk the sandbox has.
+        let scratch = if resume || dir.join(gvisor::SCRATCH_IMG).exists() {
             None
         } else {
             Some(storage::empty_ext4(&self.layout.cache(), spec.disk_mib).await?)
@@ -650,18 +696,23 @@ impl Manager {
         }
     }
 
-    /// After a Firecracker or kernel update: makes each template snapshot
-    /// again, of the same shape, in the background, one at a time beside
-    /// template builds. Until each is done, sandboxes restore the older
-    /// one (same Firecracker), so starts don't slow down.
-    pub fn spawn_snapshot_refresh(self: &Arc<Self>) {
-        if self.capability().runtime == Runtime::Gvisor {
-            return;
-        }
+    /// After an update, in the background: puts this daemon's envd into
+    /// templates made before it (`refresh_envd`), then makes snapshots from
+    /// before a Firecracker or kernel update again.
+    pub fn spawn_template_refresh(self: &Arc<Self>) {
         let me = self.clone();
-        tokio::spawn(async move { me.refresh_snapshots().await });
+        tokio::spawn(async move {
+            me.refresh_envd().await;
+            if me.capability().runtime != Runtime::Gvisor {
+                me.refresh_snapshots().await;
+            }
+        });
     }
 
+    /// Makes each template snapshot from before a Firecracker or kernel
+    /// update again, of the same shape, one at a time beside template
+    /// builds. Until each is done, sandboxes restore the older one (same
+    /// Firecracker), so starts don't slow down.
     async fn refresh_snapshots(&self) {
         let current = self.snapshot_prefix();
         for name in storage::dir_names(&self.layout.root.join("templates")) {
@@ -775,6 +826,7 @@ impl Manager {
                 "Template snapshots need Firecracker.",
             ));
         }
+        let _files = self.template_files.read().await;
         let rootfs = self.layout.template_rootfs(template);
         if !rootfs.exists() {
             return Err(err(
@@ -873,7 +925,7 @@ impl Manager {
     /// pause and UFFD lazy loading for resume.
     pub async fn pause(&self, id: &str) -> Result<SandboxStatus> {
         let sbx = self.find(id)?;
-        if sbx.spec.machine {
+        if sbx.spec().machine {
             return Err(err(
                 ErrorCode::Unsupported,
                 "A sandbox in machine mode can't be paused. Delete it when you're done.",
@@ -932,10 +984,11 @@ impl Manager {
         }
         sbx.update(|s| s.state = SandboxState::Resuming);
         let dir = self.layout.vm_dir(id);
-        let rootfs = self.layout.template_rootfs(&sbx.spec.template);
+        let spec = sbx.spec();
+        let rootfs = self.layout.template_rootfs(&spec.template);
         if sbx.status().runtime == Runtime::Gvisor {
             return match self
-                .gvisor_start(&sbx.spec, &dir, &rootfs, sbx.lease.as_ref(), true)
+                .gvisor_start(&spec, &dir, &rootfs, sbx.lease.as_ref(), true)
                 .await
             {
                 Ok((c, took)) => {
@@ -965,8 +1018,8 @@ impl Manager {
             dir: &dir,
             rootfs: &rootfs,
             scratch: None,
-            cpus: sbx.spec.cpus,
-            memory_mib: sbx.spec.memory_mib,
+            cpus: spec.cpus,
+            memory_mib: spec.memory_mib,
             nic: sbx.lease.as_ref().map(|l| Nic {
                 tap: &l.tap,
                 guest: guest.as_ref(),
@@ -1051,6 +1104,239 @@ impl Manager {
         Ok(st)
     }
 
+    // ── Resize ─────────────────────────────────────────────────────────────
+
+    /// Changes a running sandbox's size. Left-out fields stay. A bigger
+    /// disk grows while the sandbox runs. New CPUs or memory restart it on
+    /// the same disk and address: its files stay, its processes and what's
+    /// in memory end.
+    pub async fn resize(
+        &self,
+        id: &str,
+        cpus: Option<u32>,
+        memory_mib: Option<u32>,
+        disk_mib: Option<u32>,
+    ) -> Result<SandboxStatus> {
+        let sbx = self.find(id)?;
+        let mut slot = sbx.vm.lock().await;
+        match sbx.status().state {
+            SandboxState::Running => {}
+            SandboxState::Paused => {
+                return Err(err(
+                    ErrorCode::Conflict,
+                    "Resume the sandbox first, then resize it.",
+                ));
+            }
+            _ => {
+                return Err(err(
+                    ErrorCode::Conflict,
+                    "Only a running sandbox can be resized.",
+                ));
+            }
+        }
+        let old = sbx.spec();
+        let mut new = old.clone();
+        new.cpus = cpus.unwrap_or(old.cpus);
+        new.memory_mib = memory_mib.unwrap_or(old.memory_mib);
+        new.disk_mib = disk_mib.unwrap_or(old.disk_mib);
+        new.validate()
+            .map_err(|m| err(ErrorCode::InvalidSpec, m))?;
+        if new.disk_mib < old.disk_mib {
+            return Err(err(
+                ErrorCode::InvalidSpec,
+                format!("The disk can only grow. It has {} MiB.", old.disk_mib),
+            ));
+        }
+        let restart = new.cpus != old.cpus || new.memory_mib != old.memory_mib;
+        let grow = new.disk_mib > old.disk_mib;
+        if !restart && !grow {
+            return Ok(sbx.status());
+        }
+        let Some(inst) = slot.as_ref() else {
+            return Err(err(ErrorCode::Conflict, "The sandbox has no VM."));
+        };
+        // Refused before anything changes: an envd from before growDisk
+        // can't grow the guest's filesystem.
+        if grow && let Instance::Vm(vm) = inst {
+            let conn = envd::Conn::connect(&vm.vsock(), ENVD_TIMEOUT)
+                .await
+                .map_err(runtime)?;
+            if negotiate(&conn.hello).unwrap_or(0) < GROW_DISK_PROTOCOL {
+                return Err(err(
+                    ErrorCode::Unsupported,
+                    "This sandbox started before Pyo could grow disks. Make a new sandbox with a bigger disk.",
+                ));
+            }
+        }
+        if restart && new.memory_mib > old.memory_mib {
+            let committed: u64 = self
+                .sandboxes
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .values()
+                .filter(|s| s.spec().id != id)
+                .map(|s| s.status())
+                .filter(|s| !s.state.is_final() && s.state != SandboxState::Paused)
+                .map(|s| (s.memory_mib as u64) << 20)
+                .sum();
+            let mem = capacity::meminfo();
+            capacity::admits(
+                mem,
+                self.cfg.reserve_bytes(mem.total),
+                self.cfg.memory_overcommit,
+                committed,
+                (new.memory_mib as u64) << 20,
+                false,
+            )
+            .map_err(|m| err(ErrorCode::NoCapacity, m))?;
+        }
+
+        let dir = self.layout.vm_dir(id);
+        if !restart {
+            let res = match inst {
+                Instance::Vm(vm) => async {
+                    vm.grow_scratch(new.disk_mib).await?;
+                    let mut conn = envd::Conn::connect(&vm.vsock(), ENVD_TIMEOUT).await?;
+                    grow_guest(&mut conn, new.disk_mib).await
+                }
+                .await,
+                Instance::Gvisor(_) => gvisor::grow_scratch(&dir, new.disk_mib).await,
+            };
+            res.map_err(runtime)?;
+            *sbx.spec.lock().unwrap_or_else(|p| p.into_inner()) = new.clone();
+            let st = sbx.update(|s| s.disk_mib = new.disk_mib);
+            self.persist(&sbx, Some(inst.pid()));
+            tracing::info!(id, disk_mib = new.disk_mib, "sandbox disk grown");
+            return Ok(st);
+        }
+
+        // A restart: stop it, grow the disk while nothing uses it, start it
+        // again at the new size. When that fails, at the old size. The
+        // guest writes its files out first: stopping it loses what's only
+        // in its memory.
+        sync_guest(inst)
+            .await
+            .map_err(|e| runtime(e.context("writing the sandbox's files to its disk before the restart")))?;
+        let mut inst = slot.take().expect("checked above");
+        sbx.update(|s| s.state = SandboxState::Resuming);
+        match &mut inst {
+            Instance::Vm(vm) => vm.kill().await,
+            Instance::Gvisor(c) => c.kill().await,
+        }
+        let grown = if !grow {
+            Ok(())
+        } else if inst_is_vm(&inst) {
+            storage::grow_file(&dir.join(SCRATCH), new.disk_mib).map_err(anyhow::Error::from)
+        } else {
+            gvisor::grow_scratch(&dir, new.disk_mib).await
+        };
+        let started = match grown {
+            Ok(()) => self.restart_in_place(&sbx, &new, &dir, grow).await,
+            Err(e) => Err(e),
+        };
+        let (inst, took, size) = match started {
+            Ok((i, took)) => (i, took, new),
+            Err(e) => {
+                tracing::warn!(id, error = %format!("{e:#}"), "sandbox didn't restart at its new size");
+                match self.restart_in_place(&sbx, &old, &dir, false).await {
+                    Ok((i, _)) => {
+                        *slot = Some(i);
+                        let pid = slot.as_ref().map(Instance::pid);
+                        sbx.update(|s| s.state = SandboxState::Running);
+                        self.persist(&sbx, pid);
+                        return Err(err(
+                            ErrorCode::Runtime,
+                            format!("The sandbox didn't start at its new size, so it runs at its old size again. {e:#}"),
+                        ));
+                    }
+                    Err(e2) => {
+                        let st = sbx.update(|s| {
+                            s.state = SandboxState::Failed;
+                            s.error = Some(format!("The sandbox didn't start again after a resize: {e2:#}"));
+                        });
+                        self.persist(&sbx, None);
+                        return Err(err(ErrorCode::Runtime, st.error.unwrap_or_default()));
+                    }
+                }
+            }
+        };
+        let pid = inst.pid();
+        *slot = Some(inst);
+        *sbx.spec.lock().unwrap_or_else(|p| p.into_inner()) = size.clone();
+        let st = sbx.update(|s| {
+            s.state = SandboxState::Running;
+            s.cpus = size.cpus;
+            s.memory_mib = size.memory_mib;
+            s.disk_mib = size.disk_mib;
+            s.start_ms = Some(took.as_millis() as u32);
+            s.from_snapshot = false;
+        });
+        self.persist(&sbx, Some(pid));
+        tracing::info!(
+            id,
+            cpus = size.cpus,
+            memory_mib = size.memory_mib,
+            disk_mib = size.disk_mib,
+            ms = took.as_millis() as u64,
+            "sandbox restarted at its new size"
+        );
+        Ok(st)
+    }
+
+    /// Starts a stopped sandbox again in its own directory, on its disk and
+    /// network address, at `spec`'s size. With `grow`, its guest's
+    /// filesystem grows to the disk after the boot.
+    async fn restart_in_place(
+        &self,
+        sbx: &Sandbox,
+        spec: &SandboxSpec,
+        dir: &Path,
+        grow: bool,
+    ) -> anyhow::Result<(Instance, Duration)> {
+        let rootfs = self.layout.template_rootfs(&spec.template);
+        if sbx.status().runtime == Runtime::Gvisor {
+            let (c, took) = self
+                .gvisor_start(spec, dir, &rootfs, sbx.lease.as_ref(), false)
+                .await?;
+            return Ok((Instance::Gvisor(c), took));
+        }
+        let guest = match (&sbx.lease, &self.net) {
+            (Some(l), Some(n)) => Some(n.guest_network(l)),
+            _ => None,
+        };
+        let scratch = dir.join(SCRATCH);
+        let m = Machine {
+            machine: spec.machine,
+            id: &spec.id,
+            dir,
+            rootfs: &rootfs,
+            scratch: Some(&scratch),
+            cpus: spec.cpus,
+            memory_mib: spec.memory_mib,
+            nic: sbx.lease.as_ref().map(|l| Nic {
+                tap: &l.tap,
+                guest: guest.as_ref(),
+            }),
+        };
+        let (mut vm, took) = self.fc.cold_boot(&m, BOOT_TIMEOUT).await?;
+        let checked = async {
+            if spec.machine && !systemd_runs(&vm).await {
+                anyhow::bail!(NO_SYSTEMD);
+            }
+            if grow {
+                let mut conn = envd::Conn::connect(&vm.vsock(), ENVD_TIMEOUT).await?;
+                grow_guest(&mut conn, spec.disk_mib).await?;
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        if let Err(e) = checked {
+            vm.kill().await;
+            return Err(e);
+        }
+        Ok((Instance::Vm(vm), took))
+    }
+
     /// A new connection to the sandbox's envd.
     pub async fn envd(&self, id: &str) -> Result<(Arc<Sandbox>, envd::Conn)> {
         let sbx = self.find(id)?;
@@ -1081,7 +1367,7 @@ impl Manager {
 
     pub async fn exec(&self, id: &str, req: &ExecRequest) -> Result<ExecResult> {
         let (sbx, mut conn) = self.envd(id).await?;
-        conn.exec(req, &sbx.spec.env).await.map_err(runtime)
+        conn.exec(req, &sbx.spec().env).await.map_err(runtime)
     }
 
     // ── Upkeep ─────────────────────────────────────────────────────────────
@@ -1123,12 +1409,12 @@ impl Manager {
 
     fn persist(&self, sbx: &Sandbox, pid: Option<u32>) {
         let rec = Record {
-            spec: sbx.spec.clone(),
+            spec: sbx.spec(),
             status: sbx.status(),
             pid,
             lease: sbx.lease.clone(),
         };
-        let path = self.layout.vm_dir(&sbx.spec.id).join("sandbox.json");
+        let path = self.layout.vm_dir(&sbx.spec().id).join("sandbox.json");
         if let Err(e) = std::fs::write(&path, serde_json::to_vec_pretty(&rec).unwrap_or_default()) {
             tracing::warn!(error = %e, path = %path.display(), "can't save the sandbox record");
         }
@@ -1210,7 +1496,7 @@ impl Manager {
                         leases.push((l.clone(), vm.is_some()));
                     }
                     let sbx = Arc::new(Sandbox {
-                        spec: r.spec,
+                        spec: StdMutex::new(r.spec),
                         status: StdMutex::new(r.status),
                         vm: Mutex::new(vm),
                         lease: r.lease,
@@ -1235,7 +1521,7 @@ impl Manager {
     /// Stops every VM. For tests and for turning sandboxes off.
     pub async fn delete_all(&self) {
         for s in self.all() {
-            let _ = self.delete(&s.spec.id).await;
+            let _ = self.delete(&s.spec().id).await;
         }
     }
 

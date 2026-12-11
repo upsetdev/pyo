@@ -772,6 +772,9 @@ async fn run_endpoint(s: &AppState, user: &User, id: &str, args: &Value) -> Resu
         "extendSandbox" => {
             json_of(crate::sandbox::api::extend(st(), me(), path_id()?, Json(args_as(args)?)).await)
         }
+        "resizeSandbox" => {
+            json_of(crate::sandbox::api::resize(st(), me(), path_id()?, Json(args_as(args)?)).await)
+        }
         "listSandboxServers" => {
             json_of(crate::sandbox::api::list_servers(st(), me(), Query(args_as(args)?)).await)
         }
@@ -2385,6 +2388,7 @@ mod tests {
             "list_sandboxes",
             "resume_sandbox",
             "extend_sandbox",
+            "resize_sandbox",
             "list_sandbox_templates",
         ];
         let without = names_with(None, false);

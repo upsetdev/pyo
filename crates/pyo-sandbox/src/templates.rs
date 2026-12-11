@@ -551,6 +551,110 @@ impl Manager {
         Ok(())
     }
 
+    /// After an update: puts this daemon's envd into each ready template
+    /// made by an earlier one, so new sandboxes run the envd that matches
+    /// the daemon (machine mode needs it). One template at a time, beside
+    /// template builds.
+    ///
+    /// The new disk is made on a copy, then takes the old one's place, and
+    /// the template's snapshots go with it: they hold the old disk's files
+    /// in memory. Until each is made again, its sandboxes boot cold.
+    /// Sandboxes that run or are paused keep the disk they started with.
+    pub async fn refresh_envd(&self) {
+        let envd = match tokio::fs::read(&self.cfg.envd).await {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!(error = %e, path = %self.cfg.envd.display(), "can't read envd, so templates keep theirs");
+                return;
+            }
+        };
+        for name in storage::dir_names(&self.layout.root.join("templates")) {
+            if self.template_report(&name).map(|t| t.state) != Some(TemplateState::Ready) {
+                continue;
+            }
+            let Ok(_turn) = self.build_gate.acquire().await else {
+                return;
+            };
+            match self.put_envd(&name, &envd).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    tracing::info!(template = %name, "put this daemon's envd into the template")
+                }
+                Err(e) => tracing::warn!(
+                    template = %name, error = %format!("{e:#}"),
+                    "can't put this daemon's envd into the template; its sandboxes keep the older one"
+                ),
+            }
+        }
+    }
+
+    /// Replaces one template's envd when it differs from `envd`. Says
+    /// whether it did.
+    async fn put_envd(&self, name: &str, envd: &[u8]) -> anyhow::Result<bool> {
+        let p = self.template_paths(name);
+        let root_disk = p.rootfs();
+        let scratch = p.dir.join(".envd.tmp");
+        let disk = root_disk.clone();
+        let found = tokio::task::spawn_blocking(move || rootfs::envd_in(&disk, &scratch)).await??;
+        if found.as_deref() == Some(envd) {
+            return Ok(false);
+        }
+        let new = p.dir.join(".rootfs.envd.tmp");
+        let _ = tokio::fs::remove_file(&new).await;
+        let res = async {
+            storage::copy_sparse(&root_disk, &new).await?;
+            let (disk, src) = (new.clone(), self.cfg.envd.clone());
+            tokio::task::spawn_blocking(move || rootfs::replace_envd(&disk, &src)).await??;
+            anyhow::Ok(())
+        }
+        .await;
+        if let Err(e) = res {
+            let _ = tokio::fs::remove_file(&new).await;
+            return Err(e);
+        }
+        let snapshots = p.dir.join("snapshots");
+        let shapes: Vec<_> = storage::dir_names(&snapshots)
+            .iter()
+            .filter_map(|n| storage::snapshot_shape(n))
+            .collect();
+        let old = p.dir.join(".snapshots.old.tmp");
+        {
+            // No sandbox starts and no snapshot is made from the template
+            // while its files change.
+            let _files = self.template_files.write().await;
+            let _ = tokio::fs::remove_dir_all(&old).await;
+            if snapshots.exists() {
+                tokio::fs::rename(&snapshots, &old).await?;
+            }
+            tokio::fs::rename(&new, &root_disk).await?;
+            if let Some(gv) = &self.gv {
+                gv.release_template_root(&root_disk).await;
+            }
+        }
+        let _ = tokio::fs::remove_dir_all(&old).await;
+        let mut made = std::collections::HashSet::new();
+        for (net, cpus, memory_mib, disk_mib) in shapes {
+            if !made.insert((net, cpus, memory_mib, disk_mib)) {
+                continue;
+            }
+            let mode = if net {
+                NetworkMode::Internet
+            } else {
+                NetworkMode::None
+            };
+            if let Err(e) = self
+                .snapshot_template(name, cpus, memory_mib, disk_mib, Some(mode))
+                .await
+            {
+                tracing::warn!(
+                    template = %name, error = %e.message,
+                    "can't snapshot the template again after its envd changed; its sandboxes boot cold"
+                );
+            }
+        }
+        Ok(true)
+    }
+
     /// On start: builds a previous daemon left halfway are removed, so Pyo
     /// asks for them again.
     pub async fn adopt_templates(&self) {

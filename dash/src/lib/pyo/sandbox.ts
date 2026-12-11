@@ -167,6 +167,8 @@ export type SandboxCapability = {
   network?: boolean;
   /** It boots sandboxes in machine mode: Firecracker, on a daemon that knows it. */
   machine?: boolean;
+  /** Its daemon can resize sandboxes. */
+  resize?: boolean;
   edgeUrl?: string;
   /** The fingerprint of the certificate the edge serves. */
   edgeCert?: string;
@@ -394,6 +396,12 @@ export const sandboxApi = {
     request<Sandbox>(`/api/v1/sandboxes/${enc(id)}/extend`, {
       method: "POST",
       body: { ttl },
+    }),
+  /** Fields left out stay. The disk only grows. New CPUs or memory restart it. */
+  resize: (id: string, size: { cpus?: number; memoryMib?: number; diskMib?: number }) =>
+    request<Sandbox>(`/api/v1/sandboxes/${enc(id)}/resize`, {
+      method: "POST",
+      body: size,
     }),
   openPort: (id: string, port: number, isPublic: boolean) =>
     request<{ url: string; port: number; public: boolean }>(

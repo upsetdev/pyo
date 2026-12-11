@@ -823,6 +823,10 @@ impl Drop for Cleanup {
     }
 }
 
+fn cmd(c: &str) -> pyo_proto::sandbox::ExecRequest {
+    serde_json::from_value(serde_json::json!({ "cmd": c })).unwrap()
+}
+
 fn spec(n: u8) -> SandboxSpec {
     let mut s = SandboxSpec::new(sandbox_id_from([n; 16]), TEAM, "busybox");
     s.memory_mib = 256;
@@ -1462,6 +1466,140 @@ async fn boots_real_microvms() {
         Vec::<u32>::new(),
         "Firecracker processes are left"
     );
+
+    // ── Resize ──
+    let ok = |r: Result<ExecResult, DaemonError>| {
+        let r = r.unwrap();
+        assert_eq!(r.exit_code, Some(0), "{r:?}");
+        r.stdout
+    };
+    let disk_mib = "df -m / | tail -1 | awk '{print $2}'";
+    let r = spec(40);
+    let st = mgr.create(r.clone()).await.unwrap();
+    assert!(st.from_snapshot);
+    ok(mgr
+        .exec(&r.id, &cmd("echo kept > /root/kept; sleep 1000 >/dev/null 2>&1 & echo $! > /root/pid"))
+        .await);
+    // The disk grows while it runs, restored from the template snapshot.
+    let t = Instant::now();
+    let st = mgr.resize(&r.id, None, None, Some(512)).await.unwrap();
+    note("resize_disk_live_ms", (t.elapsed().as_millis() as u64).into());
+    assert_eq!((st.disk_mib, st.state), (512, pyo_proto::sandbox::SandboxState::Running));
+    let size: u64 = ok(mgr.exec(&r.id, &cmd(disk_mib)).await).trim().parse().unwrap();
+    assert!(size > 400, "the filesystem grew to {size} MiB");
+    ok(mgr
+        .exec(&r.id, &cmd("dd if=/dev/zero of=/root/big bs=1M count=350 2>/dev/null && kill -0 $(cat /root/pid)"))
+        .await);
+    // Smaller is refused, and nothing changes.
+    let e = mgr.resize(&r.id, None, None, Some(300)).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidSpec, "{e:?}");
+    assert!(e.message.contains("only grow"), "{}", e.message);
+    // CPUs and memory restart it on the same disk.
+    let t = Instant::now();
+    let st = mgr.resize(&r.id, Some(2), Some(512), None).await.unwrap();
+    note("resize_restart_ms", (t.elapsed().as_millis() as u64).into());
+    assert_eq!((st.cpus, st.memory_mib, st.disk_mib), (2, 512, 512));
+    let out = ok(mgr
+        .exec(&r.id, &cmd("nproc; cat /root/kept; test -e /root/big && echo big; ps | grep -q '[s]leep 1000' || echo gone"))
+        .await);
+    assert_eq!(out, "2\nkept\nbig\ngone\n");
+    let mem: u64 = ok(mgr.exec(&r.id, &cmd("awk '/MemTotal/ {print $2}' /proc/meminfo")).await)
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(mem > 400 * 1024, "MemTotal {mem} kB");
+    // Both at once: one restart, and the disk grows after the boot.
+    let st = mgr.resize(&r.id, Some(1), None, Some(768)).await.unwrap();
+    assert_eq!((st.cpus, st.disk_mib), (1, 768));
+    let size: u64 = ok(mgr.exec(&r.id, &cmd(disk_mib)).await).trim().parse().unwrap();
+    assert!(size > 650, "the filesystem grew to {size} MiB");
+    assert_eq!(ok(mgr.exec(&r.id, &cmd("cat /root/kept")).await), "kept\n");
+    // Paused, it's refused.
+    mgr.pause(&r.id).await.unwrap();
+    let e = mgr.resize(&r.id, None, None, Some(1024)).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+    assert!(e.message.contains("Resume"), "{}", e.message);
+    mgr.resume(&r.id).await.unwrap();
+    // A daemon restart keeps the new size.
+    let again = Manager::new(cfg.clone(), layout.clone(), fc.clone(), mgr.capability());
+    again.adopt().await;
+    let st = again.status(&r.id).unwrap();
+    assert_eq!((st.cpus, st.memory_mib, st.disk_mib), (1, 512, 768));
+    mgr.delete(&r.id).await.unwrap();
+
+    // ── An update brings another envd, and templates get it ──
+    let exec = |cmd: &str| -> pyo_proto::sandbox::ExecRequest {
+        serde_json::from_value(serde_json::json!({ "cmd": cmd })).unwrap()
+    };
+    let before = spec(30);
+    let st = mgr.create(before.clone()).await.unwrap();
+    assert!(st.from_snapshot);
+    mgr.exec(&before.id, &exec("echo kept > /root/kept"))
+        .await
+        .unwrap();
+    mgr.pause(&before.id).await.unwrap();
+    // Trailing bytes keep it a working program, but not the same file.
+    let newer = run.join("pyo-envd-newer");
+    let mut newer_bytes = std::fs::read(&envd).unwrap();
+    newer_bytes.extend_from_slice(b"newer envd");
+    std::fs::write(&newer, &newer_bytes).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&newer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let updated = Arc::new(Manager::new(
+        Config {
+            envd: newer.clone(),
+            ..cfg.clone()
+        },
+        layout.clone(),
+        fc.clone(),
+        mgr.capability(),
+    ));
+    updated.adopt().await;
+    let t = Instant::now();
+    updated.refresh_envd().await;
+    note("envd_refresh_ms", (t.elapsed().as_millis() as u64).into());
+    let disk = layout.template_rootfs("busybox");
+    assert_eq!(
+        pyo_sandbox::rootfs::envd_in(&disk, &run.join("envd-dump")).unwrap(),
+        Some(newer_bytes.clone())
+    );
+    let busybox = updated.template_report("busybox").unwrap();
+    assert!(
+        busybox.has_snapshot(NetworkMode::None, 1, 256, 256),
+        "made again after the envd changed: {busybox:?}"
+    );
+    // A new sandbox starts from the new snapshot and runs the new envd.
+    let after = spec(31);
+    let st = updated.create(after.clone()).await.unwrap();
+    assert!(st.from_snapshot);
+    let r = updated
+        .exec(
+            &after.id,
+            &exec("cmp /sbin/pyo-envd /proc/1/exe && tail -c 10 /sbin/pyo-envd"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.stdout, "newer envd", "{r:?}");
+    // The paused one resumes on the disk it was paused with.
+    updated.resume(&before.id).await.unwrap();
+    let r = updated
+        .exec(
+            &before.id,
+            &exec("cat /root/kept; tail -c 10 /sbin/pyo-envd | grep -c newer"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.stdout, "kept\n0\n", "{r:?}");
+    // Nothing changes when the envd is the same.
+    let t = Instant::now();
+    updated.refresh_envd().await;
+    note(
+        "envd_refresh_unchanged_ms",
+        (t.elapsed().as_millis() as u64).into(),
+    );
+    updated.delete_all().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(vms_under(&run), Vec::<u32>::new());
 
     println!("e2e summary: {}", serde_json::Value::Object(summary));
 }

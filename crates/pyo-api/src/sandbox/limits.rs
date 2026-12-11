@@ -111,6 +111,38 @@ pub fn check(limits: &Limits, used: &InUse, spec: &SandboxSpec) -> Result<(), St
     check_ttl(l, spec.ttl_secs)
 }
 
+/// Whether one of the team's sandboxes fits at a new size: `old` is what
+/// it takes now (part of `used`), `new` what it would take. Only what
+/// grows is checked, so a team past a limit it lowered can still shrink.
+pub fn check_resize(
+    limits: &Limits,
+    used: &InUse,
+    old: &SandboxSpec,
+    new: &SandboxSpec,
+) -> Result<(), String> {
+    let l = limits;
+    let past = |used: i64, old: u32, new: u32, max: i32| new > old && used - old as i64 + new as i64 > max as i64;
+    if past(used.cpus, old.cpus, new.cpus, l.max_cpus) {
+        return Err(format!(
+            "This would take your team's sandboxes past their {} CPUs.",
+            l.max_cpus
+        ));
+    }
+    if past(used.memory_mib, old.memory_mib, new.memory_mib, l.max_memory_mib) {
+        return Err(format!(
+            "This would take your team's sandboxes past their {} MiB of memory.",
+            l.max_memory_mib
+        ));
+    }
+    if past(used.disk_mib, old.disk_mib, new.disk_mib, l.max_disk_mib) {
+        return Err(format!(
+            "This would take your team's sandboxes past their {} MiB of disk.",
+            l.max_disk_mib
+        ));
+    }
+    Ok(())
+}
+
 /// Whether a lifetime is within the team's longest. `None` is no
 /// lifetime, which only a team without a limit may have.
 pub fn check_ttl(limits: &Limits, ttl_secs: Option<u64>) -> Result<(), String> {
@@ -258,6 +290,48 @@ mod tests {
             check(&l, &used, &spec_for(1, 128, None)).unwrap_err(),
             "Your team's sandboxes can live 1h at most."
         );
+    }
+
+    #[test]
+    fn a_resize_counts_only_what_it_adds() {
+        let l = Limits {
+            max_cpus: 4,
+            max_memory_mib: 2048,
+            max_disk_mib: 4096,
+            ..Limits::default()
+        };
+        // This sandbox (2 CPUs, 1024 MiB, 1024 MiB disk) is part of what's used.
+        let used = InUse {
+            sandboxes: 2,
+            cpus: 3,
+            memory_mib: 1536,
+            disk_mib: 2048,
+        };
+        let old = spec(2, 1024, 60);
+        let to = |cpus, memory_mib, disk_mib| {
+            let mut s = old.clone();
+            (s.cpus, s.memory_mib, s.disk_mib) = (cpus, memory_mib, disk_mib);
+            s
+        };
+        check_resize(&l, &used, &old, &to(3, 1536, 3072)).unwrap();
+        assert!(
+            check_resize(&l, &used, &old, &to(4, 1024, 1024))
+                .unwrap_err()
+                .contains("4 CPUs")
+        );
+        assert!(
+            check_resize(&l, &used, &old, &to(2, 1537, 1024))
+                .unwrap_err()
+                .contains("2048 MiB of memory")
+        );
+        assert!(
+            check_resize(&l, &used, &old, &to(2, 1024, 3073))
+                .unwrap_err()
+                .contains("4096 MiB of disk")
+        );
+        // Over a limit the team lowered: shrinking is still fine.
+        let over = InUse { cpus: 9, ..used };
+        check_resize(&l, &over, &old, &to(1, 512, 1024)).unwrap();
     }
 
     #[test]
