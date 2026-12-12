@@ -516,39 +516,7 @@ pub async fn get(
             })
             .collect()
     };
-    let mut by_region: BTreeMap<String, (u64, u64, f64, f64)> = BTreeMap::new();
-    for row in &per_server {
-        let node = row["node"].as_str().unwrap_or("");
-        let Some(region) = servers
-            .iter()
-            .find(|s| s.name == node)
-            .map(|s| s.region.clone())
-        else {
-            continue;
-        };
-        let n = row["requests"]
-            .as_str()
-            .and_then(|v| v.parse().ok())
-            .or(row["requests"].as_u64())
-            .unwrap_or(0);
-        let e = row["errors"]
-            .as_str()
-            .and_then(|v| v.parse().ok())
-            .or(row["errors"].as_u64())
-            .unwrap_or(0);
-        let avg = row["avgMs"].as_f64().unwrap_or(0.0);
-        let p95 = row["p95Ms"].as_f64().unwrap_or(0.0);
-        let t = by_region.entry(region).or_default();
-        // Weighted average; the worst p95 of the region's servers.
-        t.2 = if t.0 + n > 0 {
-            (t.2 * t.0 as f64 + avg * n as f64) / (t.0 + n) as f64
-        } else {
-            0.0
-        };
-        t.0 += n;
-        t.1 += e;
-        t.3 = t.3.max(p95);
-    }
+    let by_region = region_stats(&per_server, &servers);
 
     // Regions of the servers there are now (requests answered by servers
     // that have since left aren't shown).
@@ -597,6 +565,44 @@ pub async fn get(
     })))
 }
 
+/// Each region's requests, server errors, average response time and worst
+/// p95 of its servers, from their rows (`per_server`). A row of a server
+/// that has left counts nowhere. The counts come as numbers with a
+/// fraction part (`42.0`) or as text, never as plain integers.
+fn region_stats(per_server: &[Value], servers: &[Server]) -> BTreeMap<String, (u64, u64, f64, f64)> {
+    let count = |v: &Value| {
+        v.as_f64()
+            .or_else(|| v.as_str().and_then(|x| x.parse().ok()))
+            .unwrap_or(0.0) as u64
+    };
+    let mut by_region: BTreeMap<String, (u64, u64, f64, f64)> = BTreeMap::new();
+    for row in per_server {
+        let node = row["node"].as_str().unwrap_or("");
+        let Some(region) = servers
+            .iter()
+            .find(|s| s.name == node)
+            .map(|s| s.region.clone())
+        else {
+            continue;
+        };
+        let n = count(&row["requests"]);
+        let e = count(&row["errors"]);
+        let avg = row["avgMs"].as_f64().unwrap_or(0.0);
+        let p95 = row["p95Ms"].as_f64().unwrap_or(0.0);
+        let t = by_region.entry(region).or_default();
+        // Weighted average; the worst p95 of the region's servers.
+        t.2 = if t.0 + n > 0 {
+            (t.2 * t.0 as f64 + avg * n as f64) / (t.0 + n) as f64
+        } else {
+            0.0
+        };
+        t.0 += n;
+        t.1 += e;
+        t.3 = t.3.max(p95);
+    }
+    by_region
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,6 +631,24 @@ mod tests {
             ipv4: None,
             ipv6: None,
         }
+    }
+
+    /// A region's numbers add up its servers' rows as the store gives
+    /// them: counts with a fraction part, or as text.
+    #[test]
+    fn a_regions_numbers_add_up_its_servers() {
+        let servers = [srv("a", "fsn1", "203.0.113.1"), srv("b", "fsn1", "203.0.113.2"), srv("c", "hel1", "203.0.113.3")];
+        let rows = [
+            json!({ "node": "a", "requests": 30.0, "errors": 3.0, "avgMs": 10.0, "p95Ms": 40.0 }),
+            json!({ "node": "b", "requests": "10", "errors": 0.0, "avgMs": 30.0, "p95Ms": 90.0 }),
+            json!({ "node": "c", "requests": 5.0, "errors": 0.0, "avgMs": 7.0, "p95Ms": 9.0 }),
+            // A server that has left.
+            json!({ "node": "gone", "requests": 99.0, "errors": 9.0, "avgMs": 1.0, "p95Ms": 1.0 }),
+        ];
+        let by = region_stats(&rows, &servers);
+        assert_eq!(by["fsn1"], (40, 3, 15.0, 90.0));
+        assert_eq!(by["hel1"], (5, 0, 7.0, 9.0));
+        assert_eq!(by.len(), 2);
     }
 
     #[test]
