@@ -110,14 +110,17 @@ function AnalyticsPage() {
     host
       ? `${(sites.find((x) => x.host === host)?.https ?? true) ? "https" : "http"}://${host}`
       : origin;
-  // A path's or URL's requests in Logs, for the same website and range.
-  const logsFor = (q: string, status?: "5xx") =>
-    `/observability/logs?${new URLSearchParams({
-      ...(site !== "all" ? { site } : {}),
+  // A path's or URL's requests in Logs, for the same website and range
+  // (or the row's own website, when it names one).
+  const logsFor = (q: string, status?: "5xx", host?: string) => {
+    const on = site !== "all" ? site : sites.find((x) => x.host === host)?.id;
+    return `/observability/logs?${new URLSearchParams({
+      ...(on ? { site: on } : {}),
       range,
       ...(status ? { status } : {}),
       q,
     })}`;
+  };
   const clusters = clustersIn(s);
   const cluster = clusters.some((c) => c.id === search.cluster)
     ? search.cluster!
@@ -330,7 +333,7 @@ function Loaded({
   data: AnalyticsResponse;
   origin: string;
   originFor: (host?: string) => string;
-  logsFor: (q: string, status?: "5xx") => string;
+  logsFor: (q: string, status?: "5xx", host?: string) => string;
   /** What the team keeps of IP addresses, as its settings say now. */
   ipMode?: "none" | "anonymized" | "full";
 }) {
@@ -499,21 +502,29 @@ function Loaded({
           rows={paths.map((p) => {
             const urls = a.pages.filter((u) => u.path === p.key);
             const variants = urls.length > 1 || (urls[0] && urls[0].url !== p.key);
+            // The same URL on several websites would read as the same row
+            // twice, so each says which website it's on.
+            const hosts = new Set(urls.map((u) => u.host)).size > 1;
             return {
               ...p,
               text: p.key,
-              tip: originFor(p.host) + p.key,
+              tip: hosts ? undefined : originFor(p.host) + p.key,
               // Its full URLs, when there's more than the path itself.
               // Without them the path leads to its requests.
               href: variants ? undefined : logsFor(p.key),
               children: variants
                 ? urls.map((u) => ({
-                    key: u.url,
-                    label: <UrlLabel url={u.url} />,
-                    text: u.url,
+                    key: `${u.host} ${u.url}`,
+                    label: (
+                      <>
+                        {hosts ? <span className="text-muted-foreground">{u.host}</span> : null}
+                        <UrlLabel url={u.url} />
+                      </>
+                    ),
+                    text: hosts ? u.host + u.url : u.url,
                     tip: originFor(u.host) + u.url,
                     value: u.views,
-                    href: logsFor(u.url),
+                    href: logsFor(u.url, undefined, hosts ? u.host : undefined),
                   }))
                 : undefined,
             };
@@ -833,7 +844,9 @@ function BarRow({
       </span>
     </>
   );
-  const cls = `group relative flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2.5 text-left ${small ? "h-7 text-[12px]" : "h-8 text-[13px]"}`;
+  // w-full: a button is only as wide as its content otherwise, so the
+  // number would sit beside the label and a long label couldn't truncate.
+  const cls = `group relative flex w-full min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2.5 text-left ${small ? "h-7 text-[12px]" : "h-8 text-[13px]"}`;
   const row =
     open !== undefined ? (
       <button type="button" aria-expanded={open} onClick={onToggle} className={cls}>
