@@ -28,6 +28,8 @@ const SEARCH_FROM = 8;
 const ENGINES: Database["engine"][] = ["postgres", "mysql", "valkey"];
 
 function itemsFor(s: PyoState, sw: Switcher): MenuItem[] {
+  // The one you're on: checked here, and `current` below gives it the
+  // menu's highlight when it opens (else the first item gets it).
   const check = (id: string) =>
     id === sw.id ? <CheckIcon size={13} aria-label="Current" /> : undefined;
   if (sw.kind === "project") {
@@ -38,6 +40,7 @@ function itemsFor(s: PyoState, sw: Switcher): MenuItem[] {
         label: p.name,
         keywords: `${p.name} ${p.namespace}`,
         hint: check(p.id),
+        current: p.id === sw.id,
         // Every project has the same tabs.
         href: projectPath(p.id, sw.tab, s),
       })),
@@ -52,6 +55,7 @@ function itemsFor(s: PyoState, sw: Switcher): MenuItem[] {
         label: a.name,
         icon: <Dot tone={serviceTone[a.status]} className="h-2 w-2" />,
         hint: check(a.id),
+        current: a.id === sw.id,
         // Terminal has no tab (it's a header button), but switching keeps it.
         href: servicePath(
           a.id,
@@ -78,6 +82,7 @@ function itemsFor(s: PyoState, sw: Switcher): MenuItem[] {
         // The group label names the engine; the dot shows its state.
         icon: <Dot tone={dbState(d).tone} className="h-2 w-2" />,
         hint: check(d.id),
+        current: d.id === sw.id,
         href: databaseHref(d.engine, d.id, sw.tab && tabPaths(databaseTabs(d)).includes(sw.tab) ? sw.tab : ""),
       })),
     ];
