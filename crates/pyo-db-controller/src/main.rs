@@ -41,7 +41,7 @@ use kube::{
         predicates, reflector, watcher,
     },
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// valkey-bundle 8.1.12 (Valkey 8.1.12 with valkey-json 1.0.3, valkey-bloom
 /// 1.0.1 and valkey-search 1.0.3), the multi-platform index, from Docker
@@ -179,11 +179,31 @@ async fn probes(addr: String) {
         tracing::warn!(%addr, "probe listener");
         return;
     };
+    serve_probes(l).await;
+}
+
+/// [`probes`] on a listener. The request's head is read before the answer:
+/// closing a socket with unread data resets the connection, and the kubelet
+/// then counts that probe as failed.
+async fn serve_probes(l: tokio::net::TcpListener) {
     while let Ok((mut s, _)) = l.accept().await {
         tokio::spawn(async move {
+            // At most 8 KB and 5 seconds: a silent client holds nothing.
+            let head = async {
+                let mut buf = [0u8; 8192];
+                let mut n = 0;
+                while n < buf.len() && !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf[n..]).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(m) => n += m,
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), head).await;
             let _ = s
                 .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
                 .await;
+            let _ = s.shutdown().await;
         });
     }
 }
@@ -229,6 +249,33 @@ fn cluster_state(o: &DynamicObject) -> u64 {
         c["status"].to_string().hash(&mut h);
     }
     h.finish()
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    /// A probe gets its whole answer and then the end of the stream. The
+    /// request is already waiting when the connection is taken, as the
+    /// kubelet's is: answered unread, the close resets the connection and
+    /// the read fails.
+    #[tokio::test]
+    async fn a_probe_is_read_before_it_is_answered() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut s = tokio::net::TcpStream::connect(l.local_addr().unwrap())
+            .await
+            .unwrap();
+        s.write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::spawn(serve_probes(l));
+        let mut answer = vec![];
+        s.read_to_end(&mut answer).await.unwrap();
+        assert_eq!(
+            answer,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+        );
+    }
 }
 
 #[cfg(test)]
