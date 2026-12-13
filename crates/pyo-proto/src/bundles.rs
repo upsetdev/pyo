@@ -1527,6 +1527,47 @@ mod tests {
         assert!(bad.check().is_err(), "only its own roles");
     }
 
+    /// What the controller watches in every namespace (its main.rs):
+    /// Databases, the StatefulSets and Deployments it made, and the
+    /// operators' clusters it made. Its cluster-wide role lists and watches
+    /// each. One left out is refused at the cluster scope, and its changes
+    /// never start a pass.
+    #[test]
+    fn the_controller_may_watch_what_it_watches_cluster_wide() {
+        let b = db();
+        let wide = b
+            .objects
+            .iter()
+            .find(|o| o["kind"] == "ClusterRole" && o["metadata"]["name"] == "pyo-db-controller")
+            .unwrap();
+        let rules = wide["rules"].as_array().unwrap();
+        let has = |r: &Value, key: &str, x: &str| {
+            r[key].as_array().is_some_and(|a| a.contains(&json!(x)))
+        };
+        for (group, resource) in [
+            ("pyo.dev", "databases"),
+            ("apps", "statefulsets"),
+            ("apps", "deployments"),
+            ("postgresql.cnpg.io", "clusters"),
+            ("moco.cybozu.com", "mysqlclusters"),
+        ] {
+            for verb in ["list", "watch"] {
+                assert!(
+                    rules.iter().any(|r| has(r, "apiGroups", group)
+                        && has(r, "resources", resource)
+                        && has(r, "verbs", verb)),
+                    "{verb} {resource}.{group}"
+                );
+            }
+        }
+        // It only reads there: the one thing it writes is a Database's status.
+        for r in rules.iter().filter(|r| r["resources"] != json!(["databases/status"])) {
+            for verb in r["verbs"].as_array().unwrap() {
+                assert!(["get", "list", "watch"].contains(&verb.as_str().unwrap()), "{r}");
+            }
+        }
+    }
+
     #[test]
     fn bundles_hold_only_what_the_agent_may_write() {
         let mut b = db();

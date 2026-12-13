@@ -13,8 +13,9 @@ kind: ServiceAccount
 metadata: {name: pyo-db-controller, namespace: pyo-databases}
 ---
 # Cluster-wide, the controller only watches: Databases (and writes their
-# status) and the StatefulSets and Deployments it made. Everything it
-# creates or reads inside a namespace, Secrets included, comes from
+# status), the StatefulSets and Deployments it made, and the operators'
+# Postgres and MySQL clusters it made. Everything it creates or reads
+# inside a namespace, Secrets included, comes from
 # pyo-db-controller-namespace, which Pyo's agent binds in each namespace Pyo
 # manages. In any other namespace a Database fails with "forbidden" and
 # nothing is made.
@@ -30,6 +31,14 @@ rules:
     verbs: [get, update, patch]
   - apiGroups: [apps]
     resources: [statefulsets, deployments]
+    verbs: [list, watch]
+  # The operators' clusters it made: main.rs watches them in every
+  # namespace too (`operator_clusters`), for a pass as soon as one changes.
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [list, watch]
+  - apiGroups: [moco.cybozu.com]
+    resources: [mysqlclusters]
     verbs: [list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
