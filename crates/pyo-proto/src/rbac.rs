@@ -2839,7 +2839,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "c183e710ab6ba033"
+            "4b6e75545b0fec4a"
         );
     }
 
