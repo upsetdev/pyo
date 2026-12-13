@@ -331,9 +331,17 @@ pub struct ClickHouse {
     password: String,
 }
 
+/// ClickHouse closes a connection left idle for 30s (10s on some installs).
+/// Pyo drops it sooner, so no request goes out on one that is already closed.
+const CLICKHOUSE_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 impl ClickHouse {
     pub fn new(url: String, user: String, password: String) -> Self {
-        ClickHouse { http: reqwest::Client::new(), url, user, password }
+        let http = reqwest::Client::builder()
+            .pool_idle_timeout(CLICKHOUSE_IDLE_TIMEOUT)
+            .build()
+            .expect("http client");
+        ClickHouse { http, url, user, password }
     }
 
     pub(crate) async fn exec(
@@ -371,14 +379,30 @@ impl ClickHouse {
             .timeout(Duration::from_secs(30));
         // Inserts carry the statement in the URL and the rows in the body;
         // everything else sends the statement as the body.
-        let res = match body {
-            Some(rows) => req.query(&[("query", sql)]).body(rows),
-            None => req.body(sql.to_owned()),
+        let (req, again) = match body {
+            Some(rows) => (req.query(&[("query", sql)]).body(rows), None),
+            None => {
+                let req = req.body(sql.to_owned());
+                let again = req.try_clone();
+                (req, again)
+            }
+        };
+        let res = match req.send().await {
+            // The connection broke before any answer came, as it does when
+            // ClickHouse closed it while the request was on its way. A
+            // statement without rows is safe to send once more. Rows are
+            // not: they may be stored already.
+            Err(e) if e.is_request() && !e.is_connect() && !e.is_timeout() => match again {
+                Some(req) => req.send().await,
+                None => Err(e),
+            },
+            r => r,
         }
-        .send()
-        .await?;
+        // reqwest's errors name the URL. Its query carries team ids and
+        // hostnames, which stay out of the log.
+        .map_err(reqwest::Error::without_url)?;
         let status = res.status();
-        let text = res.text().await?;
+        let text = res.text().await.map_err(reqwest::Error::without_url)?;
         if !status.is_success() {
             anyhow::bail!(
                 "clickhouse {status}: {}",
@@ -1685,5 +1709,110 @@ mod tests {
         assert!(rows.iter().all(|r| r["database_id"] == "db_1"
             && r["team_id"] == "team_a"
             && r["member"] == "pg-1"));
+    }
+
+    /// Reads one request off the connection: its head and its body, by
+    /// Content-Length. False when the client closed the connection.
+    async fn read_request(conn: &mut tokio::net::TcpStream) -> bool {
+        use tokio::io::AsyncReadExt;
+        let mut got: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(head) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                let body = String::from_utf8_lossy(&got[..head])
+                    .to_ascii_lowercase()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if got.len() >= head + 4 + body {
+                    return true;
+                }
+            }
+            match conn.read(&mut chunk).await {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => got.extend_from_slice(&chunk[..n]),
+            }
+        }
+    }
+
+    /// A stand-in for ClickHouse on a local port. `answers` says whether
+    /// the nth request it reads (from 0) gets an answer. Any other request
+    /// is read in full and its connection closed without one, which is what
+    /// a request sees that went out as ClickHouse closed the connection.
+    /// Returns the URL and the count of requests read.
+    async fn closing_clickhouse(
+        answers: fn(usize) -> bool,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::Ordering;
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = read.clone();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let count = count.clone();
+                tokio::spawn(async move {
+                    while read_request(&mut conn).await {
+                        if !answers(count.fetch_add(1, Ordering::SeqCst)) {
+                            return;
+                        }
+                        // No "Connection: close", so the client keeps the
+                        // connection for its next request.
+                        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n1\n";
+                        if conn.write_all(answer).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (url, read)
+    }
+
+    fn clickhouse_at(url: String) -> super::ClickHouse {
+        super::ClickHouse::new(url, "pyo".into(), "made-up".into())
+    }
+
+    #[tokio::test]
+    async fn a_read_survives_a_connection_clickhouse_closed() {
+        use std::sync::atomic::Ordering;
+        // The second request is read and its connection closed.
+        let (url, read) = closing_clickhouse(|n| n != 1).await;
+        let ch = clickhouse_at(url);
+        assert_eq!(ch.exec("SELECT 1", None, &[]).await.unwrap(), "1\n");
+        assert_eq!(ch.exec("SELECT 1", None, &[]).await.unwrap(), "1\n");
+        assert_eq!(read.load(Ordering::SeqCst), 3, "one more try, on a new connection");
+    }
+
+    #[tokio::test]
+    async fn rows_are_never_sent_twice() {
+        use std::sync::atomic::Ordering;
+        let (url, read) = closing_clickhouse(|_| false).await;
+        let ch = clickhouse_at(url);
+        let rows = Some("{\"cpu\":0.5}\n".to_owned());
+        let sent = ch.exec("INSERT INTO pyo_observability.metrics FORMAT JSONEachRow", rows, &[]).await;
+        assert!(sent.is_err());
+        // ClickHouse may have stored them before the connection broke.
+        assert_eq!(read.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_does_not_name_its_url() {
+        use std::sync::atomic::Ordering;
+        let (url, read) = closing_clickhouse(|_| false).await;
+        let ch = clickhouse_at(url);
+        let params = [("team", "team_a1k3m".to_owned()), ("host", "shop.example.com".to_owned())];
+        let e = ch
+            .exec("SELECT count() FROM t WHERE team_id = {team:String} AND host = {host:String}", None, &params)
+            .await
+            .unwrap_err();
+        for text in [format!("{e:#}"), format!("{e:?}")] {
+            assert!(text.contains("error sending request"), "{text}");
+            for kept_out in ["param_team", "team_a1k3m", "shop.example.com"] {
+                assert!(!text.contains(kept_out), "{kept_out} in: {text}");
+            }
+        }
+        assert_eq!(read.load(Ordering::SeqCst), 2, "two tries at most");
     }
 }
