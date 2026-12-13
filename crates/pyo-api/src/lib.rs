@@ -517,7 +517,7 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "pyo_api=info,cloud_api=info,tower_http=info".into()),
+                .unwrap_or_else(|_| LOG_FILTER.into()),
         )
         .init();
     check_images(cfg!(debug_assertions), hosted(), |k| {
@@ -793,7 +793,9 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
                 web::headers,
             ))
             .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
-            .layer(TraceLayer::new_for_http())
+            // A failed response's line (a 5xx) names its request: see
+            // `request_span`.
+            .layer(TraceLayer::new_for_http().make_span_with(request_span))
             // Sandboxes' pages on their own tailnet name, before anything
             // else: nothing of the API or dashboard answers there, and
             // their requests aren't traced (the first carries a token).
@@ -914,6 +916,24 @@ async fn max_connections(connect: &PgConnectOptions) -> anyhow::Result<u32> {
         .await?;
     let _ = c.close().await;
     Ok(max.parse()?)
+}
+
+/// What Pyo logs when RUST_LOG isn't set.
+const LOG_FILTER: &str = "pyo_api=info,cloud_api=info,tower_http=info";
+
+/// The span of one request: its method and its route as the router writes
+/// it ("/api/v1/services/{id}"), which a failed response's line then
+/// carries. Never the path or query as sent, a header or the body: some
+/// requests carry a token there. A request no route matched (the
+/// dashboard's files, the fallback) gets "-". The span is Pyo's own and
+/// at INFO, so it is on wherever Pyo's own lines are, also when
+/// tower_http is set to warn as the install does.
+fn request_span(req: &axum::extract::Request) -> tracing::Span {
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or("-", |p| p.as_str());
+    tracing::info_span!("request", method = %req.method(), route = %route)
 }
 
 #[cfg(test)]
@@ -1054,6 +1074,91 @@ mod tests {
         for v in image_vars() {
             let n = yaml.matches(&format!("name: {v},")).count();
             assert_eq!(n, pyos, "{v} is set {n} times in deploy/k8s/pyo.yaml");
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What Pyo writes to its log for these requests under `filter`. The
+    /// routes are traced as Pyo's own are.
+    async fn logged(filter: &str, requests: &[(&str, &str)]) -> String {
+        use axum::http::StatusCode;
+        use tower::ServiceExt;
+        let logs = Captured::default();
+        let w = logs.clone();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_ansi(false)
+                .with_writer(move || w.clone())
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
+        let app: Router = Router::new()
+            .route(
+                "/api/v1/services/{id}",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }).post(|| async { StatusCode::OK }),
+            )
+            .nest(
+                "/api/agent/v1",
+                Router::new().route("/poll/{cluster}", get(|| async { StatusCode::BAD_GATEWAY })),
+            )
+            .fallback(|| async { StatusCode::NOT_IMPLEMENTED })
+            .layer(TraceLayer::new_for_http().make_span_with(request_span));
+        for (method, uri) in requests {
+            let req = axum::http::Request::builder()
+                .method(*method)
+                .uri(*uri)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            app.clone().oneshot(req).await.unwrap();
+        }
+        let text = logs.0.lock().unwrap().clone();
+        String::from_utf8(text).unwrap()
+    }
+
+    /// A failed response's line names the method and the route as the
+    /// router writes it. What the request put in its path and query stays
+    /// out, and a response that didn't fail logs nothing.
+    #[tokio::test]
+    async fn a_failed_response_is_logged_with_its_method_and_route() {
+        // The install's RUST_LOG, which turns tower_http down to warn.
+        let install = "pyo_api=info,tower_http=warn";
+        let yaml = include_str!("../../../deploy/k8s/pyo.yaml");
+        assert!(yaml.contains(&format!("name: RUST_LOG, value: \"{install}\"")));
+        for filter in [LOG_FILTER, install] {
+            let log = logged(filter, &[("GET", "/api/v1/services/svc_9x2kq?token=made-up-secret")]).await;
+            assert_eq!(log.lines().count(), 1, "{filter}: {log}");
+            for part in ["ERROR", "method=GET", "route=/api/v1/services/{id}", "500 Internal Server Error", "latency="] {
+                assert!(log.contains(part), "{filter}: no {part} in: {log}");
+            }
+            for kept_out in ["svc_9x2kq", "token", "made-up-secret", "?"] {
+                assert!(!log.contains(kept_out), "{filter}: {kept_out} in: {log}");
+            }
+            // A route of a nested router is written whole.
+            let log = logged(filter, &[("GET", "/api/agent/v1/poll/cls_7h2mz")]).await;
+            assert!(log.contains("route=/api/agent/v1/poll/{cluster}") && log.contains("502"), "{filter}: {log}");
+            assert!(!log.contains("cls_7h2mz"), "{filter}: {log}");
+            // No route matched: a fixed mark, not the path.
+            let log = logged(filter, &[("POST", "/sites/shop.example.com/index.html?key=made-up-secret")]).await;
+            assert!(log.contains("method=POST route=-") && log.contains("501"), "{filter}: {log}");
+            for kept_out in ["shop.example.com", "index.html", "made-up-secret"] {
+                assert!(!log.contains(kept_out), "{filter}: {kept_out} in: {log}");
+            }
+            // Requests that are answered log nothing, however many come.
+            let log = logged(filter, &[("POST", "/api/v1/services/svc_9x2kq"), ("POST", "/api/v1/services/svc_9x2kq")]).await;
+            assert_eq!(log, "", "{filter}");
         }
     }
 }
