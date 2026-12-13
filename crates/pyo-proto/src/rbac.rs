@@ -467,6 +467,10 @@ pub fn objects(upgrades: bool) -> Vec<Value> {
                 { "apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes", "tcproutes", "udproutes"], "verbs": ALL },
                 { "apiGroups": ["gateway.envoyproxy.io"], "resources": ["backends", "clienttrafficpolicies", "securitypolicies", "backendtrafficpolicies", "envoyextensionpolicies", "envoyproxies", "httproutefilters"], "verbs": ALL },
                 { "apiGroups": ["cert-manager.io"], "resources": ["certificates"], "verbs": ALL },
+                // A certificate retired for an uploaded one keeps its Secret
+                // and leaves its requests behind: listed to find them, then
+                // deleted. Never made or changed.
+                { "apiGroups": ["cert-manager.io"], "resources": ["certificaterequests"], "verbs": ["list", "delete"] },
                 { "apiGroups": [""], "resources": ["secrets"], "verbs": ["create", "patch", "delete"] },
                 // Services, network policies and ConfigMaps: written without
                 // names here, so a release that adds one changes no role.
@@ -897,7 +901,8 @@ pub fn admission_with(
         // The gateway's namespace: the fixed objects exactly as this
         // release defines them; a service's routes only to its Backends, by
         // cluster DNS name; certificates only from Pyo's issuers, into
-        // pyo-tls-* Secrets; nothing of the proxy's own.
+        // pyo-tls-* Secrets, and their requests only deleted; nothing of
+        // the proxy's own.
         { "name": "gatewayAllowed", "expression": format!("variables.ns == '{gw}' && (\
             (request.resource.resource == 'envoyproxies' && variables.objName == 'pyo' && request.operation != 'DELETE' && {proxies}.exists(p, {proxy_keys}.all(k, k in object.spec && object.spec[k] == p[k])) && object.spec.all(k, k in {proxy_keys})) || \
             (request.resource.resource == 'clienttrafficpolicies' && (variables.objName in ['pyo-http', 'pyo-https', '{tailnet_gw}'] ? (request.operation != 'DELETE' && ((variables.objName == 'pyo-http' && object.spec in {ctp_http}) || (variables.objName == 'pyo-https' && object.spec in {ctp_https}) || (variables.objName == '{tailnet_gw}' && object.spec in {ctp_tailnet}))) : (request.operation == 'DELETE' || variables.portPolicy && ((\
@@ -976,6 +981,7 @@ pub fn admission_with(
             (request.resource.resource == 'backends' && variables.objName == '{waf}' && (request.operation == 'DELETE' || object.spec == {waf_backend})) || \
             (request.resource.resource == 'backends' && !(variables.objName in {tailnet_names}) && variables.objName != '{waf}' && (request.operation == 'DELETE' || object.spec.endpoints.all(e, has(e.fqdn) && e.fqdn.hostname.endsWith('.svc.cluster.local') && size(e.fqdn.hostname.split('.')) == 5 && !(e.fqdn.hostname.split('.')[1] in {system_ns})))) || \
             (request.resource.resource == 'certificates' && variables.objName.startsWith('{tls}') && (request.operation == 'DELETE' || (object.spec.secretName == variables.objName && object.spec.issuerRef.kind == 'ClusterIssuer' && object.spec.issuerRef.name in ['pyo-letsencrypt', 'pyo-selfsigned']))) || \
+            (request.resource.resource == 'certificaterequests' && variables.objName.startsWith('{tls}') && request.operation == 'DELETE') || \
             (request.resource.resource == 'secrets' && variables.objName.startsWith('{tls}') && (request.operation == 'DELETE' || object.type == 'kubernetes.io/tls')) || \
             (request.resource.resource == 'configmaps' && variables.objName == '{pull}' && (request.operation == 'DELETE' || (has(object.data) && object.data.all(k, k == 'ca.crt')))))",
             gw = system::GATEWAY_NS,
@@ -2311,6 +2317,8 @@ mod tests {
         // Secrets as they were, and no rule here reaches subresources,
         // every object of a kind at once, or every kind.
         assert_eq!(of("secrets"), [&json!({ "apiGroups": [""], "resources": ["secrets"], "verbs": ["create", "patch", "delete"] })]);
+        // A retired certificate's requests: found with a list, then deleted.
+        assert_eq!(of("certificaterequests"), [&json!({ "apiGroups": ["cert-manager.io"], "resources": ["certificaterequests"], "verbs": ["list", "delete"] })]);
         for r in rules {
             let text = r.to_string();
             assert!(
@@ -2421,6 +2429,12 @@ mod tests {
             );
             assert!(!all.contains(&format!("request.resource.resource != '{resource}'")), "{resource}");
         }
+        // Certificate requests: only their deletion, by Pyo's names.
+        assert!(all.contains(&format!(
+            "(request.resource.resource == 'certificaterequests' && variables.objName.startsWith('{}') && request.operation == 'DELETE') || ",
+            system::TLS_SECRET_PREFIX
+        )));
+        assert_eq!(all.matches("certificaterequests").count(), 1);
     }
 
     #[test]
@@ -2814,6 +2828,9 @@ mod tests {
     /// Pyo Storage: the agent manages a fourth bundle namespace,
     /// `pyo-storage`. A cluster with the self-update role gets it with a
     /// refresh, any other with its connect command.
+    /// A retired certificate's requests: the agent may list and delete
+    /// CertificateRequests in `pyo-gateway`. A cluster gets that the same
+    /// way. Until then those requests stay where they are.
     #[test]
     fn the_roles_are_as_0_52_1s() {
         assert_eq!(
@@ -2822,7 +2839,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "c183e710ab6ba033"
+            "4b6e75545b0fec4a"
         );
     }
 
