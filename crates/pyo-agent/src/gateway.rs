@@ -103,6 +103,14 @@ pub fn route_filters() -> ApiResource {
 fn certificates() -> ApiResource {
     resource("cert-manager.io", "v1", "Certificate", "certificates")
 }
+fn certificate_requests() -> ApiResource {
+    resource(
+        "cert-manager.io",
+        "v1",
+        "CertificateRequest",
+        "certificaterequests",
+    )
+}
 
 fn pp() -> PatchParams {
     PatchParams::apply(MANAGER).force()
@@ -936,6 +944,7 @@ fn api_of(client: &Client, kind: &str) -> Api<DynamicObject> {
         "UDPRoute" => udp_routes(),
         "Backend" => backends(),
         "Certificate" => certificates(),
+        "CertificateRequest" => certificate_requests(),
         "SecurityPolicy" => security_policies(),
         "BackendTrafficPolicy" => backend_policies(),
         "EnvoyExtensionPolicy" => extension_policies(),
@@ -1648,10 +1657,13 @@ const SERVICE_KINDS: [&str; 10] = [
 /// connections to the domain failed (measured in the traffic test, as a
 /// domain moved to Cloudflare Tunnel). Kubernetes takes the Certificate's
 /// owner reference off the Secret as it orphans it, so neither cert-manager
-/// nor the Certificate's deletion takes the uploaded one.
+/// nor the Certificate's deletion takes the uploaded one. Its requests are
+/// orphaned with the Secret: they go next ([`remove_requests`]), also when
+/// the Certificate went in an earlier deploy and they're still there.
 async fn retire_certificate(client: &Client, name: &str) -> anyhow::Result<()> {
     let certs = api_of(client, "Certificate");
     if certs.get_opt(name).await?.is_none() {
+        remove_requests(client, name).await;
         return Ok(());
     }
     match certs.delete(name, &DeleteParams::orphan()).await {
@@ -1665,7 +1677,68 @@ async fn retire_certificate(client: &Client, name: &str) -> anyhow::Result<()> {
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
+    remove_requests(client, name).await;
     Ok(())
+}
+
+/// On a CertificateRequest, set by cert-manager: the Certificate it's for,
+/// and the Secret with the private key it was made with.
+const REQUEST_CERTIFICATE: &str = "cert-manager.io/certificate-name";
+const REQUEST_KEY_SECRET: &str = "cert-manager.io/private-key-secret-name";
+
+/// What a retired Certificate leaves behind besides its Secret: its
+/// CertificateRequests, orphaned like the Secret. One still being issued
+/// then went on for good, with its Order, its Challenge and a solver pod
+/// (seen on an install: Let's Encrypt's check tried every 75 seconds for
+/// 13 days, for a domain that no longer resolved). Each request made for
+/// the Certificate goes. Kubernetes then collects the Order, the Challenge
+/// and the solver's objects, which the request owns. The Secret with the
+/// request's private key goes too, by the name the request gives it
+/// (`<certificate>-<suffix>`, so never the Certificate's own Secret, which
+/// serves). Nothing here stops the upload: on an install that doesn't
+/// allow it yet (until a refresh or the cluster's connect command), or on
+/// any other error, the requests stay and it's logged.
+async fn remove_requests(client: &Client, cert: &str) {
+    let requests = api_of(client, "CertificateRequest");
+    let list = match requests.list(&ListParams::default()).await {
+        Ok(l) => l.items,
+        // cert-manager isn't installed: no requests.
+        Err(kube::Error::Api(e)) if e.code == 404 => return,
+        Err(e) if crate::refused::is_refusal(&e) => {
+            tracing::warn!(certificate = %cert, error = %e, "the cluster's install doesn't allow removing a retired certificate's requests yet (run the cluster's connect command)");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(certificate = %cert, error = %e, "couldn't list a retired certificate's requests");
+            return;
+        }
+    };
+    let secrets: Api<Secret> = Api::namespaced(client.clone(), GATEWAY_NS);
+    let key_prefix = format!("{cert}-");
+    for r in list
+        .iter()
+        .filter(|r| r.annotations().get(REQUEST_CERTIFICATE).map(String::as_str) == Some(cert))
+    {
+        let name = r.name_any();
+        match requests.delete(&name, &DeleteParams::default()).await {
+            Ok(_) => {
+                tracing::info!(certificate = %cert, request = %name, "removed a retired certificate's request");
+            }
+            Err(kube::Error::Api(e)) if e.code == 404 => {}
+            Err(e) => {
+                tracing::warn!(certificate = %cert, request = %name, error = %e, "couldn't remove a retired certificate's request");
+                continue;
+            }
+        }
+        // Gone already once the request was issued: fine.
+        if let Some(key) = r
+            .annotations()
+            .get(REQUEST_KEY_SECRET)
+            .filter(|k| k.starts_with(key_prefix.as_str()))
+        {
+            let _ = secrets.delete(key, &DeleteParams::default()).await;
+        }
+    }
 }
 
 /// Said when the old routes stay because the new ones weren't taken in time.
@@ -6012,6 +6085,88 @@ mod tests {
         retire_certificate(&client, "pyo-tls-t-none").await.unwrap();
     }
 
+    fn request_path(name: &str) -> String {
+        format!("apis/cert-manager.io/v1/namespaces/{GATEWAY_NS}/certificaterequests/{name}")
+    }
+
+    /// A CertificateRequest as cert-manager makes it: its annotations name
+    /// its Certificate and the Secret with its private key.
+    fn request_of(cert: &str, key: &str) -> Value {
+        json!({ "apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest",
+            "metadata": { "annotations": { REQUEST_CERTIFICATE: cert, REQUEST_KEY_SECRET: key } },
+            "spec": { "issuerRef": { "name": "pyo-letsencrypt", "kind": "ClusterIssuer" } } })
+    }
+
+    /// A Certificate retired while cert-manager was still issuing it: its
+    /// request goes with it (Kubernetes then collects the Order and the
+    /// solver), and so does the Secret with the request's private key. The
+    /// listener's Secret stays, and everything of another certificate.
+    #[tokio::test]
+    async fn a_retired_certificates_requests_go_with_it() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let name = format!("{TLS_SECRET_PREFIX}t-pending");
+        let other = format!("{TLS_SECRET_PREFIX}t-other");
+        let (key, other_key) = (format!("{name}-x7k2p"), format!("{other}-m4q9z"));
+        let cert = format!("apis/cert-manager.io/v1/namespaces/{GATEWAY_NS}/certificates/{name}");
+        let secret = |n: &str| format!("api/v1/namespaces/{GATEWAY_NS}/secrets/{n}");
+        kube.put(&cert, json!({ "apiVersion": "cert-manager.io/v1", "kind": "Certificate", "spec": { "secretName": name } }));
+        for n in [&name, &key, &other, &other_key] {
+            kube.put(&secret(n), json!({ "apiVersion": "v1", "kind": "Secret", "data": { "tls.key": "bGU=" } }));
+        }
+        let request = request_path(&format!("{name}-1"));
+        let other_request = request_path(&format!("{other}-1"));
+        kube.put(&request, request_of(&name, &key));
+        kube.put(&other_request, request_of(&other, &other_key));
+        retire_certificate(&client, &name).await.unwrap();
+        assert!(kube.get(&cert).is_none(), "the Certificate goes");
+        assert!(kube.get(&request).is_none(), "its request goes");
+        assert!(kube.get(&secret(&key)).is_none(), "the request's key goes");
+        assert!(kube.get(&secret(&name)).is_some(), "the listener's Secret stays");
+        assert!(kube.get(&other_request).is_some(), "another certificate's request stays");
+        assert!(kube.get(&secret(&other)).is_some() && kube.get(&secret(&other_key)).is_some());
+    }
+
+    /// A Certificate an earlier deploy retired, when its requests stayed
+    /// behind: the next deploy removes them. Whatever a request names as
+    /// its key's Secret, the listener's Secret stays.
+    #[tokio::test]
+    async fn requests_an_earlier_retire_left_go_at_the_next() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let name = format!("{TLS_SECRET_PREFIX}t-left");
+        let secret = format!("api/v1/namespaces/{GATEWAY_NS}/secrets/{name}");
+        kube.put(&secret, json!({ "apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "data": { "tls.crt": "bGU=", "tls.key": "bGU=" } }));
+        let pending = request_path(&format!("{name}-1"));
+        let odd = request_path(&format!("{name}-2"));
+        kube.put(&pending, request_of(&name, &format!("{name}-x7k2p")));
+        kube.put(&odd, request_of(&name, &name));
+        retire_certificate(&client, &name).await.unwrap();
+        assert!(kube.get(&pending).is_none(), "the request left behind goes");
+        assert!(kube.get(&odd).is_none());
+        assert!(kube.get(&secret).is_some(), "the uploaded certificate's Secret stays");
+    }
+
+    /// An install whose roles don't reach CertificateRequests yet (until a
+    /// refresh or the cluster's connect command): the Certificate is
+    /// retired as before, its request stays, and the upload goes on.
+    #[tokio::test]
+    async fn an_older_install_retires_a_certificate_and_leaves_its_requests() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        kube.forbid("certificaterequests");
+        let name = format!("{TLS_SECRET_PREFIX}t-older");
+        let cert = format!("apis/cert-manager.io/v1/namespaces/{GATEWAY_NS}/certificates/{name}");
+        let secret = format!("api/v1/namespaces/{GATEWAY_NS}/secrets/{name}");
+        let request = request_path(&format!("{name}-1"));
+        kube.put(&cert, json!({ "apiVersion": "cert-manager.io/v1", "kind": "Certificate", "spec": { "secretName": name } }));
+        kube.put(&secret, json!({ "apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "data": { "tls.crt": "bGU=", "tls.key": "bGU=" } }));
+        kube.put(&request, request_of(&name, &format!("{name}-x7k2p")));
+        retire_certificate(&client, &name).await.unwrap();
+        assert!(kube.get(&cert).is_none(), "the Certificate goes");
+        assert!(kube.get(&secret).is_some(), "the listener's Secret stays");
+        assert!(kube.get(&request).is_some(), "its request waits for the install");
+        // The Certificate already gone: still fine.
+        retire_certificate(&client, &name).await.unwrap();
+    }
+
     fn accepted() -> Value {
         json!({ "parents": [{ "parentRef": { "name": "shop-web" }, "conditions": [
             { "type": "Accepted", "status": "True" }, { "type": "ResolvedRefs", "status": "True" } ] }] })
@@ -6151,6 +6306,17 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+        // Its request went with it.
+        let requests = api_of(&client, "CertificateRequest")
+            .list(&ListParams::default())
+            .await
+            .unwrap();
+        assert!(
+            !requests
+                .items
+                .iter()
+                .any(|r| r.annotations().get(REQUEST_CERTIFICATE) == Some(&name))
         );
         // The Secret stays for the listener, no longer owned.
         let kept = secrets.get_opt(&name).await.unwrap().expect("the Secret stays");

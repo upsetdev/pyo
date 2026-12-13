@@ -43,6 +43,8 @@ struct Inner {
     /// Answer anything in a namespace that isn't there with 403, as the
     /// agent's roles (bound per namespace) get from Kubernetes.
     forbid_missing_namespaces: bool,
+    /// Resources answered with 403, as under roles that don't reach them.
+    forbidden: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -174,6 +176,13 @@ async fn handle(
             &format!("{plural} is forbidden: the agent can't reach namespace \"{ns}\""),
         );
     }
+    if inner.forbidden.contains(&plural) {
+        return status(
+            403,
+            "Forbidden",
+            &format!("{plural} is forbidden: the agent's roles don't reach them"),
+        );
+    }
     let key = (prefix.clone(), plural.clone(), ns.clone(), name.clone());
     if method == Method::GET {
         if !name.is_empty() {
@@ -263,6 +272,7 @@ impl FakeKube {
             refused: vec![],
             admit: Arc::new(|_| None),
             forbid_missing_namespaces: false,
+            forbidden: vec![],
         })));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -283,6 +293,12 @@ impl FakeKube {
     /// with 403 (the agent's rights), not 404.
     pub fn forbid_missing_namespaces(&self) {
         self.0.lock().unwrap().forbid_missing_namespaces = true;
+    }
+
+    /// From now on, anything on this resource ("certificaterequests") is
+    /// refused with 403, as under roles that don't reach it.
+    pub fn forbid(&self, plural: &str) {
+        self.0.lock().unwrap().forbidden.push(plural.to_owned());
     }
 
     /// Put an object at its path ("apis/apps/v1/namespaces/shop/deployments/web").
