@@ -80,6 +80,7 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
     // it's on (twofactor.rs). The installation's security settings for
     // its admin.
     let two_factor = crate::twofactor::summary(db, &user.id).await?;
+    let has_password = crate::auth::has_password(db, &user.id).await?;
     let security_settings = if user.is_admin {
         json!(crate::audit::settings(db).await?)
     } else {
@@ -580,6 +581,8 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
     let mut me = json!(user);
     me["gravatar"] = json!(crate::ids::sha256_hex(&user.email.trim().to_lowercase()));
     me["twoFactor"] = two_factor;
+    // Accounts made with Google or GitHub have none until they set one.
+    me["hasPassword"] = json!(has_password);
     let databases = crate::databases::listing(&mut *db, &team_ids, None).await?;
     let previews = crate::previews::snapshot(&mut *db, &team_ids).await?;
     // Sandbox servers the teams can use (theirs and the installation's).

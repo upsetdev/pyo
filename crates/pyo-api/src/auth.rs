@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppState> {
         .route("/login", post(login))
         .route("/setup", post(setup))
         .route("/logout", post(logout))
+        .route("/password", post(set_password))
         .route("/me", get(me))
         .route("/config", get(config))
         .route("/invite/accept", post(accept))
@@ -935,6 +936,66 @@ async fn logout(
         jar.remove(SESSION_COOKIE, state.config.cookie_secure)?,
         StatusCode::NO_CONTENT,
     ))
+}
+
+#[derive(Deserialize)]
+struct SetPasswordBody {
+    password: String,
+}
+
+/// An account without a password (made with Google or GitHub, social.rs)
+/// sets its first one, from the dashboard. Changing a password stays with
+/// "Forgot password?". The account's teams and its email hear of it.
+async fn set_password(
+    State(state): State<AppState>,
+    SessionUser(user): SessionUser,
+    headers: HeaderMap,
+    Json(body): Json<SetPasswordBody>,
+) -> ApiResult<Json<Value>> {
+    require_csrf(&headers)?;
+    if user.key.is_some() {
+        return Err(ApiError::forbidden("Set a password in the dashboard."));
+    }
+    check_password(&body.password)?;
+    let hash = hash_password(&body.password).await?;
+    let set =
+        sqlx::query("UPDATE pyo.users SET password_hash = $2 WHERE id = $1 AND password_hash = ''")
+            .bind(&user.id)
+            .bind(&hash)
+            .execute(&state.db)
+            .await?
+            .rows_affected();
+    if set == 0 {
+        return Err(ApiError::conflict(
+            "This account already has a password. To change it, sign out and use Forgot password?",
+        ));
+    }
+    crate::audit::account_event(
+        &state.db,
+        &user.id,
+        &crate::audit::Who::person(&user),
+        crate::audit::Entry {
+            action: "auth.password_set",
+            title: "Set a password",
+            target: json!({}),
+            failed: false,
+        },
+    )
+    .await;
+    let (s, to) = (state.clone(), user.email.clone());
+    tokio::spawn(async move {
+        crate::twofactor::mail_user(&s, &to, "/profile", crate::mail::password_set).await;
+    });
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Whether the account has a password: one made with Google or GitHub
+/// doesn't until it sets one.
+pub(crate) async fn has_password(db: &sqlx::PgPool, user_id: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT password_hash <> '' FROM pyo.users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(db)
+        .await
 }
 
 /// The signed-in account, with its two-factor (twofactor.rs `summary`).

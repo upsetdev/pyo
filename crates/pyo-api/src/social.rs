@@ -932,6 +932,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((hash.as_str(), teams), ("", 1));
+        assert!(!crate::auth::has_password(&pool, &u.id).await.unwrap());
+        assert!(crate::auth::has_password(&pool, &existing).await.unwrap());
 
         // Sign-up closed, with an invite: only for the invite's address.
         let team = new_id("team");

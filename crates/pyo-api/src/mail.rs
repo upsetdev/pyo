@@ -465,6 +465,19 @@ pub fn two_factor_off(link: &str) -> Email {
         .reason("You get this email for every change to how you sign in.")
 }
 
+/// An account made with Google or GitHub set its first password (auth.rs).
+pub fn password_set(link: &str) -> Email {
+    Email::new("A password was added to your Pyo account", "Password added")
+        .para(vec![t(
+            "Your Pyo account now has a password, so you can also sign in with your email address.",
+        )])
+        .para(vec![t(
+            "If this wasn't you, sign out everywhere by choosing a new password with Forgot password, then turn on two-factor.",
+        )])
+        .button("Open your profile", link)
+        .reason("You get this email for every change to how you sign in.")
+}
+
 /// An admin sign-in with the right credentials, refused because of where
 /// it came from (admin_sign_in.rs).
 pub fn sign_in_refused(address: &str, link: &str) -> Email {
@@ -561,6 +574,7 @@ mod tests {
                 ),
             ),
             ("two-factor-off", two_factor_off(&c.link("/profile"))),
+            ("password-set", password_set(&c.link("/profile"))),
             ("new-api-key", new_api_key(key, &c.link("/api-keys"))),
             ("cli-signed-in", cli_signed_in(key, &c.link("/api-keys"))),
             (
@@ -586,6 +600,7 @@ mod tests {
                 "two-factor-off",
                 "sign-in-link",
                 "cli-signed-in-unnamed",
+                "password-set",
             ]
             .contains(&name)
             {

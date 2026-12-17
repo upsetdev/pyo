@@ -9,7 +9,8 @@ import { Badge, LabelRow } from "~/components/ui/Badge";
 import { Field, Input, Segmented } from "~/components/ui/Field";
 import { Page, PageHeader, Panel } from "~/components/ui/Panel";
 import { plural } from "~/lib/pyo/format";
-import { api, usePyo } from "~/lib/pyo/store";
+import { auth } from "~/lib/pyo/backend";
+import { api, refresh, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import { Button } from "~/components/ui/Button";
 import { useState } from "react";
@@ -49,6 +50,8 @@ function ProfilePage() {
         />
 
         <AccountPanel />
+
+        {s.user.hasPassword === false ? <SetPasswordPanel /> : null}
 
         <TwoFactorPanel />
 
@@ -113,6 +116,65 @@ function ProfilePage() {
         </Panel>
       </Page>
     </AppShell>
+  );
+}
+
+/**
+ * An account made with Google or GitHub has no password: set one here, to
+ * sign in with the email too, and for two-factor and passkeys, which ask
+ * for it. Changing it later is "Forgot password?".
+ */
+function SetPasswordPanel() {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  return (
+    <Panel
+      title="Password"
+      description="You sign in with Google or GitHub. Set a password to sign in with your email too. Two-factor and passkeys ask for it."
+    >
+      <form
+        noValidate
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (password.length < 10)
+            return setError("Use at least 10 characters for the password.");
+          setSaving(true);
+          setError("");
+          try {
+            await auth.setPassword(password);
+            setPassword("");
+            toast({ title: "Password set" });
+            await refresh().catch(() => undefined);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "That didn't work. Try again.");
+          }
+          setSaving(false);
+        }}
+      >
+        <div className="p-4">
+          <Field label="New password" hint="10+ characters" error={error || undefined}>
+            {(p) => (
+              <Input
+                {...p}
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError("");
+                }}
+              />
+            )}
+          </Field>
+        </div>
+        <div className="flex justify-end border-t border-border px-4 py-3">
+          <Button type="submit" size="sm" disabled={saving || !password}>
+            {saving ? "Setting…" : "Set password"}
+          </Button>
+        </div>
+      </form>
+    </Panel>
   );
 }
 

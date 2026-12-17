@@ -127,6 +127,12 @@ export const auth = {
       body: { name, email, password },
     }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+  /** The first password of an account made with Google or GitHub. */
+  setPassword: (password: string) =>
+    request<{ ok: boolean }>("/api/auth/password", {
+      method: "POST",
+      body: { password },
+    }),
   /** "Forgot password?": a sign-in link to the address, when an account has it. */
   forgot: (email: string) =>
     request<void>("/api/auth/forgot", { method: "POST", body: { email } }),

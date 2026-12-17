@@ -139,6 +139,8 @@ export type User = {
   gravatar?: string;
   /** Two-factor authentication (snapshot and /me only). */
   twoFactor?: TwoFactorStatus;
+  /** False for an account made with Google or GitHub until it sets one (snapshot only). */
+  hasPassword?: boolean;
 };
 
 /** The installation's outgoing email. Non-admins only see `fromEmail`. */
