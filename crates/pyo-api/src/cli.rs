@@ -285,11 +285,11 @@ async fn token(
             crate::admin_sign_in::refused(&s, &user, &from, "with pyo login").await;
             return Err(mismatch());
         }
-        Polled::Key(key, user_name, email) => {
+        Polled::Key(key, user_name, email, computer) => {
             let (s2, to) = (s.clone(), email.clone());
             tokio::spawn(async move {
                 crate::twofactor::mail_user(&s2, &to, "/api-keys", |link| {
-                    crate::mail::new_api_key("CLI", link)
+                    crate::mail::cli_signed_in(&computer, link)
                 })
                 .await;
             });
@@ -306,8 +306,8 @@ type RequestRow = (String, String, Option<String>, String, Option<i32>);
 #[derive(Debug)]
 enum Polled {
     Pending,
-    /// The new key, and its user's name and email.
-    Key(String, String, String),
+    /// The new key, its user's name and email, and the computer's name.
+    Key(String, String, String, String),
     /// Approved by an admin, polled from where admins may not sign in
     /// (admin_sign_in.rs): no key, and the request is gone.
     Refused(crate::auth::User),
@@ -364,10 +364,11 @@ async fn poll_login(
         tx.commit().await?;
         return Ok(Polled::Refused(user));
     }
-    let name = if name.is_empty() {
+    let computer = name;
+    let name = if computer.is_empty() {
         "CLI".to_owned()
     } else {
-        format!("CLI · {name}")
+        format!("CLI · {computer}")
     };
     let key = format!("{}{}", crate::auth::API_KEY_PREFIX, secret_token());
     sqlx::query("INSERT INTO pyo.api_tokens (id, user_id, name, token_hash, prefix, access, expires_at) VALUES ($1, $2, $3, $4, $5, 'full', now() + make_interval(days => $6))")
@@ -390,7 +391,7 @@ async fn poll_login(
     )
     .await?;
     tx.commit().await?;
-    Ok(Polled::Key(key, user.name, user.email))
+    Ok(Polled::Key(key, user.name, user.email, computer))
 }
 
 #[cfg(test)]
@@ -477,10 +478,11 @@ mod tests {
             .await
             .unwrap();
         assert!(approve_login(&pool, &id, &user, &code).await.is_err());
-        let Polled::Key(key, _, email) = poll_login(&pool, &id, &verifier, &here).await.unwrap() else {
+        let Polled::Key(key, _, email, computer) = poll_login(&pool, &id, &verifier, &here).await.unwrap() else {
             panic!("no key")
         };
         assert_eq!(email, format!("{user}@cli.test"));
+        assert_eq!(computer, "laptop");
         let (name, days): (String, f64) = sqlx::query_as(
             "SELECT name, extract(epoch FROM expires_at - now())::float8 / 86400 FROM pyo.api_tokens WHERE token_hash = $1",
         )

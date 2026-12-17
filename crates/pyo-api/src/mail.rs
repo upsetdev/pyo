@@ -3,7 +3,8 @@
 //! the dashboard only ever learns whether one is saved.
 //!
 //! Pyo mails team invites, sign-in links, security notices (two-factor
-//! turned off, a new API key) and the settings page's test. Every email
+//! turned off, a new API key, a CLI sign-in) and the settings page's
+//! test. Every email
 //! shares one layout ([`Email::html`]): the logo, a card with a heading,
 //! short paragraphs and one button, and a footer with the install's
 //! address and why the person got it. A plain-text part goes with it.
@@ -489,6 +490,33 @@ pub fn new_api_key(name: &str, link: &str) -> Email {
         .reason("You get this email for every new API key.")
 }
 
+/// `pyo login` signed in on a computer (cli.rs). `computer`: its name,
+/// empty when the CLI didn't send one.
+pub fn cli_signed_in(computer: &str, link: &str) -> Email {
+    let (subject, first) = if computer.is_empty() {
+        (
+            "Pyo CLI signed in".to_owned(),
+            vec![t("The Pyo CLI signed in to your account.")],
+        )
+    } else {
+        (
+            format!("Pyo CLI signed in on {computer}"),
+            vec![
+                t("The Pyo CLI on "),
+                b(computer),
+                t(" signed in to your account."),
+            ],
+        )
+    };
+    Email::new(subject, "CLI signed in")
+        .para(first)
+        .para(vec![t(
+            "If this wasn't you, delete its key under API keys.",
+        )])
+        .button("See API keys", link)
+        .reason("You get this email each time the CLI signs in to your account.")
+}
+
 fn article(role: &str) -> String {
     match role {
         "admin" => "an admin".into(),
@@ -534,7 +562,15 @@ mod tests {
             ),
             ("two-factor-off", two_factor_off(&c.link("/profile"))),
             ("new-api-key", new_api_key(key, &c.link("/api-keys"))),
-            ("sign-in-refused", sign_in_refused(key, &c.link("/security"))),
+            ("cli-signed-in", cli_signed_in(key, &c.link("/api-keys"))),
+            (
+                "cli-signed-in-unnamed",
+                cli_signed_in("", &c.link("/api-keys")),
+            ),
+            (
+                "sign-in-refused",
+                sign_in_refused(key, &c.link("/security")),
+            ),
         ]
     }
 
@@ -545,7 +581,14 @@ mod tests {
             let html = e.html(&cfg().public_url);
             assert!(!html.contains("<script>"), "{name}: raw tag in the HTML");
             assert!(!html.contains(r#"("x")"#), "{name}: raw quotes in the HTML");
-            if name != "test" && name != "two-factor-off" && name != "sign-in-link" {
+            if ![
+                "test",
+                "two-factor-off",
+                "sign-in-link",
+                "cli-signed-in-unnamed",
+            ]
+            .contains(&name)
+            {
                 assert!(
                     html.contains(
                         "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;"
