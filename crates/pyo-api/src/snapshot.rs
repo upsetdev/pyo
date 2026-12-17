@@ -28,6 +28,11 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
     // it's open, so a busy pool can't leave requests waiting on each other.
     let email = crate::mail::settings(db).await?;
     let github = crate::github::app(db).await?;
+    let google = if user.is_admin {
+        crate::social::google(db).await?
+    } else {
+        None
+    };
     let reached = crate::publicdash::reached(db).await?;
     let public_dashboard = if user.is_admin {
         crate::publicdash::snapshot(db).await?
@@ -631,6 +636,8 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
         "securitySettings": security_settings,
         "email": email.map(|e| if user.is_admin { e.public() } else { json!({ "fromEmail": e.from_email }) }),
         "github": github.map(|g| g.public()),
+        // Signing in with Google (social.rs): the installation's admin only.
+        "googleSignIn": google.map(|g| g.public()),
         "githubInstallations": github_installations,
         "gitConnections": git_connections,
         "deployHooks": deploy_hooks,

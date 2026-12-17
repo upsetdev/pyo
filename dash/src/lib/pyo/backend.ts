@@ -77,9 +77,26 @@ export const auth = {
       invite: { email: string; team: string } | null;
       /** Email is set up, so "Forgot password?" can send a link. */
       passwordReset?: boolean;
+      /** Providers set up for signing in (social.rs). */
+      signInWith?: SignInProvider[];
     }>(
       `/api/auth/config${invite ? `?${new URLSearchParams({ invite })}` : ""}`,
     ),
+  /**
+   * Where a "Continue with Google/GitHub" button goes: Pyo sends the
+   * browser on to the provider, and it comes back signed in (or to
+   * /login with `signInError`).
+   */
+  signInWithUrl: (
+    provider: SignInProvider,
+    opts: { next?: string; invite?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (opts.next) q.set("next", opts.next);
+    if (opts.invite) q.set("invite", opts.invite);
+    const qs = q.toString();
+    return `/api/auth/${provider}/start${qs ? `?${qs}` : ""}`;
+  },
   /** Join a team with an invite link, signed in with the invited address. */
   acceptInvite: (invite: string) =>
     request<{ team: string }>("/api/auth/invite/accept", {
@@ -128,6 +145,8 @@ export const auth = {
 
 /** What a sign-in answers: the account, or that a code comes next. */
 export type SignIn = User | { twoFactor: true; challenge: string };
+
+export type SignInProvider = "google" | "github";
 
 export const needsCode = (
   r: SignIn,

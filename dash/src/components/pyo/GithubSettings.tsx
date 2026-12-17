@@ -217,6 +217,20 @@ function GithubApp() {
             </LabelRow>
           </Row>
         ) : null}
+        {app.signIn === false ? (
+          <Row
+            iconNode={
+              <WarningIcon size={15} weight="bold" className="text-warning" />
+            }
+            title="Signing in with GitHub is off"
+            subtitle="Add the account permission Email addresses: Read-only."
+            right={
+              app.permissionsUrl ? (
+                <GithubLink href={app.permissionsUrl}>Update app</GithubLink>
+              ) : undefined
+            }
+          />
+        ) : null}
       </Group>
       <Footnotes
         items={[
@@ -224,6 +238,14 @@ function GithubApp() {
             icon: InfoIcon,
             text: "Each team connects its own accounts in Integrations.",
           },
+          ...(app.signIn === false
+            ? []
+            : [
+                {
+                  icon: InfoIcon,
+                  text: "People can also sign in to Pyo with GitHub through this app.",
+                },
+              ]),
         ]}
       />
       <ConfirmDialog

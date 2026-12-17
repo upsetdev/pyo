@@ -874,6 +874,15 @@ export type GithubAppInfo = {
   missingPermissions?: string[];
   /** The app's permission settings on GitHub. */
   permissionsUrl?: string;
+  /** People can sign in with it: false when the app can't read emails. */
+  signIn?: boolean;
+};
+
+/** Signing in with Google: the OAuth client (no secret), for the admin. */
+export type GoogleSignIn = {
+  clientId: string;
+  /** What the client in Google Cloud lists as an authorized redirect URI. */
+  redirectUri: string;
 };
 
 /** A GitHub account or organization a team installed the app on. */

@@ -434,12 +434,17 @@ async fn login_code(
         .bind(&hash)
         .execute(&state.db)
         .await?;
-    let how = match (method.as_str(), used) {
-        ("link", Used::App) => "Signed in with a sign-in link and a code",
-        ("link", Used::Recovery) => "Signed in with a sign-in link and a recovery code",
-        (_, Used::App) => "Signed in with a password and a code",
-        (_, Used::Recovery) => "Signed in with a password and a recovery code",
+    let first = match method.as_str() {
+        "link" => "a sign-in link",
+        "google" => "Google",
+        "github" => "GitHub",
+        _ => "a password",
     };
+    let how = match used {
+        Used::App => format!("Signed in with {first} and a code"),
+        Used::Recovery => format!("Signed in with {first} and a recovery code"),
+    };
+    let how = how.as_str();
     audit::account_event(
         &state.db,
         &user_id,

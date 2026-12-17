@@ -82,7 +82,8 @@ impl GithubApp {
     pub fn public(&self) -> Value {
         json!({ "slug": self.slug, "name": self.name, "htmlUrl": self.html_url, "owner": self.owner, "publicUrl": self.public_url, "webhookActive": self.webhook_active,
                 "missingPermissions": crate::previews::github::missing(&self.permissions, &self.events),
-                "permissionsUrl": crate::previews::github::app_settings_url(self) })
+                "permissionsUrl": crate::previews::github::app_settings_url(self),
+                "signIn": crate::social::github_reads_emails(self) })
     }
 }
 
@@ -369,7 +370,7 @@ async fn installed(
 }
 
 /// GitHub's sign-in page for the app, coming back to `authorized`.
-fn authorize_url(app: &GithubApp, state: &str) -> String {
+pub(crate) fn authorize_url(app: &GithubApp, state: &str) -> String {
     let redirect = format!(
         "{}/api/github/authorized",
         app.public_url.trim_end_matches('/')
@@ -392,13 +393,41 @@ struct AuthorizedQuery {
     state: Option<String>,
 }
 
-/// GitHub sends the person back here after signing in with the app: link
-/// the installation when their GitHub account can see it.
+/// GitHub sends the person back here after signing in with the app: a
+/// sign-in to Pyo this browser started (social.rs), or else link the
+/// installation when their GitHub account can see it.
 async fn authorized(
     State(s): State<AppState>,
-    SessionUser(user): SessionUser,
+    session: Result<SessionUser, ApiError>,
+    from: crate::admin_sign_in::Source,
+    headers: HeaderMap,
+    jar: crate::cookies::CookieJar,
     Query(q): Query<AuthorizedQuery>,
+) -> ApiResult<axum::response::Response> {
+    if crate::social::is_github_sign_in(&jar, q.state.as_deref()) {
+        return Ok(crate::social::finish(
+            &s,
+            &from,
+            &headers,
+            jar,
+            crate::social::Provider::Github,
+            q.code,
+            q.state,
+        )
+        .await);
+    }
+    let SessionUser(user) = session?;
+    link_authorized(&s, &user, q)
+        .await
+        .map(IntoResponse::into_response)
+}
+
+async fn link_authorized(
+    s: &AppState,
+    user: &crate::auth::User,
+    q: AuthorizedQuery,
 ) -> ApiResult<Redirect> {
+    let s = s.clone();
     let pending = match q.state.as_deref() {
         Some(st) => take(st).await,
         None => None,
@@ -507,24 +536,8 @@ pub(crate) async fn link_installation(
 /// The installations of this app that the GitHub user who signed in (with
 /// `code`) can see.
 async fn user_installations(s: &AppState, app: &GithubApp, code: &str) -> anyhow::Result<Vec<i64>> {
-    let secret = s.sealer.open(&app.client_secret_sealed)?;
-    let redirect = format!(
-        "{}/api/github/authorized",
-        app.public_url.trim_end_matches('/')
-    );
-    let res = http()
-        .post("https://github.com/login/oauth/access_token")
-        .header("accept", "application/json")
-        .json(&json!({ "client_id": app.client_id, "client_secret": secret, "code": code, "redirect_uri": redirect }))
-        .send()
-        .await?;
-    let v: Value = res.json().await?;
-    let Some(token) = v["access_token"].as_str().filter(|t| !t.is_empty()) else {
-        anyhow::bail!(
-            "GitHub gave no token ({})",
-            v["error"].as_str().unwrap_or("unknown error")
-        );
-    };
+    let token = user_token(s, app, code).await?;
+    let token = token.as_str();
     let mut ids = vec![];
     for page in 1..=10 {
         let res = http()
@@ -547,6 +560,34 @@ async fn user_installations(s: &AppState, app: &GithubApp, code: &str) -> anyhow
         }
     }
     Ok(ids)
+}
+
+/// The token GitHub trades for the `code` it sent back to `authorized`:
+/// it acts as the person who signed in.
+pub(crate) async fn user_token(
+    s: &AppState,
+    app: &GithubApp,
+    code: &str,
+) -> anyhow::Result<String> {
+    let secret = s.sealer.open(&app.client_secret_sealed)?;
+    let redirect = format!(
+        "{}/api/github/authorized",
+        app.public_url.trim_end_matches('/')
+    );
+    let res = http()
+        .post("https://github.com/login/oauth/access_token")
+        .header("accept", "application/json")
+        .json(&json!({ "client_id": app.client_id, "client_secret": secret, "code": code, "redirect_uri": redirect }))
+        .send()
+        .await?;
+    let v: Value = res.json().await?;
+    let Some(token) = v["access_token"].as_str().filter(|t| !t.is_empty()) else {
+        anyhow::bail!(
+            "GitHub gave no token ({})",
+            v["error"].as_str().unwrap_or("unknown error")
+        );
+    };
+    Ok(token.to_owned())
 }
 
 /// The ids in GitHub's `GET /user/installations` answer.

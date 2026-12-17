@@ -2554,6 +2554,14 @@ pub(crate) enum Op {
     },
     /// Forget the GitHub App (and every team's installation of it).
     RemoveGithubApp {},
+    /// Let people sign in with Google (admins): the OAuth client's ID and secret from Google Cloud, and where Pyo is reached (its redirect URI is {publicUrl}/api/auth/google/callback). A missing secret keeps the saved one.
+    SaveGoogleSignIn {
+        client_id: String,
+        client_secret: Option<String>,
+        public_url: String,
+    },
+    /// Turn off signing in with Google. Accounts made with it keep working with a password or another sign-in.
+    RemoveGoogleSignIn {},
     /// The GitHub page where a team installs the GitHub App.
     GithubInstallUrl { team_id: String },
     /// Unlink a GitHub installation from a team.
@@ -3443,6 +3451,8 @@ fn installation_wide(op: &Op) -> bool {
             | Op::StartUpdate { .. }
             | Op::GithubManifest { .. }
             | Op::RemoveGithubApp {}
+            | Op::SaveGoogleSignIn { .. }
+            | Op::RemoveGoogleSignIn {}
             | Op::SetPublicDashboard { .. }
     )
 }
@@ -3663,6 +3673,8 @@ pub(crate) fn key_access_for(op: &Op) -> Option<KeyAccess> {
             | Op::SendTestEmail {}
             | Op::GithubManifest { .. }
             | Op::RemoveGithubApp {}
+            | Op::SaveGoogleSignIn { .. }
+            | Op::RemoveGoogleSignIn {}
             | Op::SaveTailscale { .. }
             | Op::PlanTailscaleSetup { .. }
             | Op::SetUpTailscale { .. }
@@ -3855,6 +3867,8 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         | Op::SaveRetentionSettings { .. }
         | Op::SaveSecuritySettings { .. }
         | Op::SaveAdminSignIn { .. }
+        | Op::SaveGoogleSignIn { .. }
+        | Op::RemoveGoogleSignIn {}
         | Op::SaveUpdateSettings { .. }
         | Op::SetSandboxLimits { .. }
         | Op::CheckForUpdates {}
@@ -4794,6 +4808,52 @@ async fn apply(
                 ));
             }
             crate::github::manifest(&user.id, &public_url, org.as_deref()).await
+        }
+        Op::SaveGoogleSignIn {
+            client_id,
+            client_secret,
+            public_url,
+        } => {
+            require_admin(user)?;
+            let saved = crate::social::google(&s.db).await?.unwrap_or_default();
+            let client_id = client_id.trim().to_owned();
+            let client_secret_sealed = match client_secret
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                Some(secret) => {
+                    if !s.sealer.enabled() {
+                        return Err(ApiError::bad_request(
+                            "This installation has no secret key (PYO_SECRET_KEY), so it can't store the client secret.",
+                        ));
+                    }
+                    s.sealer.seal(secret)?
+                }
+                // Same client as before: keep its secret.
+                None if client_id == saved.client_id => saved.client_secret_sealed,
+                None => String::new(),
+            };
+            let cfg = crate::social::GoogleSettings {
+                client_id,
+                client_secret_sealed,
+                public_url: crate::social::public_base(&public_url),
+            };
+            crate::social::validate_google(&cfg)?;
+            sqlx::query("INSERT INTO pyo.settings (key, value) VALUES ('google', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()")
+                .bind(serde_json::to_value(&cfg).map_err(anyhow::Error::from)?)
+                .execute(&mut **tx)
+                .await?;
+            log_setting(tx, user, "google", "Turned on signing in with Google").await?;
+            Ok(ok)
+        }
+        Op::RemoveGoogleSignIn {} => {
+            require_admin(user)?;
+            sqlx::query("DELETE FROM pyo.settings WHERE key = 'google'")
+                .execute(&mut **tx)
+                .await?;
+            log_setting(tx, user, "google", "Turned off signing in with Google").await?;
+            Ok(ok)
         }
         Op::RemoveGithubApp {} => {
             require_admin(user)?;

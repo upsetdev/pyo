@@ -47,6 +47,7 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::passkeys::routes())
         .merge(crate::recovery::routes())
         .merge(crate::twofactor::routes())
+        .merge(crate::social::routes())
 }
 
 /// A Pyo account.
@@ -469,7 +470,7 @@ fn team_name(user_name: &str) -> String {
 }
 
 /// The team someone starts with when nobody invited them anywhere.
-async fn create_own_team(
+pub(crate) async fn create_own_team(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: &User,
 ) -> ApiResult<()> {
@@ -663,6 +664,8 @@ async fn config(
         // "Forgot password?" mails a sign-in link, so it needs email.
         "passwordReset": crate::mail::settings(&state.db).await?.is_some(),
         "invite": invite.map(|i| json!({ "email": i.email, "team": i.team })),
+        // "google" and "github", when set up (social.rs).
+        "signInWith": crate::social::available(&state.db).await?,
     })))
 }
 

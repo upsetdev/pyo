@@ -56,6 +56,7 @@ import type {
   EncryptionStatus,
   EnvironmentVariable,
   GithubAppInfo,
+  GoogleSignIn,
   GithubInstallation,
   PublicDashboard,
   TailscaleCheck,
@@ -137,6 +138,8 @@ export type PyoState = {
   email: EmailSettings | null;
   /** This installation's GitHub App, or null when it isn't set up. */
   github: GithubAppInfo | null;
+  /** Signing in with Google; null when off, or you're not the installation's admin. */
+  googleSignIn: GoogleSignIn | null;
   githubInstallations: GithubInstallation[];
   /** The teams' GitLab connections (no tokens). */
   gitConnections: GitConnection[];
@@ -350,6 +353,7 @@ function empty(): PyoState {
     agentApiUrl: "",
     email: null,
     github: null,
+    googleSignIn: null,
     githubInstallations: [],
     gitConnections: [],
     deployHooks: [],
@@ -1346,6 +1350,20 @@ export const api = {
   },
   removeGithubApp() {
     return send("removeGithubApp", {});
+  },
+  /** Sign in with Google: the OAuth client from Google Cloud. No secret keeps the saved one. */
+  saveGoogleSignIn(input: {
+    clientId: string;
+    clientSecret?: string;
+    publicUrl: string;
+  }) {
+    return send("saveGoogleSignIn", input);
+  },
+  removeGoogleSignIn() {
+    update((s) => {
+      s.googleSignIn = null;
+    });
+    return send("removeGoogleSignIn", {});
   },
   githubInstallUrl() {
     return send<{ url: string }>("githubInstallUrl", {

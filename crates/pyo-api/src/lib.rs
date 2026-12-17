@@ -91,6 +91,7 @@ mod secretstores;
 use pyo_sigstore as sigstore;
 mod sites;
 mod snapshot;
+mod social;
 mod source_uploads;
 mod storage;
 mod tailscale;

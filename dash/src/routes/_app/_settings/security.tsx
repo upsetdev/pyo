@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { GoogleSignInSection } from "~/components/pyo/GoogleSignInSettings";
 import { useHosted } from "~/components/pyo/Managed";
 import {
   ClockCounterClockwiseIcon,
@@ -148,6 +149,7 @@ function SecuritySettingsSection() {
         </Group>
         <Footnotes items={note} />
       </Section>
+      <GoogleSignInSection />
       <AdminSignIn />
       <Section label="Audit log" icon={ListMagnifyingGlassIcon}>
         <Group>

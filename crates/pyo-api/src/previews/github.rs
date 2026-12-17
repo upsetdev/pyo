@@ -22,11 +22,13 @@ const NEEDED: [(&str, &str); 3] = [
     ("checks", "Checks: write"),
 ];
 
-/// The permissions a new app asks for (github.rs `manifest`).
+/// The permissions a new app asks for (github.rs `manifest`). Email
+/// addresses: for signing in with GitHub (social.rs).
 pub fn manifest_permissions() -> Value {
     json!({
         "contents": "read", "metadata": "read", "statuses": "write",
         "pull_requests": "write", "deployments": "write", "checks": "write",
+        "email_addresses": "read",
     })
 }
 
