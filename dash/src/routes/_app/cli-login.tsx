@@ -89,7 +89,19 @@ function CliLogin() {
             {status === "ended" ? (
               <Note title="Can't sign in the CLI">{ended}</Note>
             ) : status === "approved" ? (
-              <Note title="You're signed in">Go back to your terminal.</Note>
+              <Note title="CLI signed in">
+                {req?.name ? (
+                  <>
+                    The Pyo CLI on{" "}
+                    <span className="font-medium text-foreground">
+                      {req.name}
+                    </span>{" "}
+                    is signed in. You can close this page.
+                  </>
+                ) : (
+                  "The Pyo CLI is signed in. You can close this page."
+                )}
+              </Note>
             ) : status === "denied" ? (
               <Note title="Sign-in refused">The CLI didn't get a key.</Note>
             ) : (
