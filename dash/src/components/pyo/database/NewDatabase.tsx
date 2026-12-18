@@ -239,7 +239,10 @@ export function WhereItRuns({ draft: f }: { draft: DatabaseDraft }) {
   return (
     <div className="space-y-2">
       <WherePicker value={f.where} onChange={f.setWhere} legend />
-      {f.placementError ? <p className="text-[12px] text-muted-foreground">{f.placementError}</p> : null}
+      {/* The tag picker says what to do itself; picked servers don't. */}
+      {f.where.placement === "servers" && f.placementError ? (
+        <p className="text-[12px] text-muted-foreground">{f.placementError}</p>
+      ) : null}
     </div>
   );
 }

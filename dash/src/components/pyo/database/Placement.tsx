@@ -416,7 +416,7 @@ export function PlacementSection({ d }: { d: Database }) {
       {moving || d.move?.state === "failed" ? <MoveProgress d={d} /> : null}
       <div className="space-y-2">
         <WherePicker value={choice} onChange={setChoice} only={d.clusterId} />
-        {error ? <p className="px-1 text-[12px] text-destructive">{error}</p> : null}
+        {error && choice.placement === "servers" ? <p className="px-1 text-[12px] text-destructive">{error}</p> : null}
       </div>
       {dirty ? (
         <SaveBar

@@ -4,6 +4,7 @@ import {
   CaretDownIcon,
   CaretRightIcon,
   CheckIcon,
+  TagIcon,
   CircleNotchIcon,
   GitBranchIcon,
   GlobeHemisphereEastIcon,
@@ -1719,9 +1720,10 @@ function TagPlacement({
     );
   return (
     <div className="space-y-3">
-      <div role="group" aria-label="Tags" className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label="Tags" className="flex flex-wrap gap-2">
         {all.map((tag) => {
           const on = picked.includes(tag);
+          const n = matching([tag]).length;
           const where = [
             serverTags.includes(tag) ? "servers" : "",
             clusterTags.includes(tag) ? "cluster" : "",
@@ -1733,13 +1735,21 @@ function TagPlacement({
               key={tag}
               type="button"
               aria-pressed={on}
+              aria-label={`${tag}, ${n} ${n === 1 ? "server" : "servers"}`}
               title={`Tag on ${where}`}
               onClick={() => toggle(tag)}
-              className={`${optionClass({ selected: on, pill: true })} inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[12px] ${on ? "text-foreground" : "text-foreground/85"}`}
+              className={`${optionClass({ selected: on, pill: true })} inline-flex h-8 items-center gap-2 pl-2.5 pr-1.5 text-[13px]`}
             >
-              {tag}
-              <span className="font-sans text-[11px] text-muted-foreground">
-                {matching([tag]).length}
+              {on ? (
+                <CheckIcon size={13} weight="bold" className="shrink-0 text-primary" />
+              ) : (
+                <TagIcon size={13} className="shrink-0 text-muted-foreground" />
+              )}
+              <span className="font-mono text-[12.5px] text-foreground">{tag}</span>
+              <span
+                className={`min-w-5 rounded-full px-1.5 text-center text-[11.5px] font-medium tabular-nums leading-5 ${on ? "bg-primary/15 text-primary" : "bg-foreground/[0.06] text-muted-foreground"}`}
+              >
+                {n}
               </span>
             </button>
           );
