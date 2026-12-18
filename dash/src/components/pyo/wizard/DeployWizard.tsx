@@ -1153,7 +1153,7 @@ function Configure({
             <Block
               id="placement"
               icon={<MapPinIcon size={15} />}
-              title="Where it runs"
+              title="Placement"
               description={runsOn ? `Runs ${runsOn.startsWith("anywhere") ? runsOn : `on ${runsOn}`}` : "Pick where it runs"}
               error={badPlace}
               open={placing || badPlace || !runsOn}

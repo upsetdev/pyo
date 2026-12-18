@@ -187,7 +187,7 @@ function Resources({ app }: { app: Application }) {
 
   return (
     <div className="space-y-7">
-      <Panel title="Servers">
+      <Panel title="Placement">
         <ServersPicker
           only={only}
           onOnly={setOnly}
@@ -331,7 +331,7 @@ function ServersPicker({
     `${optionClass({ selected: on })} flex items-center gap-3 px-3.5 py-2.5 focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/20 ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`;
   return (
     <div className="space-y-3 p-4">
-      <div role="radiogroup" aria-label="Where it runs" className="space-y-2">
+      <div role="radiogroup" aria-label="Placement" className="space-y-2">
         <label className={row(!only, false)}>
           <input
             type="radio"

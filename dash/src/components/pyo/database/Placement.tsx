@@ -412,7 +412,7 @@ export function PlacementSection({ d }: { d: Database }) {
   };
 
   return (
-    <Section label="Where it runs" icon={HardDrivesIcon}>
+    <Section label="Placement" icon={HardDrivesIcon}>
       {moving || d.move?.state === "failed" ? <MoveProgress d={d} /> : null}
       <div className="space-y-2">
         <WherePicker value={choice} onChange={setChoice} only={d.clusterId} />

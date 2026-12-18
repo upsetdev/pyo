@@ -566,7 +566,7 @@ export function GeneralFields({
   part?: "all" | "name" | "placement";
   /** Only this cluster's places and servers (something already on it, like a database). */
   only?: string;
-  /** "Where it runs" shown beside the ways to place it. */
+  /** "Placement" shown beside the ways to place it. */
   legend?: boolean;
 }) {
   const s = usePyo();
@@ -649,7 +649,7 @@ export function GeneralFields({
       <fieldset>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <legend className={`text-[12px] font-medium text-muted-foreground ${legend ? "" : "sr-only"}`}>
-            Where it runs
+            Placement
           </legend>
           {clusters.length ? (
             <Segmented
