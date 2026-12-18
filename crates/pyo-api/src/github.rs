@@ -470,7 +470,7 @@ async fn link_authorized(
         })?;
     let account = inst["account"]["login"].as_str().unwrap_or("").to_owned();
     let mut tx = s.db.begin().await?;
-    require_role(&mut tx, &user, &team_id, Role::Admin).await?;
+    require_role(&mut tx, user, &team_id, Role::Admin).await?;
     if !link_installation(
         &mut tx,
         id,

@@ -639,8 +639,6 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
         "securitySettings": security_settings,
         "email": email.map(|e| if user.is_admin { e.public() } else { json!({ "fromEmail": e.from_email }) }),
         "github": github.map(|g| g.public()),
-        // Signing in with Google (social.rs): the installation's admin only.
-        "googleSignIn": google.map(|g| g.public()),
         "githubInstallations": github_installations,
         "gitConnections": git_connections,
         "deployHooks": deploy_hooks,
@@ -668,6 +666,8 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
     snapshot["deletingServices"] = json!(deleting_services);
     // Where admins may sign in from: the installation's admin only.
     snapshot["adminSignIn"] = admin_sign_in;
+    // Signing in with Google (social.rs): the installation's admin only.
+    snapshot["googleSignIn"] = json!(google.map(|g| g.public()));
     Ok(snapshot)
 }
 

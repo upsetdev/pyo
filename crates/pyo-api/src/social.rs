@@ -363,10 +363,9 @@ pub(crate) async fn finish(
     state: Option<String>,
 ) -> Response {
     let p = pending(&jar);
-    let jar = match jar.remove(COOKIE, s.config.cookie_secure) {
-        Ok(j) => j,
-        Err(_) => CookieJar::default(),
-    };
+    let jar = jar
+        .remove(COOKIE, s.config.cookie_secure)
+        .unwrap_or_default();
     let Some(p) = p.filter(|p| p.provider == provider.as_str() && Some(&p.state) == state.as_ref())
     else {
         return fail(jar, "expired");
@@ -571,7 +570,7 @@ async fn account_for(
         return Ok(Account::Existing(u));
     }
     let invite = match invite {
-        Some(t) => crate::auth::find_invite(&mut **tx, t).await?,
+        Some(t) => crate::auth::find_invite(tx, t).await?,
         None => None,
     };
     let invite = match invite {
@@ -608,7 +607,7 @@ async fn account_for(
     link(user.id.clone()).execute(&mut **tx).await?;
     let invited = invite.is_some();
     match &invite {
-        Some(i) => crate::auth::accept_invite(&mut **tx, i, &user.id).await?,
+        Some(i) => crate::auth::accept_invite(tx, i, &user.id).await?,
         None => crate::auth::create_own_team(tx, &user).await?,
     }
     Ok(Account::Created(user, invited))
@@ -943,7 +942,7 @@ mod tests {
             .await
             .unwrap();
         let member = new_id("mem");
-        sqlx::query("INSERT INTO pyo.members (id, team_id, email, role, status) VALUES ($1, $2, $3, 'member', 'invited')")
+        sqlx::query("INSERT INTO pyo.members (id, team_id, email, role, status) VALUES ($1, $2, $3, 'developer', 'invited')")
             .bind(&member)
             .bind(&team)
             .bind(format!("{tag}-inv@social.test"))
@@ -952,7 +951,7 @@ mod tests {
             .unwrap();
         let token = {
             let mut tx = pool.begin().await.unwrap();
-            let t = crate::auth::new_invite(&mut *tx, &member).await.unwrap();
+            let t = crate::auth::new_invite(&mut tx, &member).await.unwrap();
             tx.commit().await.unwrap();
             t
         };

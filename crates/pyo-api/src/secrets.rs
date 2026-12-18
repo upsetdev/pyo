@@ -146,8 +146,8 @@ mod tests {
             ),
             (
                 "ops.rs",
-                3,
-                "Pyo's own backup bucket, its SMTP password, and an invite's link in the email retry job",
+                4,
+                "Pyo's own backup bucket, its SMTP password, an invite's link in the email retry job, and the installation's Google sign-in client secret",
             ),
         ];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
