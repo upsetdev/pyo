@@ -21,6 +21,17 @@ import {
 import { Button, ButtonLink } from "~/components/ui/Button";
 import { Field, Input, Select, Stepper, Switch } from "~/components/ui/Field";
 import { Callout, Page, PageHeader, Panel } from "~/components/ui/Panel";
+import {
+  anywhereIn,
+  nothingToChoose,
+  placementNote,
+  ruleFields,
+  ruleOf,
+  WherePicker,
+  whereError,
+  type Where,
+} from "~/components/pyo/database/Placement";
+import { anywhere } from "~/lib/pyo/placement";
 import { DNS_LABEL } from "~/lib/pyo/format";
 import { nameConflict } from "~/lib/pyo/databaseNames";
 import { currentSlug, teamPath } from "~/lib/pyo/paths";
@@ -40,8 +51,8 @@ export const newDatabaseRoute = (engine: Database["engine"]) => ({
   component: () => <NewDatabase engine={engine} />,
 });
 
-/** The name and cluster typed so far, carried to another engine's page. */
-let carried: { name: string; clusterId: string } | null = null;
+/** The name, cluster and where it runs so far, carried to another engine's page. */
+let carried: { name: string; clusterId: string; where?: Where } | null = null;
 
 type Engine = Database["engine"];
 
@@ -80,7 +91,11 @@ function freeName(engine: Engine, team: Database[]) {
  * A new database's fields, as the form edits them. `held`: on from its
  * submit, so the database it makes doesn't read as taking its own name.
  */
-export function useDatabaseDraft(engine: Engine, init?: { name: string; clusterId: string } | null, held = false) {
+export function useDatabaseDraft(
+  engine: Engine,
+  init?: { name: string; clusterId: string; where?: Where } | null,
+  held = false,
+) {
   const s = usePyo();
   const ready = clustersIn(s).filter((c) => c.status === "connected" || c.status === "degraded");
   // Prefilled, so Create works as it opens. An untouched suggestion isn't
@@ -97,7 +112,11 @@ export function useDatabaseDraft(engine: Engine, init?: { name: string; clusterI
   const [replicas, setReplicas] = useState(2);
   const [pooler, setPooler] = useState(true);
   const [rest, setRest] = useState(false);
+  // Where it runs, as the deploy form picks it: a region (or anywhere) of a cluster, tags or servers.
+  const [where, setWhere] = useState<Where>(() => init?.where ?? anywhereIn(init?.clusterId ?? ""));
   const cluster = clusterId || ready[0]?.id || "";
+  const rule = ruleOf(where, s);
+  const placementError = whereError(where);
   const nameError = useHeld(
     name ? databaseNameError(engine, name, s.databases.filter((d) => d.teamId === s.currentTeamId)) : "Enter a name.",
     held,
@@ -106,15 +125,27 @@ export function useDatabaseDraft(engine: Engine, init?: { name: string; clusterI
   const spec = custom ? { cpu, mem, storage } : SIZE_SPECS[size];
   const sizeError = custom ? customError(engine, cpu, mem) || (storage >= 1 && storage <= 1000 ? "" : "Storage is 1 to 1000 GiB.") : "";
   const maxRead = maxReadReplicas(engine);
-  const valid = !!name && !nameError && !sizeError && !!cluster && replicasValid(engine, ha, replicas);
+  const valid = !!name && !nameError && !sizeError && !!cluster && replicasValid(engine, ha, replicas) && !placementError;
   return {
     ready,
     name,
     suggested,
     setName,
     clusterId,
-    setClusterId,
+    /** Another cluster has other servers and tags: where it runs starts over. */
+    setClusterId: (id: string) => {
+      setClusterId(id);
+      setWhere(anywhereIn(id));
+    },
     cluster,
+    /** The picker's choice, on the cluster it picked. */
+    where: { ...where, clusterId: cluster },
+    setWhere: (w: Where) => {
+      setWhere(w);
+      setClusterId(w.clusterId);
+    },
+    rule,
+    placementError,
     size,
     cpu,
     mem,
@@ -159,22 +190,23 @@ export function useDatabaseDraft(engine: Engine, init?: { name: string; clusterI
       ...(custom ? { cpuMillis: cpu, memoryMi: mem, storageGi: storage } : {}),
       ...(readReplicas ? { readReplicas: Math.min(readReplicas, maxRead) } : {}),
       ...(engine === "postgres" ? { pooler } : engine === "valkey" ? { rest } : {}),
+      ...(anywhere(rule) ? {} : ruleFields(rule)),
     }),
   };
 }
 
 export type DatabaseDraft = ReturnType<typeof useDatabaseDraft>;
 
-/** Name and cluster, side by side. */
-export function NameAndCluster({ engine, draft: f }: { engine: Engine; draft: DatabaseDraft }) {
+/** Name and cluster, side by side. `cluster` off: where it runs picks the cluster (WhereItRuns). */
+export function NameAndCluster({ engine, draft: f, cluster = true }: { engine: Engine; draft: DatabaseDraft; cluster?: boolean }) {
   return (
-    <div className="grid items-start gap-4 sm:grid-cols-2">
+    <div className={`grid items-start gap-4 ${cluster ? "sm:grid-cols-2" : ""}`}>
       <Field label="Name" error={f.nameError || undefined}>
         {(p) => (
           <Input {...p} mono value={f.name} placeholder={engine === "valkey" ? "kv" : "main"} onChange={(e) => f.setName(e.target.value.toLowerCase())} />
         )}
       </Field>
-      <Field label="Cluster">
+      {cluster ? <Field label="Cluster">
         {(p) => (
           <Select {...p} value={f.cluster} onChange={(e) => f.setClusterId(e.target.value)} disabled={!f.ready.length}>
             {f.ready.length ? (
@@ -190,7 +222,24 @@ export function NameAndCluster({ engine, draft: f }: { engine: Engine; draft: Da
             )}
           </Select>
         )}
-      </Field>
+      </Field> : null}
+    </div>
+  );
+}
+
+/**
+ * Where it runs, picked as in the deploy form: a region of a cluster (or
+ * anywhere in it), every server with a tag, or servers picked by name. It
+ * picks the cluster too. Not shown when there's nothing to choose (one
+ * cluster, one server, no tags).
+ */
+export function WhereItRuns({ draft: f }: { draft: DatabaseDraft }) {
+  const s = usePyo();
+  if (nothingToChoose(f.ready, s.servers)) return null;
+  return (
+    <div className="space-y-2">
+      <WherePicker value={f.where} onChange={f.setWhere} legend />
+      {f.placementError ? <p className="text-[12px] text-muted-foreground">{f.placementError}</p> : null}
     </div>
   );
 }
@@ -212,7 +261,23 @@ export function NoCluster() {
 /** Size (with storage when custom) and availability. */
 export function SizeAndAvailability({ engine, draft: f }: { engine: Engine; draft: DatabaseDraft }) {
   const s = usePyo();
-  const noRoom = f.cluster ? roomNote(s.servers, f.cluster, engine, f.size, f.mem) : null;
+  // Against the servers it may run on, with as many instances as it asks for.
+  const noRoom = f.cluster
+    ? anywhere(f.rule)
+      ? (roomNote(s.servers, f.cluster, engine, f.size, f.mem) ??
+        placementNote({ p: f.rule, servers: s.servers, clusterId: f.cluster, instances: instancesOf(f.ha, f.replicas), engine, size: f.size, mem: f.mem }))
+      : f.placementError
+        ? null
+        : placementNote({
+            p: f.rule,
+            servers: s.servers,
+            clusterId: f.cluster,
+            instances: instancesOf(f.ha, f.replicas),
+            engine,
+            size: f.size,
+            mem: f.mem,
+          })
+    : null;
   return (
     <>
       <SizeFields engine={engine} size={f.size} cpu={f.cpu} mem={f.mem} onChange={f.setSize} />
@@ -232,6 +297,7 @@ export function SizeAndAvailability({ engine, draft: f }: { engine: Engine; draf
 }
 
 function NewDatabase({ engine }: { engine: Engine }) {
+  const s = usePyo();
   const navigate = useNavigate();
   const admin = useTeamAdmin();
   // On from Create until the page moves on. Off again when it's refused.
@@ -288,7 +354,7 @@ function NewDatabase({ engine }: { engine: Engine }) {
                     selected={engine === x.value}
                     onSelect={() => {
                       if (x.value === engine) return;
-                      carried = { name: f.name === f.suggested ? "" : f.name, clusterId: f.clusterId };
+                      carried = { name: f.name === f.suggested ? "" : f.name, clusterId: f.clusterId, where: f.where };
                       void navigate({ href: teamPath(currentSlug(), `/${DB_SECTION[x.value]}/new`), replace: true });
                       f.fitEngine(x.value);
                     }}
@@ -296,8 +362,9 @@ function NewDatabase({ engine }: { engine: Engine }) {
                 ))}
               </Choices>
             </div>
-            <NameAndCluster engine={engine} draft={f} />
+            <NameAndCluster engine={engine} draft={f} cluster={nothingToChoose(f.ready, s.servers)} />
             {!f.ready.length ? <NoCluster /> : null}
+            <WhereItRuns draft={f} />
             <SizeAndAvailability engine={engine} draft={f} />
           </div>
           {engine === "mysql" ? null : (

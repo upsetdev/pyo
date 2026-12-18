@@ -457,7 +457,7 @@ let polling = false;
 /** Snapshots that failed in a row. After a few, the dashboard says Pyo can't be reached. */
 let failedPolls = 0;
 
-/** Keep the snapshot fresh: every second during a rollout, every 4 otherwise. */
+/** Keep the snapshot fresh: every second during a rollout or a database move, every 4 otherwise. */
 export function startSync() {
   if (polling || typeof window === "undefined") return;
   polling = true;
@@ -479,7 +479,8 @@ export function startSync() {
           set({ ...get(), unreachable: true });
       }
     }
-    const busy = get().deployments.some((d) => isActive(d.status));
+    const busy =
+      get().deployments.some((d) => isActive(d.status)) || get().databases.some((d) => d.move?.state === "moving");
     poller = setTimeout(loop, busy ? 1000 : 4000);
   };
   // The snapshot was usually just loaded (the app layout waits for it): next round after a pause.
@@ -1526,15 +1527,23 @@ export const api = {
     readReplicas?: number;
     /** Postgres: extensions turned on with it. */
     extensions?: string[];
+    /** Where its instances run; null or absent: any server. */
+    placement?: { servers: string[]; tags: string[] } | null;
+    /** Pinned to servers in this place. */
+    location?: string | null;
   }) {
     const id = newId("mdb");
     return attempt("createDatabase", { id, teamId: get().currentTeamId, ...input }).then((r) => ("error" in r ? r : { data: { ...r.data, id } }));
   },
   updateDatabase(
     id: string,
-    patch: Partial<{ size: string; instances: number; storageGi: number; version: string; pooler: boolean; rest: boolean; deletionProtection: boolean; readReplicas: number; cpuMillis: number; memoryMi: number }>,
+    patch: Partial<{ size: string; instances: number; storageGi: number; version: string; pooler: boolean; rest: boolean; deletionProtection: boolean; readReplicas: number; cpuMillis: number; memoryMi: number; placement: { servers: string[]; tags: string[] } | null; location: string | null }>,
   ) {
     return attempt<{ readReplicas?: number }>("updateDatabase", { id, ...patch });
+  },
+  /** Move its instances that run outside its placement, one at a time (owners and admins). */
+  moveDatabase(id: string) {
+    return attempt<{ moves: number }>("moveDatabase", { id });
   },
   /** A Postgres database's extensions or a KV database's modules: the whole list that's on. */
   setDatabaseExtensions(id: string, extensions: string[]) {

@@ -557,14 +557,20 @@ export function GeneralFields({
   errors,
   fixedProject = false,
   part = "all",
+  only,
+  legend = part !== "placement",
 }: StepProps & {
   fixedProject?: boolean | string;
   /** One half only, for a checkout that shows them as separate blocks. */
   part?: "all" | "name" | "placement";
+  /** Only this cluster's places and servers (something already on it, like a database). */
+  only?: string;
+  /** "Where it runs" shown beside the ways to place it. */
+  legend?: boolean;
 }) {
   const s = usePyo();
   const projects = projectsIn(s);
-  const clusters = clustersIn(s);
+  const clusters = clustersIn(s).filter((c) => !only || c.id === only);
   const project = draftProject(s, d);
   return (
     <div className="space-y-5">
@@ -641,7 +647,7 @@ export function GeneralFields({
       {part !== "name" ? (
       <fieldset>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <legend className={`text-[12px] font-medium text-muted-foreground ${part === "placement" ? "sr-only" : ""}`}>
+          <legend className={`text-[12px] font-medium text-muted-foreground ${legend ? "" : "sr-only"}`}>
             Where it runs
           </legend>
           {clusters.length ? (
@@ -667,9 +673,9 @@ export function GeneralFields({
           ) : null}
         </div>
         {clusters.length && d.placement === "tags" ? (
-          <TagPlacement d={d} set={set} />
+          <TagPlacement d={d} set={set} only={only} />
         ) : clusters.length && d.placement === "servers" ? (
-          <ServerPlacement d={d} set={set} />
+          <ServerPlacement d={d} set={set} only={only} />
         ) : clusters.length ? (
           <div
             role="radiogroup"
@@ -1653,12 +1659,14 @@ function ServerLine({ n }: { n: ClusterServer }) {
 function TagPlacement({
   d,
   set,
+  only,
 }: {
   d: DeployDraft;
   set: (patch: Partial<DeployDraft>) => void;
+  only?: string;
 }) {
   const s = usePyo();
-  const clusters = clustersIn(s).filter(usableCluster);
+  const clusters = clustersIn(s).filter((c) => usableCluster(c) && (!only || c.id === only));
   const nodes = s.servers.filter((n) =>
     clusters.some((c) => c.id === n.clusterId),
   );
@@ -1783,12 +1791,14 @@ function TagPlacement({
 function ServerPlacement({
   d,
   set,
+  only,
 }: {
   d: DeployDraft;
   set: (patch: Partial<DeployDraft>) => void;
+  only?: string;
 }) {
   const s = usePyo();
-  const clusters = clustersIn(s).filter(usableCluster);
+  const clusters = clustersIn(s).filter((c) => usableCluster(c) && (!only || c.id === only));
   const toggle = (n: ClusterServer) => {
     const same = n.clusterId === d.clusterId;
     const picked = same ? d.serverNames : [];

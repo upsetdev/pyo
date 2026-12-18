@@ -1452,11 +1452,40 @@ export type Database = {
   createdAt: number;
   /** Its instances and the servers they run on, primary first (absent until the controller reports them). */
   members?: { name: string; role: "primary" | "replica"; ready: boolean; server: string }[];
+  /**
+   * Where its instances run, as a service's placement: the servers named and
+   * every server with a tag named (tagged now or later). Null or absent: any
+   * server of its cluster. New instances follow it; running ones move only
+   * when asked (move).
+   */
+  placement?: { servers: string[]; tags: string[] } | null;
+  /** Pinned to servers in this place ("Frankfurt, DE"), as a service can be; null or absent: no pin. */
+  location?: string | null;
+  /** Its instances moving to servers its placement picks, one at a time; null when none has. */
+  move?: DatabaseMove | null;
   connections: { serviceId: ID; variables: string[] }[];
   username: string;
   database: string | null;
   /** What a connected service gets, password masked. */
   variables: { key: string; value: string }[];
+};
+
+/** Instances of a database moving to the servers its placement picks, one after another. */
+export type DatabaseMove = {
+  /** "moving" until every step is done, then "done"; "failed" stops at the step that failed. */
+  state: "moving" | "done" | "failed";
+  /** In the order they run: read replicas and replicas first, the primary last. */
+  steps: {
+    member: string;
+    role: "primary" | "replica" | "read";
+    from: string;
+    to: string;
+    state: "waiting" | "moving" | "done" | "failed";
+  }[];
+  startedAt: Timestamp;
+  finishedAt?: Timestamp | null;
+  /** Why it failed. */
+  message?: string;
 };
 
 /** An import into a database: from a URL or an uploaded dump. */

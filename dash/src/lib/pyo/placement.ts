@@ -83,3 +83,91 @@ export function placementProblem(
   });
   return fits ? null : "None of these servers has room for it.";
 }
+
+// ── Databases ──────────────────────────────────────────────────────────────
+// A database's instances follow the same rule, and like a service it can
+// be pinned to a place (a region) instead. Instances already running stay
+// where they are when the rule or a server's tags change: they move only
+// when asked, one at a time (planMoves).
+
+/** A placement, or a place its servers are in ("Frankfurt, DE"). */
+export type Rule = Placement & { location?: string | null };
+
+type Placeable = Pick<ClusterServer, "name" | "tags" | "location">;
+
+/** Any server of its cluster will do. */
+export const anywhere = (r: Rule) => isAny(r) && !r.location;
+
+/** It may run on this server: in its place, and picked (or no servers or tags picked). */
+export const ruleTakes = (r: Rule, n: Placeable) => (!r.location || n.location === r.location) && takes(r, n);
+
+/** The servers of a cluster a rule picks (anywhere: all of them), leaving ones aside. */
+export function matching<S extends Placeable & Pick<ClusterServer, "clusterId" | "removal">>(
+  r: Rule,
+  servers: S[],
+  clusterId: string,
+): S[] {
+  return servers.filter((n) => n.clusterId === clusterId && !n.removal && ruleTakes(r, n));
+}
+
+/** A server a database instance can start on now. */
+export const runsDatabases = (n: ClusterServer) =>
+  n.status === "ready" && n.schedulable && !n.maintenance && !n.builder && !n.gpuDedicated;
+
+/** The instance on this server is where the placement wants it. An unknown server never is (unless any server will do). */
+export function onMatching(r: Rule, servers: ClusterServer[], clusterId: string, server: string) {
+  if (anywhere(r)) return true;
+  const n = servers.find((x) => x.clusterId === clusterId && x.name === server);
+  return !!n && !n.removal && ruleTakes(r, n);
+}
+
+const list = (xs: string[]) =>
+  xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+
+/** "Any server", "Servers in Frankfurt, DE", "Servers tagged db", "fra-2 and nyc-2", in words. */
+export function placementLabel(p: Rule, inSentence = false): string {
+  const label = anywhere(p)
+    ? "Any server"
+    : isAny(p)
+      ? `Servers in ${p.location}`
+      : !p.servers.length
+        ? `Servers tagged ${p.tags.join(" or ")}`
+        : p.tags.length
+          ? `${list(p.servers)} and servers tagged ${p.tags.join(" or ")}`
+          : list(p.servers);
+  return inSentence && !p.servers.length ? label.charAt(0).toLowerCase() + label.slice(1) : label;
+}
+
+export type PlannedMove = {
+  member: string;
+  role: "primary" | "replica" | "read";
+  from: string;
+  to: string;
+};
+
+/**
+ * The moves that put every instance on a server the placement picks: one
+ * at a time, read replicas and replicas first, the primary last. Each goes
+ * to the picked server with the fewest of its instances, so they spread.
+ * Instances already on a picked server stay.
+ */
+export function planMoves(
+  members: { name: string; role: "primary" | "replica" | "read"; server: string }[],
+  p: Rule,
+  servers: ClusterServer[],
+  clusterId: string,
+): PlannedMove[] {
+  const targets = matching(p, servers, clusterId).filter(runsDatabases);
+  if (!targets.length) return [];
+  const count = new Map(targets.map((n) => [n.name, 0]));
+  const moving = members.filter((m) => !onMatching(p, servers, clusterId, m.server));
+  for (const m of members) if (!moving.includes(m) && count.has(m.server)) count.set(m.server, (count.get(m.server) ?? 0) + 1);
+  const order = { read: 0, replica: 1, primary: 2 };
+  return [...moving]
+    .sort((a, b) => order[a.role] - order[b.role])
+    .map((m) => {
+      const to = targets.reduce((best, n) => ((count.get(n.name) ?? 0) < (count.get(best.name) ?? 0) ? n : best)).name;
+      count.set(to, (count.get(to) ?? 0) + 1);
+      return { member: m.name, role: m.role, from: m.server, to };
+    });
+}

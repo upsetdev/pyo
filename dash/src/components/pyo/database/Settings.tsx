@@ -21,13 +21,17 @@ import {
   GlobeSimpleIcon,
   HardDriveIcon,
   ShieldCheckIcon,
+  StackIcon,
   TrashIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
 import { Input, Stepper, Switch } from "~/components/ui/Field";
-import { Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
+import { Footnotes, Group, Row, SaveBar, Section } from "~/components/ui/Grouped";
+import { RoomNote } from "~/components/pyo/RoomNote";
+import { memoryOnServers, PlacementSection, placementNote, ruleOfDatabase } from "./Placement";
+import { anywhere, placementLabel } from "~/lib/pyo/placement";
 import { currentSlug, teamPath } from "~/lib/pyo/paths";
-import { DB_SECTION, api } from "~/lib/pyo/store";
+import { DB_SECTION, api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { Database } from "~/lib/pyo/types";
 import { useDatabase } from "./DatabaseLayout";
@@ -39,6 +43,7 @@ export function DatabaseSettings() {
 
 function Settings({ d }: { d: Database }) {
   const navigate = useNavigate();
+  const s = usePyo();
   const [size, setSize] = useState<string>(d.size);
   const [cpu, setCpu] = useState(d.cpuMillis ?? SIZE_SPECS[d.size]?.cpu ?? 500);
   const [mem, setMem] = useState(d.memoryMi ?? SIZE_SPECS[d.size]?.mem ?? 1024);
@@ -91,6 +96,21 @@ function Settings({ d }: { d: Database }) {
           : undefined,
       });
   };
+  // More instances, or bigger ones, go where its rule says: warn when they can't.
+  const placement = ruleOfDatabase(d);
+  const grows = instances > d.instances || size !== d.size || (custom && (cpu !== d.cpuMillis || mem !== d.memoryMi));
+  const growNote = grows
+    ? placementNote({
+        p: placement,
+        servers: s.servers,
+        clusterId: d.clusterId,
+        instances,
+        engine: d.engine,
+        size,
+        mem,
+        own: memoryOnServers(d),
+      })
+    : null;
   const discard = () => {
     setSize(d.size);
     setCpu(d.cpuMillis ?? SIZE_SPECS[d.size]?.cpu ?? 500);
@@ -185,7 +205,12 @@ function Settings({ d }: { d: Database }) {
               onSave={() => void save()}
             />
           ) : null}
+          <RoomNote text={growNote} />
+          {instances > d.instances && !anywhere(placement) ? (
+            <Footnotes items={[{ icon: StackIcon, text: `New instances run on ${placementLabel(placement, true)}.` }]} />
+          ) : null}
         </Section>
+        <PlacementSection d={d} />
         {maxReadReplicas(d.engine) ? <ReadReplicas d={d} /> : null}
         <Section label="Danger zone" icon={WarningIcon} tone="danger">
           <Group>
@@ -298,6 +323,11 @@ function ReadReplicas({ d }: { d: Database }) {
           disabled={saving}
           onDiscard={() => setCount(current)}
           onSave={() => (count === 0 && current > 0 ? setConfirming(true) : void save())}
+        />
+      ) : null}
+      {count > current && !anywhere(ruleOfDatabase(d)) ? (
+        <Footnotes
+          items={[{ icon: StackIcon, text: `New read replicas run on ${placementLabel(ruleOfDatabase(d), true)}.` }]}
         />
       ) : null}
       <ConfirmDialog
