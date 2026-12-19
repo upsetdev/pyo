@@ -1142,7 +1142,6 @@ Biggest first.
 | `SECURITY.md` | Its scope names the install scripts. Add `pyo-server` and the bootstrap |
 | `docs/dev-images.md` | The two binaries in the commit's artifact, and the bootstrap's address for a development build |
 | `docs/registry-fallback.md` | Where `registries_merge` and the pre-pull live. "Servers joined before 0.52.1" stays as it is |
-| `docs/cloud-sandbox-servers.md` | Its `sandbox.sh` sections point here |
 | This file | Its status line, and "What building it settled" after each stage, as the other design docs keep |
 
 ### In pyo-docs (not edited here)
