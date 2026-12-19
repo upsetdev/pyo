@@ -1,6 +1,6 @@
 //! The agent CA's certificates (pyo-api's mTLS agent endpoint): what they
 //! hold, whatever holds the CA's key. Pyo's own CA keeps a key file;
-//! Pyo Cloud's signer keeps the key in a KMS. Both issue through here, so
+//! the hosted signer keeps the key in a KMS. Both issue through here, so
 //! an agent's certificate looks the same either way.
 //!
 //! - The CA: "Pyo agent CA", may sign certificates but not other CAs, ten

@@ -132,7 +132,7 @@ export function tailnetUrl(x: OutboundLike) {
   return x?.outbound && !x.proxied && x.tailnetName ? `https://${x.tailnetName}:${TAILNET_PORT}` : null;
 }
 
-/** On Pyo Cloud the desktop, terminal and files open only from the team's tailnet. */
+/** On a hosted Pyo the desktop, terminal and files open only from the team's tailnet. */
 export const OFF_TEAM_TAILNET = "Opens from devices on your team's tailnet.";
 
 /** The daemon answers only on the tailnet for now. */
@@ -157,7 +157,7 @@ type ReachLike = { url?: string | null; proxied?: boolean } | null | undefined;
 
 /** Why a call to a sandbox's server didn't get there. Through Pyo, it's
  * the server that didn't answer. Else the browser isn't on the tailnet:
- * Pyo Cloud's servers (HTTPS on their tailnet name) open from the team's. */
+ * a hosted Pyo's servers (HTTPS on their tailnet name) open from the team's. */
 export function offTailnet(x: ReachLike) {
   if (x?.proxied) return SERVER_OFFLINE;
   return x?.url?.startsWith("https:") ? OFF_TEAM_TAILNET : OFF_TAILNET;
@@ -307,7 +307,7 @@ type AddServerLike = { hosted: boolean; pyoTailnet: boolean; teamTailscale: bool
  * Why a sandbox server can't be added yet, or "" when it can.
  * Self-hosted, a new one joins at Pyo's own door on the tailnet
  * (`pyoTailnet`: Pyo's server is on Tailscale), and a team without its own
- * Tailscale (`teamTailscale`) uses Pyo's. On Pyo Cloud it joins the team's
+ * Tailscale (`teamTailscale`) uses Pyo's. On a hosted Pyo it joins the team's
  * own tailnet, then Pyo over HTTPS. With no Tailscale at all it joins
  * without (`joinsWithoutTailscale`), so that never blocks.
  * - "pyo": the team has Tailscale, but Pyo's own server isn't on Tailscale.
@@ -319,7 +319,7 @@ export function addServerBlock(x: AddServerLike) {
 /**
  * Whether a new sandbox server joins without Tailscale: its terminal and
  * files then go through Pyo. Pyo picks this itself each time it makes a
- * join command, by the same rule: on Pyo Cloud the team has no Tailscale,
+ * join command, by the same rule: on a hosted Pyo the team has no Tailscale,
  * self-hosted neither the team nor Pyo's own server has one.
  */
 export function joinsWithoutTailscale(x: AddServerLike) {

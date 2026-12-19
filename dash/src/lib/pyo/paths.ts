@@ -33,7 +33,7 @@ export const SETTINGS_PAGES = [
 
 /**
  * Whether someone may open the installation's settings: its admins only,
- * self-hosted and on Pyo Cloud. Everyone else gets no link, and a direct
+ * self-hosted and on a hosted Pyo. Everyone else gets no link, and a direct
  * URL opens their team.
  */
 export function opensInstallationSettings(user: { isAdmin?: boolean }) {

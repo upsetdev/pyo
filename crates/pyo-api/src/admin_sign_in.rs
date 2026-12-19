@@ -1,6 +1,6 @@
 //! Where the installation's admins may sign in from (Settings › Security).
 //!
-//! An admin has powers over the whole installation, and on Pyo Cloud its
+//! An admin has powers over the whole installation, and on a hosted Pyo its
 //! staff sign in on the same public page as everyone else. So the admin
 //! can limit where admin accounts sign in: from the tailnet, and from
 //! addresses or ranges (IPv4 and IPv6). Neither, the default: anywhere.
@@ -34,7 +34,7 @@
 //!
 //! Locked out: a sign-in link from `pyo-reset-login` on the server turns
 //! the limit off (recovery.rs). `PYO_ADMIN_SIGNIN_ANYWHERE=1` on Pyo's
-//! deployment ignores it while it's set, for Pyo Cloud, which has no
+//! deployment ignores it while it's set, for a hosted Pyo, which has no
 //! server to run that on.
 
 use std::{convert::Infallible, net::IpAddr};
@@ -554,14 +554,14 @@ mod tests {
         );
     }
 
-    /// Pyo Cloud: cloudflared, then its Gateway, both pods. The
+    /// A hosted Pyo: cloudflared, then its Gateway, both pods. The
     /// visitor is what Cloudflare's edge put last in X-Forwarded-For, the
     /// address it also sends as CF-Connecting-IP.
     #[test]
     fn behind_cloudflare_s_tunnel() {
         let s = source(
             "10.42.1.9:5000",
-            "cloud.pyo.dev",
+            "pyo.example.com",
             &[
                 ("cf-connecting-ip", "198.51.100.20"),
                 ("x-forwarded-for", "6.6.6.6, 198.51.100.20, 10.42.0.33"),

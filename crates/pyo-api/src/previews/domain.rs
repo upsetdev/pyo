@@ -267,7 +267,7 @@ pub async fn set(
                 "{d} is the preview domain of another cluster."
             )));
         }
-        // Where teams don't trust each other (Pyo Cloud): theirs only.
+        // Where teams don't trust each other (hosted): theirs only.
         if crate::verify_domains() && !crate::domainproof::proven(&team, d).await {
             return Err(ApiError::forbidden(crate::domainproof::how_to(&team, d)));
         }

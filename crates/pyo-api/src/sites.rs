@@ -13,7 +13,7 @@
 //!   complete and not removed.
 //! - The newest [`KEEP`] folders of each service stay for rollbacks; older
 //!   ones, and those of deleted services, are removed by [`sweeper`].
-//! - A Pyo with no store of its own (Pyo Cloud, [`store_on_cluster`])
+//! - A Pyo with no store of its own (hosted, [`store_on_cluster`])
 //!   keeps the files in each cluster's own store instead, which only the
 //!   cluster reaches: Pyo Storage (storage.rs, pyo-proto system.rs
 //!   `STORAGE_*`), or the old store beside `pyo-static` on a cluster whose

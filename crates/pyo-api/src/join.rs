@@ -592,8 +592,8 @@ pub const NO_AUTO_UPDATE: &str = "--no-auto-update";
 /// Which of the two a connect or refresh command carries: none on a Pyo
 /// whose agents refresh their install themselves (`self_update`,
 /// install.rs), where there's no verifier. On one that hands out no
-/// self-update role (Pyo Cloud), [`AUTO_UPDATE`] unless the team unticked
-/// it (`keep` off), then [`NO_AUTO_UPDATE`].
+/// self-update role (PYO_AGENT_SELF_UPDATE=false), [`AUTO_UPDATE`] unless
+/// the team unticked it (`keep` off), then [`NO_AUTO_UPDATE`].
 ///
 /// Pyo always renders the ticked one. The choice is never kept: the
 /// dashboard's checkbox swaps the flag in the command it shows, so what
@@ -612,8 +612,8 @@ pub fn auto_update_flag(self_update: bool, keep: bool) -> Option<&'static str> {
 pub const INSTALL_URL: &str = "--install-url";
 
 /// What [`INSTALL_URL`] names on a Pyo whose agents reach it at another
-/// address (`PYO_AGENT_ENDPOINT`, [`crate::agent_tls::endpoint`]): Pyo
-/// Cloud's agent address takes only the agents' own requests, never
+/// address (`PYO_AGENT_ENDPOINT`, [`crate::agent_tls::endpoint`]): a hosted
+/// Pyo's agent address takes only the agents' own requests, never
 /// `/install/`. Pyo's public API address (`PYO_PUBLIC_API_URL`), else its
 /// dashboard's. None on any other Pyo, where the agent's address serves
 /// both (a refresh reads it from the agent's Secret).
@@ -1988,7 +1988,7 @@ mod tests {
     }
 
     /// The verifier's flag: on a Pyo that hands out no self-update role
-    /// (Pyo Cloud) the commands carry `--auto-update`, or
+    /// (PYO_AGENT_SELF_UPDATE=false) the commands carry `--auto-update`, or
     /// `--no-auto-update` when the team unticked it. On any other, neither.
     #[test]
     fn commands_carry_the_auto_update_flag_only_without_self_update() {
@@ -2051,15 +2051,15 @@ mod tests {
         );
     }
 
-    /// A Pyo whose agents reach it at an address only they may use (Pyo
-    /// Cloud's agent address) names its public one for installs: the
+    /// A Pyo whose agents reach it at an address only they may use (a
+    /// hosted Pyo's agent address) names its public one for installs: the
     /// refresh, which otherwise takes the agent's, and the connect, whose
     /// --api it is, so the server keeps it. Any other Pyo: as before.
     #[test]
     fn hosted_commands_name_the_install_address() {
         let agent = "https://agent.cloud.example";
         let public = Some("https://cloud.example");
-        // Pyo Cloud: PYO_PUBLIC_API_URL, else the dashboard's address.
+        // A hosted Pyo: PYO_PUBLIC_API_URL, else the dashboard's address.
         assert_eq!(
             pick_install_url(agent, Some(" https://cloud.example/ "), Some("https://pyo.tail1.ts.net")).as_deref(),
             public
@@ -4149,7 +4149,7 @@ uninstall
     /// verifier ([`INSTALL_STEPS`]). The agent already here reaches Pyo at
     /// `agent` (its Secret's PYO_API_URL), with the token ab12. Pyo answers
     /// at every address but https://agent.cloud.example, which takes only
-    /// the agents' own requests (Pyo Cloud's Cloudflare rule) and answers
+    /// the agents' own requests (a hosted Pyo's Cloudflare rule) and answers
     /// 403. What it printed. `h.log()` has what k3s and curl were asked.
     fn connect_run(h: &VerifyHost, pins: Option<[&str; 3]>, args: &str, agent: &str) -> (i32, String, String) {
         let script = match pins {
@@ -4250,7 +4250,7 @@ echo "agent at $API, installs from $INSTALL_URL"
         "k3s kubectl -n pyo-system get secret pyo-agent -o jsonpath={.data.PYO_AGENT_TOKEN}",
     ];
 
-    /// Pyo Cloud's refresh command: the manifest and the verifier from Pyo's
+    /// A hosted Pyo's refresh command: the manifest and the verifier from Pyo's
     /// public address, while the agent keeps its own (only read here, the
     /// manifest Pyo hands out names it). Later runs without the flag (a
     /// command copied before it) find the address kept.
@@ -4326,7 +4326,7 @@ echo "agent at $API, installs from $INSTALL_URL"
         assert_eq!(err, "Pyo at https://agent.cloud.example answered 403 for the agent manifest.\n");
     }
 
-    /// The first connect: everything from --api, as before. Pyo Cloud's
+    /// The first connect: everything from --api, as before. A hosted Pyo's
     /// command also names it as the install address, which is kept. One
     /// without it (self-hosted) drops a kept one: one address serves both.
     #[test]

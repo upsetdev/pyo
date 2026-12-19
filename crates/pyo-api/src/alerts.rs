@@ -19,8 +19,8 @@
 //! Slack only to their own webhook hosts, Telegram only to its API. A
 //! webhook takes https, or plain http to a private network address (a LAN,
 //! the tailnet) where the installation allows private networks, as for a
-//! team's registry or bucket. A hosted Pyo (Pyo Cloud: one Pyo for many
-//! teams, outside their clusters) never sends to private networks, even if
+//! team's registry or bucket. A hosted Pyo (one Pyo for many teams,
+//! outside their clusters) never sends to private networks, even if
 //! its settings forget to turn them off: they'd be its own.
 //!
 //! One alert per subject (`key`) per [`WINDOW_SECS`]. A server that flaps

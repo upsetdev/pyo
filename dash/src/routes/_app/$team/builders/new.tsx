@@ -143,7 +143,7 @@ function BuilderForm({ hosted }: { hosted: boolean }) {
   const joined =
     !!draft?.clusterId &&
     serversOf(s, draft.clusterId).some((n) => n.name === draft.server);
-  // A new server: on Pyo Cloud, only when the team's plan covers one more.
+  // A new server: on a hosted Pyo, only when the team's plan covers one more.
   const gate = useAddServerGate();
   const live = useLiveCommand(
     `${name}|${joinTarget}|${node}`,

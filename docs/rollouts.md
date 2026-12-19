@@ -21,10 +21,10 @@ its health check decides when a replica is ready.
 
 | Part | Who it affects | Where it runs |
 |---|---|---|
-| Start period | every service with a health check (HTTP, TCP or command), on its next deploy | pyo-agent, self-hosted and Pyo Cloud |
-| 5 second check timeout | the same services | pyo-agent, self-hosted and Pyo Cloud |
+| Start period | every service with a health check (HTTP, TCP or command), on its next deploy | pyo-agent, self-hosted and hosted |
+| 5 second check timeout | the same services | pyo-agent, self-hosted and hosted |
 | "Time to start" field | the health check form in the dashboard | dashboard |
-| All replicas at once | deploys of a running service with 2 or more replicas, no GPU and no ReadWriteOnce volume | pyo-agent, self-hosted and Pyo Cloud |
+| All replicas at once | deploys of a running service with 2 or more replicas, no GPU and no ReadWriteOnce volume | pyo-agent, self-hosted and hosted |
 
 For the health check changes, services with no health check, cron jobs
 and static sites served by pyo-static don't change.

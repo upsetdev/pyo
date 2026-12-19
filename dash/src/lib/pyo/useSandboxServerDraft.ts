@@ -11,7 +11,7 @@ export type SandboxServerDraft = DraftServer;
 
 /**
  * The server once it joined with `j`'s command, or undefined while it
- * hasn't. On Pyo Cloud a server can be joined already (Reset access), so a
+ * hasn't. On a hosted Pyo a server can be joined already (Reset access), so a
  * join counts once Pyo saw it waiting, or it joined again since.
  */
 export function useJoined(j: Joining | null, again: boolean) {

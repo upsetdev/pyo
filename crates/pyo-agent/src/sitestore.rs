@@ -1,5 +1,5 @@
 //! The cluster's own store for its static sites' files (pyo-proto system.rs
-//! `STATIC_STORE_*`), on a Pyo with no store of its own (Pyo Cloud):
+//! `STATIC_STORE_*`), on a Pyo with no store of its own (hosted):
 //! Garage, in Pyo Static's bundle.
 //!
 //! - Its secrets and keys are made here and never leave the cluster. The

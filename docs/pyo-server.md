@@ -49,7 +49,7 @@ Everything else in this document is a proposal. [Changes from the starting propo
 ### Non-goals
 
 - No change to what ends up on the machine: the same files, units, timers, firewall rules, packages and k3s settings. Section 2 is the list.
-- No new automatic updates on customers' servers. On Pyo Cloud only the verifier (`pyo-verify`) acts by itself, and that stays so. `RELEASING.md` "Automatic updates on Pyo Cloud" says Pyo has no switch that makes the verifier run, and not to add one.
+- No new automatic updates on customers' servers. On a Pyo without the self-update role only the verifier (`pyo-verify`) acts by itself, and that stays so. `RELEASING.md` "Automatic updates without the self-update role" says Pyo has no switch that makes the verifier run, and not to add one.
 - `pyo-verify` is not merged into `pyo-server`. See [open question 6](#12-open-questions).
 - `pyo` and `deploy/cli.sh` are not changed.
 - The development scripts (`scripts/pyo-up.sh`, `scripts/setup-host.sh`, `scripts/join-node.sh`) are not replaced in stages 1 to 4. See [open question 7](#12-open-questions).
@@ -234,7 +234,7 @@ Copied without markers:
 |---|---|
 | `--api URL` | Where the agent reaches Pyo |
 | `--token T` | The connect token. Hex. One hour, one agent (`install.rs` `new_connect_token`, `CONNECT_TOKEN_HOURS`) |
-| `--install-url URL` | Where the server gets the agent's manifest and the gateway's CRDs when that differs from `--api` (Pyo Cloud). Kept in `/etc/pyo/install-url` |
+| `--install-url URL` | Where the server gets the agent's manifest and the gateway's CRDs when that differs from `--api` (a hosted Pyo). Kept in `/etc/pyo/install-url` |
 | `--tailscale-key K` | Joins the tailnet first. Also `TS_AUTHKEY` |
 | `--registry HOST:PORT`, `--registry-token T` | Pyo's registry door and the cluster's pull login. The token is hex |
 | `--local-registry` | A registry in this cluster instead |
@@ -298,7 +298,7 @@ Copied without markers:
 
 **Written on the machine.** Everything `install.sh` writes for k3s, plus `/etc/pyo/auto-update`, `/etc/pyo/install-url`, `/usr/local/bin/pyo-verify` with the verifier's own units and config, the package repository files above, and the ufw rules.
 
-**Update.** The same script without `--api` and `--token` (`refresh_command`). Pyo shows it under **Refresh this cluster**. On Pyo Cloud it carries `--install-url` and `--auto-update` or `--no-auto-update` (`auto_update_flag`). The dashboard swaps the flag in the text when the checkbox changes (`dash/src/components/pyo/AgentInstall.tsx`).
+**Update.** The same script without `--api` and `--token` (`refresh_command`). Pyo shows it under **Refresh this cluster**. On a Pyo without the self-update role it carries `--install-url` and `--auto-update` or `--no-auto-update` (`auto_update_flag`). The dashboard swaps the flag in the text when the checkbox changes (`dash/src/components/pyo/AgentInstall.tsx`).
 
 **Uninstall (`uninstall`)**
 
@@ -746,9 +746,9 @@ Who runs it:
 |---|---|---|
 | The machine Pyo runs on | The `pyo-tailnet` timer, every minute, as today. After an update from the dashboard, `pyo-server host tick` sees that Pyo's release is newer than its own and runs `update` | Today the timer takes the new host scripts from Pyo on `127.0.0.1`. After this change it takes a binary from GitHub. See [risk 6](#10-risks) and [open question 4](#12-open-questions) |
 | A cluster's first server, self-hosted | An admin, with the command under **Refresh this cluster**. It becomes the bootstrap line with `connect` and no token, which also works on a server that has no `pyo-server` yet. `sudo pyo-server update` does the same on one that has | The agent still brings its own roles up to date by itself, where it has the self-update role |
-| A cluster's first server, Pyo Cloud | The team, with the same command. Or the verifier by itself, which this design does not change | Pyo Cloud names a release and nothing more. `pyo-server` takes only a release the workflow signed and never an older one. It adds no timer on a team's server |
+| A cluster's first server, hosted | The team, with the same command. Or the verifier by itself, which this design does not change | A hosted Pyo names a release and nothing more. `pyo-server` takes only a release the workflow signed and never an older one. It adds no timer on a team's server |
 | A joined server | Nobody. As today | See [open question 8](#12-open-questions) |
-| A sandbox server | An admin, with `sudo pyo-server update` | Not confirmed: whether `/install/version` answers at the address a sandbox server keeps (`pyoUrl`, which on Pyo Cloud is `PYO_AGENT_API_URL`). If not, `update` needs `--version`, or the dashboard shows it with the release filled in |
+| A sandbox server | An admin, with `sudo pyo-server update` | Not confirmed: whether `/install/version` answers at the address a sandbox server keeps (`pyoUrl`, which on a hosted Pyo is `PYO_AGENT_API_URL`). If not, `update` needs `--version`, or the dashboard shows it with the release filled in |
 
 The verifier's soak (a release must be 24 hours old) and its hold switches stay the verifier's. `pyo-server update` is run by a person or, on Pyo's own machine, follows an update an admin started.
 
@@ -790,7 +790,7 @@ pyos1_<payload>.<check>
 |---|---|---|---|---|---|
 | `pyoUrl` | yes | | | | `--pyo-url` |
 | `api` | | | yes | | `--api` |
-| `installUrl` | | | Pyo Cloud | | `--install-url` |
+| `installUrl` | | | hosted | | `--install-url` |
 | `serverId` | yes | | | | `--server` (sandbox) |
 | `name` | yes | yes | | | `--name` |
 | `code` | yes | | | | `--code` |
@@ -955,7 +955,7 @@ A server set up with Pyo 0.4.1 or earlier and never by `install.sh` since has no
 | `crates/pyo-api/src/join.rs` | `serve_server` at `/install/server.sh`, with this Pyo's release written on the `pyo:release-version` line as it is served. Command builders that write a token |
 | pyo-web | Serves `server.sh` at `/server.sh` and `/v/<version>/server.sh`. It already serves only what `release.json`'s `scripts` lists |
 
-**The order for Pyo Cloud** is the one `RELEASING.md` gives for the verifier: publish the release and wait until pyo.dev serves `https://pyo.dev/v/<version>/server.sh`, then deploy Pyo Cloud at that release. Its commands name that address.
+**The order for a hosted Pyo** is the one for the verifier: publish the release and wait until pyo.dev serves `https://pyo.dev/v/<version>/server.sh`, then deploy the hosted Pyo at that release. Its commands name that address.
 
 ### 6.7 What a user does at the release
 
@@ -967,16 +967,16 @@ Nothing, in every stage.
 
 ## 7. The four contexts
 
-| | Self-hosted | Pyo Cloud |
+| | Self-hosted | Hosted |
 |---|---|---|
 | **Team** | `connect`, `join`, `tailnet`, `sandbox`, `update`, `status`, `uninstall`. A team's owner or admin gets a connect or join token (`Op::CreateCluster` and `Op::JoinServer` need `Role::Admin`). A sandbox token needs the team's manage right (`sandbox::require` with `Need::Manage`). The bootstrap comes from Pyo itself when the machine can reach it, else from pyo.dev | The same commands. `connect` carries `installUrl`, and the command shows `--auto-update` or `--no-auto-update`, swapped by the dashboard's checkbox. The bootstrap comes from pyo.dev (`PYO_SCRIPTS_URL=https://pyo.dev`, `RELEASING.md`), always stamped. `pyo-server` adds no timer. The verifier is unchanged |
-| **Installation-wide** | `install`, `reset-login` and the host timers, on the machine Pyo runs on. Whoever has root there. "This machine" needs no token typed: `pyo-server host connect` gets it from Pyo on `127.0.0.1` with the bootstrap key, as `connect-this-machine.sh` does. The installation's own sandbox servers (no team): only the installation's admin gets the token (`require_install_admin`) | None. `install` does not exist there for teams, and "This machine" is refused (`ops.rs`, "Connect one of your own servers. Pyo doesn't run on them here."). There are no installation-wide sandbox servers. Pyo Cloud's own control plane is not covered here. `docs/registry-fallback.md` says `install.sh` and `connect.sh` run on its servers |
+| **Installation-wide** | `install`, `reset-login` and the host timers, on the machine Pyo runs on. Whoever has root there. "This machine" needs no token typed: `pyo-server host connect` gets it from Pyo on `127.0.0.1` with the bootstrap key, as `connect-this-machine.sh` does. The installation's own sandbox servers (no team): only the installation's admin gets the token (`require_install_admin`) | None. `install` does not exist there for teams, and "This machine" is refused (`ops.rs`, "Connect one of your own servers. Pyo doesn't run on them here."). There are no installation-wide sandbox servers. A hosted Pyo's own control plane is not covered here. `docs/registry-fallback.md` says `install.sh` and `connect.sh` run on its servers |
 
-What differs between self-hosted and Pyo Cloud, in one place:
+What differs between self-hosted and hosted installs, in one place:
 
-| | Self-hosted | Pyo Cloud |
+| | Self-hosted | Hosted |
 |---|---|---|
-| Who can make `pyo-server` do something later | An admin on the machine. On Pyo's own machine also the host timer | Only the team, on its server. Pyo Cloud names a release at `/install/version` and nothing else |
+| Who can make `pyo-server` do something later | An admin on the machine. On Pyo's own machine also the host timer | Only the team, on its server. A hosted Pyo names a release at `/install/version` and nothing else |
 | Where the agent's roles come from after the first connect | The agent itself, with the self-update role | `pyo-server connect` or `update` run by the team, or the verifier |
 | Tailscale for a sandbox server | The team's, or Pyo's own, or none | The team's, or none |
 | The token's Tailscale key | From the cluster's own tailnet or Pyo's | From the team's holder cluster (`team_holder`) |
@@ -1025,9 +1025,9 @@ Starts once `--no-tailscale` is merged, script and API.
 | | |
 |---|---|
 | **Scope** | `cmd/connect.rs`: every row of 2.4, with the lock, the refresh, the install address, the web ports, the foreign operators, the gateway's CRDs, the local registry and the agent's apply. `tailnet` with its roll-back. `uninstall` for a cluster, with `KUBECONFIG`. The verifier's setup and removal, with its sum taken from the signed `release.json` instead of the `pyo:verify-pin` lines. `pyo-server boot` and the new `boot.sh`. Token forms of `connect_command`, `refresh_command`, `tailnet_only_command`, `tailnet_move_command` |
-| **Tests** | The connect tests in `join.rs`, which are most of its 75, against Rust. A CI job: `connect` against a Pyo on the runner, then `connect` again as a refresh, then `uninstall`. Throwaway machines: with Tailscale, on Pyo Cloud's staging with `--auto-update`, a machine with nginx on 80 and 443, a k3s with its own cert-manager, the tailnet move, a Hetzner server of each role |
+| **Tests** | The connect tests in `join.rs`, which are most of its 75, against Rust. A CI job: `connect` against a Pyo on the runner, then `connect` again as a refresh, then `uninstall`. Throwaway machines: with Tailscale, on a hosted staging Pyo with `--auto-update`, a machine with nginx on 80 and 443, a k3s with its own cert-manager, the tailnet move, a Hetzner server of each role |
 | **Estimate** | The connect itself, 2.5 to 3. The uninstall, 1.5. The verifier's setup and the lock with `pyo-verify`, 1. Hetzner, 1. Tests and machines, 1.5 to 2 |
-| **Rests on** | `connect.sh` is the script with the most cases and the most tests. Its uninstall is about 300 lines of `kubectl`. It runs on Pyo Cloud's customers' servers, so the release candidate has to cover the verifier |
+| **Rests on** | `connect.sh` is the script with the most cases and the most tests. Its uninstall is about 300 lines of `kubectl`. It runs on hosted teams' servers, so the release candidate has to cover the verifier |
 | **Removes** | In its second release: `connect.sh`'s body, the eight connect-only blocks and their bash tests, the unpinned Tailscale installer in `boot.sh`, the `Material` lines, the `pyo:verify-pin` lines, and with them the rule that a script without pins installs no verifier |
 
 ### Stage 4: install
@@ -1103,7 +1103,7 @@ Made for the test, with made-up names, and deleted afterwards. Each stage cuts a
 | A join with Tailscale, and a build-only server | 2 |
 | A join on Debian, Ubuntu and one RHEL-compatible system | 2 |
 | A connect with Tailscale, and one over a public address | 3 |
-| Pyo Cloud's flow on staging: `--install-url`, `--auto-update`, then the verifier's next run | 3 |
+| The hosted flow on staging: `--install-url`, `--auto-update`, then the verifier's next run | 3 |
 | A connect on a machine with nginx on 80 and 443 | 3 |
 | The tailnet move of a single-server cluster | 3 |
 | A Hetzner server of each role | 3 |
@@ -1137,12 +1137,11 @@ Biggest first.
 | File | Change |
 |---|---|
 | `README.md` | The install and uninstall lines stay. One sentence on `pyo-server`, and that `pyo` is the tool for a laptop |
-| `RELEASING.md` | The new assets, `release.json`'s `server`, the `pyo:server-pin` lines, the order for Pyo Cloud, "Install scripts on pyo.dev" with `server.sh`, "Bump k3s" without the copied pin blocks, "The server Pyo runs on" with the timers' new command |
+| `RELEASING.md` | The new assets, `release.json`'s `server`, the `pyo:server-pin` lines, the order for a hosted Pyo, "Install scripts on pyo.dev" with `server.sh`, "Bump k3s" without the copied pin blocks, "The server Pyo runs on" with the timers' new command |
 | `CONTRIBUTING.md` | The crate in the layout table, and what the host has after `pyo-up.sh` |
 | `SECURITY.md` | Its scope names the install scripts. Add `pyo-server` and the bootstrap |
 | `docs/dev-images.md` | The two binaries in the commit's artifact, and the bootstrap's address for a development build |
 | `docs/registry-fallback.md` | Where `registries_merge` and the pre-pull live. "Servers joined before 0.52.1" stays as it is |
-| `docs/cloud-sandbox-servers.md` | Its `sandbox.sh` sections point here |
 | This file | Its status line, and "What building it settled" after each stage, as the other design docs keep |
 
 ### In pyo-docs (not edited here)
@@ -1157,8 +1156,8 @@ Biggest first.
 | `content/(core)/securing-pyo.mdx` | The trust chain: the bootstrap, the signed release, what is pinned. The token and the shell history |
 | `content/(core)/system-reference.mdx` | The files, units and timers on each kind of machine, and the log |
 | `content/(core)/getting-back-in.mdx`, `admin-sign-in.mdx`, `two-factor.mdx` | `pyo-reset-login`, which stays as a name |
-| `content/(core)/cloud/getting-started.mdx`, `cloud/differences.mdx` | The connect command on Pyo Cloud, automatic updates, what Pyo Cloud can and cannot do on a team's server |
-| `content/(core)/cloud/moving-to-self-hosted.mdx` | The commands it quotes |
+| The hosted-install pages | The connect command on a hosted Pyo, automatic updates, what it can and cannot do on a team's server |
+| The page on moving to self-hosted | The commands it quotes |
 | `content/cli/index.mdx`, `content/cli/ci.mdx` | One line: `pyo` is for a laptop and CI, `pyo-server` is for a server |
 | `content/mcp/tools.mdx` | Tool texts that quote a command |
 | A new page | `pyo-server`: its commands, its output, its log, its exit codes |
@@ -1219,7 +1218,7 @@ Each has a recommended answer.
 | The four `.sh` files stay as thin wrappers for at least one release | Each script stays whole for its stage's first release, with a setting to go back, then becomes a wrapper. `install.sh` stays for good. The other three go two minor releases later | A wrapper leaves no way back if the port has a fault. `install.sh` is the public install line in the README and the docs |
 | It reuses `pyo-sandbox join` | It runs `pyo-sandbox join` and `pyo-sandbox detect` as programs | `pyo-sandbox` is built on tokio and hyper. `pyo-server` has no async runtime, as `pyo-verify` |
 | Built like `pyo-sandbox` | Built like `pyo-verify`: no HTTP client, no Kubernetes client, tools behind traits | It runs as root on other people's machines, and `pyo-verify` already has the pattern and its tests |
-| `update` on every machine | `update` by hand everywhere, and by itself only on the machine Pyo runs on | `RELEASING.md` says Pyo Cloud must have no switch that makes something run on a team's server. The verifier is the one thing that acts by itself there |
+| `update` on every machine | `update` by hand everywhere, and by itself only on the machine Pyo runs on | `RELEASING.md` says a Pyo without the self-update role must have no switch that makes something run on a team's server. The verifier is the one thing that acts by itself there |
 | 15 to 25 days in all, 3 to 5 for the sandbox stage | 30 to 39 in all, 9 to 11 for the sandbox stage | The sandbox stage also builds the crate's base, the bootstrap, the release and dev-images pipelines, the token and the first CI job. The port of the script alone is 3 to 4 days of it. `connect.sh` and `install.sh` each have an uninstall of about 300 lines, and about 430 bash checks become Rust tests |
 | Not in the proposal | Stage 3 replaces `boot.sh`'s unpinned Tailscale installer | Found while reading. It is the one place a setup script pipes an installer into a shell without a pin |
 | Not in the proposal | A log at `/var/log/pyo-server.log` and a `status` that reads the last run | The scripts throw away the output of every step that went well, so a failure seen later has no record |

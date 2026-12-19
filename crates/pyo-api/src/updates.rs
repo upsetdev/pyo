@@ -17,7 +17,7 @@
 //!   every cluster's agent is moved to the new agent image. Each step is a
 //!   row in pyo.updates that the worker moves along, so it carries on across
 //!   the very restarts it causes.
-//! - A hosted Pyo (Pyo Cloud) is updated by whoever runs it, never from
+//! - A hosted Pyo is updated by whoever runs it, never from
 //!   here. Its agents follow its version ([`hosted_agents`]): each team has
 //!   automatic agent updates (the default), or chooses when, and then
 //!   updates a cluster's agent from the cluster's page
@@ -1930,7 +1930,7 @@ mod tests {
         let own = with(true, kept.clone());
         assert!(own_server_only(&[], true));
         assert!(own_server_only(&[with(true, kept.clone())], true));
-        // Another cluster beside it, or Pyo Cloud.
+        // Another cluster beside it, or a hosted Pyo.
         assert!(!own_server_only(&[own, with(false, kept.clone())], true));
         assert!(!own_server_only(&[with(true, kept.clone())], false));
         // Its owner took the self-update role away or made it read only,
@@ -1985,7 +1985,7 @@ mod tests {
         let both = with(Some("0000000000000000".into()), &["Postgres restarts.", RECONNECT_NOTICE]);
         assert_eq!(notices(&both, true, true), ["Postgres restarts."]);
         assert_eq!(notices(&both, true, false), ["Postgres restarts.", RECONNECT_NOTICE]);
-        // Without the self-update role nothing runs it there (Pyo Cloud).
+        // Without the self-update role nothing runs it there (hosted).
         assert_eq!(notices(&both, false, true), ["Postgres restarts.", RECONNECT_NOTICE]);
         assert_eq!(
             notices(&with(Some("0000000000000000".into()), &[]), false, true),

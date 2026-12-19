@@ -1,5 +1,5 @@
-//! HTTPS on the server's tailnet name, for a server that works for Pyo
-//! Cloud (outbound.rs): the same API and pages as the plain listener, for
+//! HTTPS on the server's tailnet name, for a server that works for a
+//! hosted Pyo (outbound.rs): the same API and pages as the plain listener, for
 //! browsers and SDKs on the team's tailnet. A dashboard served over HTTPS
 //! can't call a plain HTTP address.
 //!

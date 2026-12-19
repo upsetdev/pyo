@@ -46,7 +46,7 @@ export function useNow(ms = 15_000) {
   return now;
 }
 
-/** Whether this browser reaches each Pyo Cloud sandbox server at `urls`
+/** Whether this browser reaches each hosted Pyo sandbox server at `urls`
  * (asked again every 30 seconds). Missing while it asks. */
 function useReach(urls: string[]) {
   const key = [...new Set(urls)].sort().join(" ");
@@ -69,7 +69,7 @@ function useReach(urls: string[]) {
 }
 
 /**
- * Why each sandbox's desktop can't open, or null when it can. On Pyo Cloud
+ * Why each sandbox's desktop can't open, or null when it can. On a hosted Pyo
  * it opens on its server's tailnet name, so only from devices on the team's
  * tailnet: a browser that doesn't reach the server gets that note. On a
  * server without Tailscale it never opens, and the sandbox says so itself
@@ -261,7 +261,7 @@ export function AddSandboxServer({ shown = true, suggested }: { shown?: boolean;
   // command is dead, so a new one is a click away.
   const now = useNow(joined ? 60_000 : 5_000);
 
-  // Wait for what decides the form: self-hosted or Pyo Cloud.
+  // Wait for what decides the form: self-hosted or hosted.
   if (!shown || hosted === undefined) return null;
 
   if (!canManage)

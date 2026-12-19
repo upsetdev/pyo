@@ -175,7 +175,7 @@ fn a_refresh_reads_the_agent_s_own_address_and_token() {
     go(&k, setup::Connect::default(), None).unwrap();
     assert!(k.said().contains("Updating this cluster's Pyo agent."));
     assert!(!k.tools.ran("sh "), "k3s isn't installed again");
-    // A kept install address is used, on Pyo Cloud's servers.
+    // A kept install address is used, on a hosted Pyo's servers.
     let k = Kit::new();
     machine(&k);
     k.tools.give(&["k3s"]);

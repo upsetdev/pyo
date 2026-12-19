@@ -49,7 +49,7 @@ function Registry() {
   const me = s.members.find((m) => m.teamId === s.currentTeamId && m.email === s.user.email);
   const admin = !me || me.role === "owner" || me.role === "admin";
   const [connecting, setConnecting] = useState(false);
-  // Pushing goes over the tailnet: Pyo's own, or on Pyo Cloud each cluster's.
+  // Pushing goes over the tailnet: Pyo's own, or on a hosted Pyo each cluster's.
   const hosted = useHosted();
   const canPush = !!data?.pushAddress || hosted === false || !!data?.clusterRegistries?.length;
   return (

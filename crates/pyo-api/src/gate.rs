@@ -1,5 +1,5 @@
-//! A hosted Pyo's teams whose plan is paused or has ended (Pyo Cloud
-//! Terms, sections 9 and 11): their clusters get no new commands. One
+//! A hosted Pyo's teams whose plan is paused or has ended (its Terms,
+//! sections 9 and 11): their clusters get no new commands. One
 //! check, [`Entitlements::can_command`](crate::Entitlements::can_command),
 //! asked where commands are queued (a person's or API key's request is
 //! refused with its message) and where agents take them (anything else
@@ -62,7 +62,7 @@ const FOLLOW_ONS: &[&str] = &[
 ];
 
 /// Why a team's clusters get no new commands, when the entitlement doesn't say.
-pub const STOPPED: &str = "This team's Pyo Cloud plan is paused or has ended, so its servers get no new commands. Your services keep running. Pay in Settings › Billing to resume.";
+pub const STOPPED: &str = "This team's plan is paused or has ended, so its servers get no new commands. Your services keep running. Pay in Settings › Billing to resume.";
 
 /// Whether a command of this kind still goes out while a team's plan is
 /// paused or has ended.

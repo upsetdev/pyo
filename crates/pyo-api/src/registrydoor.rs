@@ -45,7 +45,7 @@ use serde_json::json;
 
 use crate::{AppState, deploy, ids::sha256_hex};
 
-/// With in-cluster registries (Pyo Cloud), each cluster's own registry
+/// With in-cluster registries (hosted), each cluster's own registry
 /// has a door of its own (pyo-agent registrydoor.rs) with the same rules.
 /// It checks the team's tokens by their hashes, which Pyo sends each of the
 /// team's clusters whenever they change ([`sync_clusters`]): the clusters
@@ -110,9 +110,9 @@ pub(crate) async fn team_tokens(
 }
 
 /// A cluster's own registry's door by its name on the cluster's tailnet
-/// ("registry.<tailnet>.ts.net"), once the name works there. Pyo Cloud's
-/// clusters only. The name comes with the cluster's Tailscale (made by its
-/// agent, tailscale.rs): none before.
+/// ("registry.<tailnet>.ts.net"), once the name works there. A hosted
+/// Pyo's clusters only. The name comes with the cluster's Tailscale (made
+/// by its agent, tailscale.rs): none before.
 pub(crate) const CLUSTER_ADDRESS: &str = "SELECT n.name || '.' || (c.tailscale->>'suffix')
        FROM pyo.clusters c JOIN pyo.cluster_tailnet_names n ON n.cluster_id = c.id
       WHERE c.id = $1 AND NOT c.same_cluster AND n.kind = 'registry' AND n.retired_at IS NULL

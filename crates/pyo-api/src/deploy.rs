@@ -73,7 +73,7 @@ pub fn registry_push() -> String {
 }
 
 /// Every other cluster keeps the images it builds in its own registry
-/// (`PYO_CLUSTER_REGISTRY=in-cluster`, Pyo Cloud): connect.sh's
+/// (`PYO_CLUSTER_REGISTRY=in-cluster`, hosted): connect.sh's
 /// `--local-registry` sets it up, and its servers pull them from
 /// 127.0.0.1:5005 as on Pyo's own.
 pub fn in_cluster_registries() -> bool {
@@ -635,7 +635,7 @@ enum TagAt {
     /// An image of Pyo's own registry: by this API, from the registry
     /// itself ([`Registry::internal`]).
     Here { repository: String, tag: String },
-    /// Anywhere else, the cluster's own registry on Pyo Cloud included: by
+    /// Anywhere else, the cluster's own registry on a hosted Pyo included: by
     /// the agent, which reaches what the servers reach and has the team's
     /// login ([`DeploySpec::resolve_tag`]).
     Agent(TagLookup),
@@ -978,7 +978,7 @@ pub async fn create(
     // pushed first (names stay put when a team, project or service is
     // renamed). Nothing else of Pyo registry's, and nothing else on this
     // machine's own addresses.
-    // Pyo Cloud: an image the team pushed to this cluster's own registry,
+    // A hosted Pyo: an image the team pushed to this cluster's own registry,
     // by its door's tailnet name. The servers pull it from the registry
     // itself, and the door only took the team's own.
     let mut in_this_cluster = false;

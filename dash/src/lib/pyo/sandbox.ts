@@ -423,7 +423,7 @@ export const sandboxApi = {
    * hasn't joined is replaced under it: renamed, with a new code. */
   addServer: (body: { id?: string; teamId?: string; name: string; edgeDomain?: string }) =>
     request<JoinCommand>("/api/v1/sandbox-servers", { method: "POST", body }),
-  /** Pyo Cloud's add: the server joins the team's tailnet when there is
+  /** A hosted Pyo's add: the server joins the team's tailnet when there is
    * one, then Pyo over HTTPS. `id` as for `addServer`. */
   createJoinCode: (body: { id?: string; teamId: string; name: string; edgeDomain?: string }) =>
     request<JoinCommand>("/api/v1/sandbox-servers/join-codes", { method: "POST", body }),
@@ -542,7 +542,7 @@ export class DaemonError extends Error {
 
 const reach = new Map<string, { at: number; ok: Promise<boolean> }>();
 
-/** Whether this browser reaches a Pyo Cloud sandbox server at `url`
+/** Whether this browser reaches a hosted Pyo's sandbox server at `url`
  * (https://<name>:7443): a tailnet name answers only from devices on the
  * tailnet. Asked again after 30 seconds. Not for a connection through Pyo:
  * Pyo answers that one itself, whatever the server does. */

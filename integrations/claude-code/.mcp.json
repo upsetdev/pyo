@@ -2,7 +2,7 @@
   "mcpServers": {
     "pyo": {
       "type": "http",
-      "url": "${PYO_URL:-https://cloud.pyo.dev}/api/mcp"
+      "url": "${PYO_URL}/api/mcp"
     }
   }
 }

@@ -62,7 +62,7 @@ without a port whose list has a redirect of `/`.
   path. Request headers to the service too. Pyo's own and hop-by-hop
   headers can't be changed.
 - Existing domains behave exactly as today. Nothing to migrate.
-- The same on self-hosted and Pyo Cloud, and on public, tunnel and tailnet
+- The same on self-hosted and hosted installs, and on public, tunnel and tailnet
   domains.
 
 Non-goals: regex or header matches, weighted splits, redirects to another
@@ -87,7 +87,7 @@ scheme or port, sharing a hostname across teams or clusters.
   - ClientTrafficPolicy per listener section for a CDN or the tunnel
   - stale objects are removed by the service label (`remove_stale`)
 - A hostname belongs to one service in the whole installation
-  (`ops.rs:752 domains_unique`). On Cloud, a new hostname needs proof
+  (`ops.rs:752 domains_unique`). On a hosted Pyo, a new hostname needs proof
   (`domainproof.rs:365 check_claims`).
 - The WAF processor picks settings **by host** (`system.rs:540 waf_config`).
 - Analytics attribute a request to a service **by host**
@@ -278,7 +278,7 @@ ranges.
 
 ## 7. How it fits the rest
 
-- **Domain proof (Cloud).** Proof is per team and hostname already
+- **Domain proof (hosted).** Proof is per team and hostname already
   (`domainproof::token`). A path entry for a hostname the team already
   holds is not a new claim, so `check_claims` skips it. A takeover by a
   team that proves the hostname removes every entry of the old team for it,
@@ -437,7 +437,7 @@ pyo domain list        # shows paths as example.com/api
   ordering. WAF config with paths (`system.rs`), Go processor longest
   match (`waf/`). Traffic clean longest prefix (`clean.rs`).
 - **Postgres tests**: sharing within a team, refusal across teams and
-  clusters, proof skipped for a held hostname (Cloud mode), takeover
+  clusters, proof skipped for a held hostname (hosted mode), takeover
   removes all entries, hand-off on removing the primary and on deleting
   its service (DNS row moves), last entry removes the record, compose sync
   with a path, preview of a path entry.

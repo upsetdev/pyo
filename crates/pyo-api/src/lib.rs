@@ -206,7 +206,7 @@ fn unset_images(get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
 
 /// A release build refuses to start on a local build's images: clusters
 /// would be handed images they can't pull. Debug builds (`cargo run`) keep
-/// the defaults, unless Pyo is multi-tenant (Pyo Cloud): its clusters are
+/// the defaults, unless Pyo is multi-tenant (hosted): its clusters are
 /// never a laptop's, so it needs real images however it was built.
 fn check_images(
     debug: bool,
@@ -238,7 +238,7 @@ pub struct Extensions {
     /// Any of them needs [`Extensions::multi_tenant`]: Pyo won't start
     /// without it.
     pub features: Vec<String>,
-    /// One Pyo for many teams that don't trust each other (Pyo Cloud).
+    /// One Pyo for many teams that don't trust each other (hosted).
     /// Turns on what keeps them apart: each team has only its own sandbox
     /// servers, backups go to the teams' own buckets, webhooks can't reach
     /// private addresses, and admins must use two-factor. Pyo's own
@@ -257,7 +257,7 @@ pub struct Extensions {
     /// each other.
     pub verify_domains: bool,
     /// The agent CA for the mTLS agent endpoint, kept outside this process
-    /// (Pyo Cloud: its signer). Without one, Pyo keeps its own in
+    /// (hosted: its signer). Without one, Pyo keeps its own in
     /// `PYO_AGENT_CA_DIR`.
     pub agent_ca: Option<Arc<dyn AgentCa>>,
 }
@@ -455,7 +455,7 @@ pub(crate) fn features() -> &'static [String] {
     FEATURES.get().map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// Whether this Pyo is hosted (Pyo Cloud): one Pyo for many teams, outside
+/// Whether this Pyo is hosted: one Pyo for many teams, outside
 /// their clusters, that don't trust each other. A hosted build says so
 /// with [`Extensions::multi_tenant`].
 pub(crate) fn hosted() -> bool {
@@ -1043,7 +1043,7 @@ mod tests {
         assert_eq!(unset_images(|_| None).len(), 12);
     }
 
-    /// A multi-tenant Pyo (Pyo Cloud) never starts on a local build's
+    /// A multi-tenant Pyo (hosted) never starts on a local build's
     /// images, debug build or not, and says which variables are missing on
     /// one line.
     #[test]

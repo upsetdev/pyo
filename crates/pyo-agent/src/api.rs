@@ -51,7 +51,7 @@ impl PyoApi {
         Self::with_trust(url, token, None, None, None)
     }
 
-    /// With Pyo Cloud's TLS (a pinned CA and a client certificate) and its
+    /// With a hosted Pyo's TLS (a pinned CA and a client certificate) and its
     /// command signatures, when the install sets them (trust.rs).
     pub fn with_trust(
         url: &str,

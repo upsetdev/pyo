@@ -1,4 +1,4 @@
-// When an add-server form shows: always self-hosted, and on Pyo Cloud once
+// When an add-server form shows: always self-hosted, and on a hosted Pyo once
 // the API says the team's plan covers a new server.
 // bun test scripts/add-server-gate.test.ts
 import { expect, test } from "bun:test";
@@ -17,11 +17,11 @@ test("nothing shows until it's known which Pyo this is and what the API says", (
   expect(addServerGate(true, undefined, false)).toEqual({ kind: "wait" });
 });
 
-test("Pyo Cloud shows the form when the plan covers a new server", () => {
+test("A hosted Pyo shows the form when the plan covers a new server", () => {
   expect(addServerGate(true, yes, false)).toEqual({ kind: "open" });
 });
 
-test("Pyo Cloud shows the plan's reason instead of the form", () => {
+test("A hosted Pyo shows the plan's reason instead of the form", () => {
   expect(addServerGate(true, no, false)).toEqual({ kind: "refused", message: no.message });
   expect(addServerGate(true, { allowed: false, message: null }, false)).toEqual({
     kind: "refused",

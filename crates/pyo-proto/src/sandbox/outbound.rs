@@ -1,9 +1,9 @@
-//! A sandbox server that works over HTTPS (Pyo Cloud): it joins with a
+//! A sandbox server that works over HTTPS (hosted): it joins with a
 //! one-time code, holds a key of its own, and long-polls Pyo for its
-//! commands. Pyo never calls it. See docs/cloud-sandbox-servers.md.
+//! commands. Pyo never calls it.
 //!
 //! Every request after the join is signed with the server's key, the way
-//! agents sign theirs on Pyo Cloud (pyo-proto `agentauth`, the same
+//! agents sign theirs on a hosted Pyo (pyo-proto `agentauth`, the same
 //! headers). Every command comes signed by Pyo's signer under the
 //! `pyosbx1` prefix (pyo-proto `signing`, [`crate::signing`] with the
 //! `command-signing` feature): the daemon runs only the signed JSON, and

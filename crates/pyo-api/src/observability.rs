@@ -5,7 +5,7 @@
 //! per-minute totals, stored and read in totals.rs. The request explorer
 //! asks the cluster for kept requests (requests.rs). Requests Pyo stored
 //! itself before 0.5 stay readable on a self-hosted Pyo until they expire
-//! (`legacy_access_logs`); Pyo Cloud drops them.
+//! (`legacy_access_logs`); a hosted Pyo drops them.
 //!
 //! Server metrics live here too: each cluster's heartbeat carries current CPU
 //! and memory per server and per service; one sample a minute goes into
@@ -539,7 +539,7 @@ pub async fn setting(db: &PgPool) -> ApiResult<bool> {
 /// within (`ipMode` and `maxIpMode`, `queryStrings` and `maxQueryStrings`),
 /// `retention` and `small` (Pyo's server has under 3.5 GB of memory now).
 /// Everyone else only whether it's on. The rest is the installation's (on
-/// Pyo Cloud, the operator's), and the defaults and limits a team picks
+/// a hosted Pyo, the operator's), and the defaults and limits a team picks
 /// within come with each team (`analyticsMonthsLimit`,
 /// `observabilityDefaults` and `observabilityLimits` in the snapshot).
 pub async fn settings_for(db: &PgPool, admin: bool) -> ApiResult<serde_json::Value> {
@@ -702,7 +702,7 @@ impl Observability {
                     .await
                     .map_err(|e| anyhow::anyhow!("{}", e.message))?;
                 crate::retention::apply(ch, &retention).await?;
-                // Raw requests from before 0.5: Pyo Cloud drops them; a
+                // Raw requests from before 0.5: a hosted Pyo drops them; a
                 // self-hosted Pyo keeps them read only until they expire
                 // (180 days after they came in).
                 if crate::hosted() {

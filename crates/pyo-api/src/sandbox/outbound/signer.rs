@@ -1,6 +1,6 @@
-//! Who signs sandbox servers' commands (docs/cloud-sandbox-servers.md).
+//! Who signs sandbox servers' commands.
 //!
-//! - A hosted Pyo: its build's signer (Pyo Cloud's, `RemoteSigner`).
+//! - A hosted Pyo: its build's signer (`RemoteSigner`).
 //! - A self-hosted Pyo: [`Local`], a key of its own kept in
 //!   `pyo.sandbox_command_keys`, sealed with PYO_SECRET_KEY. It signs
 //!   sandbox commands only. It's never the build's command signer, so

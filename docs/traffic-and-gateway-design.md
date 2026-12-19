@@ -46,13 +46,13 @@ firewall rule never changes a filter chain.
   see them read-only: switches are disabled and no Save button shows.
   This is the role split the cluster settings already use
   (`ops.rs`, `require_role` with `Role::Admin`).
-- **Where.** Self-hosted and Pyo Cloud customer clusters work the same.
+- **Where.** Self-hosted and hosted installs work the same.
   Everything goes through the heartbeat reply and signed commands, as the
   tunnel does (`docs/cloudflare-tunnel.md` §14).
 - **Shared clusters.** Every cluster belongs to exactly one team
   (`pyo.clusters.team_id`, `cloud/mod.rs`: "clusters belong to a team").
-  No code path lets two teams' services share a cluster, on Pyo Cloud
-  either. So both settings only ever touch the owning team's websites.
+  No code path lets two teams' services share a cluster, on a hosted
+  Pyo either. So both settings only ever touch the owning team's websites.
 - **Older installs.** Both features need new admission policy rules
   (`crates/pyo-proto/src/rbac.rs`). A cluster whose install is older
   refuses the change with the existing message: "Run the command under
@@ -581,8 +581,8 @@ Envoy Gateway v1.9.3 (`ENVOY_GATEWAY_IMAGE`, `system.rs:40`), Envoy
   - Servers Pyo made at Hetzner: Pyo's firewall gets "udp 443, Web
     (HTTP/3)" (`cloud/hetzner.rs:170`, `firewall_rules`). Today it opens
     only TCP 80 and 443. Updating an existing firewall is a call to the
-    Hetzner API with the team's own token, so on Pyo Cloud it only ever
-    touches the team's own project.
+    Hetzner API with the team's own token, so on a hosted Pyo it only
+    ever touches the team's own project.
   - Other servers: Pyo can't see a provider's firewall. The dialog says
     "Open UDP port 443 to every server in your provider's firewall."
 - **After it's on**, Pyo checks each server's public IPv4 address from

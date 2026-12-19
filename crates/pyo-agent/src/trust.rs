@@ -1,4 +1,4 @@
-//! What the agent trusts, when its install says so (Pyo Cloud):
+//! What the agent trusts, when its install says so (hosted):
 //!
 //! - `PYO_AGENT_CA`: the only CA the API's agent endpoint may present (no
 //!   public CAs). The agent proves who it is with a client certificate from

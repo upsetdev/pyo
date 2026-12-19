@@ -22,7 +22,7 @@ import { seo } from "~/lib/seo";
 // (/backups, /email) and /settings opens the first. The old
 // /settings/<page> URLs redirect here.
 // Team settings stay under each team (/:team/settings).
-// Only the installation's admins open them, self-hosted and on Pyo Cloud.
+// Only the installation's admins open them, self-hosted and on a hosted Pyo.
 // Anyone else is sent to their team, before anything renders (the
 // snapshot, with the account, loads in /_app first).
 export const Route = createFileRoute("/_app/_settings")({

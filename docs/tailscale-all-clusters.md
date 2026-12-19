@@ -6,8 +6,8 @@ Design for 0.51.0. Status: proposed, for review before implementation.
 
 - Tailscale is set up once, per team, on **Integrations**. There's no other Tailscale setting.
 - Every cluster of the team, existing and future, is on that tailnet.
-- Pyo never stores a usable Tailscale credential, and Pyo Cloud least of all.
-- Self-hosted and Pyo Cloud use the same flow.
+- Pyo never stores a usable Tailscale credential, and a hosted Pyo least of all.
+- Self-hosted and hosted installs use the same flow.
 
 ## Decision: one holder cluster per team (option c)
 
@@ -23,7 +23,7 @@ This works today without agent changes. The agent's Tailscale code doesn't depen
 | Blast radius of a breached cluster | its client (can mint `tag:pyo` keys for the whole tailnet anyway) | the team's only client | **the holder only. Other clusters hold nothing.** |
 | New Tailscale scope | `oauth_keys` on the holder: a client that mints clients. Revoking it doesn't revoke its children (1) | none | **none** |
 | Revocation | N clients to find and delete | one, but in N places | **one client in one place** |
-| Exfiltration path on Cloud | a "seal it to key K" command. A compromised cloud-api can swap K (see Sealing) | same | **none: no command ever exports a credential** |
+| Exfiltration path when hosted | a "seal it to key K" command. A compromised hosted API can swap K (see Sealing) | same | **none: no command ever exports a credential** |
 | Holder gone | others keep working | others keep working | joining servers and name changes pause until a new token is pasted. Running servers, existing names and certificates keep working |
 | Agent changes | new commands, key enrollment | same | **none needed** |
 
@@ -39,20 +39,20 @@ The one cost of (c) is the holder going away. That's management only. Servers st
 - Names are unique per tailnet (the path is `/services/{serviceName}`), so two clusters of a team can't both have `blog` any more.
 - **Plan device count:** no API returns a tailnet's plan or allowance. Pricing says plans include 50 tagged resources, with more at $1/month (4). Pyo sees only `tag:pyo` devices (the client's tag).
 
-**Cloud signer:** it signs `tailscale_*` kinds already. `update_agent` is root-key only (`ROOT_ONLY_KINDS`, pyo-proto `signing.rs`).
+**Hosted signer:** it signs `tailscale_*` kinds already. `update_agent` is root-key only (`ROOT_ONLY_KINDS`, pyo-proto `signing.rs`).
 
-**Sealing:** agents have no encryption key today. The `signed` mode (Cloud) has a daily Ed25519 key enrolled at `/enroll-key` (`agent_auth.rs`, `pyo.agent_keys`), and the `mtls` mode has a client certificate key (`trust.rs`, rcgen). Both only sign. Self-hosted `token` mode has no key. If sealing is ever needed (see Later), the smallest sound choice is **HPKE (RFC 9180) base mode, DHKEM(X25519, HKDF-SHA256) with ChaCha20-Poly1305**, through `rustls::crypto::aws_lc_rs::hpke` (5). rustls 0.23.46 with `aws_lc_rs` is already a direct dependency of pyo-agent, so no new crate is needed. The agent would keep the private key in a pyo-system Secret and report the public key in its heartbeat.
+**Sealing:** agents have no encryption key today. The `signed` mode (hosted) has a daily Ed25519 key enrolled at `/enroll-key` (`agent_auth.rs`, `pyo.agent_keys`), and the `mtls` mode has a client certificate key (`trust.rs`, rcgen). Both only sign. Self-hosted `token` mode has no key. If sealing is ever needed (see Later), the smallest sound choice is **HPKE (RFC 9180) base mode, DHKEM(X25519, HKDF-SHA256) with ChaCha20-Poly1305**, through `rustls::crypto::aws_lc_rs::hpke` (5). rustls 0.23.46 with `aws_lc_rs` is already a direct dependency of pyo-agent, so no new crate is needed. The agent would keep the private key in a pyo-system Secret and report the public key in its heartbeat.
 
-The limit, and the main reason for (c): on Cloud the recipient's public key reaches the sender through cloud-api. Nothing the holder trusts (only `PYO_COMMAND_KEY`) can tell a real key from one a compromised cloud-api put in. The signer can't either, because it signs what cloud-api asks. Sealing protects a credential at rest in Pyo's database but not against an active cloud-api breach. With (c) there's nothing to redirect.
+The limit, and the main reason for (c): on a hosted Pyo the recipient's public key reaches the sender through the hosted API. Nothing the holder trusts (only `PYO_COMMAND_KEY`) can tell a real key from one a compromised hosted API put in. The signer can't either, because it signs what the hosted API asks. Sealing protects a credential at rest in Pyo's database but not against an active breach of the hosted API. With (c) there's nothing to redirect.
 
-**Roles and refresh:** (c) adds **no agent role, no admission policy change and no new command kind**. The holder writes the same Secret as today. Other clusters do nothing new. So no cluster needs its connect command run again for this. The once-per-0.51.0 refresh stays the only one, and this feature costs **zero** extra refreshes on Cloud and self-hosted. A later sealed handover wouldn't need one either: the agent already writes Secrets in pyo-system (`rbac.rs`, write role), so it would only need a new agent image (`update_agent`, which Cloud signs).
+**Roles and refresh:** (c) adds **no agent role, no admission policy change and no new command kind**. The holder writes the same Secret as today. Other clusters do nothing new. So no cluster needs its connect command run again for this. The once-per-0.51.0 refresh stays the only one, and this feature costs **zero** extra refreshes on hosted and self-hosted installs. A later sealed handover wouldn't need one either: the agent already writes Secrets in pyo-system (`rbac.rs`, write role), so it would only need a new agent image (`update_agent`, which the hosted signer signs).
 
 ## The four contexts
 
-| | Self-hosted | Pyo Cloud |
+| | Self-hosted | Hosted |
 |---|---|---|
 | **Team** | Integrations › Tailscale per team. The holder is the cluster Pyo runs on for its team, else the team's oldest connected cluster | same, oldest connected cluster |
-| **Global** | Pyo's own names (`pyo`, `registry`, `sandboxes`) live on the cluster Pyo runs on, so they follow that team's tailnet. A team with no Tailscale of its own uses that tailnet, as today (`key_cluster` fallback) | none. Pyo Cloud is never on a team's tailnet. Every team brings its own |
+| **Global** | Pyo's own names (`pyo`, `registry`, `sandboxes`) live on the cluster Pyo runs on, so they follow that team's tailnet. A team with no Tailscale of its own uses that tailnet, as today (`key_cluster` fallback) | none. A hosted Pyo is never on a team's tailnet. Every team brings its own |
 | Agent rules | self-update on | `PYO_AGENT_SELF_UPDATE=false`. Not affected: no new roles |
 | Signer | none | signs `tailscale_*` already. No change |
 
@@ -151,8 +151,8 @@ Read: `getState` gets `teams[].tailscale` with `{suffix, holder, problem, device
 
 ## Test plan
 
-- **Unit:** holder choice (self-hosted, Cloud, ties, failed client), same-team routing (never another team's holder), migration grouping by suffix, `for_cluster` result routing, per-subject in-flight check, name clash across clusters of one tailnet, disconnect copy per context, copy lint (no semicolons, no dash-joined clauses).
-- **Fake Tailscale API** (`PYO_TAILSCALE_API_URL`, existing e2e fake): 3 clusters in one team, one holder. Syncs for all three run on the holder only. Join keys for a non-holder cluster come from the holder. Holder offline, then back. Holder deleted, new token, old client deleted. Migration from 2 per-cluster clients on one tailnet plus 1 on another. Cloud mode with the staging signer (`pyo-cloud/scripts/e2e-multipass.sh`): every `tailscale_*` command is signed for the holder's id.
+- **Unit:** holder choice (self-hosted, hosted, ties, failed client), same-team routing (never another team's holder), migration grouping by suffix, `for_cluster` result routing, per-subject in-flight check, name clash across clusters of one tailnet, disconnect copy per context, copy lint (no semicolons, no dash-joined clauses).
+- **Fake Tailscale API** (`PYO_TAILSCALE_API_URL`, existing e2e fake): 3 clusters in one team, one holder. Syncs for all three run on the holder only. Join keys for a non-holder cluster come from the holder. Holder offline, then back. Holder deleted, new token, old client deleted. Migration from 2 per-cluster clients on one tailnet plus 1 on another. Hosted mode with a test signer: every `tailscale_*` command is signed for the holder's id.
 - **Real tailnet, once:** a **throwaway tailnet** and 2 throwaway VMs, never the user's tailnet or servers. Two clusters in one team, one token on Integrations. Check that cluster 2 needs no paste, a server joins cluster 2, a tailnet domain on cluster 2 goes live with a certificate, and the Tailscale console shows one OAuth client. Then disconnect and check the names are gone. Then delete the VMs and the tailnet.
 
 ## Implementation plan
@@ -162,7 +162,7 @@ Read: `getState` gets `teams[].tailscale` with `{suffix, holder, problem, device
 | 1 | Migration (`team_tailscale`, `commands.for_cluster`), `holder()`, routing of sync, keys and checks, `synced()` by `for_cluster`, runtime migration of existing setups | M, 2 to 3 days |
 | 2 | Ops by team, `getState`, Integrations dialog (cluster list, problems, device count, held paste), cluster page row, holder removal warning, docs page | M, 2 to 3 days |
 | 3 | Disconnect for the team, "On another tailnet" list, Move for single-server clusters with the domain suffix rewrite | S, 1 to 2 days |
-| 4 | Fake-API e2e, Cloud signer e2e, real 2-VM tailnet test | S, 1 to 2 days |
+| 4 | Fake-API e2e, hosted signer e2e, real 2-VM tailnet test | S, 1 to 2 days |
 | Later | Standby holder, sealed handover (HPKE), multi-server Move | only if wanted |
 
 No agent image or role change is needed for phases 1 to 4.
@@ -181,4 +181,4 @@ No agent image or role change is needed for phases 1 to 4.
 3. Tailscale, Services: https://tailscale.com/kb/1552/tailscale-services
 4. Tailscale, Pricing (tagged resources): https://tailscale.com/pricing
 5. RFC 9180, HPKE: https://www.rfc-editor.org/rfc/rfc9180, and rustls 0.23.46 `src/crypto/aws_lc_rs/hpke.rs` (`DH_KEM_X25519_HKDF_SHA256_CHACHA20_POLY1305`)
-6. Code: `crates/pyo-api/src/tailscale.rs`, `crates/pyo-agent/src/tailscale/{mod,setup}.rs`, `crates/pyo-proto/src/{tailscale,signing,rbac}.rs`, `crates/pyo-api/src/{agent_auth,install,ops}.rs`, `pyo-cloud/crates/cloud-signer/src/main.rs`
+6. Code: `crates/pyo-api/src/tailscale.rs`, `crates/pyo-agent/src/tailscale/{mod,setup}.rs`, `crates/pyo-proto/src/{tailscale,signing,rbac}.rs`, `crates/pyo-api/src/{agent_auth,install,ops}.rs`
