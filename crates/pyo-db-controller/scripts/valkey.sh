@@ -40,6 +40,10 @@ if [ -z "$master" ]; then
 fi
 # ...else, on the first start, -0.
 [ -n "$master" ] || master=$(addr "$NAME-0")
+if [ -f "/scripts/rebuild-$POD_NAME" ] && [ "$master" = "$ME" ] && [ ! -d /data/appendonlydir ]; then
+  echo "Waiting for a primary to copy from"
+  exit 1
+fi
 conf=/data/valkey.conf
 cat > "$conf" <<CONF
 bind * -::*

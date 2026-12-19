@@ -445,18 +445,28 @@ pub async fn report(client: &Client) -> (Vec<DatabaseReport>, bool) {
     if list.items.is_empty() {
         return (vec![], true);
     }
-    let claims = Api::<PersistentVolume>::all(client.clone())
+    let volumes = Api::<PersistentVolume>::all(client.clone())
         .list(&ListParams::default())
         .await
         .ok()
         .into_iter()
-        .flat_map(|l| l.items)
-        .filter(portable)
-        .filter_map(|pv| {
-            let claim = pv.spec?.claim_ref?;
-            Some((claim.namespace?, claim.name?))
-        })
-        .collect();
+        .flat_map(|l| l.items);
+    let mut claims = std::collections::HashSet::new();
+    let mut local = std::collections::HashSet::new();
+    for pv in volumes {
+        let Some(spec) = &pv.spec else { continue };
+        let Some(claim) = &spec.claim_ref else { continue };
+        let (Some(ns), Some(name)) = (&claim.namespace, &claim.name) else { continue };
+        if portable(&pv) {
+            claims.insert((ns.clone(), name.clone()));
+        } else if pv.annotations().get("pv.kubernetes.io/provisioned-by").map(String::as_str)
+            == Some("rancher.io/local-path")
+            && spec.node_affinity.is_some()
+            && pv.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Bound")
+        {
+            local.insert((ns.clone(), name.clone()));
+        }
+    }
     let reports = list
         .items
         .iter()
@@ -471,6 +481,9 @@ pub async fn report(client: &Client) -> (Vec<DatabaseReport>, bool) {
             status: {
                 let mut status = d.data.get("status").cloned().unwrap_or(json!({}));
                 status["portableStorage"] = json!(portable_storage(d, &claims));
+                if status["replicaRebuild"] == true {
+                    status["replicaRebuild"] = json!(portable_storage(d, &local));
+                }
                 status
             },
         })

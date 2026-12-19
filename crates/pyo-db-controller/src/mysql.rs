@@ -393,6 +393,9 @@ impl Kube<'_> {
             },
             "volumeClaimTemplates": [{ "metadata": { "name": "mysql-data" }, "spec": claim }],
         });
+        if s.separate_instances {
+            spec["podTemplate"]["spec"]["affinity"] = crate::controller::separate_hosts(self.db, COMPONENT);
+        }
         s.place(&mut spec["podTemplate"]["spec"]["affinity"], false);
         // A restart asked for: a new pod template, which MOCO rolls out
         // replicas first, then switches the primary over.

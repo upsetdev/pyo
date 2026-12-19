@@ -456,9 +456,17 @@ async fn spec(
             "credentialsSecret": secret_name,
         },
     });
-    for key in ["servers", "readServers"] {
+    for key in ["servers", "readServers", "separateInstances"] {
         if let Some(nodes) = db.scheduling.get(key) {
             database["spec"][key] = nodes.clone();
+        }
+    }
+    let mv = &db.scheduling["move"];
+    if mv["state"] == "moving" && mv["rebuild"] == true {
+        for step in mv["steps"].as_array().into_iter().flatten() {
+            if step["state"] != "done" && let Some(member) = step["member"].as_str() {
+                database["spec"]["rebuildFrom"][member] = step["from"].clone();
+            }
         }
     }
     if let Some(r) = memory_request_of(db) {
@@ -1170,7 +1178,7 @@ pub async fn create(
     let vault = crate::vault::get();
     let valkey = c.engine == "valkey";
     let db = Db {
-        scheduling: scheduling::initial(tx, &c.cluster_id, c.placement, c.location).await?,
+        scheduling: scheduling::initial(tx, &c.cluster_id, c.placement, c.location, c.instances).await?,
         id: c.id.clone(),
         team_id: c.team_id.clone(),
         cluster_id: c.cluster_id.clone(),
@@ -3523,10 +3531,18 @@ mod tests {
             .await
             .unwrap();
             sqlx::query("INSERT INTO pyo.cluster_bundles (cluster_id,bundle,version,state) VALUES ($1,'databases','v1','applied')").bind(&cluster).execute(&mut *tx).await.unwrap();
-            for node in ["a", "b"] {
+            for node in ["a", "b", "c"] {
                 sqlx::query("INSERT INTO pyo.servers (id,cluster_id,name,location,report) VALUES ($1 || $2,$1,$2,$2,$3)")
                     .bind(&cluster).bind(node).bind(json!({"status":"ready","schedulable":true})).execute(&mut *tx).await.unwrap();
             }
+            let ha = scheduling::initial(&mut tx, &cluster, None, None, 3).await.unwrap();
+            assert_eq!(ha["separateInstances"], true);
+            assert!(ha["servers"].is_null());
+            let limited = scheduling::initial(&mut tx, &cluster, None, Some("a".into()), 3)
+                .await
+                .unwrap();
+            assert!(limited["separateInstances"].is_null());
+            assert_eq!(limited["servers"], json!(["a"]));
             tx.commit().await.unwrap();
             let mut tx = pool.begin().await.unwrap();
             create(

@@ -499,7 +499,7 @@ impl Kube<'_> {
             "storage": storage,
             "affinity": {
                 "enablePodAntiAffinity": true,
-                "podAntiAffinityType": "preferred",
+                "podAntiAffinityType": if s.separate_instances { "required" } else { "preferred" },
                 "topologyKey": "kubernetes.io/hostname",
             },
             "bootstrap": { "initdb": {

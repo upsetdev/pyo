@@ -1411,6 +1411,7 @@ export type Database = {
   /** As the cluster reports it. */
   status: {
     portableStorage?: boolean;
+    replicaRebuild?: boolean;
     phase?: "Creating" | "Ready" | "Degraded" | "Failed" | string;
     message?: string;
     /** Why it can't go on: "SetupFailed" (Retry setup starts it over) or "Unschedulable". */

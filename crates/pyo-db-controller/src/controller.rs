@@ -550,6 +550,13 @@ pub fn selector(db: &Database, component: &str) -> Value {
     json!({ LABEL_DATABASE: db.name_any(), LABEL_COMPONENT: component })
 }
 
+pub fn separate_hosts(db: &Database, component: &str) -> Value {
+    json!({ "podAntiAffinity": { "requiredDuringSchedulingIgnoredDuringExecution": [{
+        "topologyKey": "kubernetes.io/hostname",
+        "labelSelector": { "matchLabels": selector(db, component) }
+    }]}})
+}
+
 /// One Database's children.
 pub struct Kube<'a> {
     pub db: &'a Database,

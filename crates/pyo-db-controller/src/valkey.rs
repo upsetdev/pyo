@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use k8s_openapi::api::{
     apps::v1::StatefulSet,
-    core::v1::{Pod, Secret, Service},
+    core::v1::{PersistentVolumeClaim, Pod, Secret, Service},
 };
 use kube::{
-    Api,
-    api::{ListParams, Patch, PatchParams},
+    Api, ResourceExt,
+    api::{DeleteParams, ListParams, Patch, PatchParams, Preconditions},
 };
 use serde_json::{Value, json};
 
@@ -263,10 +263,11 @@ impl Kube<'_> {
             },
             "volumeClaimTemplates": [{ "metadata": { "name": "data", "labels": labels(self.db, component) }, "spec": pvc }],
         });
-        s.place(
-            &mut o["spec"]["template"]["spec"]["affinity"],
-            component == READ,
-        );
+        let affinity = &mut o["spec"]["template"]["spec"]["affinity"];
+        if s.separate_instances && !read {
+            *affinity = crate::controller::separate_hosts(self.db, component);
+        }
+        s.place(affinity, read);
         // A restart asked for: a new template, which `roll` takes through
         // the instances, replicas first.
         if !s.restart.is_empty() {
@@ -289,7 +290,9 @@ impl Kube<'_> {
             "template": {
                 "metadata": { "labels": labels(self.db, "sentinel") },
                 "spec": {
-                    "affinity": spread(selector(self.db, "sentinel")),
+                    "affinity": if self.db.spec.separate_instances {
+                        crate::controller::separate_hosts(self.db, "sentinel")
+                    } else { spread(selector(self.db, "sentinel")) },
                     "securityContext": pod_security(),
                     "containers": [{
                         "name": "sentinel",
@@ -449,6 +452,9 @@ impl Kube<'_> {
 
         let mut cm = self.object("v1", "ConfigMap", &format!("{name}-scripts"), "valkey");
         cm["data"] = json!({ "valkey.sh": VALKEY_SH, "sentinel.sh": SENTINEL_SH });
+        for pod in self.db.spec.rebuild_from.keys() {
+            cm["data"][format!("rebuild-{pod}")] = json!("1");
+        }
         // <name> is the address apps use: pyo-kv once one is ready, the
         // primary itself until then.
         let deploys: Api<k8s_openapi::api::apps::v1::Deployment> =
@@ -592,10 +598,15 @@ impl Kube<'_> {
             self.prune_sentinels(&password).await?;
         }
 
-        let rolling = self.roll(&primary, &password, modules.unloading()).await?;
+        let rebuilding = !self.db.spec.rebuild_from.is_empty();
+        let rolling = if rebuilding {
+            self.move_replica(&primary, &password).await?
+        } else {
+            self.roll(&primary, &password, modules.unloading()).await?
+        };
         st.extensions = modules.status;
 
-        let ready = sts_api
+        let mut ready = sts_api
             .get_opt(&name)
             .await?
             .and_then(|s| s.status)
@@ -609,6 +620,29 @@ impl Kube<'_> {
             .pods(&format!("{LABEL_DATABASE}={name},{LABEL_COMPONENT}=valkey"))
             .await?;
         st.members = crate::controller::members(&pods, &primary, None);
+        st.replica_rebuild = false;
+        if self.db.spec.separate_instances && n >= 3 {
+            let info = info_replication(&format!("{}:6379", self.svc_host(&primary)), &password)
+                .await
+                .unwrap_or_default();
+            let online = replica_lags(&info);
+            let services: Api<Service> = Api::namespaced(self.ctx.client.clone(), &self.ns());
+            for member in &mut st.members {
+                if member.name == primary {
+                    member.ready &= info.lines().any(|l| l == "role:master");
+                } else {
+                    let ip = services
+                        .get(&member.name)
+                        .await?
+                        .spec
+                        .and_then(|s| s.cluster_ip);
+                    member.lag_seconds = ip.and_then(|ip| online.get(&ip).copied());
+                    member.ready &= member.lag_seconds.is_some();
+                }
+            }
+            ready = ready.min(st.members.iter().filter(|m| m.ready).count() as i32);
+            st.replica_rebuild = ready == n && rolling.is_none();
+        }
         st.primary = primary;
         st.instances = n;
         st.ready_instances = ready;
@@ -630,9 +664,163 @@ impl Kube<'_> {
         if reads > 0 {
             st.endpoints.read = format!("{}:6379", self.svc_host(&format!("{name}-read")));
             st.read_replicas = Some(self.read_status(&st.primary, &password).await?);
+            st.replica_rebuild &= st.read_replicas.as_ref().is_some_and(|r| {
+                r.ready == reads && r.members.iter().all(|m| m.lag_seconds.is_some())
+            });
         }
         // Sentinel can move the primary any time; look again soon.
         Ok((st, Duration::from_secs(5)))
+    }
+
+    /// A local claim cannot follow its pod. Only replace a streaming replica
+    /// while another failover candidate holds the primary's current offset.
+    /// The source node is a one-shot guard across controller restarts.
+    async fn move_replica(&self, primary: &str, password: &str) -> anyhow::Result<Option<String>> {
+        let s = &self.db.spec;
+        let waiting = Some("Waiting for the replicas to catch up".into());
+        if !s.separate_instances || s.instances < 3 {
+            return Ok(waiting);
+        }
+        let name = self.name();
+        let services: Api<Service> = Api::namespaced(self.ctx.client.clone(), &self.ns());
+        let pods: Api<Pod> = Api::namespaced(self.ctx.client.clone(), &self.ns());
+        let claims: Api<PersistentVolumeClaim> =
+            Api::namespaced(self.ctx.client.clone(), &self.ns());
+        let Some(ip) = services.get(primary).await?.spec.and_then(|s| s.cluster_ip) else {
+            return Ok(waiting);
+        };
+        let sentinels: Vec<_> = self
+            .pod_service_ips("sentinel")
+            .await?
+            .into_iter()
+            .map(|a| format!("{a}:26379"))
+            .collect();
+        if sentinels.len() != SENTINELS
+            || pyo_resp::sentinel_primary(&sentinels, password, &name)
+                .await
+                .ok()
+                != Some(format!("{ip}:6379"))
+        {
+            return Ok(waiting);
+        }
+        let Some(info) = info_replication(&format!("{ip}:6379"), password).await else {
+            return Ok(waiting);
+        };
+        if !info.lines().any(|l| l == "role:master") {
+            return Ok(waiting);
+        }
+        let online = replica_lags(&info);
+        let mut candidates = vec![];
+        let mut peers = vec![];
+        for (sts, count, targets, read) in [
+            (
+                format!("{name}-read"),
+                s.read_instances(),
+                &s.read_servers,
+                true,
+            ),
+            (name.clone(), s.instances, &s.servers, false),
+        ] {
+            for i in 0..count {
+                let member = format!("{sts}-{i}");
+                let Some(pod) = pods.get_opt(&member).await? else {
+                    return Ok(waiting);
+                };
+                // The StatefulSet can recreate the pod before its old claim
+                // is gone. That pod waits on the deleted claim forever.
+                if s.rebuild_from.contains_key(&member)
+                    && pod.metadata.deletion_timestamp.is_none()
+                    && pod.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Pending")
+                    && claims
+                        .get_opt(&format!("data-{member}"))
+                        .await?
+                        .is_none_or(|c| c.metadata.deletion_timestamp.is_some())
+                {
+                    self.delete_pod(&member).await?;
+                    return Ok(Some(format!("Rebuilding {member} from the primary")));
+                }
+                let Some(node) = pod.spec.as_ref().and_then(|s| s.node_name.as_ref()) else {
+                    return Ok(waiting);
+                };
+                if pod.metadata.deletion_timestamp.is_some()
+                    || !pod
+                        .status
+                        .as_ref()
+                        .and_then(|s| s.conditions.as_ref())
+                        .is_some_and(|c| c.iter().any(|c| c.type_ == "Ready" && c.status == "True"))
+                {
+                    return Ok(waiting);
+                }
+                let Some(addr) = services.get(&member).await?.spec.and_then(|s| s.cluster_ip)
+                else {
+                    return Ok(waiting);
+                };
+                if member != primary {
+                    if !online.contains_key(&addr) {
+                        return Ok(waiting);
+                    }
+                    if !read {
+                        peers.push(addr.clone());
+                    }
+                }
+                if !targets.is_empty()
+                    && !targets.contains(node)
+                    && s.rebuild_from.get(&member) == Some(node)
+                {
+                    candidates.push((member == primary, pod, addr, sts.clone()));
+                }
+            }
+        }
+        candidates.sort_by_key(|c| c.0);
+        let Some((writer, pod, addr, sts)) = candidates.first() else {
+            return Ok(None);
+        };
+        if *writer {
+            self.hand_over(primary, password).await?;
+            return Ok(Some(format!("{primary} hands over before moving")));
+        }
+        peers.retain(|peer| peer != addr);
+        if !caught_up(&info, &peers) {
+            return Ok(waiting);
+        }
+        let member = pod.name_any();
+        let claim = format!("data-{member}");
+        let pvc = claims.get(&claim).await?;
+        let owner = pod
+            .owner_references()
+            .iter()
+            .find(|r| r.kind == "StatefulSet" && r.name == *sts);
+        if !owner.is_some_and(|o| pvc.owner_references().iter().any(|r| r.uid == o.uid))
+            || !pvc
+                .annotations()
+                .get("volume.kubernetes.io/storage-provisioner")
+                .is_some_and(|p| p == "rancher.io/local-path")
+            || pvc.annotations().get("volume.kubernetes.io/selected-node")
+                != s.rebuild_from.get(&member)
+        {
+            return Ok(Some("Waiting for a matching local replica disk".into()));
+        }
+        let Some(replica) = info_replication(&format!("{addr}:6379"), password).await else {
+            return Ok(waiting);
+        };
+        if !replica.lines().any(|l| l == "role:slave")
+            || !replica.lines().any(|l| l == format!("master_host:{ip}"))
+            || !replica.lines().any(|l| l == "master_link_status:up")
+        {
+            return Ok(waiting);
+        }
+        let guarded = |uid| DeleteParams {
+            preconditions: Some(Preconditions {
+                uid,
+                resource_version: None,
+            }),
+            ..DeleteParams::background()
+        };
+        if pvc.metadata.deletion_timestamp.is_none() {
+            claims.delete(&claim, &guarded(pvc.uid())).await?;
+        }
+        pods.delete(&member, &guarded(pod.uid())).await?;
+        Ok(Some(format!("Rebuilding {member} from the primary")))
     }
 
     /// Restarts the instances whose pod template changed (modules, version,

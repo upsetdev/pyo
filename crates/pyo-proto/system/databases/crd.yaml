@@ -61,6 +61,10 @@ spec:
                   type: array
                   items: {type: string, minLength: 1, maxLength: 253}
                 readServers: *servers
+                separateInstances: {type: boolean}
+                rebuildFrom:
+                  type: object
+                  additionalProperties: {type: string}
                 cpu: {type: string}
                 # MySQL: at least 1Gi; its buffers are sized from it.
                 memory: {type: string, maxLength: 20}
@@ -184,6 +188,7 @@ spec:
                 observedGeneration: {type: integer, format: int64}
                 instances: {type: integer}
                 readyInstances: {type: integer}
+                replicaRebuild: {type: boolean}
                 primary: {type: string}
                 credentialsSecret: {type: string}
                 failovers: {type: integer}

@@ -254,7 +254,9 @@ function MoveDialog({
       open={open}
       onClose={onClose}
       title={`Move ${plural(moves.length, "instance")} of ${d.name}?`}
-      description="Instances restart with their existing disks. The servers shown are estimates. The cluster picks the final server for each instance."
+      description={d.status.replicaRebuild
+        ? "Each moving replica gets a new disk and copies the primary. Its old disk is deleted. The primary hands over before it moves. The servers shown are estimates."
+        : "Instances restart with their existing disks. The servers shown are estimates. The cluster picks the final server for each instance."}
       footer={
         <>
           <Button variant="ghost" size="sm" onClick={onClose}>
@@ -329,7 +331,7 @@ function MoveProgress({ d }: { d: Database }) {
           )
         }
         right={
-          m.state === "failed" && d.status.portableStorage ? (
+          m.state === "failed" && (d.status.portableStorage || d.status.replicaRebuild) ? (
             <Button size="sm" variant="secondary" onClick={() => void move(d)}>
               Try again
             </Button>
@@ -364,7 +366,7 @@ export function PlacementSection({ d }: { d: Database }) {
   const error = whereError(choice);
   const instances = instancesOfDatabase(d);
   const moving = d.move?.state === "moving";
-  const portable = d.status.portableStorage === true;
+  const canMove = d.status.portableStorage || d.status.replicaRebuild;
   const stepOf = (name: string) => (moving ? d.move?.steps.find((x) => x.member === name) : undefined);
   // Against the rule saved; while editing, the moves the new rule would need.
   const rule = dirty ? p : saved;
@@ -413,7 +415,7 @@ export function PlacementSection({ d }: { d: Database }) {
         <SaveBar
           disabled={!!error || moving}
           onDiscard={() => setChoice(whereOf(d))}
-          onSave={() => (portable && plan.length ? setAsking("save") : void save(false))}
+          onSave={() => (canMove && plan.length ? setAsking("save") : void save(false))}
         />
       ) : null}
       <RoomNote text={note} />
@@ -445,7 +447,7 @@ export function PlacementSection({ d }: { d: Database }) {
                 ? `${outside[0].name} runs on ${outside[0].server}, which no longer matches.`
                 : `${plural(outside.length, "instance")} run on servers that no longer match.`}
             </span>
-            {portable && savedPlan.length ? (
+            {canMove && savedPlan.length ? (
               <Button size="xs" variant="secondary" onClick={() => setAsking("move")}>
                 Move {plural(savedPlan.length, "instance")}
               </Button>
@@ -457,7 +459,7 @@ export function PlacementSection({ d }: { d: Database }) {
       <Footnotes
         items={[
           { icon: StackIcon, text: "New instances and read replicas follow the rule." },
-          { icon: HardDrivesIcon, text: portable
+          { icon: HardDrivesIcon, text: canMove
             ? "Changing tags doesn't move running instances."
             : "Moving instances requires disks that can attach to another server." },
         ]}

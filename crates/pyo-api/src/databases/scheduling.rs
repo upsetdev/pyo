@@ -40,7 +40,7 @@ async fn resolve(
     if placement.servers.iter().any(|n| !matching.contains(n)) {
         return Err(bad("Pick servers in this cluster."));
     }
-    if available.is_empty() {
+    if available.is_empty() && (!placement.any() || location.is_some()) {
         return Err(bad("No available server matches this placement."));
     }
     Ok(Targets {
@@ -74,12 +74,19 @@ pub(super) async fn initial(
     cluster: &str,
     placement: Option<Placement>,
     location: Option<String>,
+    instances: i32,
 ) -> ApiResult<Value> {
     let mut v = rule(placement.unwrap_or_default(), location.unwrap_or_default())?;
-    if !v["placement"].is_null() || !v["location"].is_null() {
+    let restricted = !v["placement"].is_null() || !v["location"].is_null();
+    if restricted || instances > 1 {
         let targets = resolve(tx, cluster, &v).await?;
-        for key in ["servers", "readServers"] {
-            v[key] = json!(targets.available);
+        if restricted {
+            for key in ["servers", "readServers"] {
+                v[key] = json!(targets.available);
+            }
+        }
+        if instances > 1 && targets.available.len() >= instances as usize {
+            v["separateInstances"] = json!(true);
         }
     }
     Ok(v)
@@ -115,11 +122,34 @@ pub(super) async fn update_rule(
                 .into()
         }),
     )?;
-    let targets = if next["placement"].is_null() && next["location"].is_null() {
-        None
-    } else {
+    let restricted = !next["placement"].is_null() || !next["location"].is_null();
+    let targets = if restricted || grow {
         Some(resolve(tx, &db.cluster_id, &next).await?)
+    } else {
+        None
     };
+    let instances = u.instances.unwrap_or(db.instances);
+    let separate = db.scheduling["separateInstances"] == true;
+    if instances > 1 && separate {
+        if grow
+            && targets
+                .as_ref()
+                .is_some_and(|t| t.available.len() < instances as usize)
+        {
+            return Err(bad(format!(
+                "Pick at least {instances} available servers to keep each instance on a separate server."
+            )));
+        }
+        next["separateInstances"] = json!(true);
+    } else if grow
+        && db.instances == 1
+        && targets
+            .as_ref()
+            .is_some_and(|t| t.available.len() >= instances as usize)
+    {
+        // Already co-located local disks must never be forced apart by a resize.
+        next["separateInstances"] = json!(true);
+    }
     let status: Value = sqlx::query_scalar("SELECT status FROM pyo.databases WHERE id = $1")
         .bind(&db.id)
         .fetch_one(&mut **tx)
@@ -137,7 +167,7 @@ pub(super) async fn update_rule(
             if let Some(nodes) = db.scheduling.get(key) {
                 next[key] = nodes.clone();
             }
-        } else if let Some(t) = &targets {
+        } else if restricted && let Some(t) = &targets {
             // A single template serves the whole group. Tightening it past
             // an existing disk would strand that instance on restart.
             let members = group["members"].as_array().map_or(&[][..], Vec::as_slice);
@@ -232,14 +262,31 @@ pub async fn move_instances(
         return Ok(json!({"ok":true,"moves":0}));
     }
     let targets = resolve(tx, &db.cluster_id, &db.scheduling).await?;
+    if db.scheduling["separateInstances"] == true && targets.available.len() < db.instances as usize
+    {
+        return Err(ApiError::conflict(
+            "There aren't enough available servers to keep the instances separate.",
+        ));
+    }
     let mut steps = plan(&status, &targets, db.instances, db.read_replicas)?;
     let n = steps.len();
     if n == 0 {
         return Ok(json!({"ok":true,"moves":0}));
     }
-    if status["portableStorage"] != true {
+    let rebuild = status["portableStorage"] != true;
+    if rebuild
+        && (db.engine != "valkey"
+            || db.instances < 3
+            || db.scheduling["separateInstances"] != true
+            || status["replicaRebuild"] != true)
+    {
         return Err(ApiError::conflict(
             "These disks aren't confirmed to work on another server. Moving requires portable storage.",
+        ));
+    }
+    if rebuild && targets.available != targets.matching {
+        return Err(ApiError::conflict(
+            "Wait for all matching servers to be available before moving local disks.",
         ));
     }
     steps[0]["state"] = json!("moving");
@@ -249,7 +296,8 @@ pub async fn move_instances(
         "servers"
     };
     db.scheduling[first] = json!(targets.available);
-    db.scheduling["move"] = json!({"state":"moving","startedAt":pyo_proto::now_ms(),"steps":steps});
+    db.scheduling["move"] =
+        json!({"state":"moving","startedAt":pyo_proto::now_ms(),"steps":steps,"rebuild":rebuild});
     sqlx::query("UPDATE pyo.databases SET scheduling = $2, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&db.scheduling)
@@ -282,6 +330,7 @@ fn advance(v: &mut Value, status: &Value, now: i64) -> bool {
     }
     let expired = now - mv["startedAt"].as_i64().unwrap_or_default() >= 30 * 60_000;
     let failed = expired || status["phase"] == "Failed";
+    let rebuild = mv["rebuild"] == true;
     let Some(steps) = mv["steps"].as_array_mut() else {
         return false;
     };
@@ -306,6 +355,7 @@ fn advance(v: &mut Value, status: &Value, now: i64) -> bool {
             .flatten()
             .find(|m| m["name"] == step["member"]);
         if (!reads_first || read)
+            && (!rebuild || status["replicaRebuild"] == true)
             && let Some(m) = member
             && m["ready"] == true
             && m["node"] != step["from"]
@@ -337,6 +387,31 @@ fn advance(v: &mut Value, status: &Value, now: i64) -> bool {
                 status["message"].clone()
             };
         }
+        if rebuild {
+            // A partially moved group may now have disks on both sets of
+            // nodes. Keep both mountable and withdraw the rebuild request.
+            if waiting {
+                for step in mv["steps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                {
+                    let key = if step["role"] == "read" {
+                        "readServers"
+                    } else {
+                        "servers"
+                    };
+                    if let Some(nodes) = v[key].as_array_mut()
+                        && !nodes.contains(&step["from"])
+                    {
+                        nodes.push(step["from"].clone());
+                    }
+                }
+            }
+            return true;
+        }
     }
     false
 }
@@ -360,7 +435,9 @@ pub(super) async fn observe(
         return Ok(false);
     };
     if let Some(spec) = failed_spec
-        && ["servers", "readServers"].iter().any(|&key| v[key] != spec[key])
+        && ["servers", "readServers"]
+            .iter()
+            .any(|&key| v[key] != spec[key])
     {
         return Ok(false);
     }
@@ -379,6 +456,22 @@ pub(super) async fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_move_needs_replication_and_reopens_source_on_timeout() {
+        let mut v = json!({"servers":["b","c","d"],"move":{"state":"moving","startedAt":1,
+            "rebuild":true,"steps":[{"member":"db-0","role":"replica","from":"a","state":"moving"}]}});
+        let mut status = json!({"members":[{"name":"db-0","ready":true,"node":"d"}]});
+        assert!(!advance(&mut v, &status, 20));
+        assert_eq!(v["move"]["state"], "moving");
+        let mut timeout = v.clone();
+        assert!(advance(&mut timeout, &status, 2_000_000));
+        assert_eq!(timeout["move"]["state"], "failed");
+        assert_eq!(timeout["servers"], json!(["b", "c", "d", "a"]));
+        status["replicaRebuild"] = json!(true);
+        assert!(advance(&mut v, &status, 30));
+        assert_eq!(v["move"]["state"], "done");
+    }
 
     #[test]
     fn move_waits_for_healthy_reads_before_switching_writers() {

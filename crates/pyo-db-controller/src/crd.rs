@@ -37,6 +37,13 @@ pub struct DatabaseSpec {
     pub servers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_servers: Vec<String>,
+    /// Only enabled on groups that can start on separate hosts. Enabling
+    /// it retroactively could prevent two existing local disks from mounting.
+    #[serde(default)]
+    pub separate_instances: bool,
+    /// Explicit local replica rebuilds, keyed by pod with its original node.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rebuild_from: std::collections::BTreeMap<String, String>,
     /// CPU and memory per instance, e.g. "500m" and "1Gi". Memory is also the
     /// limit; MySQL needs at least 1Gi and sizes its buffers from it.
     #[serde(default)]
@@ -292,6 +299,8 @@ pub struct DatabaseStatus {
     pub instances: i32,
     #[serde(default)]
     pub ready_instances: i32,
+    #[serde(default)]
+    pub replica_rebuild: bool,
     /// The instance taking writes.
     #[serde(default)]
     pub primary: String,
