@@ -23,7 +23,6 @@ import { Field, Input, Select, Stepper, Switch } from "~/components/ui/Field";
 import { Callout, Page, PageHeader, Panel } from "~/components/ui/Panel";
 import {
   anywhereIn,
-  nothingToChoose,
   placementNote,
   ruleFields,
   ruleOf,
@@ -230,12 +229,9 @@ export function NameAndCluster({ engine, draft: f, cluster = true }: { engine: E
 /**
  * Where it runs, picked as in the deploy form: a region of a cluster (or
  * anywhere in it), every server with a tag, or servers picked by name. It
- * picks the cluster too. Not shown when there's nothing to choose (one
- * cluster, one server, no tags).
+ * picks the cluster too.
  */
 export function WhereItRuns({ draft: f }: { draft: DatabaseDraft }) {
-  const s = usePyo();
-  if (nothingToChoose(f.ready, s.servers)) return null;
   return (
     <div className="space-y-2">
       <WherePicker value={f.where} onChange={f.setWhere} legend />
@@ -300,7 +296,6 @@ export function SizeAndAvailability({ engine, draft: f }: { engine: Engine; draf
 }
 
 function NewDatabase({ engine }: { engine: Engine }) {
-  const s = usePyo();
   const navigate = useNavigate();
   const admin = useTeamAdmin();
   // On from Create until the page moves on. Off again when it's refused.
@@ -365,7 +360,7 @@ function NewDatabase({ engine }: { engine: Engine }) {
                 ))}
               </Choices>
             </div>
-            <NameAndCluster engine={engine} draft={f} cluster={nothingToChoose(f.ready, s.servers)} />
+            <NameAndCluster engine={engine} draft={f} cluster={false} />
             {!f.ready.length ? <NoCluster /> : null}
             <WhereItRuns draft={f} />
             <SizeAndAvailability engine={engine} draft={f} />

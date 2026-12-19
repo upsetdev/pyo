@@ -92,17 +92,6 @@ export const whereError = (w: Where) =>
       ? "Pick at least one server."
       : "";
 
-/** The cluster's servers, leaving ones aside. */
-export const clusterServers = (servers: ClusterServer[], clusterId: string) =>
-  servers.filter((n) => n.clusterId === clusterId && !n.removal);
-
-/** Nothing to choose: one cluster, with one server and no tags. */
-export function nothingToChoose(clusters: Cluster[], servers: ClusterServer[]) {
-  if (clusters.length !== 1) return false;
-  const own = clusterServers(servers, clusters[0].id);
-  return own.length < 2 && !own.some((n) => n.tags?.length) && !clusters[0].tags?.length;
-}
-
 /**
  * The deploy form's picker: Region, Tags or Servers. `only`: the cluster
  * it's on, for a database that already runs there; without it, picking a
