@@ -28,7 +28,7 @@ use crate::{
         Kube, LABEL_COMPONENT, LABEL_DATABASE, LABEL_ROLE, labels, phase_for, resources,
         secret_name, selector,
     },
-    crd::{self, DatabaseStatus},
+    crd::{self, Database, DatabaseStatus},
 };
 
 /// The read replicas' component label.
@@ -54,6 +54,18 @@ fn spread(sel: Value) -> Value {
         "weight": 100,
         "podAffinityTerm": { "topologyKey": "kubernetes.io/hostname", "labelSelector": { "matchLabels": sel } },
     }]}})
+}
+
+/// Where the Sentinels or pyo-kv run: on the instances' servers, apart from
+/// each other (on separate servers when the instances are).
+fn helper_affinity(db: &Database, component: &str, separate: bool) -> Value {
+    let mut a = if separate {
+        crate::controller::separate_hosts(db, component)
+    } else {
+        spread(selector(db, component))
+    };
+    db.spec.place(&mut a, false);
+    a
 }
 
 fn pod_security() -> Value {
@@ -290,9 +302,7 @@ impl Kube<'_> {
             "template": {
                 "metadata": { "labels": labels(self.db, "sentinel") },
                 "spec": {
-                    "affinity": if self.db.spec.separate_instances {
-                        crate::controller::separate_hosts(self.db, "sentinel")
-                    } else { spread(selector(self.db, "sentinel")) },
+                    "affinity": helper_affinity(self.db, "sentinel", self.db.spec.separate_instances),
                     "securityContext": pod_security(),
                     "containers": [{
                         "name": "sentinel",
@@ -367,7 +377,7 @@ impl Kube<'_> {
             "template": {
                 "metadata": { "labels": labels(self.db, KV) },
                 "spec": {
-                    "affinity": spread(selector(self.db, KV)),
+                    "affinity": helper_affinity(self.db, KV, false),
                     "securityContext": { "runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": { "type": "RuntimeDefault" } },
                     // Off a lost server in 10s, not the default 5 minutes.
                     "tolerations": [
@@ -459,12 +469,13 @@ impl Kube<'_> {
         // primary itself until then.
         let deploys: Api<k8s_openapi::api::apps::v1::Deployment> =
             Api::namespaced(self.ctx.client.clone(), &self.ns());
-        let kv_ready = deploys
-            .get_opt(&format!("{name}-kv"))
-            .await?
-            .and_then(|d| d.status?.ready_replicas)
-            .unwrap_or(0)
-            > 0;
+        let kv = deploys.get_opt(&format!("{name}-kv")).await?;
+        let kv_there = kv.is_some();
+        let kv_ready = kv.and_then(|d| d.status?.ready_replicas).unwrap_or(0) > 0;
+        // The Sentinels and pyo-kv follow the instances' servers, but not
+        // while an instance is rebuilt on another server: they'd restart
+        // during the primary's hand-over. They follow once it's done.
+        let rebuilding = !self.db.spec.rebuild_from.is_empty();
         let main = if kv_ready {
             self.service(&name, KV, selector(self.db, KV), 6379, 6379, false)
         } else {
@@ -524,7 +535,13 @@ impl Kube<'_> {
                 26379,
                 true,
             ));
-            objs.push(self.sentinel_statefulset());
+            let there = sts_api
+                .get_opt(&format!("{name}-sentinel"))
+                .await?
+                .is_some();
+            if !(rebuilding && there) {
+                objs.push(self.sentinel_statefulset());
+            }
         }
         let reads = self.db.spec.read_instances();
         let had = sts_api
@@ -547,7 +564,9 @@ impl Kube<'_> {
             objs.push(self.read_statefulset(&modules.load));
         }
         // After the services it's given.
-        objs.push(self.kv_deployment());
+        if !(rebuilding && kv_there) {
+            objs.push(self.kv_deployment());
+        }
         objs.push(self.kv_budget());
         if self.db.spec.rest {
             objs.push(self.service(
@@ -1489,6 +1508,36 @@ mod tests {
             "a read replica doesn't count"
         );
         assert!(!caught_up("", &["10.0.0.1".into()]));
+    }
+
+    #[test]
+    fn sentinels_and_pyo_kv_run_on_the_instances_servers() {
+        let mut db: Database = serde_json::from_value(json!({
+            "apiVersion": "pyo.dev/v1alpha1", "kind": "Database", "metadata": { "name": "cache" },
+            "spec": { "engine": "valkey", "instances": 3, "storage": "5Gi" },
+        }))
+        .unwrap();
+        // No placement: only spread, as before, so nothing restarts.
+        assert_eq!(helper_affinity(&db, KV, false), spread(selector(&db, KV)));
+        assert!(helper_affinity(&db, "sentinel", false)["nodeAffinity"].is_null());
+        db.spec.servers = vec!["server-1".into(), "server-2".into(), "server-3".into()];
+        for (component, separate) in [("sentinel", true), ("sentinel", false), (KV, false)] {
+            let a = helper_affinity(&db, component, separate);
+            let terms = &a["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"];
+            assert_eq!(
+                terms[0]["matchExpressions"][0]["values"],
+                json!(["server-1", "server-2", "server-3"])
+            );
+            let apart = if separate {
+                "requiredDuringSchedulingIgnoredDuringExecution"
+            } else {
+                "preferredDuringSchedulingIgnoredDuringExecution"
+            };
+            assert!(
+                a["podAntiAffinity"][apart].is_array(),
+                "{component} stays apart"
+            );
+        }
     }
 
     #[test]
