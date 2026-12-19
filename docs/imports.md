@@ -50,7 +50,7 @@ Rules:
   every connection again (DNS rebinding). Loopback, link-local and metadata
   addresses and the cluster's pod and service networks are refused always,
   private networks only when `PYO_ALLOW_PRIVATE_NETWORKS` allows (on for self
-  hosted, off for Pyo Cloud), plain http only to private addresses.
+  hosted, off for hosted installs), plain http only to private addresses.
   Redirects aren't followed. TLS is verified (rustls).
 - **Hosted platforms:** Railway and Vercel have no address to give. Pyo
   sends their token only to their official API,

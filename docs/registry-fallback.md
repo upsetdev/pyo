@@ -209,7 +209,7 @@ in a config drop-in on servers whose cluster has one k3s server, an empty
 `SERVER_TCP_PORTS`. Agents take part once `k3s-agent` restarts with those
 entries.
 
-## Pyo Cloud
+## Hosted installs
 
 - **Teams' servers.** They connect with `connect.sh`, so they get the
   `registries.yaml` entry and the restart when the team runs **Refresh

@@ -47,5 +47,5 @@ and you can report those here too.
 
 A fix comes as a patch release, like 0.5.1 after 0.5.0. A self-hosted Pyo
 shows it in the update notice and under **Settings › Updates**, and applies
-it from there or by itself when automatic updates are on. Pyo Cloud is
-updated for you.
+it from there or by itself when automatic updates are on. A hosted Pyo is
+updated by whoever runs it.

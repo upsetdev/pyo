@@ -25,7 +25,7 @@ that commit.
 11. Edge cases and limits
 12. Failure modes and rollback
 13. Security
-14. Pyo Cloud
+14. Hosted installs
 15. connect.sh
 16. Docs pages
 17. Test plan
@@ -58,7 +58,7 @@ match.
    (off by default).
 6. **One Cloudflare account per tunnel**: yes.
 7. **Pyo's own dashboard through the tunnel**: not in 0.51.0.
-8. **Pyo Cloud's own domains**: planned outside this repo.
+8. **A hosted control plane's own domains**: not covered here.
 9. **HTTPS redirect**: at the Gateway, from `cf-visitor`.
 10. **Who may switch a domain**: developers when nothing is in the way,
     owners and admins when it replaces an existing record.
@@ -383,7 +383,7 @@ Decisions after the real-Cloudflare test (2026-11-22):
   the user says yes, and kept so Switch back restores it. This is the
   zero-downtime path off Traefik (for example k3s's Traefik on 80/443 with
   several sites).
-- Works the same on Pyo Cloud: the token stays on the control plane, the
+- Works the same on a hosted Pyo: the token stays on the control plane, the
   agent only gets the tunnel token.
 
 **Non-goals (0.51.0)**
@@ -1657,7 +1657,7 @@ when in tunnel mode, warning tone when degraded or down.
 
 | Failure | What happens | What Pyo does |
 |---|---|---|
-| Control plane down (Pyo Cloud outage, self-hosted restart) | Traffic keeps flowing: routes at Cloudflare, token in the cluster | Nothing to do |
+| Control plane down (hosted outage, self-hosted restart) | Traffic keeps flowing: routes at Cloudflare, token in the cluster | Nothing to do |
 | Token removed or revoked in Cloudflare | Traffic keeps flowing | "Connect Cloudflare again to change the tunnel." Switches are refused |
 | Both cloudflared pods down | Cloudflare shows error 1033 | Health "down", alert after 5 minutes, pod reason shown |
 | QUIC/7844 blocked outbound | cloudflared can't connect | Pod not ready. Docs: allow outbound TCP 7844 |
@@ -1727,9 +1727,9 @@ when in tunnel mode, warning tone when degraded or down.
   rotated, traffic changed, each switch and switch back with the replaced
   records, certificate issued.
 
-## 14. Pyo Cloud
+## 14. Hosted installs
 
-**Works on Cloud**:
+**Works on a hosted Pyo**:
 
 - No reliance on the control plane being in the customer's cluster: all
   cluster work goes through `TunnelSet`/`TunnelRemove` (signed commands)
@@ -1740,19 +1740,18 @@ when in tunnel mode, warning tone when degraded or down.
   installation id and checked against stored ids.
 - Secrets per team: the token sealed with the team's data key, the origin
   key sealed with the team's data key.
-- No SSRF into Cloud's network: only `api.cloudflare.com`.
+- No SSRF into the hosted network: only `api.cloudflare.com`.
 - Domain ownership (`Extensions::verify_domains`, `domainproof.rs`): when
   the team's token can edit DNS in the zone, Switch to Tunnel writes the
-  `_pyo-verify.<host>` TXT record itself before claiming the name, so Cloud
+  `_pyo-verify.<host>` TXT record itself before claiming the name, so hosted
   teams don't add it by hand.
 - Held plans (`gate::check_queue`, called in `deploy.rs:1205`): `TunnelSet`
   is held like other changes. `TunnelRemove` and removing a tunnel are
   always allowed, so a team can always take its records back.
 - Load on Cloudflare per team: each team's own token and rate limit.
-- Cloud e2e with the fake Cloudflare API (§17.3).
+- Hosted e2e with the fake Cloudflare API (§17.3).
 
-Cloud customers get the feature with no Cloud-only code. The pyo-cloud
-repo needs no change for them.
+Hosted teams get the feature with no hosted-only code.
 
 ## 15. connect.sh
 
@@ -1888,8 +1887,8 @@ sentences, no semicolons, no dash-joined clauses.
 A debug-only override `PYO_DEV_CLOUDFLARE_API` (like `PYO_DEV_TXT_FILE`),
 refused in release builds, pointing `Http` at a small fake in
 `scripts/fake-cloudflare/` that keeps zones, records, tunnels and
-certificates in memory. Used by the dashboard e2e and the Cloud e2e: a
-Cloud team enables a tunnel and
+certificates in memory. Used by the dashboard e2e and the hosted e2e: a
+hosted team enables a tunnel and
 switches a domain, the agent runs a stub connector image, everything
 through signed commands.
 
@@ -2005,7 +2004,7 @@ and shippable behind the capability flag.
 **Phase 6: docs, tests**
 
 - pyo-docs pages (§16).
-- `scripts/tunnel-gate-e2e.sh`, `scripts/fake-cloudflare/`, Cloud e2e.
+- `scripts/tunnel-gate-e2e.sh`, `scripts/fake-cloudflare/`, hosted e2e.
 - Real-zone test (§17.4).
 - Release notes (Features: Cloudflare Tunnel). The CF-Connecting-IP fix
   shipped in 0.5.5.
@@ -2033,7 +2032,7 @@ record.
    in two accounts would need two tokens or a second cluster.
 7. **Pyo's own dashboard through the tunnel** (e.g. pyo.example.com on the
    cluster Pyo runs on): in 0.51.0 or later?
-8. **Pyo Cloud's own domains**: planned outside this repo.
+8. **A hosted control plane's own domains**: not covered here.
 9. **HTTPS redirect** through `cf-visitor` at the Gateway (spec), or ask
    users to turn on Always Use HTTPS in Cloudflare?
 10. **Who may switch a domain**: developers when nothing is in the way,

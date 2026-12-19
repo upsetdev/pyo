@@ -30,16 +30,16 @@ could change an image service's tag, and it needs a full-access key.
 
 | Part | Who uses it | Where it runs |
 |---|---|---|
-| `deploy` operation, `reference` | API keys with deploy or full access, the CLI, the dashboard's API | pyo-api, self-hosted and Pyo Cloud |
-| Deploy hook body, `reference` | anyone with a service's hook URL | pyo-api, self-hosted and Pyo Cloud |
-| Hook status, `GET /api/hooks/deploy/{token}/{deploymentId}` | anyone with the hook URL | pyo-api, self-hosted and Pyo Cloud |
+| `deploy` operation, `reference` | API keys with deploy or full access, the CLI, the dashboard's API | pyo-api, self-hosted and hosted |
+| Deploy hook body, `reference` | anyone with a service's hook URL | pyo-api, self-hosted and hosted |
+| Hook status, `GET /api/hooks/deploy/{token}/{deploymentId}` | anyone with the hook URL | pyo-api, self-hosted and hosted |
 | `pyo deploy --ref` | CLI users and CI | the user's machine |
-| MCP `deploy_service`, `reference` | assistants with a deploy or full-access key | pyo-api's MCP endpoint, self-hosted and Pyo Cloud |
+| MCP `deploy_service`, `reference` | assistants with a deploy or full-access key | pyo-api's MCP endpoint, self-hosted and hosted |
 | Hook panel example | developers of the team | dashboard |
-| Tag lookup before a rollout | every deploy of an image service by a tag, with or without `reference` | pyo-api and pyo-agent, self-hosted and Pyo Cloud |
+| Tag lookup before a rollout | every deploy of an image service by a tag, with or without `reference` | pyo-api and pyo-agent, self-hosted and hosted |
 | Warning for an agent before 0.52.1 | tag deploys to clusters not updated yet | pyo-api (`deploy` response, hook response and status, deployment), dashboard's deployment page, CLI and MCP output |
 | Pull fresh when the registry can't be reached | clusters whose servers pull through a registry mirror, offline ones included | pyo-agent 0.52.1, and pyo-api for Pyo registry |
-| Reference put back after a failed deploy | every deploy that sets a new reference: API, CLI, hook, MCP, rollback | pyo-api, self-hosted and Pyo Cloud |
+| Reference put back after a failed deploy | every deploy that sets a new reference: API, CLI, hook, MCP, rollback | pyo-api, self-hosted and hosted |
 
 A deploy without a reference changes only in one way: a tag is looked up
 before the rollout (see "A tag runs what it points to now").
@@ -80,7 +80,7 @@ and `revisionLabel`. The activity and audit entry say it in full:
 
 ## A tag runs what it points to now
 
-Found on Pyo Cloud 0.52.0 (2026-11-29). A service went from a digest to
+Found on a hosted Pyo at 0.52.0 (2026-11-29). A service went from a digest to
 the tag `go` and was deployed. It ran an old image. The server already had
 an older `…:go` image, and the pod asked for the tag with Kubernetes'
 default pull policy (`IfNotPresent`), so nothing was pulled.
@@ -91,7 +91,7 @@ default pull policy (`IfNotPresent`), so nothing was pulled.
 | Image | Who looks it up | How |
 |---|---|---|
 | Pyo registry, on the cluster Pyo runs on or one that pulls through its door | pyo-api, in `deploy::create` | `HEAD` of the manifest at the registry in Pyo's cluster, no login |
-| The cluster's own registry (Pyo Cloud) | the agent | `HEAD` at `pyo-registry.pyo-system.svc.cluster.local:5000` |
+| The cluster's own registry (hosted) | the agent | `HEAD` at `pyo-registry.pyo-system.svc.cluster.local:5000` |
 | Any other registry | the agent | `HEAD` at the registry, with the team's login for its host |
 
 - The agent reaches what the servers reach and already fetches the team's
