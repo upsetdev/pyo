@@ -19,7 +19,7 @@ A version is one number for everything: `version` in the root `Cargo.toml`.
    [Notices](#notices)). For 0.51.0 that's every cluster. After it, a
    self-hosted cluster with the self-update role needs it only when the
    release adds a role object or changes a chart installed with the agent,
-   and a cluster without that role (Pyo Cloud's) whenever it changed. The
+   and a cluster without that role whenever it changed. The
    cluster Pyo itself runs on never needs it from its admin: its server
    runs the command by itself (see
    [The server Pyo runs on](#the-server-pyo-runs-on)). Say so in the notes,
@@ -228,17 +228,14 @@ How it reaches installations:
   the agent does. On the cluster Pyo runs on, the server runs that command
   by itself within a few minutes, 0.51.0 included. So an installation with
   only that cluster has nothing to run after any release.
-- **Pyo Cloud:** whoever runs it updates the shared Pyo. Each team's agents
-  then follow its version: within a minute for teams with automatic agent
-  updates (the default), or when the team updates a cluster from its page.
-  A team's databases don't move with either. They restart once the team
-  runs the command under **Refresh this cluster** in the cluster's settings,
-  which says "Restarts your databases once" while that's so. Say in the
-  release's announcement to Cloud teams that this command restarts their
-  databases once. From 0.51.0 that command also sets up automatic updates
-  on the cluster's first server. In 0.51.0 they apply nothing yet, so the
-  command is still needed after each release (see
-  [Automatic updates on Pyo Cloud](#automatic-updates-on-pyo-cloud)).
+- **A Pyo without the self-update role** (`PYO_AGENT_SELF_UPDATE=false`):
+  each cluster's agent follows Pyo's version within a minute with automatic
+  agent updates (the default), or when the cluster is updated from its
+  page. Databases don't move with either. They restart once the command
+  under **Refresh this cluster** in the cluster's settings runs, which says
+  "Restarts your databases once" while that's so. That command also sets
+  up automatic updates on the cluster's first server (see
+  [Automatic updates without the self-update role](#automatic-updates-without-the-self-update-role)).
 
 How databases pick up new images: the databases system on a cluster
 updates with Pyo, at the cluster's next heartbeat once the cluster's
@@ -249,7 +246,7 @@ its roles included (see [Notices](#notices) for what it can't bring).
 0.51.0 is the exception: 0.5.5's self-update role can't write roles, so
 every cluster stays outdated until the connect command under **Refresh this
 cluster** runs once. The server Pyo runs on runs it by itself. Clusters
-without that role (Pyo Cloud's, or `PYO_AGENT_SELF_UPDATE=false`) always
+without that role (`PYO_AGENT_SELF_UPDATE=false`) always
 wait for the command.
 pyo-db-controller then restarts with the new images and rolls each database
 onto them. A Postgres or MySQL database with replicas restarts a replica
@@ -458,7 +455,7 @@ A change to the agent's roles or to its admission policy's rules needs no
 notice for the update dialog: `release.json` carries the release agent's `agentAccess`
 (`pyo-agent access-hash`, which `check-release` verifies), and an
 installation whose agent has other ones and whose clusters don't have the
-self-update role (Pyo Cloud, or `PYO_AGENT_SELF_UPDATE=false`) adds "After
+self-update role (`PYO_AGENT_SELF_UPDATE=false`) adds "After
 updating, run the connect command shown in each cluster's settings." to the
 update dialog by itself. The images in the policy don't count. A
 self-hosted installation with the self-update role gets no such line from
@@ -489,7 +486,7 @@ What a refresh can't do, and still needs the connect command for:
 - **A chart installed with the agent** (cert-manager, Envoy Gateway). The
   agent only reads them. Envoy Gateway's CRDs come from `connect.sh` anyway.
 - **A binding to another role.** Kubernetes never changes a binding's role.
-- **A cluster without the self-update role** (Pyo Cloud's, one installed
+- **A cluster without the self-update role** (one installed
   with `PYO_AGENT_SELF_UPDATE=false`, one whose owner deleted the
   `pyo-agent-self-update` ClusterRoleBinding) **or read only.** Pyo sends it
   no refresh.
@@ -516,7 +513,7 @@ fails closed (`check` in `crates/pyo-agent/src/install.rs` can't pin a later
 release's rules), and without the policy's limits the agent's roles run
 privileged pods in `pyo-system` and write any rule into the bundles'
 ClusterRoles (`cluster_rules` in `crates/pyo-proto/src/bundles.rs`). The
-role now says so directly. Pyo Cloud installs without it. Don't widen it:
+role now says so directly. Don't widen it:
 `self_update_is_narrow` in `crates/pyo-proto/src/rbac.rs` pins its exact
 shape.
 
@@ -576,13 +573,13 @@ has no such timer script. Its cluster shows "Updating" for 10 minutes,
 then "Update needed" with the command. Running the command, or
 `install.sh` again, brings the timer script.
 
-Pyo Cloud's clusters are never refreshed this way: Pyo Cloud runs without
-the self-update role, and a team's servers have no such timer. They have
-a verifier of their own instead.
+A Pyo without the self-update role never refreshes its clusters this way,
+and their servers have no such timer. They have a verifier of their own
+instead.
 
-### Automatic updates on Pyo Cloud
+### Automatic updates without the self-update role
 
-Pyo Cloud must never be able to push roles, an admission policy or image
+A Pyo without the self-update role must never be able to push roles, an admission policy or image
 pins to a team's cluster. So a cluster there gets them only from something
 the team runs as root on its own server: the connect command, or the
 verifier that command sets up.
@@ -616,11 +613,10 @@ verifier that command sets up.
 **What 0.51.0 ships is the bootstrap only.** Its verifier checks the
 signed release, never moves backwards, replaces itself with that release's
 verifier and writes its status. It applies nothing to the cluster. So
-after 0.51.0 and after the release that follows it, a Pyo Cloud cluster
-still shows "Update needed" and still needs the command under **Refresh
+after 0.51.0 and after the release that follows it, a cluster without the
+self-update role still shows "Update needed" and still needs the command under **Refresh
 this cluster**, as before. Applying a release's roles, admission policy
-and image pins is 0.52.0's work. Don't tell Cloud teams their clusters
-update by themselves before that ships.
+and image pins is 0.52.0's work.
 
 What the cluster's settings show under **Refresh this cluster**, from the
 status (`auto_update` in `crates/pyo-api/src/install.rs`):
@@ -644,8 +640,8 @@ Keep it that way: never read `AgentScope::verifier` to decide anything.
 
 This release changes the agent's roles once more: the role
 `pyo-agent-policy` also reads `pyo-system/pyo-verifier`. It's a rule in a
-role every install has, so a self-hosted cluster gets it with a refresh. A
-Pyo Cloud cluster gets it with the command, and until then its agent says
+role every install has, so a cluster with the self-update role gets it
+with a refresh. Any other cluster gets it with the command, and until then its agent says
 once in its log that it can't read the status.
 
 ### How an installation updates
@@ -698,7 +694,7 @@ against its pin and runs `pyo-verify install --url <Pyo's address>`. So it
 installs only that release's verifier, whoever served the script. A copy
 without pins (a Pyo's own `<pyo>/install/connect.sh`, a dev build) installs
 none and says "Automatic updates aren't available here." A Pyo that hands
-out `--auto-update` (one without the self-update role, like Pyo Cloud)
+out `--auto-update` (one without the self-update role)
 needs `PYO_SCRIPTS_URL=https://pyo.dev`: its commands then fetch
 `https://pyo.dev/v/<version>/connect.sh`, the release's stamped copy.
 Nothing about the verifier ever fails a connect.
@@ -707,18 +703,18 @@ Before the release is signed, the workflow checks that `release.json`'s
 `verifier` sums are the files' and that `connect.sh` carries them. Before
 it's published, that the draft's `pyo-verify-*` assets match them.
 
-**The order for Pyo Cloud.**
+**The order for a Pyo without the self-update role.**
 
 1. Tag the release, and wait until the GitHub release is published and
    pyo.dev serves `https://pyo.dev/v/<version>/connect.sh`.
-2. Only then deploy Pyo Cloud at that version. Pyo Cloud names its own
+2. Only then deploy that Pyo at that version. It names its own
    version to every verifier (`GET /install/version`), and its commands
    fetch that version's `connect.sh` from pyo.dev. Deployed before the
    release is out, verifiers find no signed release for the version and
    report a problem, and new commands fetch a script that isn't there.
-3. Customers' verifiers act about a day later: a verifier takes a release
+3. Clusters' verifiers act about a day later: a verifier takes a release
    only once its signature is 24 hours old (the soak). Expect their
-   servers to move a day after the release, not when Pyo Cloud deploys.
+   servers to move a day after the release, not when that Pyo deploys.
 
 ### Release candidates
 
@@ -799,10 +795,10 @@ Before the release is signed, the workflow checks that `release.json`'s
 release. Before it's published, that the draft's `pyo-server-*` assets
 match them.
 
-**The order for Pyo Cloud.** As for the verifier: tag the release, and
-wait until the GitHub release is published and pyo.dev serves
-`https://pyo.dev/v/<version>/server.sh`. Only then deploy Pyo Cloud at
-that version. Its commands name that address, and deployed earlier they
+**The order for a Pyo without the self-update role.** As for the
+verifier: tag the release, and wait until the GitHub release is published
+and pyo.dev serves `https://pyo.dev/v/<version>/server.sh`. Only then
+deploy that Pyo at that version. Its commands name that address, and deployed earlier they
 fetch a script that isn't there.
 
 `scripts/server.test.sh` tests `server.sh` with curl, cosign, sudo and
