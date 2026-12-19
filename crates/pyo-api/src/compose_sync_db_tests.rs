@@ -848,7 +848,7 @@ fn a_team_cant_sync_into_another_teams_project() {
     });
 }
 
-/// The same on Pyo Cloud's login: not a superuser, held by row security.
+/// The same on a hosted Pyo's login: not a superuser, held by row security.
 /// In a database of its own, so with PYO_SECRET_KEY set it runs alone:
 /// the process has one vault, and it keeps its data keys in the database
 /// of the first test that started.

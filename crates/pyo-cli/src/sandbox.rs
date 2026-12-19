@@ -720,7 +720,7 @@ async fn ports(api: &Api, cmd: PortsCommand, json: bool) -> Result<()> {
 // ── Servers and templates ──────────────────────────────────────────────────
 
 /// Whether this Pyo adds sandbox servers with `addSandboxServer` (a
-/// self-hosted Pyo): it answers the Pyo Cloud way (`createSandboxJoinCode`)
+/// self-hosted Pyo): it answers the hosted way (`createSandboxJoinCode`)
 /// so, or doesn't have it. The server joins over HTTPS either way.
 fn self_hosted_add(e: &anyhow::Error) -> bool {
     e.downcast_ref::<crate::api::Refused>().is_some_and(|r| {
@@ -736,7 +736,7 @@ async fn servers(api: &Api, team: Option<&str>, cmd: ServersCommand, json: bool)
             if let Some(d) = edge_domain {
                 body["edgeDomain"] = json!(d);
             }
-            // Pyo Cloud: the server joins the team's tailnet, then Pyo
+            // A hosted Pyo: the server joins the team's tailnet, then Pyo
             // over HTTPS. A self-hosted Pyo adds it with addSandboxServer,
             // and it joins over HTTPS there too.
             let (r, hint) = match api.post("/api/v1/sandbox-servers/join-codes", &body).await {

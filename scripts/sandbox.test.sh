@@ -67,7 +67,7 @@ rm -f "$tmp/etc/config.json"
 # ── Pyo's address and command key ──
 cloud=(--pyo-url https://agent.pyo.example --server sbs_abc123 --name sbx-1 --code "$code" --tailscale-key tskey-auth-x --command-key "$ckey,$ckey" --version 0.51.1)
 out=$( (defaults; ETC=$tmp/etc; parse_args "${cloud[@]}" && echo "parsed $PYO_URL $SERVER $NAME $COMMAND_KEY") 2>&1)
-check "the Cloud command parses" "$out" "^parsed https://agent.pyo.example sbs_abc123 sbx-1 $ckey,$ckey$" has
+check "the hosted command parses" "$out" "^parsed https://agent.pyo.example sbs_abc123 sbx-1 $ckey,$ckey$" has
 out=$( (defaults; ETC=$tmp/etc; parse_args "${cloud[@]}" --edge-domain sbx.example.com && echo "edge=$EDGE_DOMAIN") 2>&1)
 check "and takes an edge domain" "$out" "^edge=sbx.example.com$" has
 out=$( (defaults; ETC=$tmp/etc; parse_args "${cloud[@]}" --pyo x:1) 2>&1)
@@ -374,7 +374,7 @@ out=$( (ts_fails=1 join_tailnet) 2>&1)
 check "a failed join says to run a fresh command" "$out" "didn't join your tailnet. Copy a fresh command from Pyo and run it again\.$" has
 out=$( (TS_AUTHKEY="" join_tailnet) 2>&1)
 check "no key, no join" "$out" "Not on your tailnet yet" has
-# On Pyo Cloud: one of Pyo's on the team's tailnet, and its names there.
+# On a hosted Pyo: one of Pyo's on the team's tailnet, and its names there.
 rm -f "$tmp/ts-up"
 defaults
 NAME=sbx-1 TS_AUTHKEY=tskey-auth-x PYO_URL=https://agent.pyo.example
@@ -401,29 +401,29 @@ tailscale() {
   return 0
 }
 out=$( (join_tailnet && echo "ip=$TS_IP host=$TS_HOST name=$TS_NAME") 2>&1)
-check "Cloud: it joins the tailnet with the key and its name" "$(cat "$tmp/ts-up-args")" "^up --authkey tskey-auth-x --hostname sbx-1 " has
-check "Cloud: and gets its names there" "$out" "^ip=100.64.0.9 host=sbx-1 name=sbx-1.tail1234.ts.net$" has
+check "Hosted: it joins the tailnet with the key and its name" "$(cat "$tmp/ts-up-args")" "^up --authkey tskey-auth-x --hostname sbx-1 " has
+check "Hosted: and gets its names there" "$out" "^ip=100.64.0.9 host=sbx-1 name=sbx-1.tail1234.ts.net$" has
 ts_status='{"Self": {"HostName": "laptop", "DNSName": "laptop.tail9999.ts.net."}}'
 out=$( (join_tailnet && echo "went on") 2>&1)
-check "Cloud: a machine on a tailnet as someone else's isn't moved" "$out" "on a tailnet already, but not as one of Pyo's servers" has
-check "Cloud: and goes no further" "$out" "went on" lacks
+check "Hosted: a machine on a tailnet as someone else's isn't moved" "$out" "on a tailnet already, but not as one of Pyo's servers" has
+check "Hosted: and goes no further" "$out" "went on" lacks
 ETC=$tmp/etc-cert TS_NAME=sbx-1.tail1234.ts.net
 out=$( (tailnet_cert) 2>&1)
-check "Cloud: the certificate for its tailnet name" "$(cat "$tmp/ts-cert-args")" "^cert --cert-file $ETC/tailnet/cert.pem --key-file $ETC/tailnet/key.pem sbx-1.tail1234.ts.net$" has
-check "Cloud: shows progress" "$out" "^→ Getting an HTTPS certificate for sbx-1.tail1234.ts.net…$" has
-check "Cloud: then that it got it" "$out" "^✓ Got an HTTPS certificate for sbx-1.tail1234.ts.net$" has
-check "Cloud: its folder is root's only" "$(stat -c %a "$ETC/tailnet")" "^700$" has
+check "Hosted: the certificate for its tailnet name" "$(cat "$tmp/ts-cert-args")" "^cert --cert-file $ETC/tailnet/cert.pem --key-file $ETC/tailnet/key.pem sbx-1.tail1234.ts.net$" has
+check "Hosted: shows progress" "$out" "^→ Getting an HTTPS certificate for sbx-1.tail1234.ts.net…$" has
+check "Hosted: then that it got it" "$out" "^✓ Got an HTTPS certificate for sbx-1.tail1234.ts.net$" has
+check "Hosted: its folder is root's only" "$(stat -c %a "$ETC/tailnet")" "^700$" has
 out=$( (cert_fails=1 tailnet_cert && echo "went on") 2>&1)
-check "Cloud: no certificate says what to do" "$out" "Turn on HTTPS certificates in your tailnet's DNS settings, then run the same command again\.$" has
-check "Cloud: and stops" "$out" "went on" lacks
+check "Hosted: no certificate says what to do" "$out" "Turn on HTTPS certificates in your tailnet's DNS settings, then run the same command again\.$" has
+check "Hosted: and stops" "$out" "went on" lacks
 CERT_UNIT=$tmp/pyo-sandbox-cert
 write_cert_units
-check "Cloud: a timer renews the certificate" "$(cat "$CERT_UNIT.timer")" "^OnUnitActiveSec=12h$" has
-check "Cloud: with tailscale cert for its name" "$(cat "$CERT_UNIT.service")" "^ExecStart=/usr/bin/env tailscale cert --cert-file $ETC/tailnet/cert.pem --key-file $ETC/tailnet/key.pem sbx-1.tail1234.ts.net$" has
-check "Cloud: its key stays root's" "$(cat "$CERT_UNIT.service")" "^UMask=0077$" has
+check "Hosted: a timer renews the certificate" "$(cat "$CERT_UNIT.timer")" "^OnUnitActiveSec=12h$" has
+check "Hosted: with tailscale cert for its name" "$(cat "$CERT_UNIT.service")" "^ExecStart=/usr/bin/env tailscale cert --cert-file $ETC/tailnet/cert.pem --key-file $ETC/tailnet/key.pem sbx-1.tail1234.ts.net$" has
+check "Hosted: its key stays root's" "$(cat "$CERT_UNIT.service")" "^UMask=0077$" has
 unset -f systemctl tailscale tailnet_lock_wait
 
-# ── Joining Pyo on Pyo Cloud: the daemon joins over HTTPS ──
+# ── Joining a hosted Pyo: the daemon joins over HTTPS ──
 sleep() { :; }
 defaults
 ETC=$tmp/etc-out WORK=$tmp/work-out BIN=$tmp/pyo-sandbox-out PYO_URL=https://agent.pyo.example SERVER=sbs_abc123 NAME=sbx-1
@@ -446,23 +446,23 @@ echo '{"serverId": "sbs_abc123", "outbound": {"pyoUrl": "https://agent.pyo.examp
 SH
 chmod +x "$BIN"
 out=$( (join_outbound) 2>&1)
-check "Cloud: the daemon joins with the join file" "$(cat "$tmp/join-args")" "^join --config $ETC/config.json --join $ETC/join.json$" has
-check "Cloud: the code isn't in its arguments" "$(cat "$tmp/join-args")" "$code" lacks
-check "Cloud: the join file is root's only" "$(cat "$tmp/join-mode")" "^600$" has
-check "Cloud: and is gone after" "$(ls "$ETC")" "join.json" lacks
-check "Cloud: it's valid JSON" "$(json_ok_early "$tmp/join-asked.json")" "^json$" has
-check "Cloud: with Pyo, the server, code and command key" "$(cat "$tmp/join-asked.json")" "\"pyoUrl\": \"https://agent.pyo.example\", \"serverId\": \"sbs_abc123\", \"code\": \"$code\", \"commandKeys\": \"$ckey\"" has
-check "Cloud: and its tailnet address and names" "$(cat "$tmp/join-asked.json")" "\"address\": \"100.64.0.9\", \"hostname\": \"sbx-1\", \"tailnetName\": \"sbx-1.tail1234.ts.net\", \"relay\": false, \"jailUid\": 998, \"jailGid\": 997, \"capability\": \{" has
-check "Cloud: joining shows progress" "$out" "^→ Joining Pyo as sbx-1…$" has
-check "Cloud: then that it joined" "$out" "^✓ Joined Pyo as sbx-1$" has
-check "Cloud: it's in outbound mode from then on" "$( (PYO_URL=""; outbound && echo outbound) 2>&1)" "^outbound$" has
+check "Hosted: the daemon joins with the join file" "$(cat "$tmp/join-args")" "^join --config $ETC/config.json --join $ETC/join.json$" has
+check "Hosted: the code isn't in its arguments" "$(cat "$tmp/join-args")" "$code" lacks
+check "Hosted: the join file is root's only" "$(cat "$tmp/join-mode")" "^600$" has
+check "Hosted: and is gone after" "$(ls "$ETC")" "join.json" lacks
+check "Hosted: it's valid JSON" "$(json_ok_early "$tmp/join-asked.json")" "^json$" has
+check "Hosted: with Pyo, the server, code and command key" "$(cat "$tmp/join-asked.json")" "\"pyoUrl\": \"https://agent.pyo.example\", \"serverId\": \"sbs_abc123\", \"code\": \"$code\", \"commandKeys\": \"$ckey\"" has
+check "Hosted: and its tailnet address and names" "$(cat "$tmp/join-asked.json")" "\"address\": \"100.64.0.9\", \"hostname\": \"sbx-1\", \"tailnetName\": \"sbx-1.tail1234.ts.net\", \"relay\": false, \"jailUid\": 998, \"jailGid\": 997, \"capability\": \{" has
+check "Hosted: joining shows progress" "$out" "^→ Joining Pyo as sbx-1…$" has
+check "Hosted: then that it joined" "$out" "^✓ Joined Pyo as sbx-1$" has
+check "Hosted: it's in outbound mode from then on" "$( (PYO_URL=""; outbound && echo outbound) 2>&1)" "^outbound$" has
 rm -f "$ETC/config.json"
 out=$( (JOIN_FAILS=1 join_outbound && echo "went on") 2>&1)
-check "Cloud: a refusal shows the daemon's last line" "$out" $'^✗ Joining Pyo as sbx-1\nError: This join code expired. Make a new one in Pyo.$' has
-check "Cloud: and none of its log" "$out" "WARN|pyo_sandbox" lacks
-check "Cloud: and stops" "$out" "went on" lacks
-check "Cloud: the join file is gone after a refusal too" "$(ls "$ETC")" "join.json" lacks
-check "Cloud: a server from the door isn't outbound" "$( (PYO_URL=""; outbound || echo door) 2>&1)" "^door$" has
+check "Hosted: a refusal shows the daemon's last line" "$out" $'^✗ Joining Pyo as sbx-1\nError: This join code expired. Make a new one in Pyo.$' has
+check "Hosted: and none of its log" "$out" "WARN|pyo_sandbox" lacks
+check "Hosted: and stops" "$out" "went on" lacks
+check "Hosted: the join file is gone after a refusal too" "$(ls "$ETC")" "join.json" lacks
+check "Hosted: a server from the door isn't outbound" "$( (PYO_URL=""; outbound || echo door) 2>&1)" "^door$" has
 unset -f sleep
 
 # ── Starting the daemon ──

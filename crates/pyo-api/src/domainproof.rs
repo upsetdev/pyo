@@ -1,4 +1,4 @@
-//! Proof of owning a domain, before a team may claim it (Pyo Cloud).
+//! Proof of owning a domain, before a team may claim it (hosted).
 //!
 //! Hostnames are first come over every team of an installation, so where
 //! teams don't trust each other one could claim another's domain first.
@@ -342,7 +342,7 @@ async fn clean_up(tx: &mut Transaction<'_, Postgres>, team_id: &str, host: &str)
 }
 
 /// One label under the default domain of a Cloudflare Tunnel of the
-/// team's (Pyo Cloud: the zone is the team's, its token edits it).
+/// team's (hosted: the zone is the team's, its token edits it).
 async fn own_tunnel_domain(
     tx: &mut Transaction<'_, Postgres>,
     team_id: &str,

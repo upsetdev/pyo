@@ -294,7 +294,7 @@ function Security() {
           ? "OpenBao"
           : "On this server",
       detail: hosted ? (
-        "Wrapped with Pyo Cloud's master key, kept outside its database."
+        "Wrapped with this Pyo's master key, kept outside its database."
       ) : enc?.provider === "openbao" ? (
         <>
           Wrapped by <Code>{enc.kekId}</Code>.

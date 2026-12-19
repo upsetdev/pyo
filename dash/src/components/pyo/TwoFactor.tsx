@@ -22,7 +22,7 @@ const message = (e: unknown) =>
 
 // The signed-in account's two-factor authentication (twofactor.rs): set up
 // with an authenticator app, recovery codes, turning it off. A required
-// account (a team, the installation or Pyo Cloud's staff rule) can't turn
+// account (a team, the installation or a hosted Pyo's staff rule) can't turn
 // it off.
 export function TwoFactorPanel() {
   const s = usePyo();

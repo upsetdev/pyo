@@ -181,7 +181,7 @@ test("the desktop waits for its server's name on the tailnet", () => {
   expect(NEEDS_UPDATE).toBe("This server needs an update. Press Update to reconnect it.");
 });
 
-test("a Pyo Cloud sandbox server answers browsers on its tailnet name", () => {
+test("a hosted Pyo's sandbox server answers browsers on its tailnet name", () => {
   expect(tailnetUrl({ outbound: true, tailnetName: "sbx-1.tail1234.ts.net" })).toBe("https://sbx-1.tail1234.ts.net:7443");
   expect(tailnetUrl({ outbound: true, tailnetName: null })).toBe(null);
   expect(tailnetUrl({ outbound: false, tailnetName: "sbx-1.tail1234.ts.net" })).toBe(null);
@@ -246,7 +246,7 @@ test("adding a sandbox server: only Pyo's own server off Tailscale blocks it", (
   expect(block(false, false, true)).toBe("pyo");
   // No Tailscale at all: it joins without, so nothing blocks.
   expect(block(false, false, false)).toBe("");
-  // Pyo Cloud never blocks, and never says "ask an installation admin".
+  // A hosted Pyo never blocks, and never says "ask an installation admin".
   expect(block(true, false, true)).toBe("");
   expect(block(true, false, false)).toBe("");
   expect(block(true, true, false)).toBe("");
@@ -262,7 +262,7 @@ test("a new sandbox server joins without Tailscale when there's none for it", ()
   expect(without(false, true, true)).toBe(false);
   // Blocked instead ("pyo"), so no line about joining without.
   expect(without(false, false, true)).toBe(false);
-  // Pyo Cloud: the team's own only, whatever Pyo Cloud itself runs on.
+  // Hosted: the team's own only, whatever the hosted Pyo itself runs on.
   expect(without(true, false, false)).toBe(true);
   expect(without(true, true, false)).toBe(true);
   expect(without(true, false, true)).toBe(false);

@@ -157,7 +157,7 @@ pub async fn prune(s: &AppState) -> sqlx::Result<()> {
         .execute(&s.db)
         .await?;
     prune_deployment_logs(&s.db).await?;
-    // The audit log, as long as the installation keeps it (a year on Pyo Cloud).
+    // The audit log, as long as the installation keeps it (a year when hosted).
     crate::audit::prune(&s.db).await?;
     crate::database_logs::prune(&s.db).await?;
     crate::ratelimit::prune(&s.db).await?;
@@ -165,8 +165,8 @@ pub async fn prune(s: &AppState) -> sqlx::Result<()> {
 }
 
 /// Build and deploy logs are kept as long as the installation's retention
-/// says (90 days by default, 30 to 365: Settings › Observability), on Pyo
-/// Cloud and self-hosted: a batch at a time, so a large backlog doesn't
+/// says (90 days by default, 30 to 365: Settings › Observability), hosted
+/// and self-hosted: a batch at a time, so a large backlog doesn't
 /// hold the table up (this runs every 15 seconds). Returns the lines
 /// deleted.
 pub async fn prune_deployment_logs(db: &sqlx::PgPool) -> sqlx::Result<u64> {

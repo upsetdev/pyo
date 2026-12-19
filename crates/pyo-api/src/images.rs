@@ -349,7 +349,7 @@ pub struct RegistryQuery {
 #[utoipa::path(get, path = "/registry", operation_id = "getRegistry", tag = "Images",
     params(RegistryQuery),
     responses(
-        (status = 200, description = "`address` (in the cluster only, where servers pull from), `location` (`clusterId` and `server`, or null), `reachable`, `usedBytes`, `repositories`, `retainDeployments`, `lastCleanupAt`, `pushAddress`, `teamPath` and `tokens`. Each of `repositories` has `repository` (as servers pull it), `tailnetRepository`, `kind` (\"built\" or \"pushed\"), `serviceId`, `tags`, `bytes` and `lastPushAt`. `tailnetRepository` is a pushed repository's name on the team's tailnet, `<pushAddress>/<team>/<project>/<service>`. It's null for one Pyo built, or without a tailnet. `pushAddress` is the registry's address on the team's tailnet, where the team pushes and pulls its own images, or null without a tailnet. On Pyo Cloud each cluster keeps its own registry: `clusterRegistries` lists the team's clusters, each with `clusterId`, `name` and its registry's `pushAddress` on the cluster's tailnet (null until the cluster has Tailscale), and `pushAddress` is the first of them. Each of `tokens` has `id`, `name`, `scope`, `createdBy`, `createdAt`, `expiresAt` and `lastUsedAt`, but never the token itself.", body = Object),
+        (status = 200, description = "`address` (in the cluster only, where servers pull from), `location` (`clusterId` and `server`, or null), `reachable`, `usedBytes`, `repositories`, `retainDeployments`, `lastCleanupAt`, `pushAddress`, `teamPath` and `tokens`. Each of `repositories` has `repository` (as servers pull it), `tailnetRepository`, `kind` (\"built\" or \"pushed\"), `serviceId`, `tags`, `bytes` and `lastPushAt`. `tailnetRepository` is a pushed repository's name on the team's tailnet, `<pushAddress>/<team>/<project>/<service>`. It's null for one Pyo built, or without a tailnet. `pushAddress` is the registry's address on the team's tailnet, where the team pushes and pulls its own images, or null without a tailnet. On a hosted Pyo each cluster keeps its own registry: `clusterRegistries` lists the team's clusters, each with `clusterId`, `name` and its registry's `pushAddress` on the cluster's tailnet (null until the cluster has Tailscale), and `pushAddress` is the first of them. Each of `tokens` has `id`, `name`, `scope`, `createdBy`, `createdAt`, `expiresAt` and `lastUsedAt`, but never the token itself.", body = Object),
         (status = 400, description = "No `team`.", body = crate::error::ErrorBody),
         (status = 404, description = "No such team, or you aren't in it.", body = crate::error::ErrorBody),
     ),
@@ -397,8 +397,8 @@ pub async fn registry(
         .bind(&repos)
         .fetch_one(&mut *tx)
         .await?;
-    // Pyo Cloud: each of the team's clusters keeps its own registry, with a
-    // door on the cluster's tailnet (registrydoor.rs).
+    // A hosted Pyo: each of the team's clusters keeps its own registry, with
+    // a door on the cluster's tailnet (registrydoor.rs).
     let mut cluster_registries = vec![];
     if deploy::in_cluster_registries() {
         let ids: Vec<(String, String)> = sqlx::query_as(
@@ -515,7 +515,7 @@ pub async fn registry(
         "lastCleanupAt": last_cleanup,
         // Pushing the team's own: where (over the tailnet; null without one),
         // under which path, and its tokens (never the tokens themselves).
-        // On Pyo Cloud, the first of the team's clusters' (each has its
+        // On a hosted Pyo, the first of the team's clusters' (each has its
         // own, `clusterRegistries`).
         "pushAddress": if deploy::in_cluster_registries() {
             cluster_registries.iter().find_map(|c| c["pushAddress"].as_str().map(str::to_owned))

@@ -156,7 +156,7 @@ pub async fn manifest(
     if q.web_ports.as_deref() == Some("busy") {
         web_ports_busy(&s.db, &cluster).await?;
     }
-    // Pyo Cloud: the agent dials the mTLS endpoint, trusts only its CA and
+    // A hosted Pyo: the agent dials the mTLS endpoint, trusts only its CA and
     // runs only commands the signer signed for this cluster (agent_tls.rs,
     // the agent's trust.rs).
     if let Some(endpoint) = crate::agent_tls::endpoint() {
@@ -254,7 +254,7 @@ fn gateway_crds_yaml(with_api: bool) -> String {
 /// itself. On unless `PYO_AGENT_SELF_UPDATE` is false: with it, whoever
 /// controls this Pyo can give the agent any permission on those clusters
 /// (pyo-proto's rbac.rs says why that was so before it wrote roles too),
-/// so a Pyo serving other people's clusters (Pyo Cloud) turns it off. A
+/// so a Pyo serving other people's clusters (hosted) turns it off. A
 /// cluster's owner can also delete its `pyo-agent-self-update` binding.
 pub fn self_update() -> bool {
     self_update_from(std::env::var("PYO_AGENT_SELF_UPDATE").ok().as_deref())
@@ -290,7 +290,7 @@ pub fn parts(upgrades: bool) -> &'static pyo_proto::rbac::InstallParts {
 
 /// The hash of the install a cluster without the self-update role gets
 /// from this Pyo (not the cluster Pyo runs on): [`parts`]`(false)`'s on a
-/// Pyo that hands out no self-update role (Pyo Cloud).
+/// Pyo that hands out no self-update role (PYO_AGENT_SELF_UPDATE=false).
 pub fn verifier_install() -> &'static str {
     use pyo_proto::system::{db_images_from_env, geoip_image_from_env, waf_image_from_env};
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -338,7 +338,7 @@ pub fn render(api_url: &str, image: &str, token: &str) -> String {
     render_with(api_url, image, token, &[])
 }
 
-/// [`render`], with more of the agent's env (Pyo Cloud's trust settings).
+/// [`render`], with more of the agent's env (a hosted Pyo's trust settings).
 pub fn render_with(api_url: &str, image: &str, token: &str, extra_env: &[(&str, String)]) -> String {
     let parts = parts(pyo_proto::in_cluster_url(api_url));
     let docs = |objects: &[serde_json::Value]| {
@@ -830,7 +830,7 @@ fn install_shown(
 
 // ── Automatic updates, as the server's verifier reports them ───────────────
 //
-// A cluster without the self-update role (Pyo Cloud's) gets a release's
+// A cluster without the self-update role (a hosted Pyo's) gets a release's
 // roles, admission policy and image pins only from its connect command.
 // With `--auto-update` that command also sets up the verifier
 // (`pyo-verify`) on the cluster's first server: a root program on a timer
@@ -1016,7 +1016,7 @@ pub fn auto_update(
 
 /// Whether the server Pyo runs on refreshes its cluster's install by
 /// itself: the install waits for the connect command (`state`), and both
-/// this installation (`self_update`, off on Pyo Cloud) and the cluster's
+/// this installation (`self_update`, off when hosted) and the cluster's
 /// owner (the self-update role is bound, the cluster isn't read only) let
 /// Pyo keep it current.
 pub fn host_refreshes(
@@ -1515,7 +1515,7 @@ mod tests {
         // refresh, which the agent makes whole. No command.
         assert_eq!(install_state(&home, "h2", None), ("updating", String::new(), true));
         assert_eq!(install_state(&scope("h2", true), "h2", Some(&last("done", 5))).0, "current");
-        // On Pyo Cloud (no self-update role) every step is the command's:
+        // On a hosted Pyo (no self-update role) every step is the command's:
         // no refresh is ever sent, so no partial one either.
         let cloud = scope("h0", false);
         for l in [None, Some(last("done", 5)), Some(moved.clone())] {
@@ -1530,7 +1530,7 @@ mod tests {
         let s = scope("h0", true);
         for state in ["outdated", "roles"] {
             assert!(host_refreshes(true, true, &s, state), "{state}");
-            // Another cluster, or Pyo Cloud (self-update off).
+            // Another cluster, or a hosted Pyo (self-update off).
             assert!(!host_refreshes(false, true, &s, state), "{state}");
             assert!(!host_refreshes(true, false, &s, state), "{state}");
             // Its owner took the self-update role away, or made it read only.
@@ -1615,7 +1615,7 @@ mod tests {
                 json!({ "state": "connected", "install": stamp })
             );
         }
-        // Pyo Cloud, or a cluster its owner keeps Pyo from changing: as before.
+        // A hosted Pyo, or a cluster its owner keeps Pyo from changing: as before.
         assert_eq!(host_answer(false, &stamp, Some(&stamp)), json!({ "state": "connected" }));
         assert!(host_may_refresh(true, &scope("h0", true)));
         assert!(!host_may_refresh(false, &scope("h0", true)));

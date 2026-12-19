@@ -1,4 +1,4 @@
-// Whether an add-server form shows. On Pyo Cloud a team needs a plan that
+// Whether an add-server form shows. On a hosted Pyo a team needs a plan that
 // covers one more server: the API answers (GET /can-add-server, the same
 // check that refuses a new server with 402). Self-hosted Pyo always shows it.
 

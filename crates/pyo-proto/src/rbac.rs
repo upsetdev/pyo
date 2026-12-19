@@ -1210,7 +1210,7 @@ pub fn admission_with(
 // install.rs `check` can't pin a later release's rules), and without the
 // policy's limits its roles make privileged pods in pyo-system and write
 // any rule into the bundles' ClusterRoles (bundles.rs `cluster_rules`).
-// Pyo Cloud installs without this role, and a cluster's owner takes it away
+// A hosted Pyo installs without this role, and a cluster's owner takes it away
 // by deleting the `pyo-agent-self-update` ClusterRoleBinding.
 
 /// On the admission policy and the agent's Deployment: the hash of the
@@ -3044,7 +3044,7 @@ mod tests {
         assert_eq!(objs[1]["metadata"]["name"], SELF_UPDATE_ROLE);
         assert_eq!(objs[1]["subjects"], json!([{ "kind": "ServiceAccount", "name": SA, "namespace": NS }]));
         // Not part of the default roles, nor of an install without it
-        // (Pyo Cloud's), whose policy refuses a write to the roles too.
+        // (a hosted Pyo's), whose policy refuses a write to the roles too.
         assert!(!objects(true).iter().any(|o| o["metadata"]["name"] == SELF_UPDATE_ROLE));
         let without = InstallParts::new(false, false, "w", "g", &db("c"));
         assert!(!json!(without.access).to_string().contains(SELF_UPDATE_ROLE));

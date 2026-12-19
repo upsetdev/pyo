@@ -1,4 +1,4 @@
-//! The agent endpoint over mutual TLS (Pyo Cloud's agent.pyo.dev).
+//! The agent endpoint over mutual TLS (a hosted Pyo's agent address).
 //!
 //! With `PYO_AGENT_MTLS_ADDR` set, Pyo also listens there for agents only:
 //! TLS 1.3, its own CA (the agent pins it, no public CA counts), and a
@@ -12,7 +12,7 @@
 //! alone, on this listener and the main one (agent_auth.rs).
 //!
 //! The CA's key is a file here (`PYO_AGENT_CA_DIR`, made on first start);
-//! a hosted build passes its own CA ([`crate::AgentCa`]): Pyo Cloud's
+//! a hosted build passes its own CA ([`crate::AgentCa`]): the hosted
 //! signer, with the key in a KMS. Certificates look the same either way
 //! (pyo-proto `agent_ca`).
 

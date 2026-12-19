@@ -65,7 +65,7 @@ pub const MAX_FILES: usize = 20_000;
 /// The most bytes a deploy may have.
 pub const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 /// The largest file: under Cloudflare's 100 MB a request, so a file
-/// goes up in one request on Pyo Cloud and behind a Cloudflare proxy.
+/// goes up in one request on a hosted Pyo and behind a Cloudflare proxy.
 pub const MAX_FILE_BYTES: u64 = 90 * 1024 * 1024;
 // Cloudflare takes at most 100 MB (decimal) a request, headers included.
 const _: () = assert!(MAX_FILE_BYTES < 100_000_000 - (1 << 20));

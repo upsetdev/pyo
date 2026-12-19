@@ -458,7 +458,7 @@ pub(crate) async fn list_servers(
 /// address, the terminal and files go through Pyo, and the desktop needs
 /// Tailscale. Adding a server that hasn't joined yet again makes a new
 /// code. With `id`, asking again changes that server until it joins. Team
-/// owners and admins. On Pyo Cloud, use createSandboxJoinCode.
+/// owners and admins. On a hosted Pyo, use createSandboxJoinCode.
 #[utoipa::path(post, path = "/sandbox-servers", operation_id = "addSandboxServer", tag = "Sandboxes",
     request_body(content = AddServer),
     responses(
@@ -536,7 +536,7 @@ async fn server_view(s: &AppState, team: Option<&str>, id: &str) -> ApiResult<Op
 
 /// Make a sandbox server's join code
 ///
-/// On Pyo Cloud: adds a sandbox server to the team, or makes a new code for
+/// On a hosted Pyo: adds a sandbox server to the team, or makes a new code for
 /// one that hasn't joined yet, and the command to run on it. The code works
 /// once, for 15 minutes. The command,
 /// `curl -fsSL <url>/server.sh | bash -s -- sandbox <token>`, runs
@@ -585,7 +585,7 @@ pub(crate) async fn create_join_code(
     responses(
         (status = 200, description = "`server`, `command` (run it on the server as root), `expiresAt` (when the code runs out) and `pyoUrl`.", body = Object),
         (status = 404, description = "No such sandbox server.", body = ErrorBody),
-        (status = 409, description = "On Pyo Cloud, the server doesn't join over HTTPS. Or the cluster that keeps your Tailscale isn't connected, the server's tailnet can't reach Pyo, or there's no Tailscale and Pyo has no HTTPS address the server can reach.", body = ErrorBody),
+        (status = 409, description = "On a hosted Pyo, the server doesn't join over HTTPS. Or the cluster that keeps your Tailscale isn't connected, the server's tailnet can't reach Pyo, or there's no Tailscale and Pyo has no HTTPS address the server can reach.", body = ErrorBody),
         (status = 429, description = "Too many codes for the team in an hour.", body = ErrorBody),
     ),
     extensions(("x-pyo-access" = json!("full"))))]

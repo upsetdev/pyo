@@ -10,8 +10,8 @@
 //! the setting. Build logs live in Postgres: jobs.rs prunes them by it.
 //!
 //! A team may keep its analytics shorter (Team settings, `analyticsMonths`:
-//! 3, 6 or 12 months, never more than the installation). That is on Pyo
-//! Cloud too, where teams share the tables. ClickHouse's TTL is per table,
+//! 3, 6 or 12 months, never more than the installation). That is on a
+//! hosted Pyo too, where teams share the tables. ClickHouse's TTL is per table,
 //! so a team's shorter time is a cleanup once a day (`team_cleanup`): one
 //! `ALTER TABLE … DELETE` per table for every such team at once. A per-row
 //! TTL (a retention column on each row) was the other way: it would only

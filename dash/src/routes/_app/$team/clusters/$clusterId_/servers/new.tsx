@@ -65,7 +65,7 @@ function AddServer() {
         />
       </Page>
     );
-  // Keyed: picking another cluster starts its form afresh. On Pyo Cloud it
+  // Keyed: picking another cluster starts its form afresh. On a hosted Pyo it
   // waits for the team's plan to cover a new server.
   return (
     <Page narrow>

@@ -310,7 +310,7 @@ function StepRow({
   );
 }
 
-// On Pyo Cloud the step waits for the team's plan to cover a new server:
+// On a hosted Pyo the step waits for the team's plan to cover a new server:
 // the command makes a cluster.
 function ConnectServer({ n }: { n: number }) {
   const gate = useAddServerGate();

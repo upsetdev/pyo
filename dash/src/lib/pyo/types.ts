@@ -81,7 +81,7 @@ export type AuditIps = "full" | "anonymized" | "none";
 export type TwoFactorStatus = {
   enabled: boolean;
   recoveryCodesLeft: number;
-  /** The installation, or Pyo Cloud's staff rule, requires it of this account. */
+  /** The installation, or a hosted Pyo's staff rule, requires it of this account. */
   required: boolean;
   /** Required and not on yet: only the profile works until it is. */
   setupNeeded: boolean;

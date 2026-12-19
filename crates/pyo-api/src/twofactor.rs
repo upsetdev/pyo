@@ -15,8 +15,8 @@
 //! Turning it off, or making new recovery codes, takes a code too. It
 //! can't be turned off while it's required: a team the account is in
 //! requires it (Team › Security), the installation does (Settings ›
-//! Security), or the account is Pyo Cloud staff (an admin of a hosted
-//! Pyo). Until then those teams are out of reach (rls.rs leaves them out
+//! Security), or the account is staff (an admin of a hosted Pyo). Until
+//! then those teams are out of reach (rls.rs leaves them out
 //! of the request's scope), and staff aren't admins, but the account and
 //! its profile still work, so it can be set up.
 
@@ -269,8 +269,8 @@ pub async fn enabled(db: impl sqlx::PgExecutor<'_>, user_id: &str) -> sqlx::Resu
     .await
 }
 
-/// Why the account must keep two-factor, if it must: the installation, Pyo
-/// Cloud's staff rule, or the first team that requires it.
+/// Why the account must keep two-factor, if it must: the installation, a
+/// hosted Pyo's staff rule, or the first team that requires it.
 async fn required_by(db: &PgPool, user_id: &str) -> ApiResult<Option<String>> {
     let s = audit::settings(db).await?;
     if s.require_two_factor {
@@ -283,7 +283,7 @@ async fn required_by(db: &PgPool, user_id: &str) -> ApiResult<Option<String>> {
         .unwrap_or(false);
     if crate::hosted() && admin {
         return Ok(Some(
-            "Pyo Cloud staff always use two-factor authentication.".into(),
+            "This Pyo's staff always use two-factor authentication.".into(),
         ));
     }
     let team: Option<String> = sqlx::query_scalar(

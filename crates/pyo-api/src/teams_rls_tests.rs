@@ -4,9 +4,9 @@
 //!
 //! Each runs twice, on the two logins Pyo runs as. Pyo's built-in Postgres
 //! makes its login a superuser (POSTGRES_USER), as DATABASE_URL's usually
-//! is here. Pyo Cloud's owns the tables without being a superuser or
-//! bypassing row security, and may only switch to pyo_team
-//! (pyo-cloud's postgres-bootstrap.sql). Either way a request's transaction
+//! is here. A hosted Pyo's owns the tables without being a superuser or
+//! bypassing row security, and may only switch to pyo_team (the hosted
+//! install's bootstrap SQL). Either way a request's transaction
 //! is lowered to pyo_team, which row security holds to its teams.
 
 use axum::{
@@ -21,7 +21,7 @@ use crate::ids::random_string;
 use crate::teamsec_tests::{Client, fresh_ip, run_big};
 
 /// Pyo's tables owned by a login that's neither a superuser nor bypasses
-/// row security, in a database of its own, as on Pyo Cloud. Dropped by
+/// row security, in a database of its own, as on a hosted Pyo. Dropped by
 /// [`drop_db`].
 pub(crate) async fn cloud_db() -> (PgPool, String) {
     let opts: PgConnectOptions = std::env::var("DATABASE_URL")

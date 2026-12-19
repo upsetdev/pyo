@@ -72,7 +72,7 @@ pub struct SignedReplyWire {
 }
 
 /// A trusted key's statement that a session key may sign for a while
-/// (pyo-proto `signing`, `pyodel1`). Pyo Cloud's signer keeps its key in a
+/// (pyo-proto `signing`, `pyodel1`). The hosted signer keeps its key in a
 /// KMS and signs replies with a session key it holds only in memory, so
 /// the KMS signs a few times an hour instead of on every heartbeat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1178,7 +1178,7 @@ pub struct CommandEnvelope {
     pub id: String,
     pub command: Command,
     /// The signer's signature over this command, when the API has a signer
-    /// (Pyo Cloud). An agent given `PYO_COMMAND_KEY` runs only signed
+    /// (hosted). An agent given `PYO_COMMAND_KEY` runs only signed
     /// commands, and runs the signed JSON, not `command`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed: Option<SignedCommandWire>,

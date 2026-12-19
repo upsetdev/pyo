@@ -768,13 +768,13 @@ mod tests {
             visitor_ip("[2001:cafe:42::1a]", "1.1.1.1", "2001:db8::5", &default),
             "2001:db8::5"
         );
-        // Same with the pod network listed by hand (Pyo Cloud lists it).
+        // Same with the pod network listed by hand (a hosted Pyo lists it).
         let listed = [Cidr::parse("10.42.0.0/16").unwrap()];
         assert_eq!(
             visitor_ip("10.42.0.17", "1.1.1.1", "203.0.113.7", &listed),
             "203.0.113.7"
         );
-        // Pyo Cloud: Cloudflare's edge sets X-Forwarded-For to the visitor
+        // A hosted Pyo: Cloudflare's edge sets X-Forwarded-For to the visitor
         // (after anything the visitor sent), cloudflared (a pod) passes it
         // on, the gateway appends cloudflared's address. The visitor, not
         // cloudflared, and not what the visitor wrote.

@@ -1,6 +1,5 @@
-//! The outbound mode: a sandbox server on Pyo Cloud, which Pyo can't
-//! reach. The daemon calls Pyo instead, over HTTPS
-//! (docs/cloud-sandbox-servers.md):
+//! The outbound mode: a sandbox server on a hosted Pyo, which Pyo can't
+//! reach. The daemon calls Pyo instead, over HTTPS:
 //!
 //! - It joins once with a one-time code ([`join`]) and keeps a key of its
 //!   own ([`store`]). Every request after that is signed with it, with the

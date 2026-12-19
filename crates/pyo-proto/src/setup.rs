@@ -131,7 +131,7 @@ pub struct Connect {
     /// The connect token: one agent, one hour.
     pub connect_token: String,
     /// Where the server gets the agent's manifest when that isn't `api`
-    /// (Pyo Cloud's public address).
+    /// (a hosted Pyo's public address).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_url: Option<String>,
     /// Joins the tailnet first.

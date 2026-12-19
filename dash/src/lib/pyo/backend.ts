@@ -375,7 +375,7 @@ export type RegistryInfo = {
   lastCleanupAt: number | null;
   /** The registry's address from the team's tailnet (push and pull its own images); null without a tailnet. */
   pushAddress: string | null;
-  /** Pyo Cloud: each of the team's clusters keeps its own registry, pushed to over the cluster's tailnet. */
+  /** Hosted: each of the team's clusters keeps its own registry, pushed to over the cluster's tailnet. */
   clusterRegistries?: { clusterId: string; name: string; pushAddress: string | null }[];
   /** The team's part of its image paths: "<slug>" (images are <slug>/<project>/<service>). */
   teamPath: string;
@@ -940,14 +940,14 @@ export type Meta = {
 };
 export const fetchMeta = () => request<Meta>("/api/v1/meta");
 
-/** Whether a team may add a server (Pyo Cloud: its plan covers one more). */
+/** Whether a team may add a server (hosted: its plan covers one more). */
 export const fetchCanAddServer = (team: string) =>
   request<CanAddServer>(`/api/v1/can-add-server?${new URLSearchParams({ team })}`);
 
-/** How often a Pyo Cloud plan is paid. */
+/** How often a hosted plan is paid. */
 export type BillingInterval = "month" | "year";
 
-/** A team's Pyo Cloud billing (only on a hosted build: see Meta.features). */
+/** A team's hosted billing (only on a hosted build: see Meta.features). */
 export type CloudBilling = {
   /** "free": staff made this team free. Nothing to pay, any number of servers. */
   plan: "free" | "standard";
@@ -994,7 +994,7 @@ export type CloudBilling = {
   testPayments?: boolean;
 };
 
-/** A payment or a refund, from what Polar and Midtrans told Pyo Cloud. */
+/** A payment or a refund, from what Polar and Midtrans told the hosted Pyo. */
 export type BillingPayment = {
   id: string;
   provider: "polar" | "midtrans" | "test";

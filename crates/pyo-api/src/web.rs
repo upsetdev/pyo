@@ -52,7 +52,7 @@ impl Shell {
 }
 
 /// Where the dashboard's own code may connect, beyond its own origin, for
-/// sandboxes' terminals and files. On Pyo Cloud: the teams' sandbox
+/// sandboxes' terminals and files. On a hosted Pyo: the teams' sandbox
 /// servers, on their tailnet names over HTTPS, which answer only on the
 /// team's tailnet. Self-hosted: Pyo's own sandboxes name on the tailnet
 /// (`sandboxes`, the [`Addresses`] one), which passes the calls on to the
@@ -257,7 +257,7 @@ mod tests {
     fn pyo_cloud_pages_reach_sandbox_servers_on_the_tailnet_only() {
         let cloud = "'self' https://*.ts.net:7443 wss://*.ts.net:7443";
         assert_eq!(super::connect_src(true, None), cloud);
-        // Pyo Cloud's own name isn't how its pages reach sandboxes.
+        // A hosted Pyo's own name isn't how its pages reach sandboxes.
         assert_eq!(
             super::connect_src(true, Some("sandboxes.tail1234.ts.net")),
             cloud

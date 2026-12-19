@@ -1,8 +1,7 @@
-//! A self-hosted Pyo's sandbox servers on the outbound channel
-//! (docs/cloud-sandbox-servers.md "Self-hosted"): Pyo's own signer, where
-//! the daemon reaches Pyo, the installation's servers (no team), and
-//! servers that joined at the door moving over. The unit tests run
-//! anywhere. The rest run against a throwaway Postgres:
+//! A self-hosted Pyo's sandbox servers on the outbound channel: Pyo's own
+//! signer, where the daemon reaches Pyo, the installation's servers (no
+//! team), and servers that joined at the door moving over. The unit tests
+//! run anywhere. The rest run against a throwaway Postgres:
 //! `DATABASE_URL=… cargo test -p pyo-api --lib sandbox::outbound::self_hosted_tests -- --ignored`.
 
 use std::sync::Arc;
@@ -477,7 +476,7 @@ fn a_server_from_the_door_moves_to_the_channel() {
         let at = on_tailnet_of(&t);
         let e = reset_access(&s, signer.as_ref(), &t.developer, &id, &Mode::SelfHosted(at.clone())).await.unwrap_err();
         assert_eq!(e.status, StatusCode::FORBIDDEN);
-        // Pyo Cloud has none of these.
+        // A hosted Pyo has none of these.
         let e = reset_access(&s, signer.as_ref(), &t.admin, &id, &Mode::Hosted).await.unwrap_err();
         assert_eq!(e.status, StatusCode::CONFLICT);
         let agent = holder_agent(s.db.clone(), t.holder.clone());

@@ -11,7 +11,7 @@
 //! PYO_SANDBOX_E2E=1 DATABASE_URL=… cargo test -p pyo-api sandbox::outbound::e2e -- --nocapture
 //! ```
 //!
-//! Pyo Cloud's path: the daemon joins with the code from
+//! A hosted Pyo's path: the daemon joins with the code from
 //! `createSandboxJoinCode`, reports over the channel and turns ready. Pyo
 //! then places a sandbox on it, execs and moves files in it through the
 //! channel, and deletes it. The daemon answers HTTPS on its tailnet name
@@ -44,7 +44,7 @@ use crate::teamsec_tests::run_big;
 use crate::{AppState, CommandSigner};
 
 /// Pyo's channel on this machine, where a daemon reaches it: its URL. The
-/// state's agent URL becomes it, as Pyo Cloud's `PYO_AGENT_API_URL`.
+/// state's agent URL becomes it, as a hosted Pyo's `PYO_AGENT_API_URL`.
 pub(crate) async fn channel_here(s: &mut AppState, signer: Arc<dyn CommandSigner>) -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pyo_url = format!("http://{}", l.local_addr().unwrap());
@@ -426,12 +426,11 @@ fn a_daemon_works_for_pyo_over_https() {
     })
 }
 
-/// A self-hosted Pyo (docs/cloud-sandbox-servers.md "Self-hosted"): a
-/// server that joined at the door before 0.52.0. Its daemon doesn't serve
-/// the door's config any more and says why. Pyo refuses commands for it
-/// with the update notice. Its **Update** command moves it to the channel
-/// on Pyo's tailnet address, with commands signed by Pyo's own key, and
-/// it works from then on. Reset access stops it.
+/// A self-hosted Pyo: a server that joined at the door before 0.52.0. Its
+/// daemon doesn't serve the door's config any more and says why. Pyo
+/// refuses commands for it with the update notice. Its **Update** command
+/// moves it to the channel on Pyo's tailnet address, with commands signed
+/// by Pyo's own key, and it works from then on. Reset access stops it.
 #[test]
 fn a_self_hosted_server_from_the_door_moves_to_the_channel() {
     run_big(async {
@@ -567,13 +566,13 @@ fn a_self_hosted_server_from_the_door_moves_to_the_channel() {
     })
 }
 
-/// A server without Tailscale (docs/cloud-sandbox-servers.md "Without
-/// Tailscale"), with the real daemon: it joins with its code alone and
-/// listens nowhere. Pyo places a sandbox on it over the channel, and a
-/// client reaches that sandbox through Pyo's own route with the token Pyo
-/// gave it: an exec, a file written and read back, and a command's output
-/// streamed over the WebSocket. A bad token and a web page never reach the
-/// server. Reset access stops the server's key, and its calls with it.
+/// A server without Tailscale, with the real daemon: it joins with its
+/// code alone and listens nowhere. Pyo places a sandbox on it over the
+/// channel, and a client reaches that sandbox through Pyo's own route with
+/// the token Pyo gave it: an exec, a file written and read back, and a
+/// command's output streamed over the WebSocket. A bad token and a web page
+/// never reach the server. Reset access stops the server's key, and its
+/// calls with it.
 #[test]
 fn a_server_without_tailscale_is_reached_through_pyo() {
     use futures::{SinkExt, StreamExt};

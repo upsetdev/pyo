@@ -4,7 +4,7 @@ import { PayDialog } from "~/components/pyo/PayDialog";
 import { buttonClass } from "~/components/ui/Button";
 
 // Polar's checkout on the page: its embedded checkout in an iframe of ours,
-// inside the same dialog as Midtrans. cloud-api creates the checkout with
+// inside the same dialog as Midtrans. The hosted API creates the checkout with
 // this dashboard as its embed origin, so Polar lets the page frame it and
 // tells it how the payment goes through postMessage, as Polar's own embed
 // script (@polar-sh/checkout) listens for it. That script isn't loaded: it

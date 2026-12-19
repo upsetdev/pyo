@@ -535,7 +535,7 @@ mod tests {
     }
 
     /// Against a throwaway Postgres: an agent's signed socket (no bearer
-    /// token, as on Pyo Cloud) lands on another web replica than the one
+    /// token, as on a hosted Pyo) lands on another web replica than the one
     /// holding the reader. It reaches the reader all the same, and the
     /// hop's ticket works once and can't be made up.
     #[tokio::test]

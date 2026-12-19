@@ -34,7 +34,7 @@ export const Route = createFileRoute("/_app/$team/clusters/new")({
 // machine up. The cluster is made as the page opens (that issues its agent
 // token); edits after that rename it. The checklist fills in from what the
 // agent reports. Leaving without Cancel or Finish later takes it back.
-// On Pyo Cloud the form waits for the team's plan to cover a new server.
+// On a hosted Pyo the form waits for the team's plan to cover a new server.
 
 function AddServers() {
   return (

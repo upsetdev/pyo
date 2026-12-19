@@ -1,5 +1,5 @@
 // Who opens the installation's settings: its admins only, self-hosted and
-// on Pyo Cloud. Team owners and Cloud customers don't.
+// on a hosted Pyo. Team owners and hosted customers don't.
 // bun test dash/scripts/settings-access.test.ts
 import { expect, test } from "bun:test";
 import { opensInstallationSettings } from "../src/lib/pyo/paths";

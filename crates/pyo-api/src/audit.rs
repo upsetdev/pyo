@@ -15,7 +15,7 @@
 //! Addresses are kept as each team chose (`teams.audit_ips`: full,
 //! anonymized or none) when the entry is written. Owners and admins read
 //! the log on Team › Audit log and can download it as CSV. Entries are
-//! kept a year on Pyo Cloud, and as the installation's admin chose when
+//! kept a year on a hosted Pyo, and as the installation's admin chose when
 //! self-hosted (Settings › Security).
 
 use std::{
@@ -313,7 +313,7 @@ pub async fn account_event_in(
 
 /// What the audit log may be kept for when self-hosted, in days.
 pub const AUDIT_DAYS: [u16; 4] = [90, 180, 365, 730];
-/// Pyo Cloud keeps it a year.
+/// A hosted Pyo keeps it a year.
 pub const HOSTED_AUDIT_DAYS: u16 = 365;
 
 /// The installation's security settings ('security' in pyo.settings).

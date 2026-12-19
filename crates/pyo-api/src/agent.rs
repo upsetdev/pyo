@@ -419,7 +419,7 @@ async fn heartbeat(
     }
     // The server Pyo runs on, connecting for the first time: the team's
     // first builder goes there. Where every cluster keeps its own images
-    // (Pyo Cloud), a team's first cluster to connect gets it.
+    // (hosted), a team's first cluster to connect gets it.
     let builder_added = was == "pending"
         && (same_cluster || crate::deploy::in_cluster_registries())
         && crate::builders::first_on_this_server(
