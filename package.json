@@ -15,6 +15,6 @@
     "seroval": "1.6.12",
     "seroval-plugins": "1.6.12",
     "zod": "4.6.7",
-    "rolldown": "1.2.15"
+    "rolldown": "1.2.18"
   }
 }
