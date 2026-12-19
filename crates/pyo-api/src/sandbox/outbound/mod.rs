@@ -1,6 +1,6 @@
-//! Sandbox servers that work over HTTPS: a hosted Pyo's (Pyo Cloud), which
-//! is on no team's tailnet, so it can neither take their join at its
-//! tailnet door nor call their daemons. See docs/cloud-sandbox-servers.md.
+//! Sandbox servers that work over HTTPS: a hosted Pyo's, which is on no
+//! team's tailnet, so it can neither take their join at its tailnet door
+//! nor call their daemons.
 //!
 //! 1. A team owner or admin makes a join code (`createSandboxJoinCode`):
 //!    Pyo makes the server's row (joining, `outbound`), a one-time code
@@ -19,19 +19,17 @@
 //!    ([`reset_access`]) revokes it and makes a new code for the same
 //!    server. Removing the server deletes its keys.
 //!
-//! A self-hosted Pyo's servers work the same way from 0.51.1 ([`add`],
-//! docs/cloud-sandbox-servers.md "Self-hosted"): its own signer
-//! ([`signer::Local`]), its tailnet address or public address for the
-//! daemon ([`self_hosted_reach`]), and the installation's servers (no
-//! team) too. Servers that joined at its door before take no commands
+//! A self-hosted Pyo's servers work the same way from 0.51.1 ([`add`]):
+//! its own signer ([`signer::Local`]), its tailnet address or public
+//! address for the daemon ([`self_hosted_reach`]), and the installation's
+//! servers (no team) too. Servers that joined at its door before take no commands
 //! from 0.52.0 (`super::NEEDS_UPDATE`) until **Update** ([`reset_access`])
 //! moves them over.
 //!
-//! Tailscale is optional (docs/cloud-sandbox-servers.md "Without
-//! Tailscale"). Nobody picks: each new join command is for a server on
-//! the tailnet when there's a Tailscale for it, and for one without
-//! (`relay` on its row) when there's none. Such a server joins with its
-//! code alone, and browsers and SDKs reach its sandboxes through Pyo
+//! Tailscale is optional. Nobody picks: each new join command is for a
+//! server on the tailnet when there's a Tailscale for it, and for one
+//! without (`relay` on its row) when there's none. Such a server joins with
+//! its code alone, and browsers and SDKs reach its sandboxes through Pyo
 //! (`super::relay`).
 //!
 //! The Add sandbox server form shows its command as it's filled in: it
@@ -644,7 +642,7 @@ pub const NOT_ON_TAILNET: &str = "Pyo's server isn't on your tailnet yet. Try ag
 /// Which Pyo this is, for the calls that differ.
 #[derive(Debug, Clone)]
 pub enum Mode {
-    /// Pyo Cloud: its build's signer, `PYO_AGENT_API_URL`, team servers.
+    /// A hosted Pyo: its build's signer, `PYO_AGENT_API_URL`, team servers.
     Hosted,
     /// A self-hosted Pyo, and where it answers.
     SelfHosted(Where),

@@ -5,7 +5,7 @@
 //! - **A copy is a service** (`pyo.services.preview_of`), next to the one
 //!   it previews: same project, namespace and cluster, its own name
 //!   (`web-pr-42`), env, routes and deployments. Builds, deploys (signed
-//!   agent commands on Pyo Cloud), logs and removal are the ones every
+//!   agent commands on a hosted Pyo), logs and removal are the ones every
 //!   service has. The dashboard lists copies under their service only.
 //! - **What runs** ([`reconcile`]): a pull request's previews are brought
 //!   in line with it and with each service's settings (`spec.previews`,

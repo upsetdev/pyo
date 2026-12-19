@@ -14,7 +14,7 @@ pub async fn run(url: Option<String>, token: Option<String>, expires: &str) -> R
         Some(u) => u,
         None if !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
             bail!(
-                "No terminal to ask on. Pass your Pyo's address: pyo login --url https://your-pyo (Pyo Cloud is https://cloud.pyo.dev). It prints a code to approve in a browser."
+                "No terminal to ask on. Pass your Pyo's address: pyo login --url https://your-pyo. It prints a code to approve in a browser."
             )
         }
         None => ui::ask("Pyo URL (e.g. https://pyo.example.com): ")?,

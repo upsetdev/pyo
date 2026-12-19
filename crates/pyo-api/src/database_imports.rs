@@ -29,7 +29,7 @@
 //!   fetches it from here with a token of its own. Or the file goes up in
 //!   parts of [`PART`] (`PUT …/parts/{n}`, in order, then `POST
 //!   …/complete`), so no request is bigger than a proxy in front takes
-//!   (Cloudflare's 100 MB on Pyo Cloud). Each part goes on to the store as
+//!   (Cloudflare's 100 MB on a hosted Pyo). Each part goes on to the store as
 //!   it arrives, and the upload's row keeps the hash so far, so any web
 //!   replica takes the next part. A file goes once its import succeeded,
 //!   or after `PYO_DATABASE_IMPORT_RETENTION_HOURS` (24) unless an import
@@ -37,7 +37,7 @@
 //!   after the same hours. One never started goes once its URL expired.
 //! - **Files on the cluster:** an upload that names its cluster
 //!   (`clusterId`) goes to that cluster's Pyo Storage instead (storage.rs),
-//!   on any Pyo, and must where Pyo has no store of its own (Pyo Cloud).
+//!   on any Pyo, and must where Pyo has no store of its own (hosted).
 //!   Pyo Storage is installed for it if it isn't (a plain "starting" answer
 //!   until it takes files), and an upload bigger than its server's free
 //!   disk allows is refused up front ([`fits`]). Each part goes on as it

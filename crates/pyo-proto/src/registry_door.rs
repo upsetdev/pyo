@@ -1,6 +1,6 @@
 //! A registry's door: who may push and pull what, by a team's registry
 //! token. Pyo's own door (pyo-api registrydoor.rs) and a cluster's own
-//! registry's door (pyo-agent registrydoor.rs, Pyo Cloud's clusters, which
+//! registry's door (pyo-agent registrydoor.rs, a hosted Pyo's clusters, which
 //! keep the images they build) go by the same rules: a team's token pushes
 //! and pulls `<team>/<project>/<service>` of its own team only, and a pull
 //! token only pulls.

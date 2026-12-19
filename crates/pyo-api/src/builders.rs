@@ -148,7 +148,7 @@ struct PollQuery {
 
 /// Whether a builder may build for another of its team's clusters, one
 /// without a ready builder of its own. Only while every cluster pulls from
-/// Pyo's registry: with in-cluster registries (Pyo Cloud) an image stays in
+/// Pyo's registry: with in-cluster registries (hosted) an image stays in
 /// the cluster that built it, so a build goes to the deploy's own cluster.
 pub fn builds_for_other_clusters() -> bool {
     !deploy::in_cluster_registries()

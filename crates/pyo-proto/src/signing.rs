@@ -1,7 +1,7 @@
 //! Signed commands: a command the agent runs only when a signer it trusts
 //! signed it for its own cluster.
 //!
-//! A hosted Pyo (Pyo Cloud) keeps its signing key out of the API: a separate
+//! A hosted Pyo keeps its signing key out of the API: a separate
 //! signer signs each command. The agent is told the signer's public key at
 //! install (`PYO_COMMAND_KEY`) and refuses anything else.
 //!
@@ -56,10 +56,9 @@
 //! only when it was signed and expires inside the delegation's window.
 //! Kinds in [`ROOT_ONLY_KINDS`] are never taken from a session key.
 //!
-//! Commands to a sandbox server that works over HTTPS (Pyo Cloud,
-//! docs/cloud-sandbox-servers.md) are signed the same way under their own
-//! prefix, so a sandbox command never passes for an agent command or the
-//! other way round:
+//! Commands to a sandbox server that works over HTTPS (hosted) are signed
+//! the same way under their own prefix, so a sandbox command never passes
+//! for an agent command or the other way round:
 //!
 //! ```text
 //! sig = Ed25519("pyosbx1." + base64url(sandbox claims JSON))

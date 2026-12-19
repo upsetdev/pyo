@@ -3,9 +3,9 @@
 //! - `token` (self-hosted, the default): the cluster's bearer token.
 //! - `mtls`: a client certificate on the mTLS listener (agent_tls.rs), for
 //!   a direct connection.
-//! - `signed` (Pyo Cloud): every request signed with the agent's own key
+//! - `signed` (hosted): every request signed with the agent's own key
 //!   (pyo-proto `agentauth`), over plain HTTPS. It works behind a proxy that
-//!   ends TLS, such as Cloudflare in front of agent.pyo.dev.
+//!   ends TLS, such as Cloudflare in front of a hosted Pyo.
 //!
 //! In `mtls` and `signed` a bearer token alone gets nothing.
 //!

@@ -7,7 +7,7 @@ import { fetchCanAddServer } from "~/lib/pyo/backend";
 import { isTeamAdmin, roleIn, usePyo } from "~/lib/pyo/store";
 
 /**
- * Whether the team may add a server, asked as the form mounts (Pyo Cloud
+ * Whether the team may add a server, asked as the form mounts (hosted Pyo
  * only). Once open it stays open: the API's 402 covers a plan that changes.
  */
 export function useAddServerGate(): Gate {

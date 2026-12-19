@@ -8,8 +8,8 @@ use crate::compose::{Input, plan};
 const FILE: &str = r#"
 name: cloud
 services:
-  cloud-api:
-    image: ghcr.io/acme/cloud-api:1.2
+  cart-api:
+    image: ghcr.io/acme/cart-api:1.2
     environment:
       LOG_LEVEL: info
       DATABASE_URL: postgres://db:5432/cloud
@@ -95,7 +95,7 @@ fn fields(s: &SyncService) -> Vec<&str> {
 #[test]
 fn the_file_reads_its_x_pyo() {
     let p = file_plan(FILE);
-    let api = p.services.iter().find(|s| s.name == "cloud-api").unwrap();
+    let api = p.services.iter().find(|s| s.name == "cart-api").unwrap();
     assert_eq!(api.domains, vec!["cloud.example.com"]);
     assert_eq!(api.behind_cdn.as_deref(), Some("cloudflare"));
     assert_eq!(api.replicas, 3);
@@ -120,7 +120,7 @@ fn an_import_records_the_file_and_makes_what_x_pyo_says() {
     let api = &ex[0].spec;
     assert_eq!(
         api["compose"],
-        json!({ "file": "compose.yaml", "service": "cloud-api", "image": "ghcr.io/acme/cloud-api:1.2" })
+        json!({ "file": "compose.yaml", "service": "cart-api", "image": "ghcr.io/acme/cart-api:1.2" })
     );
     assert_eq!(api["domains"][0]["hostname"], "cloud.example.com");
     assert_eq!(api["domains"].as_array().unwrap().len(), 1);
@@ -172,13 +172,13 @@ fn every_kind_of_compose_file_reads_back_unchanged() {
 fn only_what_the_file_says_differently_changes() {
     let ex = imported(FILE);
     let next = FILE
-        .replace("cloud-api:1.2", "cloud-api:1.3")
+        .replace("cart-api:1.2", "cart-api:1.3")
         .replace("replicas: 3", "replicas: 4")
         .replace("LOG_LEVEL: info", "LOG_LEVEL: debug\n      NEW_ONE: x")
         .replace("[cloud.example.com]", "[cloud.example.com, api.example.com]")
         .replace("health: /readyz", "health: /livez");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(api.status, "changed");
     assert_eq!(
         fields(api),
@@ -195,8 +195,8 @@ fn only_what_the_file_says_differently_changes() {
         api.changes[0],
         SyncChange {
             field: "image".into(),
-            from: Some("ghcr.io/acme/cloud-api:1.2".into()),
-            to: Some("ghcr.io/acme/cloud-api:1.3".into()),
+            from: Some("ghcr.io/acme/cart-api:1.2".into()),
+            to: Some("ghcr.io/acme/cart-api:1.3".into()),
         }
     );
     // Values are never shown.
@@ -218,12 +218,12 @@ fn a_domain_alone_goes_live_without_a_deploy() {
     let ex = imported(FILE);
     let next = FILE.replace("[cloud.example.com]", "[cloud.example.com, b.example.com]");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(fields(api), vec!["domain b.example.com"]);
     assert!(!api.deploy);
     let next = FILE.replace("behindCdn: cloudflare", "behindCdn: none");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(fields(api), vec!["behind CDN"]);
     assert!(!api.deploy);
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
@@ -273,7 +273,7 @@ fn a_secrets_value_is_never_touched() {
     }
     let next = FILE.replace("LOG_LEVEL: info", "LOG_LEVEL: debug");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(api.status, "unchanged", "{:?}", api.changes);
     assert!(api.notes.iter().any(|n| n.field == "env LOG_LEVEL"));
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
@@ -300,7 +300,7 @@ fn a_new_secret_comes_without_a_value() {
     let ex = imported(FILE);
     let next = FILE.replace("[PYO_SECRET_KEY]", "[PYO_SECRET_KEY, STRIPE_KEY]");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(fields(api), vec!["secret STRIPE_KEY"]);
     assert!(!api.deploy, "it waits for its value");
     assert!(api.notes.iter().any(|n| n.field == "secret STRIPE_KEY"));
@@ -311,7 +311,7 @@ fn a_new_secret_comes_without_a_value() {
         .unwrap()
         .push(json!({ "id": "env_s", "key": "STRIPE_KEY", "value": "x", "secret": false }));
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(api.status, "unchanged");
     assert_eq!(api.manual[0].field, "secret STRIPE_KEY");
 }
@@ -362,8 +362,8 @@ fn services_no_longer_in_the_file_are_only_listed() {
     });
     let only_api = r#"
 services:
-  cloud-api:
-    image: ghcr.io/acme/cloud-api:1.2
+  cart-api:
+    image: ghcr.io/acme/cart-api:1.2
 "#;
     let p = sync(only_api, &ex);
     let names: Vec<(&str, &str, bool)> = p
@@ -374,7 +374,7 @@ services:
     assert_eq!(
         names,
         vec![
-            ("cloud-api", "unchanged", true),
+            ("cart-api", "unchanged", true),
             ("db", "notInFile", true),
             ("hand", "notInFile", false),
             ("other", "notInFile", false),
@@ -401,7 +401,7 @@ fn autoscaling_keeps_its_replicas() {
     ex[0].spec["autoscale"] = json!({ "min": 2, "max": 6, "cpuPercent": 70 });
     let next = FILE.replace("replicas: 3", "replicas: 5");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(api.status, "unchanged");
     assert!(api.notes.iter().any(|n| n.field == "replicas"));
 }
@@ -418,7 +418,7 @@ fn placement_and_resources_follow_the_file() {
         "    ports: [\"8080:8080\"]\n    deploy: { resources: { limits: { memory: 2G } } }",
     );
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(fields(api), vec!["memory limit", "placement"]);
     assert_eq!(api.changes[1].to.as_deref(), Some("tag edge"));
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
@@ -442,7 +442,7 @@ fn a_linked_project_matches_by_name_and_starts_remembering() {
     }
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
     assert!(m.record_only);
-    assert_eq!(m.spec["compose"]["service"], "cloud-api");
+    assert_eq!(m.spec["compose"]["service"], "cart-api");
 }
 
 #[test]
@@ -466,34 +466,34 @@ fn a_deploys_tag_stays_until_the_file_changes_it() {
     let mut ex = imported(FILE);
     ex[0].spec["source"]["reference"] = json!("1.2.9");
     let p = sync(FILE, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(api.status, "unchanged", "{:?}", api.changes);
     assert!(!api.deploy);
     assert_eq!(
         api.notes[0],
         SyncNote {
             field: "image".into(),
-            message: "It stays ghcr.io/acme/cloud-api:1.2.9, set by a deploy or in Pyo. The file still names ghcr.io/acme/cloud-api:1.2, as at the last sync.".into(),
+            message: "It stays ghcr.io/acme/cart-api:1.2.9, set by a deploy or in Pyo. The file still names ghcr.io/acme/cart-api:1.2, as at the last sync.".into(),
         }
     );
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
     assert_eq!(m.spec["source"]["reference"], "1.2.9");
-    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cloud-api:1.2");
+    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cart-api:1.2");
 
-    let next = FILE.replace("cloud-api:1.2", "cloud-api:1.3");
+    let next = FILE.replace("cart-api:1.2", "cart-api:1.3");
     let p = sync(&next, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(
         api.changes,
         vec![SyncChange {
             field: "image".into(),
-            from: Some("ghcr.io/acme/cloud-api:1.2.9".into()),
-            to: Some("ghcr.io/acme/cloud-api:1.3".into()),
+            from: Some("ghcr.io/acme/cart-api:1.2.9".into()),
+            to: Some("ghcr.io/acme/cart-api:1.3".into()),
         }]
     );
     assert!(api.deploy);
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
-    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cloud-api:1.3");
+    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cart-api:1.3");
 }
 
 /// Synced before 0.52.1, nothing remembers the file's image: the file's
@@ -504,9 +504,9 @@ fn without_the_files_image_remembered_the_file_applies() {
     ex[0].spec["compose"].as_object_mut().unwrap().remove("image");
     ex[0].spec["source"]["reference"] = json!("1.2.9");
     let p = sync(FILE, &ex);
-    let api = service(&p, "cloud-api");
+    let api = service(&p, "cart-api");
     assert_eq!(fields(api), vec!["image"]);
     let m = merge(&ex[0], &p.file.services[0], "compose.yaml", 2, &|p| p.to_owned());
     assert_eq!(m.spec["source"]["reference"], "1.2");
-    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cloud-api:1.2");
+    assert_eq!(m.spec["compose"]["image"], "ghcr.io/acme/cart-api:1.2");
 }

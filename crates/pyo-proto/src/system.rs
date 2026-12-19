@@ -315,8 +315,8 @@ pub fn static_service() -> Value {
 }
 
 /// The cluster's own store for its static sites' files, where Pyo has no
-/// store of its own (Pyo Cloud, which can't reach the cluster): Garage, one
-/// node, in [`STATIC_NS`] beside `pyo-static` (bundles.rs's
+/// store of its own (a hosted Pyo, which can't reach the cluster): Garage,
+/// one node, in [`STATIC_NS`] beside `pyo-static` (bundles.rs's
 /// `static_bundle` with the store). The agent makes its secrets and keys,
 /// so none of them leave the cluster, and sets it up over its admin API
 /// (pyo-agent's sitestore.rs). The builder puts a deploy's files in it,
@@ -2243,7 +2243,7 @@ pub fn cel_literal(v: &Value) -> String {
 // HTTPS listener. Tunnel domains' listeners trust X-Forwarded-For only from
 // the connector's pods (a client policy labelled [`TUNNEL_CDN`]).
 
-/// cloudflared 2026.12.0, as Pyo Cloud runs it, from Docker Hub by digest
+/// cloudflared 2026.12.0, as a hosted Pyo runs it, from Docker Hub by digest
 /// (deploy/mirrors.txt). Renovate keeps it current.
 pub const CLOUDFLARED_IMAGE: &str = "docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254";
 /// The connector's Deployment, Secret and disruption budget in pyo-system.

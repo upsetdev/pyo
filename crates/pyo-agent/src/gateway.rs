@@ -4519,8 +4519,8 @@ mod tests {
     /// A deploy right after the cluster's connect command: cert-manager's
     /// webhook refuses the domain's Certificate twice while it starts, then
     /// takes it. The deploy goes through, and its log says what it waited
-    /// for. It used to fail at the first refusal (the Pyo Cloud practice run
-    /// of 2026-11-28).
+    /// for. It used to fail at the first refusal (the hosted practice run of
+    /// 2026-11-28).
     #[tokio::test]
     async fn a_deploy_waits_for_cert_managers_webhook() {
         let (kube, client) = crate::fakekube::FakeKube::start().await;
@@ -6772,7 +6772,7 @@ mod tests {
         (!ok).then(|| (403, format!("clienttrafficpolicies.gateway.envoyproxy.io \"{}\" is forbidden: ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request: failed expression: gatewayAllowed", w.name)))
     }
 
-    /// A cluster that can't refresh its install (Pyo Cloud, self-update
+    /// A cluster that can't refresh its install (hosted, self-update
     /// off, read only) keeps 0.5.4's admission policy after the agent
     /// moves on. Its client policies go in without the visitor headers'
     /// removal, and the rest of a deploy's routes still does: the WAF's

@@ -12,13 +12,13 @@ import { toast } from "~/lib/pyo/toast";
 
 // "Add Pyo to your agent": copies a prompt for a coding agent (Claude Code,
 // Codex, Gemini, Copilot…). It points the agent at pyo.dev/llms.txt, which
-// has the steps, and names this Pyo's address, as it reports it. On Pyo
-// Cloud it says so and names the team, since an account can have several.
+// has the steps, and names this Pyo's address, as it reports it. On a
+// hosted Pyo it says so and names the team, since an account can have several.
 
 /** What the agent is told to do, for the Pyo at `url`. */
 export function agentPrompt(url: string, cloud?: { team: string }) {
   if (cloud)
-    return `Read https://pyo.dev/llms.txt and set up Pyo for me. I use Pyo Cloud, and my team is ${cloud.team}. My Pyo is at ${url}`;
+    return `Read https://pyo.dev/llms.txt and set up Pyo for me. I use a hosted Pyo, and my team is ${cloud.team}. My Pyo is at ${url}`;
   return `Read https://pyo.dev/llms.txt and set up Pyo for me. My Pyo is at ${url}`;
 }
 

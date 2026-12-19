@@ -1,6 +1,6 @@
 //! Team security end to end, against a throwaway Postgres (DATABASE_URL):
 //! two-factor setup and sign-in, recovery codes, teams that require it, the
-//! installation's and Pyo Cloud staff's rule, and the audit log with what
+//! installation's and a hosted Pyo's staff rule, and the audit log with what
 //! it records and who may read it. Through the real routes, as a browser.
 
 use std::net::SocketAddr;
@@ -650,7 +650,7 @@ fn two_factor_required_teams_and_the_audit_log() {
                 == 0
         );
 
-        // ── Pyo Cloud staff (admins of a hosted Pyo) always need it; the
+        // ── Staff (admins of a hosted Pyo) always need it; the
         // installation's rule needs it of everyone.
         sqlx::query("UPDATE pyo.users SET is_admin = true WHERE id = $1")
             .bind(&ada)
@@ -679,7 +679,7 @@ fn two_factor_required_teams_and_the_audit_log() {
         );
         assert!(
             !teams_of(bob.clone(), true).await.is_empty(),
-            "everyone else on Cloud: as before"
+            "everyone else when hosted: as before"
         );
         let staff_admin: bool = sqlx::query_scalar(
             "SELECT is_admin AND NOT pyo.needs_two_factor(id, true) FROM pyo.users WHERE id = $1",
@@ -767,7 +767,7 @@ fn two_factor_required_teams_and_the_audit_log() {
 }
 
 /// The installation's settings are its admins' only: a team owner who isn't
-/// one (a Pyo Cloud customer) reads whether observability is on, and the
+/// one (a hosted Pyo's customer) reads whether observability is on, and the
 /// analytics limit with its team, never the installation's details.
 #[test]
 #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]

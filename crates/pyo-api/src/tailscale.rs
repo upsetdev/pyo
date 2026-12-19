@@ -1809,7 +1809,7 @@ pub(crate) async fn send_again(
 /// status, and its Tailscale.
 type ClusterRow = (String, String, String, bool, String, Value);
 
-/// Tailscale commands out on one holder at a time, at most (the Cloud
+/// Tailscale commands out on one holder at a time, at most (the hosted
 /// signer's rate limit, and big teams).
 const HOLDER_IN_FLIGHT: i64 = 5;
 
@@ -2266,7 +2266,7 @@ pub fn domain_state(
 /// A cluster's services' tailnet domains follow what its agent and servers
 /// report: live once a server serves the name, with its certificate as
 /// their HTTPS. Pyo can't look these names up itself: only devices on the
-/// tailnet resolve them (and Pyo Cloud isn't on the team's tailnet).
+/// tailnet resolve them (and a hosted Pyo isn't on the team's tailnet).
 async fn follow_domains(db: &PgPool, cluster_id: &str, t: &Tailnet) -> ApiResult<()> {
     let Some(suffix) = t.suffix.as_deref() else {
         return Ok(());
@@ -4470,7 +4470,7 @@ mod tests {
         })
     }
 
-    /// On Pyo Cloud every Tailscale command for the team's clusters is
+    /// On a hosted Pyo every Tailscale command for the team's clusters is
     /// signed for the holder: the cluster whose agent runs it. A member's
     /// agent would refuse it.
     #[test]

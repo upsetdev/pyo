@@ -170,7 +170,7 @@ fn reachable(url: &str) -> bool {
 
 /// The address the app's URLs point at: what the dashboard says, except on
 /// a hosted Pyo with `PYO_PUBLIC_URL` set. There it's always that one
-/// public address (Pyo Cloud's), whatever the browser sent.
+/// public address, whatever the browser sent.
 fn manifest_base<'a>(given: &'a str, hosted_url: Option<&'a str>) -> &'a str {
     hosted_url.unwrap_or(given).trim().trim_end_matches('/')
 }
@@ -1120,8 +1120,8 @@ mod tests {
             "https://pyo.example.com"
         );
         assert_eq!(
-            manifest_base("http://10.0.0.5:8000", Some("https://cloud.pyo.dev")),
-            "https://cloud.pyo.dev"
+            manifest_base("http://10.0.0.5:8000", Some("https://hosted.example.com")),
+            "https://hosted.example.com"
         );
     }
 

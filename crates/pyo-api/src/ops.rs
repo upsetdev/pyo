@@ -86,7 +86,7 @@ pub(crate) struct CanAddServer {
 /// Whether the team may add a server
 ///
 /// The same check Pyo makes as a new server, cluster or builder server is
-/// added. Always yes when self-hosted. On Pyo Cloud, no without a
+/// added. Always yes when self-hosted. On a hosted Pyo, no without a
 /// subscription that covers one more server, with the reason.
 #[utoipa::path(get, path = "/can-add-server", operation_id = "getCanAddServer", tag = "Servers",
     params(TeamQuery),
@@ -844,7 +844,7 @@ async fn domains_unique_across_teams(
     let mut hosts = hosts;
     hosts.sort();
     hosts.dedup();
-    // Teams that don't trust each other (Pyo Cloud): a new hostname needs
+    // Teams that don't trust each other (hosted): a new hostname needs
     // proof of owning it, and one held without proof is taken over. One the
     // team already has (a path of it) is proven once.
     if crate::verify_domains() {
@@ -957,7 +957,7 @@ async fn connect_command(
     token: &str,
     public: Option<&str>,
 ) -> ApiResult<(String, bool)> {
-    // Agents over mTLS (Pyo Cloud): machines install from Pyo's public
+    // Agents over mTLS (hosted): machines install from Pyo's public
     // address (PYO_PUBLIC_API_URL, else the dashboard's), never a tailnet.
     let configured = crate::agent_tls::endpoint().and_then(|_| {
         std::env::var("PYO_PUBLIC_API_URL")
@@ -1132,7 +1132,7 @@ async fn join_parts(
     )
     .await?;
     let registry = registry_door(tx, s, cluster_id).await?;
-    // A cluster connected without Tailscale (Pyo Cloud), or whose k3s isn't
+    // A cluster connected without Tailscale (hosted), or whose k3s isn't
     // on the tailnet yet: its control-plane server and k3s move onto it
     // first (pyo-server tailnet), so new servers can reach it there.
     let tailnet_first = if on_tailnet {
@@ -2381,7 +2381,7 @@ pub(crate) enum Op {
         metrics_days: u16,
         build_log_days: u16,
     },
-    /// The installation's security: whether everyone must use two-factor authentication, and how long the audit log is kept (90, 180, 365 or 730 days). Only the installation's admin can do this. Pyo Cloud keeps the audit log a year.
+    /// The installation's security: whether everyone must use two-factor authentication, and how long the audit log is kept (90, 180, 365 or 730 days). Only the installation's admin can do this. A hosted Pyo keeps the audit log a year.
     SaveSecuritySettings {
         require_two_factor: bool,
         audit_days: u16,
@@ -4267,7 +4267,7 @@ async fn apply(
             let destination = destination.unwrap_or_else(|| "local".into());
             if destination == "local" && !crate::teambackup::store_on_pyo() {
                 return Err(ApiError::bad_request(if crate::hosted() {
-                    "Pyo Cloud doesn't keep teams' backups. Add an S3 bucket."
+                    "This Pyo doesn't keep teams' backups. Add an S3 bucket."
                 } else {
                     "This installation has no backup store. Add an S3 bucket."
                 }));
@@ -4743,7 +4743,7 @@ async fn apply(
             require_admin(user)?;
             if crate::hosted() {
                 return Err(ApiError::bad_request(
-                    "Pyo Cloud keeps the audit log a year, and its staff always use two-factor.",
+                    "This Pyo keeps the audit log a year, and its staff always use two-factor.",
                 ));
             }
             let before = crate::audit::settings(&mut **tx).await?;
@@ -4784,7 +4784,7 @@ async fn apply(
             let before = crate::admin_sign_in::save(tx, &after).await?;
             if before != after {
                 // The admin's teams hear of it, as of a two-factor change
-                // (Pyo Cloud has no team of the installation's own).
+                // (a hosted Pyo has no team of the installation's own).
                 crate::twofactor::notify_teams(
                     tx,
                     user,
@@ -7862,7 +7862,7 @@ async fn apply(
             public_api_url,
         } => {
             let tags = valid_tags(&tags)?;
-            // Agents over mTLS (Pyo Cloud): Pyo's own machine isn't a team's server.
+            // Agents over mTLS (hosted): Pyo's own machine isn't a team's server.
             if this_machine && crate::agent_tls::endpoint().is_some() {
                 return Err(ApiError::bad_request(
                     "Connect one of your own servers. Pyo doesn't run on them here.",
@@ -8562,7 +8562,7 @@ async fn apply(
                 .bind(&team_id)
                 .fetch_one(&mut **tx)
                 .await?;
-            // Each cluster's own registry's door (Pyo Cloud).
+            // Each cluster's own registry's door (hosted).
             wake.extend(crate::registrydoor::sync_clusters(tx, &team_id, None).await?);
             log_activity(
                 tx,

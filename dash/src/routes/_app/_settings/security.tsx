@@ -39,7 +39,7 @@ function addressList(text: string) {
 
 const READ_ONLY = "Only the installation's admin can change this.";
 
-/** Where admins may sign in from: the tailnet and IP addresses. Pyo Cloud too. */
+/** Where admins may sign in from: the tailnet and IP addresses. A hosted Pyo too. */
 function AdminSignIn() {
   const s = usePyo();
   const saved = s.adminSignIn;
@@ -118,7 +118,7 @@ function SecuritySettingsSection() {
   // A shorter pick deletes older entries, so it's saved with Save, not on change.
   const [days, setDays] = useState(saved.auditDays);
   const note = hosted
-    ? [{ icon: InfoIcon, text: "Pyo Cloud keeps the audit log a year. Its staff always use two-factor." }]
+    ? [{ icon: InfoIcon, text: "This Pyo keeps the audit log a year. Its staff always use two-factor." }]
     : admin
       ? []
       : [{ icon: LockSimpleIcon, text: READ_ONLY }];

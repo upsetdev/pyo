@@ -207,7 +207,7 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("PYO_AGENT_TOKEN is required"))?;
     let kube = kube::Client::try_default().await?;
     let policy = scope::read_policy(&kube).await;
-    // Pyo Cloud: requests signed with the agent's key, or a client
+    // A hosted Pyo: requests signed with the agent's key, or a client
     // certificate, and signed commands only (trust.rs).
     let key = trust::KeyIdentity::from_env(&url, &token, &kube)?.map(Arc::new);
     let identity = match &key {

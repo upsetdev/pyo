@@ -1,5 +1,4 @@
-//! One client call through Pyo, for a server with no tailnet
-//! (docs/cloud-sandbox-servers.md, "Without Tailscale").
+//! One client call through Pyo, for a server with no tailnet.
 //!
 //! Pyo's `relay` command names a call. The daemon dials Pyo's end of it,
 //! a WebSocket signed like its other requests, and serves one HTTP/1.1

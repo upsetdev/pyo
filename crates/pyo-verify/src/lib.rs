@@ -1,5 +1,5 @@
 //! Pyo's verifier: a small root program on the first server of a cluster
-//! that is connected to a Pyo it does not run itself (Pyo Cloud). A systemd
+//! that is connected to a Pyo it does not run itself (hosted). A systemd
 //! timer runs it.
 //!
 //! It takes only what a signed Pyo release defines, and only for the

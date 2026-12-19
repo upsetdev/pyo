@@ -268,7 +268,7 @@ fn pyo_s_address_and_command_key() {
     assert_eq!(
         (a.join.pyo_url.as_str(), a.join.server_id.as_str(), a.join.name.as_str(), a.join.command_keys.as_str()),
         ("https://agent.pyo.example", "sbs_abc123", "sbx-1", format!("{CKEY},{CKEY}").as_str()),
-        "the Cloud command parses"
+        "the hosted command parses"
     );
     let a = flags(&k, &format!("{} --edge-domain sbx.example.com", cloud())).unwrap();
     assert_eq!(a.edge_domain.as_deref(), Some("sbx.example.com"), "and takes an edge domain");
@@ -635,10 +635,10 @@ fn joining_the_tailnet() {
     assert_eq!(r.ts_ip, "100.64.0.9", "and gets this server's address");
     // The key reaches tailscale in a root-only file, never in its
     // arguments, and the file goes after.
-    assert!(k.tools.log().contains("tailscale up --auth-key=file:/run/pyo-server/tailscale-key --hostname sbx-1 --timeout 120s"), "Cloud: it joins the tailnet with the key and its name: {}", k.tools.log());
+    assert!(k.tools.log().contains("tailscale up --auth-key=file:/run/pyo-server/tailscale-key --hostname sbx-1 --timeout 120s"), "Hosted: it joins the tailnet with the key and its name: {}", k.tools.log());
     assert_eq!(key_seen.borrow().as_str(), "tskey-auth-x");
     assert!(!k.tools.log().contains("tskey-auth-x") && !k.at("/run/pyo-server/tailscale-key").exists());
-    assert_eq!((r.ts_host.as_str(), r.ts_name.as_str()), ("sbx-1", "sbx-1.tail1234.ts.net"), "Cloud: and gets its names there");
+    assert_eq!((r.ts_host.as_str(), r.ts_name.as_str()), ("sbx-1", "sbx-1.tail1234.ts.net"), "Hosted: and gets its names there");
 
     *up.borrow_mut() = false;
     k.tools.on("tailscale up", |_| out(false, ""));
@@ -652,8 +652,8 @@ fn joining_the_tailnet() {
     k.tools.says("tailscale status --json --peers=false", true, r#"{"Self": {"HostName": "laptop", "DNSName": "laptop.tail9999.ts.net."}}"#);
     let mut r = rig(&ctx, a, false);
     let e = r.join_tailnet().unwrap_err().plain;
-    assert!(e.contains("on a tailnet already, but not as one of Pyo's servers"), "Cloud: a machine on a tailnet as someone else's isn't moved");
-    assert!(!k.tools.ran("sh -c"), "Cloud: and goes no further");
+    assert!(e.contains("on a tailnet already, but not as one of Pyo's servers"), "Hosted: a machine on a tailnet as someone else's isn't moved");
+    assert!(!k.tools.ran("sh -c"), "Hosted: and goes no further");
 }
 
 #[test]
@@ -722,18 +722,18 @@ fn the_tailnet_certificate_and_its_timer() {
     let mut r = rig(&ctx, Ask::default(), false);
     r.ts_name = "sbx-1.tail1234.ts.net".into();
     r.tailnet_cert().unwrap();
-    assert!(k.tools.log().contains("sh -c umask 077 && exec \"$@\" sh tailscale cert --cert-file /etc/pyo-sandbox/tailnet/cert.pem --key-file /etc/pyo-sandbox/tailnet/key.pem sbx-1.tail1234.ts.net"), "Cloud: the certificate for its tailnet name");
-    assert!(k.said().contains("→ Getting an HTTPS certificate for sbx-1.tail1234.ts.net…\n"), "Cloud: shows progress");
-    assert!(k.said().contains("✓ Got an HTTPS certificate for sbx-1.tail1234.ts.net\n"), "Cloud: then that it got it");
+    assert!(k.tools.log().contains("sh -c umask 077 && exec \"$@\" sh tailscale cert --cert-file /etc/pyo-sandbox/tailnet/cert.pem --key-file /etc/pyo-sandbox/tailnet/key.pem sbx-1.tail1234.ts.net"), "Hosted: the certificate for its tailnet name");
+    assert!(k.said().contains("→ Getting an HTTPS certificate for sbx-1.tail1234.ts.net…\n"), "Hosted: shows progress");
+    assert!(k.said().contains("✓ Got an HTTPS certificate for sbx-1.tail1234.ts.net\n"), "Hosted: then that it got it");
     let mode = std::fs::metadata(k.at(TAILNET_DIR)).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o700, "Cloud: its folder is root's only");
+    assert_eq!(mode, 0o700, "Hosted: its folder is root's only");
     k.tools.on("sh -c", |_| said(false, "", "500 Internal Server Error: your Tailscale account does not support getting TLS certs\n"));
     let e = r.tailnet_cert().unwrap_err().plain;
-    assert!(e.ends_with("Turn on HTTPS certificates in your tailnet's DNS settings, then run the same command again."), "Cloud: no certificate says what to do");
+    assert!(e.ends_with("Turn on HTTPS certificates in your tailnet's DNS settings, then run the same command again."), "Hosted: no certificate says what to do");
     r.write_cert_units().unwrap();
-    assert!(k.read(CERT_TIMER).contains("\nOnUnitActiveSec=12h\n"), "Cloud: a timer renews the certificate");
-    assert!(k.read(CERT_SERVICE).contains("\nExecStart=/usr/bin/env tailscale cert --cert-file /etc/pyo-sandbox/tailnet/cert.pem --key-file /etc/pyo-sandbox/tailnet/key.pem sbx-1.tail1234.ts.net\n"), "Cloud: with tailscale cert for its name");
-    assert!(k.read(CERT_SERVICE).contains("\nUMask=0077\n"), "Cloud: its key stays root's");
+    assert!(k.read(CERT_TIMER).contains("\nOnUnitActiveSec=12h\n"), "Hosted: a timer renews the certificate");
+    assert!(k.read(CERT_SERVICE).contains("\nExecStart=/usr/bin/env tailscale cert --cert-file /etc/pyo-sandbox/tailnet/cert.pem --key-file /etc/pyo-sandbox/tailnet/key.pem sbx-1.tail1234.ts.net\n"), "Hosted: with tailscale cert for its name");
+    assert!(k.read(CERT_SERVICE).contains("\nUMask=0077\n"), "Hosted: its key stays root's");
     assert!(k.tools.ran("systemctl enable --now pyo-sandbox-cert.timer"));
 }
 
@@ -743,7 +743,7 @@ fn a_failed_certificate_stops_the_run() {
     machine(&k);
     k.tools.on("sh -c", |_| out(false, ""));
     assert!(go(&k, ask(&k, false)).unwrap_err().contains("HTTPS certificates"));
-    assert!(!k.tools.ran("useradd") && !k.at(BIN).exists(), "Cloud: and stops");
+    assert!(!k.tools.ran("useradd") && !k.at(BIN).exists(), "Hosted: and stops");
 }
 
 // ── Joining Pyo ──
@@ -754,15 +754,15 @@ fn joining_pyo() {
     let joined = machine(&k);
     go(&k, ask(&k, false)).unwrap();
     let j = joined.borrow();
-    assert_eq!(j.args, "join --config /etc/pyo-sandbox/config.json --join /etc/pyo-sandbox/join.json", "Cloud: the daemon joins with the join file");
-    assert!(!k.tools.log().contains(&code()), "Cloud: the code isn't in its arguments");
-    assert_eq!(j.mode, 0o600, "Cloud: the join file is root's only");
-    assert!(!k.at(JOIN).exists(), "Cloud: and is gone after");
-    assert!(json_ok(&j.file), "Cloud: it's valid JSON: {}", j.file);
-    assert!(j.file.contains(&format!("\"pyoUrl\": \"https://agent.pyo.example\", \"serverId\": \"sbs_abc123\", \"code\": \"{}\", \"commandKeys\": \"{CKEY}\"", code())), "Cloud: with Pyo, the server, code and command key");
-    assert!(j.file.contains("\"address\": \"100.64.0.9\", \"hostname\": \"sbx-1\", \"tailnetName\": \"sbx-1.tail1234.ts.net\", \"relay\": false, \"jailUid\": 998, \"jailGid\": 997, \"capability\": {"), "Cloud: and its tailnet address and names");
-    assert!(k.said().contains("→ Joining Pyo as sbx-1…\n"), "Cloud: joining shows progress");
-    assert!(k.said().contains("✓ Joined Pyo as sbx-1\n"), "Cloud: then that it joined");
+    assert_eq!(j.args, "join --config /etc/pyo-sandbox/config.json --join /etc/pyo-sandbox/join.json", "Hosted: the daemon joins with the join file");
+    assert!(!k.tools.log().contains(&code()), "Hosted: the code isn't in its arguments");
+    assert_eq!(j.mode, 0o600, "Hosted: the join file is root's only");
+    assert!(!k.at(JOIN).exists(), "Hosted: and is gone after");
+    assert!(json_ok(&j.file), "Hosted: it's valid JSON: {}", j.file);
+    assert!(j.file.contains(&format!("\"pyoUrl\": \"https://agent.pyo.example\", \"serverId\": \"sbs_abc123\", \"code\": \"{}\", \"commandKeys\": \"{CKEY}\"", code())), "Hosted: with Pyo, the server, code and command key");
+    assert!(j.file.contains("\"address\": \"100.64.0.9\", \"hostname\": \"sbx-1\", \"tailnetName\": \"sbx-1.tail1234.ts.net\", \"relay\": false, \"jailUid\": 998, \"jailGid\": 997, \"capability\": {"), "Hosted: and its tailnet address and names");
+    assert!(k.said().contains("→ Joining Pyo as sbx-1…\n"), "Hosted: joining shows progress");
+    assert!(k.said().contains("✓ Joined Pyo as sbx-1\n"), "Hosted: then that it joined");
     assert!(k.tools.envs.borrow().iter().any(|e| e == "RUST_LOG=off"));
 }
 
@@ -773,7 +773,7 @@ fn a_joined_server_is_outbound_from_then_on() {
     k.write(CONFIG, r#"{"serverId": "sbs_abc123", "outbound": {"pyoUrl": "https://agent.pyo.example"}}"#);
     let a = Ask { bundle: ask(&k, false).bundle, bundle_sha256: ask(&k, false).bundle_sha256, ..Ask::default() };
     go(&k, a).unwrap();
-    assert!(k.said().contains("→ Joined before: updating the daemon\n"), "Cloud: it's in outbound mode from then on");
+    assert!(k.said().contains("→ Joined before: updating the daemon\n"), "Hosted: it's in outbound mode from then on");
     assert!(!k.tools.ran("/usr/local/bin/pyo-sandbox join"));
 }
 
@@ -785,10 +785,10 @@ fn a_refused_join() {
         said(false, "", "2026-11-24T10:00:00Z  WARN pyo_sandbox: not listed yet, asking again\nError: This join code expired. Make a new one in Pyo.\n")
     });
     let e = go(&k, ask(&k, false));
-    assert!(k.said().contains("✗ Joining Pyo as sbx-1\nError: This join code expired. Make a new one in Pyo.\n"), "Cloud: a refusal shows the daemon's last line: {}", k.said());
-    assert!(!k.said().contains("WARN") && !k.said().contains("pyo_sandbox"), "Cloud: and none of its log");
-    assert!(e.is_err() && !k.at(UNIT).exists(), "Cloud: and stops");
-    assert!(!k.at(JOIN).exists(), "Cloud: the join file is gone after a refusal too");
+    assert!(k.said().contains("✗ Joining Pyo as sbx-1\nError: This join code expired. Make a new one in Pyo.\n"), "Hosted: a refusal shows the daemon's last line: {}", k.said());
+    assert!(!k.said().contains("WARN") && !k.said().contains("pyo_sandbox"), "Hosted: and none of its log");
+    assert!(e.is_err() && !k.at(UNIT).exists(), "Hosted: and stops");
+    assert!(!k.at(JOIN).exists(), "Hosted: the join file is gone after a refusal too");
 }
 
 #[test]
@@ -797,7 +797,7 @@ fn a_server_from_the_door_isn_t_outbound() {
     machine(&k);
     k.write(CONFIG, r#"{"serverId": "sbs_old", "listen": "100.64.0.9:7070", "keys": []}"#);
     let e = go(&k, Ask::default()).unwrap_err();
-    assert!(e.ends_with("needs an update. Press Update on it in Pyo, then run the command it shows here."), "Cloud: a server from the door isn't outbound");
+    assert!(e.ends_with("needs an update. Press Update on it in Pyo, then run the command it shows here."), "Hosted: a server from the door isn't outbound");
     // A server from the door: Update first.
     assert!(k.tools.log().is_empty() && k.web.log().is_empty(), "and changes nothing");
     k.write(CONFIG, r#"{"serverId": "sbs_new", "outbound": {"pyoUrl": "https://pyo.tail1234.ts.net"}}"#);

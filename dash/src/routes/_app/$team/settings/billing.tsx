@@ -37,15 +37,15 @@ import { currentTeam, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import { seo } from "~/lib/seo";
 
-// A team's Pyo Cloud billing: $5 per server per month or $48 per server per
+// A team's hosted billing: $5 per server per month or $48 per server per
 // year, where a server is each connected machine. Hosted Pyo only, for the
-// team's owners and admins. cloud-api (pyo-cloud, billing.rs) serves it.
+// team's owners and admins. The hosted API serves it.
 export const Route = createFileRoute("/_app/$team/settings/billing")({
   head: () => ({ meta: seo({ title: "Billing" }) }),
   component: BillingPage,
 });
 
-/** Days data is kept after a team stops paying, until cloud-api says. */
+/** Days data is kept after a team stops paying, until the hosted API says. */
 const RETAIN_DAYS = 30;
 const DAY_MS = 86_400_000;
 
@@ -296,7 +296,7 @@ function Billing({ b, team, refresh }: { b: CloudBilling; team: string; refresh:
             description={
               b.polar.configured
                 ? "Through Polar. Invoices, receipts and tax ids are in its portal."
-                : "Not available on this Pyo Cloud yet."
+                : "Not available on this Pyo yet."
             }
             status={polar ? { tone: "success", label: "In use" } : { tone: "neutral", label: "Not set up" }}
             detail={polar ? "Card and invoices" : null}
@@ -331,7 +331,7 @@ function Billing({ b, team, refresh }: { b: CloudBilling; team: string; refresh:
               description={
                 b.midtrans.configured
                   ? "For Indonesia, through Midtrans. Paid a month or a year at a time."
-                  : "Not available on this Pyo Cloud yet."
+                  : "Not available on this Pyo yet."
               }
               status={midtrans ? { tone: "success", label: "In use" } : { tone: "neutral", label: "Not set up" }}
               detail={

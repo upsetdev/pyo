@@ -401,7 +401,7 @@ pub(crate) struct Http {
 
 /// Where Cloudflare's API is: [`API`]. A debug build may point it at a fake
 /// with `PYO_DEV_CLOUDFLARE_API` (`http://127.0.0.1:8787/client/v4`, for the
-/// dashboard and Pyo Cloud e2e tests). Release builds never read it.
+/// dashboard and hosted e2e tests). Release builds never read it.
 pub(crate) fn api_base() -> String {
     #[cfg(debug_assertions)]
     if let Ok(b) = std::env::var("PYO_DEV_CLOUDFLARE_API")
@@ -763,7 +763,7 @@ pub async fn forget_removed(
     Ok(())
 }
 
-// ── Proof of a domain (Pyo Cloud) ──────────────────────────────────────────
+// ── Proof of a domain (hosted) ─────────────────────────────────────────────
 
 /// The team's Cloudflare, for its proof of `host`: the client and the zone
 /// that covers the host, when the team's token can edit DNS there.
@@ -797,9 +797,9 @@ async fn proof_access(
     Ok(Some((Http::new(&token)?, zone.id)))
 }
 
-/// Pyo Cloud's proof of owning `host` (domainproof.rs), written by Pyo:
+/// A hosted Pyo's proof of owning `host` (domainproof.rs), written by Pyo:
 /// the TXT record `_pyo-verify.<host>` with the team's token, when the
-/// team's Cloudflare token can edit DNS in a zone that covers it. So Cloud
+/// team's Cloudflare token can edit DNS in a zone that covers it. So hosted
 /// teams with Cloudflare don't add it by hand. Whether it's there now.
 /// Pyo deletes it again once the proof is done ([`remove_proof`]).
 pub(crate) async fn write_proof(

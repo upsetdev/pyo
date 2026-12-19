@@ -156,7 +156,7 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: cargo test --locked -p pyo-api --lib -- --ignored tailscale::tests
-      # Sandbox servers on the outbound channel, on Pyo Cloud and
+      # Sandbox servers on the outbound channel, on a hosted Pyo and
       # self-hosted: join codes, the join, the servers' keys and their
       # command channel, Pyo's own signer, the installation's servers, and
       # servers from the door, which take no commands until Update moves
@@ -210,7 +210,7 @@ jobs:
         run: cargo test --locked -p pyo-api --lib -- --ignored platform_import::tests previews::tests
       # Signing in and setting up: rate limits and lockouts, two-factor
       # codes, the CLI's sign-in, GitHub installations, the first install
-      # and connect tokens, Pyo Cloud's bootstrap codes, and assistants'
+      # and connect tokens, a hosted Pyo's bootstrap codes, and assistants'
       # OAuth clients.
       - name: Sign-in and setup (Postgres)
         env:
@@ -396,7 +396,7 @@ jobs:
           PYO_SANDBOX_E2E: "1"
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: cargo test --locked -p pyo-api sandbox::e2e -- --nocapture
-      # A sandbox server on Pyo Cloud: the daemon joins over HTTPS, takes
+      # A sandbox server on a hosted Pyo: the daemon joins over HTTPS, takes
       # signed commands from Pyo's channel and serves HTTPS on its tailnet
       # name, with a stand-in signer and tailnet. And a self-hosted one from
       # before 0.52.0, moved over by its Update command. And a server

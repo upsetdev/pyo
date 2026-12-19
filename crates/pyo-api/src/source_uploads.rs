@@ -7,7 +7,7 @@
 //!   fails: a part sent twice replaces itself), asks which arrived
 //!   (`GET /source-uploads/{id}`) and finishes (`POST …/complete`), which
 //!   checks the SHA-256. Parts stay small enough for any proxy in front
-//!   (Cloudflare's 100 MB), so Pyo Cloud takes them the same way.
+//!   (Cloudflare's 100 MB), so a hosted Pyo takes them the same way.
 //! - **Where it waits:** in Pyo's own database (`pyo.source_upload_parts`),
 //!   which every web replica shares, for at most [`KEEP_HOURS`].
 //! - **Deploy:** `deploy` or `createService` with `uploadId` claims it for

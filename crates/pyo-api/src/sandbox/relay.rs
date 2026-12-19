@@ -1,7 +1,6 @@
-//! Sandbox servers without Tailscale (docs/cloud-sandbox-servers.md
-//! "Without Tailscale"). Such a server has no address browsers and SDKs
-//! can call, so their terminal, exec, files and ports calls go through
-//! Pyo:
+//! Sandbox servers without Tailscale. Such a server has no address
+//! browsers and SDKs can call, so their terminal, exec, files and ports
+//! calls go through Pyo:
 //!
 //! 1. A client calls `/api/sandbox-proxy/v1/sandboxes/{id}/…` ([`routes`])
 //!    with its sandbox token, as it would call the server's own daemon.

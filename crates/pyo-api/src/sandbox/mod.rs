@@ -1476,11 +1476,11 @@ fn edge_domain(d: Option<&str>) -> ApiResult<Option<String>> {
 
 /// Why a hosted Pyo takes no sandbox servers at its door: they join over
 /// HTTPS there (outbound.rs).
-pub const NOT_ON_CLOUD: &str = "Pyo Cloud adds sandbox servers with createSandboxJoinCode.";
+pub const NOT_ON_CLOUD: &str = "This Pyo adds sandbox servers with createSandboxJoinCode.";
 
 /// A sandbox server Pyo makes at a cloud provider fetches its details at
 /// Pyo's tailnet door (cloud/bootstrap.rs). A hosted Pyo that isn't on a
-/// tailnet (Pyo Cloud, which is on no team's) has no door, whatever the
+/// tailnet (it is on no team's) has no door, whatever the
 /// team's Tailscale, so it says that before anything about Tailscale. A
 /// self-hosted Pyo goes on to ask for Tailscale first.
 fn hosted_door(hosted: bool, door: &str, api: Option<&str>) -> ApiResult<()> {
@@ -1981,7 +1981,7 @@ mod tests {
         assert!(e.message.starts_with("The sandbox server refused Pyo's token."));
     }
 
-    /// Pyo Cloud is on no team's tailnet: adding a sandbox server says so,
+    /// A hosted Pyo is on no team's tailnet: adding a sandbox server says so,
     /// with or without the team's Tailscale, and never sends the team to
     /// set up Tailscale. A self-hosted Pyo goes on to its Tailscale checks.
     #[test]

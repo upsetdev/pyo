@@ -9,12 +9,12 @@
 #   --api            where the agent reaches Pyo
 #   --token          the connect token (works once, within an hour)
 #   --install-url    where this server gets Pyo's install files, when the
-#                    agent reaches Pyo at another address (Pyo Cloud)
+#                    agent reaches Pyo at another address (hosted)
 #   --tailscale-key  joins your tailnet first (a single-use key from Pyo)
 #   --registry       Pyo's registry door, for images Pyo builds
 #   --registry-token this cluster's login there (pull only)
 #   --local-registry a registry in this cluster for the images it builds,
-#                    instead of Pyo's (Pyo Cloud: images stay on your servers)
+#                    instead of Pyo's (hosted: images stay on your servers)
 #   --version        runs this Pyo release's connect.sh instead, from pyo.dev
 #   --auto-update    sets up automatic updates on this server: Pyo's verifier,
 #                    which takes only signed Pyo releases
@@ -445,8 +445,8 @@ auto_update_off() {
 # >>> pyo:install-url (connect.sh only; join.rs tests it)
 # Where this server gets Pyo's install files (the agent's manifest, the
 # gateway's CRDs) and where its verifier looks for releases: INSTALL_URL.
-# On a Pyo whose agents reach it at an address only they may use (Pyo
-# Cloud's), Pyo's commands name its public address with --install-url. It
+# On a Pyo whose agents reach it at an address only they may use (a
+# hosted Pyo), Pyo's commands name its public address with --install-url. It
 # is kept for later runs without it (INSTALL_URL_FILE). Elsewhere the
 # agent's address serves both. The server Pyo runs on keeps nothing.
 INSTALL_URL_FILE=/etc/pyo/install-url

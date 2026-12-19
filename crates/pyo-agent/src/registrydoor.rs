@@ -1,4 +1,4 @@
-//! The door of the cluster's own registry (Pyo Cloud's clusters keep the
+//! The door of the cluster's own registry (a hosted Pyo's clusters keep the
 //! images they build: connect.sh `--local-registry`). The team pushes and
 //! pulls its own images here with its registry tokens, by the same rules
 //! as Pyo's own door (pyo-proto registry_door.rs): `<team>/<project>/<service>`

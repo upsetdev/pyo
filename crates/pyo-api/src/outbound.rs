@@ -10,8 +10,8 @@
 //! tailnets, IPv6 ULA) only where allowed ([`Reach`]): for a team's
 //! addresses, unless the installation sets `PYO_ALLOW_PRIVATE_NETWORKS`
 //! to false. A self-hosted Pyo's teams are its owner's, with a registry,
-//! bucket or Vault on the LAN; a Pyo serving other people's teams (Pyo
-//! Cloud) turns it off, so one team's admin can't probe the network Pyo
+//! bucket or Vault on the LAN; a Pyo serving other people's teams
+//! (hosted) turns it off, so one team's admin can't probe the network Pyo
 //! runs in. Plain http only to private addresses.
 
 use std::{
@@ -47,7 +47,7 @@ impl Reach {
 
 /// Whether teams may use addresses on private networks (a registry, bucket
 /// or secret store on the LAN or tailnet): on unless
-/// `PYO_ALLOW_PRIVATE_NETWORKS` is false (Pyo Cloud).
+/// `PYO_ALLOW_PRIVATE_NETWORKS` is false (hosted).
 pub fn private_allowed() -> bool {
     private_allowed_from(std::env::var("PYO_ALLOW_PRIVATE_NETWORKS").ok().as_deref())
 }
@@ -354,7 +354,7 @@ mod tests {
         }
     }
 
-    /// Private networks are on unless turned off, like Pyo Cloud does.
+    /// Private networks are on unless turned off, like a hosted Pyo does.
     #[test]
     fn private_networks_are_on_unless_turned_off() {
         for v in [
