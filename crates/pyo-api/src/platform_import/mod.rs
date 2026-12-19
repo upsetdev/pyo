@@ -2279,6 +2279,8 @@ async fn empty_database(
         &mut tx,
         user,
         crate::databases::Create {
+            placement: None,
+            location: None,
             id: id.to_owned(),
             team_id: team_id.to_owned(),
             cluster_id: cluster_id.to_owned(),

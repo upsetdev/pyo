@@ -7,7 +7,7 @@
 use k8s_openapi::{
     ByteString,
     api::{
-        core::v1::{Event, Namespace, Pod, Secret},
+        core::v1::{Event, Namespace, PersistentVolume, Pod, Secret},
         networking::v1::NetworkPolicy,
     },
 };
@@ -392,6 +392,47 @@ pub async fn delete(client: &Client, namespace: &str, name: &str) -> anyhow::Res
     anyhow::bail!("Database {name} is still being deleted on the cluster.")
 }
 
+// Moving a pod must never abandon a disk. Only bound network volumes with
+// no node restriction can follow it. Unknown provisioners fail closed.
+fn portable(pv: &PersistentVolume) -> bool {
+    let Some(s) = &pv.spec else { return false };
+    s.node_affinity.is_none()
+        && (s.csi.is_some() || s.nfs.is_some())
+        && pv.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Bound")
+}
+
+fn portable_storage(
+    d: &DynamicObject,
+    claims: &std::collections::HashSet<(String, String)>,
+) -> bool {
+    let prefix = match d.data["spec"]["engine"].as_str() {
+        Some("postgres") => "",
+        Some("mysql") => "mysql-data-",
+        Some("valkey") => "data-",
+        _ => return false,
+    };
+    let ns = d.namespace().unwrap_or_default();
+    let status = &d.data["status"];
+    let mut count = 0;
+    for group in [status, &status["readReplicas"]] {
+        for member in group["members"].as_array().into_iter().flatten() {
+            let Some(name) = member["name"].as_str() else {
+                return false;
+            };
+            if !claims.contains(&(ns.clone(), format!("{prefix}{name}"))) {
+                return false;
+            }
+            count += 1;
+        }
+    }
+    count > 0
+        && count
+            == d.data["spec"]["instances"].as_i64().unwrap_or_default()
+                + d.data["spec"]["readReplicas"]["instances"]
+                    .as_i64()
+                    .unwrap_or_default()
+}
+
 /// Every Database on the cluster and its status, and whether that's the
 /// whole list (false before databases are set up, or when listing failed).
 pub async fn report(client: &Client) -> (Vec<DatabaseReport>, bool) {
@@ -401,6 +442,21 @@ pub async fn report(client: &Client) -> (Vec<DatabaseReport>, bool) {
     else {
         return (vec![], false);
     };
+    if list.items.is_empty() {
+        return (vec![], true);
+    }
+    let claims = Api::<PersistentVolume>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .ok()
+        .into_iter()
+        .flat_map(|l| l.items)
+        .filter(portable)
+        .filter_map(|pv| {
+            let claim = pv.spec?.claim_ref?;
+            Some((claim.namespace?, claim.name?))
+        })
+        .collect();
     let reports = list
         .items
         .iter()
@@ -412,7 +468,11 @@ pub async fn report(client: &Client) -> (Vec<DatabaseReport>, bool) {
                 .get("pyo.dev/database-id")
                 .cloned()
                 .unwrap_or_default(),
-            status: d.data.get("status").cloned().unwrap_or(json!({})),
+            status: {
+                let mut status = d.data.get("status").cloned().unwrap_or(json!({}));
+                status["portableStorage"] = json!(portable_storage(d, &claims));
+                status
+            },
         })
         .collect();
     (reports, true)
@@ -647,6 +707,22 @@ pub async fn events(
 mod tests {
     use super::{isolation_policy, mysql_part, team_of};
     use serde_json::json;
+
+    #[test]
+    fn a_local_or_unbound_disk_cannot_follow_a_database() {
+        let mut volume = super::PersistentVolume::default();
+        assert!(!super::portable(&volume));
+        let spec = volume.spec.get_or_insert_default();
+        spec.host_path = Some(Default::default());
+        volume.status.get_or_insert_default().phase = Some("Bound".into());
+        assert!(!super::portable(&volume));
+        let spec = volume.spec.get_or_insert_default();
+        spec.host_path = None;
+        spec.nfs = Some(Default::default());
+        assert!(super::portable(&volume));
+        volume.spec.get_or_insert_default().node_affinity = Some(Default::default());
+        assert!(!super::portable(&volume));
+    }
 
     #[test]
     fn databases_namespace_policy() {

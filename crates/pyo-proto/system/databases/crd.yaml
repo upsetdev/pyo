@@ -57,6 +57,10 @@ spec:
                 instances: {type: integer, minimum: 1, maximum: 9}
                 storage: {type: string, pattern: '^[0-9]+(Mi|Gi|Ti)$'}
                 storageClass: {type: string}
+                servers: &servers
+                  type: array
+                  items: {type: string, minLength: 1, maxLength: 253}
+                readServers: *servers
                 cpu: {type: string}
                 # MySQL: at least 1Gi; its buffers are sized from it.
                 memory: {type: string, maxLength: 20}

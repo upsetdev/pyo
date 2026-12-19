@@ -393,6 +393,7 @@ impl Kube<'_> {
             },
             "volumeClaimTemplates": [{ "metadata": { "name": "mysql-data" }, "spec": claim }],
         });
+        s.place(&mut spec["podTemplate"]["spec"]["affinity"], false);
         // A restart asked for: a new pod template, which MOCO rolls out
         // replicas first, then switches the primary over.
         if !s.restart.is_empty() {

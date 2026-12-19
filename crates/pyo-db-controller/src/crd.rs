@@ -31,6 +31,12 @@ pub struct DatabaseSpec {
     pub storage: String,
     #[serde(default)]
     pub storage_class: String,
+    /// The servers selected when these instances were placed. A rule change
+    /// alone must not change the pod template of a running database.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_servers: Vec<String>,
     /// CPU and memory per instance, e.g. "500m" and "1Gi". Memory is also the
     /// limit; MySQL needs at least 1Gi and sizes its buffers from it.
     #[serde(default)]
@@ -133,6 +139,18 @@ pub struct ReadReplicasSpec {
 }
 
 impl DatabaseSpec {
+    pub fn place(&self, affinity: &mut serde_json::Value, read: bool) {
+        let servers = if read {
+            &self.read_servers
+        } else {
+            &self.servers
+        };
+        if !servers.is_empty() {
+            affinity["nodeAffinity"] =
+                pyo_proto::placement_affinity(servers, &[])["nodeAffinity"].take();
+        }
+    }
+
     /// How many read replicas it has (0: off).
     pub fn read_instances(&self) -> i32 {
         self.read_replicas.as_ref().map_or(0, |r| r.instances)

@@ -254,7 +254,7 @@ function MoveDialog({
       open={open}
       onClose={onClose}
       title={`Move ${plural(moves.length, "instance")} of ${d.name}?`}
-      description="One at a time. Each instance copies its data to the new server and starts there before the next one moves."
+      description="Instances restart with their existing disks. The servers shown are estimates. The cluster picks the final server for each instance."
       footer={
         <>
           <Button variant="ghost" size="sm" onClick={onClose}>
@@ -277,17 +277,17 @@ function MoveDialog({
           {primary && single ? (
             <li className="flex gap-2">
               <WarningIcon size={14} className="mt-0.5 shrink-0 text-warning" />
-              It has one instance, so it's unavailable while its data is copied.
+              It has one instance, so it's unavailable while its disk reconnects and it restarts.
             </li>
           ) : primary ? (
             <li className="flex gap-2">
               <CrownSimpleIcon size={14} className="mt-0.5 shrink-0" />
-              The primary moves last. A replica takes over first, so connections drop for a few seconds.
+              A replica takes over when the primary moves. Connections can drop during the switch.
             </li>
           ) : (
             <li className="flex gap-2">
               <CheckCircleIcon size={14} className="mt-0.5 shrink-0" />
-              Only replicas move. The primary keeps serving.
+              The cluster may restart other instances to apply the new placement.
             </li>
           )}
           {note ? (
@@ -323,13 +323,13 @@ function MoveProgress({ d }: { d: Database }) {
           m.state === "failed" ? (
             <span className="text-destructive">{m.message || `${current?.member ?? "An instance"} couldn't move.`}</span>
           ) : current ? (
-            `${done} of ${m.steps.length} moved. Now ${current.member}, ${current.from} to ${current.to}.`
+            `${done} of ${m.steps.length} moved. Waiting for ${current.member}.`
           ) : (
             `${done} of ${m.steps.length} moved.`
           )
         }
         right={
-          m.state === "failed" ? (
+          m.state === "failed" && d.status.portableStorage ? (
             <Button size="sm" variant="secondary" onClick={() => void move(d)}>
               Try again
             </Button>
@@ -345,7 +345,8 @@ function MoveProgress({ d }: { d: Database }) {
 async function move(d: Database) {
   const r = await api.moveDatabase(d.id);
   if ("error" in r) toast({ tone: "error", title: "Not moved", description: r.error });
-  else toast({ title: `Moving ${d.name}`, description: "One instance at a time. Progress shows here." });
+  else if (!r.data.moves) toast({ title: "No instances need to move" });
+  else toast({ title: `Moving ${d.name}`, description: "Progress shows here." });
 }
 
 /**
@@ -363,6 +364,7 @@ export function PlacementSection({ d }: { d: Database }) {
   const error = whereError(choice);
   const instances = instancesOfDatabase(d);
   const moving = d.move?.state === "moving";
+  const portable = d.status.portableStorage === true;
   const stepOf = (name: string) => (moving ? d.move?.steps.find((x) => x.member === name) : undefined);
   // Against the rule saved; while editing, the moves the new rule would need.
   const rule = dirty ? p : saved;
@@ -388,13 +390,13 @@ export function PlacementSection({ d }: { d: Database }) {
     else
       toast({
         title: "Saved",
-        description: plan.length ? "New instances follow it. The others stay until you move them." : "New instances follow it.",
+        description: "Running instances stay on their current servers.",
       });
   };
 
   const tone = (i: Instance): [Tone, string] => {
     const step = stepOf(i.name);
-    if (step?.state === "moving") return ["progress", `Moving to ${step.to}`];
+    if (step?.state === "moving") return ["progress", "Moving"];
     if (step?.state === "waiting") return ["neutral", "Waiting to move"];
     if (!onMatching(saved, s.servers, d.clusterId, i.server)) return ["warning", "Doesn't match"];
     return ["success", "Matches"];
@@ -411,7 +413,7 @@ export function PlacementSection({ d }: { d: Database }) {
         <SaveBar
           disabled={!!error || moving}
           onDiscard={() => setChoice(whereOf(d))}
-          onSave={() => (plan.length ? setAsking("save") : void save(false))}
+          onSave={() => (portable && plan.length ? setAsking("save") : void save(false))}
         />
       ) : null}
       <RoomNote text={note} />
@@ -443,7 +445,7 @@ export function PlacementSection({ d }: { d: Database }) {
                 ? `${outside[0].name} runs on ${outside[0].server}, which no longer matches.`
                 : `${plural(outside.length, "instance")} run on servers that no longer match.`}
             </span>
-            {savedPlan.length ? (
+            {portable && savedPlan.length ? (
               <Button size="xs" variant="secondary" onClick={() => setAsking("move")}>
                 Move {plural(savedPlan.length, "instance")}
               </Button>
@@ -455,7 +457,9 @@ export function PlacementSection({ d }: { d: Database }) {
       <Footnotes
         items={[
           { icon: StackIcon, text: "New instances and read replicas follow the rule." },
-          { icon: HardDrivesIcon, text: "Running instances stay put when tags change. Move them when it suits you." },
+          { icon: HardDrivesIcon, text: portable
+            ? "Changing tags doesn't move running instances."
+            : "Moving instances requires disks that can attach to another server." },
         ]}
       />
       <MoveDialog

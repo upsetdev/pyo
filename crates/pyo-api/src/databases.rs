@@ -255,9 +255,13 @@ fn versions(engine: &str) -> &'static [&'static str] {
     }
 }
 
+mod scheduling;
+pub use scheduling::move_instances;
+
 /// A row, as the code needs it.
 #[derive(sqlx::FromRow, Clone)]
 struct Db {
+    scheduling: Value,
     id: String,
     team_id: String,
     cluster_id: String,
@@ -293,7 +297,7 @@ struct Db {
 
 async fn load(tx: &mut Transaction<'_, Postgres>, id: &str) -> ApiResult<Db> {
     sqlx::query_as::<_, Db>(
-        "SELECT id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, rest, deletion_protection, namespace, password, token, readonly_token, state, backup, restore, restored_from, read_replicas, cpu_millis, memory_mi, extensions
+        "SELECT id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, rest, deletion_protection, namespace, password, token, readonly_token, state, backup, restore, restored_from, read_replicas, cpu_millis, memory_mi, extensions, scheduling
            FROM pyo.databases WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
@@ -452,6 +456,11 @@ async fn spec(
             "credentialsSecret": secret_name,
         },
     });
+    for key in ["servers", "readServers"] {
+        if let Some(nodes) = db.scheduling.get(key) {
+            database["spec"][key] = nodes.clone();
+        }
+    }
     if let Some(r) = memory_request_of(db) {
         database["spec"]["memoryRequest"] = json!(r);
     }
@@ -794,6 +803,7 @@ pub async fn set_extensions(
     if db.state != "active" {
         return Err(ApiError::conflict("It's being deleted."));
     }
+    scheduling::idle(&db)?;
     let next = check_extensions(&db.engine, &wanted)?;
     let before: Vec<String> = serde_json::from_value(db.extensions.clone()).unwrap_or_default();
     // The modules come with Valkey 8.1.
@@ -883,6 +893,7 @@ pub async fn restart(
 ) -> ApiResult<Value> {
     let db = load(tx, id).await?;
     require_role(tx, user, &db.team_id, Role::Admin).await?;
+    scheduling::idle(&db)?;
     if db.state != "active" {
         return Err(ApiError::conflict("It's being deleted."));
     }
@@ -1046,6 +1057,8 @@ fn name_conflict(engine: &str, name: &str, others: &[(String, String)]) -> ApiRe
 }
 
 pub struct Create {
+    pub placement: Option<crate::placement::Placement>,
+    pub location: Option<String>,
     pub id: String,
     pub team_id: String,
     pub cluster_id: String,
@@ -1157,6 +1170,7 @@ pub async fn create(
     let vault = crate::vault::get();
     let valkey = c.engine == "valkey";
     let db = Db {
+        scheduling: scheduling::initial(tx, &c.cluster_id, c.placement, c.location).await?,
         id: c.id.clone(),
         team_id: c.team_id.clone(),
         cluster_id: c.cluster_id.clone(),
@@ -1192,8 +1206,8 @@ pub async fn create(
         extensions: json!(extensions),
     };
     sqlx::query(
-        "INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, rest, namespace, password, token, readonly_token, created_by, restore, restored_from, read_replicas, cpu_millis, memory_mi, extensions, imported_from)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)",
+        "INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, rest, namespace, password, token, readonly_token, created_by, restore, restored_from, read_replicas, cpu_millis, memory_mi, extensions, imported_from, scheduling)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)",
     )
     .bind(&db.id)
     .bind(&db.team_id)
@@ -1218,6 +1232,7 @@ pub async fn create(
     .bind(db.memory_mi)
     .bind(&db.extensions)
     .bind(&c.imported_from)
+    .bind(&db.scheduling)
     .execute(&mut **tx)
     .await?;
     // The cluster's first database sets databases up there; it's sent once
@@ -1264,7 +1279,10 @@ pub async fn create(
     Ok(json!({ "ok": true, "clusterId": db.cluster_id }))
 }
 
+#[derive(Default)]
 pub struct Update {
+    pub placement: Option<crate::placement::Placement>,
+    pub location: Option<String>,
     pub id: String,
     pub size: Option<String>,
     pub instances: Option<i32>,
@@ -1289,6 +1307,7 @@ pub async fn update(
     if db.state != "active" {
         return Err(ApiError::conflict("It's being deleted."));
     }
+    scheduling::update_rule(tx, &mut db, &u).await?;
     // Turning deletion protection off is for owners and admins.
     if u.deletion_protection == Some(false) && db.deletion_protection {
         require_role(tx, user, &db.team_id, Role::Admin).await?;
@@ -1372,7 +1391,7 @@ pub async fn update(
         db.read_replicas = n;
     }
     sqlx::query(
-        "UPDATE pyo.databases SET size = $2, instances = $3, storage_gi = $4, version = $5, pooler = $6, rest = $7, deletion_protection = $8, read_replicas = $9, cpu_millis = $10, memory_mi = $11, updated_at = now() WHERE id = $1",
+        "UPDATE pyo.databases SET size = $2, instances = $3, storage_gi = $4, version = $5, pooler = $6, rest = $7, deletion_protection = $8, read_replicas = $9, cpu_millis = $10, memory_mi = $11, scheduling = $12, updated_at = now() WHERE id = $1",
     )
     .bind(&db.id)
     .bind(&db.size)
@@ -1385,6 +1404,7 @@ pub async fn update(
     .bind(db.read_replicas)
     .bind(db.cpu_millis)
     .bind(db.memory_mi)
+    .bind(&db.scheduling)
     .execute(&mut **tx)
     .await?;
     send(s, tx, &db).await?;
@@ -1403,12 +1423,16 @@ pub async fn update(
     .await?;
     // What was stored, so a client can tell a field this Pyo doesn't know
     // (ignored) from one it saved.
-    Ok(json!({ "ok": true, "clusterId": db.cluster_id, "readReplicas": db.read_replicas }))
+    Ok(
+        json!({ "ok": true, "clusterId": db.cluster_id, "readReplicas": db.read_replicas,
+        "placement": db.scheduling["placement"], "location": db.scheduling["location"] }),
+    )
 }
 
 pub async fn delete(tx: &mut Transaction<'_, Postgres>, user: &User, id: &str) -> ApiResult<Value> {
     let db = load(tx, id).await?;
     require_role(tx, user, &db.team_id, Role::Admin).await?;
+    scheduling::idle(&db)?;
     // One made for an import that failed has nothing to protect.
     if db.deletion_protection && !crate::database_imports::failed_new(tx, id).await? {
         return Err(ApiError::conflict(format!(
@@ -1744,6 +1768,8 @@ pub async fn restore(
         tx,
         user,
         Create {
+            placement: None,
+            location: None,
             id: new_id,
             team_id: src.team_id.clone(),
             cluster_id: src.cluster_id.clone(),
@@ -2347,14 +2373,23 @@ pub async fn reported(
     for r in reports {
         let status = &r.status;
         // What changed, as events (failovers, members ready or not, backups).
-        let old: Option<(String, Value)> = sqlx::query_as("SELECT id, status FROM pyo.databases WHERE cluster_id = $1 AND namespace = $2 AND name = $3 AND status IS DISTINCT FROM $4")
+        let old: Option<(String, Value, bool)> = sqlx::query_as("SELECT id, status, coalesce(scheduling->'move'->>'state' = 'moving', false) FROM pyo.databases WHERE cluster_id = $1 AND namespace = $2 AND name = $3 AND (status IS DISTINCT FROM $4 OR scheduling->'move'->>'state' = 'moving')")
             .bind(cluster_id)
             .bind(&r.namespace)
             .bind(&r.name)
             .bind(status)
             .fetch_optional(&mut **tx)
             .await?;
-        if let Some((id, old)) = old {
+        if let Some((id, old, moving)) = old {
+            if moving
+                && id == r.id
+                && scheduling::observe(tx, cluster_id, &id, status, None).await?
+            {
+                resend.push(id.clone());
+            }
+            if old == *status {
+                continue;
+            }
             crate::database_logs::record(tx, &id, &old, status).await?;
             if status.get("import").is_some()
                 && crate::database_imports::observed(tx, &id, status).await?
@@ -2404,6 +2439,10 @@ pub async fn finished(
     };
     if !ok {
         let status = json!({ "phase": "Failed", "message": message.unwrap_or("The cluster couldn't apply it.") });
+        let database = &command["database"];
+        if let Some(id) = database["metadata"]["labels"]["pyo.dev/database-id"].as_str() {
+            scheduling::observe(tx, cluster_id, id, &status, Some(&database["spec"])).await?;
+        }
         sqlx::query("UPDATE pyo.databases SET status = status || $4 WHERE cluster_id = $1 AND namespace = $2 AND name = $3").bind(cluster_id).bind(ns).bind(name).bind(status).execute(&mut **tx).await?;
     }
     Ok(())
@@ -2416,7 +2455,7 @@ pub async fn listing(
     id: Option<&str>,
 ) -> ApiResult<Vec<Value>> {
     let rows: Vec<Db> = sqlx::query_as::<_, Db>(
-        "SELECT id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, rest, deletion_protection, namespace, password, token, readonly_token, state, backup, restore, restored_from, read_replicas, cpu_millis, memory_mi, extensions
+        "SELECT id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, pooler, rest, deletion_protection, namespace, password, token, readonly_token, state, backup, restore, restored_from, read_replicas, cpu_millis, memory_mi, extensions, scheduling
            FROM pyo.databases WHERE team_id = ANY($1) AND ($2::text IS NULL OR id = $2) ORDER BY created_at",
     )
     .bind(team_ids)
@@ -2481,6 +2520,7 @@ pub async fn listing(
             "size": d.size, "cpu": cpu, "memory": memory, "storageGi": d.storage_gi, "instances": d.instances,
             "pooler": d.pooler, "rest": d.rest, "deletionProtection": d.deletion_protection, "state": d.state,
             "status": status, "members": members, "createdAt": created_at, "connections": links,
+            "placement": d.scheduling["placement"], "location": d.scheduling["location"], "move": d.scheduling["move"],
             "backup": if point_in_time(&d.engine) { json!({ "enabled": d.backup["enabled"].as_bool().unwrap_or(false), "retentionDays": d.backup["retentionDays"].as_i64().unwrap_or(7), "hour": d.backup["hour"].as_i64().unwrap_or(3) }) } else { kv_backup(&mut *db, &d.id).await? },
             "restoredFrom": d.restored_from,
             "import": imports.get(&d.id).cloned().unwrap_or(Value::Null),
@@ -2583,6 +2623,7 @@ mod tests {
 
     fn db(engine: &str, pooler: bool, rest: bool) -> Db {
         Db {
+            scheduling: json!({}),
             id: "mdb_x".into(),
             team_id: "team_abc".into(),
             cluster_id: "cl_x".into(),
@@ -3434,6 +3475,171 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(sent["database"]["spec"]["restart"], json!(asked));
+        })
+    }
+
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn placement_is_separate_from_permission_to_move_disks() {
+        run_big(async {
+            let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+            crate::migrate::run(&pool).await.unwrap();
+            crate::vault::init(crate::vault::Vault::new(
+                pool.clone(),
+                crate::vault::Provider::from_env(),
+            ));
+            let s = crate::sandbox::e2e::test_state(pool.clone());
+            let run = crate::ids::random_string(8).to_lowercase();
+            let (team, cluster, id) = (
+                format!("team_{run}"),
+                format!("cl_{run}"),
+                format!("mdb_{run}"),
+            );
+            let user = User {
+                id: format!("adm_{run}"),
+                name: "Admin".into(),
+                email: String::new(),
+                timezone: "UTC".into(),
+                is_admin: false,
+                must_set_up: false,
+                key: None,
+            };
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("INSERT INTO pyo.teams (id,name,slug) VALUES ($1,$1,$1)")
+                .bind(&team)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO pyo.users (id,email,name,password_hash) VALUES ($1,$1 || '@t.test',$1,'')").bind(&user.id).execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO pyo.members (id,team_id,user_id,email,role,status) VALUES ($1 || 'm',$2,$1,$1 || '@t.test','admin','active')").bind(&user.id).bind(&team).execute(&mut *tx).await.unwrap();
+            sqlx::query(
+                "INSERT INTO pyo.clusters (id,team_id,name,agent_token_hash) VALUES ($1,$2,$1,$1)",
+            )
+            .bind(&cluster)
+            .bind(&team)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO pyo.cluster_bundles (cluster_id,bundle,version,state) VALUES ($1,'databases','v1','applied')").bind(&cluster).execute(&mut *tx).await.unwrap();
+            for node in ["a", "b"] {
+                sqlx::query("INSERT INTO pyo.servers (id,cluster_id,name,location,report) VALUES ($1 || $2,$1,$2,$2,$3)")
+                    .bind(&cluster).bind(node).bind(json!({"status":"ready","schedulable":true})).execute(&mut *tx).await.unwrap();
+            }
+            tx.commit().await.unwrap();
+            let mut tx = pool.begin().await.unwrap();
+            create(
+                &s,
+                &mut tx,
+                &user,
+                Create {
+                    id: id.clone(),
+                    team_id: team,
+                    cluster_id: cluster,
+                    name: "cedar".into(),
+                    engine: "postgres".into(),
+                    size: "small".into(),
+                    instances: 1,
+                    location: Some("a".into()),
+                    placement: None,
+                    version: None,
+                    storage_gi: None,
+                    pooler: None,
+                    rest: false,
+                    restore: None,
+                    restored_from: None,
+                    cpu_millis: None,
+                    memory_mi: None,
+                    read_replicas: None,
+                    extensions: vec![],
+                    imported_from: None,
+                },
+            )
+            .await
+            .unwrap();
+            let mut status = json!({"phase":"Ready","members":[{"name":"cedar-1","role":"primary","node":"a","ready":true}]});
+            sqlx::query("UPDATE pyo.databases SET status=$2 WHERE id=$1")
+                .bind(&id)
+                .bind(&status)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            update(
+                &s,
+                &mut tx,
+                &user,
+                Update {
+                    id: id.clone(),
+                    location: Some("b".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let db = load(&mut tx, &id).await.unwrap();
+            assert_eq!(db.scheduling["location"], "b");
+            assert_eq!(db.scheduling["servers"], json!(["a"]));
+            assert!(
+                move_instances(&s, &mut tx, &user, &id)
+                    .await
+                    .unwrap_err()
+                    .message
+                    .contains("portable")
+            );
+            status["portableStorage"] = json!(true);
+            sqlx::query("UPDATE pyo.databases SET status=$2 WHERE id=$1")
+                .bind(&id)
+                .bind(&status)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(
+                move_instances(&s, &mut tx, &user, &id).await.unwrap()["moves"],
+                1
+            );
+            assert!(move_instances(&s, &mut tx, &user, &id).await.is_err());
+            let db = load(&mut tx, &id).await.unwrap();
+            assert_eq!(
+                spec(&s, &mut tx, &db).await.unwrap().database["spec"]["servers"],
+                json!(["b"])
+            );
+            status["members"][0]["node"] = json!("b");
+            let report = DatabaseReport {
+                namespace: db.namespace,
+                name: db.name,
+                id: id.clone(),
+                status,
+            };
+            reported(&mut tx, &db.cluster_id, &[report], false)
+                .await
+                .unwrap();
+            let moved = load(&mut tx, &id).await.unwrap();
+            assert_eq!(moved.scheduling["move"]["state"], "done");
+            sqlx::query("INSERT INTO pyo.server_tags (cluster_id, name, tags) VALUES ($1, 'b', ARRAY['blue'])")
+                .bind(&db.cluster_id).execute(&mut *tx).await.unwrap();
+            let pick = crate::placement::Placement {
+                tags: vec!["blue".into()],
+                ..Default::default()
+            };
+            update(
+                &s,
+                &mut tx,
+                &user,
+                Update {
+                    id: id.clone(),
+                    placement: Some(pick),
+                    location: Some(String::new()),
+                    read_replicas: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let placed = load(&mut tx, &id).await.unwrap();
+            assert_eq!(placed.scheduling["readServers"], json!(["b"]));
+            assert_eq!(placed.scheduling["placement"]["tags"], json!(["blue"]));
+            tx.rollback().await.unwrap();
         })
     }
 

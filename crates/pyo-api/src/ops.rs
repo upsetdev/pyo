@@ -2055,6 +2055,15 @@ pub(crate) struct ServiceDatabase {
     env: Option<crate::databases::EnvMap>,
 }
 
+// Omission keeps a setting. An explicit null clears it.
+fn nullable_setting<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Some(Option::<T>::deserialize(d)?.unwrap_or_default()))
+}
+
 /// A change, posted to `/api/v1/ops` as `{"op": "<name>", …fields}`. The doc
 /// comment on each variant is its description in the API reference
 /// (`cargo run -p pyo-api --bin openapi`), so keep the first line plain.
@@ -2193,6 +2202,12 @@ pub(crate) enum Op {
     },
     /// Create a Postgres, MySQL or KV (Redis-compatible key-value, Valkey) database on one of the team's clusters. The first database on a cluster also sets up databases there, which takes a minute or two. `size` sets CPU and memory per instance: "small" (0.25 CPU, 512 MiB, 5 GiB), "medium" (0.5, 1 GiB, 10 GiB), "large" (1, 2 GiB, 20 GiB) or "xlarge" (2, 4 GiB, 50 GiB). MySQL needs 1 GiB, so "medium" or larger. `instances` is 1 for a single server with no automatic failover. For high availability, use a primary and 2 to 8 replicas for Postgres (instances 3 to 9), 2 to 4 for KV (3 to 5), or 2 or 4 for MySQL (3 or 5). A replica takes over when the primary's server is lost. MySQL has no pooler, read replicas or REST API. Developers and up.
     CreateDatabase {
+        /// Servers by name or by tag. Null allows any server.
+        #[serde(default)]
+        placement: Option<crate::placement::Placement>,
+        /// A location in this cluster, instead of names or tags.
+        #[serde(default)]
+        location: Option<String>,
         /// A new id you choose: `mdb_` then 4 to 40 lowercase letters, digits, dashes or underscores.
         id: String,
         team_id: String,
@@ -2236,9 +2251,17 @@ pub(crate) enum Op {
     RetryDatabaseSetup { id: String },
     /// Restart a database while it runs. With replicas they restart first, then the primary hands over. A single Postgres instance behind its pooler pauses the pooler meanwhile, so queries through it wait while it restarts instead of failing. `effect` says what happens to connections. Owners and admins.
     RestartDatabase { id: String },
+    /// Move instances outside the saved placement. Owners and admins only.
+    MoveDatabase { id: String },
     /// Change a database's size, instances, storage, version, pooler, REST API, read replicas or deletion protection. Instances are 1 for a single server, or for high availability 2 to 8 replicas for Postgres, 2 to 4 for KV, or 2 or 4 for MySQL. MySQL instances only grow. Storage only grows and the version only goes up. Only owners and admins can turn deletion protection off. Connected services get changed variables on their next deploy.
     UpdateDatabase {
         id: String,
+        /// Save a rule for new instances. Null clears it. Moving is separate.
+        #[serde(default, deserialize_with = "nullable_setting")]
+        placement: Option<crate::placement::Placement>,
+        /// A location in this cluster. Null clears it.
+        #[serde(default, deserialize_with = "nullable_setting")]
+        location: Option<String>,
         #[serde(default)]
         size: Option<String>,
         #[serde(default)]
@@ -3776,6 +3799,7 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         | Op::SetDatabaseExtensions { .. }
         | Op::RetryDatabaseSetup { .. }
         | Op::RestartDatabase { .. }
+        | Op::MoveDatabase { .. }
         | Op::DeleteDatabase { .. }
         | Op::ConnectDatabase { .. }
         | Op::DisconnectDatabase { .. }
@@ -7563,6 +7587,8 @@ async fn apply(
             Ok(with_warning(ok, warning))
         }
         Op::CreateDatabase {
+            placement,
+            location,
             id,
             team_id,
             cluster_id,
@@ -7584,6 +7610,8 @@ async fn apply(
                 tx,
                 user,
                 crate::databases::Create {
+                    placement,
+                    location,
                     id,
                     team_id,
                     cluster_id,
@@ -7609,6 +7637,8 @@ async fn apply(
             Ok(r)
         }
         Op::UpdateDatabase {
+            placement,
+            location,
             id,
             size,
             instances,
@@ -7626,6 +7656,8 @@ async fn apply(
                 tx,
                 user,
                 crate::databases::Update {
+                    placement,
+                    location,
                     id,
                     size,
                     instances,
@@ -7650,6 +7682,11 @@ async fn apply(
         }
         Op::RetryDatabaseSetup { id } => {
             let r = crate::databases::retry_setup(s, tx, user, &id).await?;
+            wake.extend(r["clusterId"].as_str().map(str::to_owned));
+            Ok(r)
+        }
+        Op::MoveDatabase { id } => {
+            let r = crate::databases::move_instances(s, tx, user, &id).await?;
             wake.extend(r["clusterId"].as_str().map(str::to_owned));
             Ok(r)
         }

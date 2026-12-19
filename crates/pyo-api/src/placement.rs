@@ -17,7 +17,8 @@ use sqlx::{Postgres, Transaction};
 
 use crate::error::{ApiError, ApiResult};
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, utoipa::ToSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct Placement {
     pub servers: Vec<String>,
     pub tags: Vec<String>,

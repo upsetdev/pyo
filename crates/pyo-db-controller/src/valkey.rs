@@ -263,6 +263,10 @@ impl Kube<'_> {
             },
             "volumeClaimTemplates": [{ "metadata": { "name": "data", "labels": labels(self.db, component) }, "spec": pvc }],
         });
+        s.place(
+            &mut o["spec"]["template"]["spec"]["affinity"],
+            component == READ,
+        );
         // A restart asked for: a new template, which `roll` takes through
         // the instances, replicas first.
         if !s.restart.is_empty() {

@@ -511,6 +511,7 @@ impl Kube<'_> {
             "inheritedMetadata": { "labels": { LABEL_DATABASE: self.name(), LABEL_COMPONENT: INSTANCE } },
             "monitoring": { "customQueriesConfigMap": [{ "name": monitoring(&self.name()), "key": "queries" }] },
         });
+        s.place(&mut spec["affinity"], false);
         if let Some(r) = resources(&s.cpu, &s.memory, &s.memory_request) {
             spec["resources"] = r;
         }
@@ -716,6 +717,7 @@ impl Kube<'_> {
             // Its pods are pyo.dev/component=read.
             "inheritedMetadata": { "labels": { LABEL_DATABASE: name, LABEL_COMPONENT: READ } },
         });
+        s.place(&mut spec["affinity"], true);
         if let Some(r) = resources(&s.cpu, &s.memory, &s.memory_request) {
             spec["resources"] = r;
         }

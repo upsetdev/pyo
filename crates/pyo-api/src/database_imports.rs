@@ -866,6 +866,8 @@ pub async fn start(
             &mut tx,
             &user,
             crate::databases::Create {
+                placement: None,
+                location: None,
                 id: n.id.clone(),
                 team_id: req.team_id.clone(),
                 cluster_id: n.cluster_id.clone(),

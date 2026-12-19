@@ -843,6 +843,23 @@ mod tests {
     }
 
     #[test]
+    fn placement_keeps_replica_spreading_and_isolates_the_read_group() {
+        let mut d = db("postgres", 3);
+        let mut affinity = json!({"podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": []}});
+        let spread = affinity.clone();
+        d.spec.place(&mut affinity, false);
+        assert_eq!(affinity, spread);
+        d.spec.servers = vec!["server-1".into()];
+        d.spec.read_servers = vec!["server-2".into()];
+        for (read, expected) in [(false, "server-1"), (true, "server-2")] {
+            d.spec.place(&mut affinity, read);
+            assert_eq!(affinity["podAntiAffinity"], spread["podAntiAffinity"]);
+            let required = &affinity["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"];
+            assert_eq!(required["nodeSelectorTerms"][0]["matchExpressions"][0]["values"], json!([expected]));
+        }
+    }
+
+    #[test]
     fn a_new_database_waits_for_its_operator() {
         let said = |e: Engine| operator_of(&e).map(waiting_for);
         assert_eq!(
