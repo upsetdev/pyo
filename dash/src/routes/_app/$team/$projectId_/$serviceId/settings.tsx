@@ -18,7 +18,7 @@ import {
   WarningIcon,
   WrenchIcon,
 } from "@phosphor-icons/react";
-import { servicePrompts } from "~/components/pyo/AgentPrompts";
+import { AgentPrompts, servicePrompts } from "~/components/pyo/AgentPrompts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DeleteServiceDialog } from "~/components/pyo/VolumeDialogs";
 import { servicePath } from "~/lib/pyo/store";
@@ -46,7 +46,7 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/setting
       const serviceId = serviceIdOf(Route.useParams());
       const app = usePyo().services.find((a) => a.id === serviceId);
       return app ? (
-        <SettingsFrame items={serviceSettingsNav(app.id)} prompts={servicePrompts(app.name)}>
+        <SettingsFrame items={serviceSettingsNav(app.id)}>
           <AppSettings key={app.id} app={app} />
         </SettingsFrame>
       ) : null;
@@ -488,6 +488,7 @@ function AppSettings({ app }: { app: Application }) {
           })
         }
       />
+      <AgentPrompts prompts={servicePrompts(app.name)} />
     </>
   );
 }

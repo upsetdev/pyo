@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { servicePrompts } from "~/components/pyo/AgentPrompts";
 import { useState } from "react";
 import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
 import { VolumeTable } from "~/components/pyo/tables";
@@ -16,7 +15,7 @@ export const Route = createFileRoute("/_app/$team/$projectId_/$serviceId/volumes
     const serviceId = serviceIdOf(Route.useParams());
     const app = usePyo().services.find((a) => a.id === serviceId);
     return app ? (
-      <SettingsFrame items={serviceSettingsNav(app.id)} prompts={servicePrompts(app.name)}>
+      <SettingsFrame items={serviceSettingsNav(app.id)}>
         <Volumes key={app.id} app={app} />
       </SettingsFrame>
     ) : null;

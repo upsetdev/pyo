@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { projectPrompts } from "~/components/pyo/AgentPrompts";
+import { AgentPrompts, projectPrompts } from "~/components/pyo/AgentPrompts";
 import { DeleteProjectDialog } from "~/components/pyo/VolumeDialogs";
 import { useState } from "react";
 import { DeployHooksPanel } from "~/components/pyo/DeployHooks";
@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_app/$team/$projectId/settings")({
     const projectId = projectIdOf(Route.useParams());
     const project = usePyo().projects.find((p) => p.id === projectId);
     return project ? (
-      <SettingsFrame items={projectSettingsNav(project.id)} prompts={projectPrompts(project.name)}>
+      <SettingsFrame items={projectSettingsNav(project.id)}>
         <ProjectSettings key={project.id} project={project} />
       </SettingsFrame>
     ) : null;
@@ -162,6 +162,7 @@ function ProjectSettings({ project }: { project: Project }) {
           });
         }}
       />
+      <AgentPrompts prompts={projectPrompts(project.name)} />
     </>
   );
 }
