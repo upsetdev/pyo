@@ -1590,7 +1590,9 @@ async fn set_kv_backups(
             .bind(&db.team_id)
             .bind(&db.cluster_id)
             .bind(&db.name)
-            .bind(host(db, &db.name))
+            // The primary, whoever that is after a failover: pyo-kv refuses
+            // the SYNC a dump is made with.
+            .bind(host(db, &format!("{}-primary", db.name)))
             .bind(&db.password)
             .bind(&schedule)
             .bind(i32::from(hour))
@@ -3529,6 +3531,116 @@ mod tests {
             assert_eq!(sent["database"]["spec"]["setupRetry"], json!(retried));
             // Asked twice: the second finds it starting already.
             assert!(retry(user(&dev)).await.is_err());
+        })
+    }
+
+    /// Against a real Postgres (DATABASE_URL, a throwaway one): a KV
+    /// database's backup dumps from its primary, also one turned on when
+    /// pyo-kv's address was saved. An external Redis keeps its own address.
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn kv_backups_dump_from_the_primary() {
+        run_big(async {
+            let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+            crate::migrate::run(&pool).await.unwrap();
+            crate::vault::init(crate::vault::Vault::new(
+                pool.clone(),
+                crate::vault::Provider::from_env(),
+            ));
+            let run = crate::ids::random_string(8).to_lowercase();
+            let (team, cluster, dev, id) = (
+                format!("team_{run}"),
+                format!("cl_{run}"),
+                format!("dev_{run}"),
+                format!("mdb_{run}"),
+            );
+            sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+                .bind(&team)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@t.test', $1, '')").bind(&dev).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1 || 'm', $2, $1, $1 || '@t.test', 'developer', 'active')").bind(&dev).bind(&team).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash) VALUES ($1, $2, $1, $1)").bind(&cluster).bind(&team).execute(&pool).await.unwrap();
+            let password = crate::vault::get().seal(&team, "pw").await.unwrap();
+            let ns = namespace_for(&team);
+            sqlx::query("INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, namespace, password) VALUES ($1, $2, $3, 'cache', 'valkey', '8.1', 'small', 5, 3, $4, $5)")
+                .bind(&id).bind(&team).bind(&cluster).bind(&ns).bind(&password)
+                .execute(&pool).await.unwrap();
+            let s = crate::sandbox::e2e::test_state(pool.clone());
+            crate::teambackup::save(
+                &pool,
+                &team,
+                &crate::teambackup::TeamSettings {
+                    base: crate::backup::Settings {
+                        destination: "s3".into(),
+                        endpoint: "https://s3.example.com".into(),
+                        bucket: "backups".into(),
+                        access_key: "key".into(),
+                        secret_sealed: Some(s.sealer.seal("secret").unwrap()),
+                        ..Default::default()
+                    },
+                    repo_password_sealed: "repo".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let user = User {
+                id: dev.clone(),
+                name: dev.clone(),
+                email: String::new(),
+                timezone: "UTC".into(),
+                is_admin: false,
+                must_set_up: false,
+                key: None,
+            };
+            let mut tx = pool.begin().await.unwrap();
+            let on = BackupInput {
+                enabled: true,
+                retention_days: None,
+                hour: None,
+                schedule: None,
+                keep: None,
+            };
+            let r = set_backups(&s, &mut tx, &user, &id, on).await.unwrap();
+            tx.commit().await.unwrap();
+            let kv = r["backupDatabaseId"].as_str().unwrap().to_owned();
+            let primary = format!("cache-primary.{ns}.svc.cluster.local");
+            let saved: String =
+                sqlx::query_scalar("SELECT host FROM pyo.backup_databases WHERE id = $1")
+                    .bind(&kv)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(saved, primary);
+
+            // As older releases saved it, and a Redis that isn't Pyo's.
+            sqlx::query("UPDATE pyo.backup_databases SET host = $2 WHERE id = $1")
+                .bind(&kv)
+                .bind(format!("cache.{ns}.svc.cluster.local"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            let external = format!("db_{run}");
+            sqlx::query("INSERT INTO pyo.backup_databases (id, team_id, cluster_id, name, engine, host, port, password_sealed, enabled, schedule, hour, keep) VALUES ($1, $2, $3, 'other', 'redis', 'redis.example.com', 6379, $4, true, 'daily', 2, 14)")
+                .bind(&external).bind(&team).bind(&cluster).bind(&password)
+                .execute(&pool).await.unwrap();
+            for (id, host) in [(&kv, primary.as_str()), (&external, "redis.example.com")] {
+                let mut tx = pool.begin().await.unwrap();
+                let backup = crate::database_backups::queue(&s, &mut tx, id, "manual")
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                let sent: Value = sqlx::query_scalar("SELECT c.command FROM pyo.commands c JOIN pyo.backups b ON b.command_id = c.id WHERE b.id = $1")
+                    .bind(&backup)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                assert_eq!(sent["connection"]["host"], json!(host), "{sent}");
+            }
         })
     }
 }
