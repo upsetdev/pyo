@@ -79,8 +79,32 @@ async fn service_pod(client: &kube::Client, spec: &BackupSpec) -> anyhow::Result
         .ok_or_else(|| anyhow::anyhow!("{} isn't deployed", spec.service.name))
 }
 
+/// Waits until the database answers, up to 15 tries: a new pod's address
+/// reaches the network policy a few seconds late, and its connections are
+/// refused until then. Past that, what comes next runs anyway and says why
+/// it can't connect. Any answer will do, a refused login too. MongoDB's
+/// tools keep trying by themselves. `host` and `port` as the script has them.
+fn wait_script(engine: &str, host: &str, port: &str) -> String {
+    let ping = match engine {
+        "postgres" => format!("pg_isready -h {host} -p {port}"),
+        "mysql" => format!("mysqladmin ping -h {host} -P {port}"),
+        "mariadb" => format!("mariadb-admin ping -h {host} -P {port}"),
+        "redis" => {
+            format!("$(command -v valkey-cli || command -v redis-cli) -h {host} -p {port} ping")
+        }
+        _ => return String::new(),
+    };
+    format!("for i in $(seq 15); do timeout 3 {ping} >/dev/null 2>&1 && break; sleep 2; done\n")
+}
+
 fn dump_script(engine: &str, host: &str) -> anyhow::Result<String> {
-    Ok(match engine {
+    let port = match engine {
+        "postgres" => "5432",
+        "mysql" | "mariadb" => "3306",
+        "redis" => "6379",
+        _ => "",
+    };
+    let dump = match engine {
         "postgres" => format!(
             r#"PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h {host} -U "${{POSTGRES_USER:-postgres}}" -d "${{POSTGRES_DB:-${{POSTGRES_USER:-postgres}}}}" -Fc -f /dump/postgres.dump"#
         ),
@@ -98,7 +122,8 @@ fn dump_script(engine: &str, host: &str) -> anyhow::Result<String> {
             r#"CLI=$(command -v valkey-cli || command -v redis-cli); PASS="${{VALKEY_PASSWORD:-${{REDIS_PASSWORD:-}}}}"; if [ -n "$PASS" ]; then export REDISCLI_AUTH="$PASS"; fi; "$CLI" -h {host} --rdb /dump/dump.rdb"#
         ),
         other => anyhow::bail!("can't dump a {other:?} database"),
-    })
+    };
+    Ok(wait_script(engine, host, port) + &dump)
 }
 
 /// restic: make the repository if it's new, back up, then keep the newest
@@ -563,7 +588,7 @@ pub async fn restore_job(
 
 /// A dump as the read-only backup user, from DB_* in the Job's env.
 fn connection_dump_script(engine: &str) -> anyhow::Result<String> {
-    Ok(match engine {
+    let dump = match engine {
         "postgres" => r#"PGPASSWORD="$DB_PASSWORD" pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -Fc -f /dump/postgres.dump"#.into(),
         "mysql" | "mariadb" => {
             let tool = if engine == "mariadb" { "mariadb-dump" } else { "mysqldump" };
@@ -574,14 +599,15 @@ fn connection_dump_script(engine: &str) -> anyhow::Result<String> {
         "mongo" => r#"mongodump --uri "mongodb://$DB_USER:$DB_PASSWORD@$DB_HOST:$DB_PORT/?authSource=admin" ${DB_NAME:+--db "$DB_NAME"} --archive=/dump/mongo.archive --gzip"#.into(),
         "redis" => r#"REDISCLI_AUTH="$DB_PASSWORD" valkey-cli --user "$DB_USER" -h "$DB_HOST" -p "$DB_PORT" --rdb /dump/dump.rdb"#.into(),
         other => anyhow::bail!("can't dump a {other:?} database"),
-    })
+    };
+    Ok(wait_script(engine, r#""$DB_HOST""#, r#""$DB_PORT""#) + &dump)
 }
 
 /// Makes (or resets) the read-only backup user, as the admin login. Each
 /// engine gets only what its dump needs.
 fn setup_script(engine: &str) -> anyhow::Result<String> {
     let u = pyo_proto::BACKUP_DB_USER;
-    Ok(match engine {
+    let setup = match engine {
         "postgres" => format!(
             r#"set -e
 export PGPASSWORD="$ADMIN_PASSWORD"
@@ -623,7 +649,8 @@ valkey-cli $U -h "$DB_HOST" -p "$DB_PORT" ACL SETUSER {u} reset on ">$RO_PASSWOR
 echo ok"#
         ),
         other => anyhow::bail!("can't set up a {other:?} database"),
-    })
+    };
+    Ok(wait_script(engine, r#""$DB_HOST""#, r#""$DB_PORT""#) + &setup)
 }
 
 /// DbSetup: run the setup script in a short Job and report how it went.
@@ -792,5 +819,83 @@ mod tests {
         assert!(safe_tag("vol_ab-1") && !safe_tag("vol'x") && !safe_tag(""));
         let s = restore_script("vol_x", "0123abcd", "r1");
         assert!(s.contains("--tag 'volume=vol_x'") && s.contains("'0123abcd:/data'"));
+    }
+
+    #[test]
+    fn every_script_waits_for_its_database_first() {
+        for engine in ["postgres", "mysql", "mariadb", "redis"] {
+            for script in [
+                dump_script(engine, "shop").unwrap(),
+                connection_dump_script(engine).unwrap(),
+                setup_script(engine).unwrap(),
+            ] {
+                let first = script.lines().next().unwrap();
+                assert!(
+                    first.starts_with("for i in") && first.ends_with("done"),
+                    "{script}"
+                );
+            }
+        }
+        // MongoDB's tools wait by themselves.
+        assert!(
+            connection_dump_script("mongo")
+                .unwrap()
+                .starts_with("mongodump")
+        );
+    }
+
+    /// The dump script with a stub valkey-cli that's refused its first
+    /// connections, as a new pod is before the network policy knows it.
+    #[test]
+    fn a_dump_waits_out_refused_connections() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pyo-dump-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in [
+            ("sleep", "#!/bin/sh\n"),
+            (
+                "valkey-cli",
+                "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\n[ $(wc -l < \"$CALLS\") -gt \"$REFUSED\" ] || { echo 'Connection refused' >&2; exit 1; }\n",
+            ),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let run = |refused: &str| {
+            let calls = dir.join(format!("calls-{refused}"));
+            let out = std::process::Command::new("sh")
+                .args(["-c", &connection_dump_script("redis").unwrap()])
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                )
+                .env("CALLS", &calls)
+                .env("REFUSED", refused)
+                .envs([
+                    ("DB_HOST", "shop-primary"),
+                    ("DB_PORT", "6379"),
+                    ("DB_USER", "default"),
+                    ("DB_PASSWORD", "pw"),
+                ])
+                .output()
+                .unwrap();
+            let calls = std::fs::read_to_string(calls).unwrap();
+            (out, calls.lines().map(str::to_owned).collect::<Vec<_>>())
+        };
+        let ping = "-h shop-primary -p 6379 ping";
+        let dump = "--user default -h shop-primary -p 6379 --rdb /dump/dump.rdb";
+
+        let (out, calls) = run("2");
+        assert!(out.status.success());
+        assert_eq!(calls, [ping, ping, ping, dump]);
+
+        // Really down: it gives up and says why.
+        let (out, calls) = run("99");
+        assert!(!out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "Connection refused\n");
+        assert_eq!((calls.len(), calls[15].as_str()), (16, dump));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
