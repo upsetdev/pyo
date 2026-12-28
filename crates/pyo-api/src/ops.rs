@@ -12532,6 +12532,14 @@ mod cron_job_tests {
         assert!(tool(&full, "run_cron_job", json!({ "serviceId": id("svc_r", "b") })).await.is_err());
         assert!(tool(&full, "save_cron_job", json!({ "serviceId": id("svc_w", "b"), "name": "n", "schedule": "0 3 * * *", "command": "true" })).await.is_err());
 
+        // Database logs too: the range is read, and another team's database isn't found.
+        q("INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, namespace, password, token) VALUES ($1, $2, $3, 'main', 'postgres', '18', 'small', 1, 1, 'shop', '', '')")
+            .bind(id("db", "b")).bind(id("team", "b")).bind(id("cl", "b")).execute(&db).await.unwrap();
+        let e = tool(&read, "get_database_logs", json!({ "id": id("db", "b"), "range": "1h" })).await.unwrap_err();
+        assert!(e.contains("not found") || e.contains("No such"), "{e}");
+        let e = tool(&read, "get_database_logs", json!({ "id": id("db", "b"), "range": "2h" })).await.unwrap_err();
+        assert!(e.contains("The range is"), "{e}");
+
         tool(&full, "remove_cron_job", json!({ "serviceId": web, "id": job })).await.unwrap();
         let left = tool(&read, "list_cron_jobs", json!({ "team": team, "service": web })).await.unwrap();
         assert_eq!(left, json!({ "jobs": [] }));

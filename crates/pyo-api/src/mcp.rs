@@ -216,10 +216,8 @@ const COVERED: &[(&str, &str)] = &[
 /// not the person's.
 // A dump's file is sent as a request body, which a tool can't send: an
 // assistant imports from a URL.
-// Database logs stay out of MCP for now.
 const NOT_TOOLS: &[&str] = &[
     "getMyAddress",
-    "getDatabaseLogs",
     "createDatabaseDumpUpload",
     "uploadDatabaseDump",
     "uploadDatabaseDumpPart",
@@ -649,6 +647,17 @@ fn without_env_values(mut snap: Value) -> Value {
     snap
 }
 
+/// Database logs without `raw`, the JSON line `message` was read from: it
+/// says the same at several times the length.
+fn without_raw(mut v: Value) -> Value {
+    for l in v["logs"].as_array_mut().into_iter().flatten() {
+        if let Some(l) = l.as_object_mut() {
+            l.remove("raw");
+        }
+    }
+    v
+}
+
 /// Every string in `v` as plain text: container output (deployment logs,
 /// cron runs' output) without its ANSI colors and control characters.
 fn plain_text(mut v: Value) -> Value {
@@ -727,6 +736,11 @@ async fn run_endpoint(s: &AppState, user: &User, id: &str, args: &Value) -> Resu
         "listDatabases" => json_of(crate::databases::list(st(), me(), Query(args_as(args)?)).await),
         "getDatabase" => {
             json_of(crate::databases::get(st(), me(), Path(arg(args, "id")?.to_owned())).await)
+        }
+        "getDatabaseLogs" => {
+            json_of(crate::database_logs::logs(st(), me(), path_id()?, Query(args_as(args)?)).await)
+                .map(without_raw)
+                .map(plain_text)
         }
         "listDatabaseExtensions" => json_of(crate::databases::extensions(me()).await),
         "getDatabaseAnalytics" => json_of(
@@ -2323,6 +2337,17 @@ mod tests {
                 "{n}"
             );
         }
+    }
+
+    #[test]
+    fn database_logs_are_a_tool_without_raw_lines() {
+        let t = catalog()
+            .iter()
+            .find(|t| t.name() == "get_database_logs")
+            .unwrap();
+        assert_eq!(t.access, KeyAccess::Read);
+        let v = without_raw(json!({ "logs": [{ "message": "ready", "raw": { "msg": "ready" } }], "events": [] }));
+        assert_eq!(v, json!({ "logs": [{ "message": "ready" }], "events": [] }));
     }
 
     #[test]

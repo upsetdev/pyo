@@ -4,8 +4,8 @@
 //! status the topology uses, so parts follow failovers. Events are the
 //! cluster's about the database, the status changes Pyo saw (recorded in
 //! `reported`) and the team's activity on it. Team members only, like
-//! service logs; not an MCP tool for now. Live, they're followed over one
-//! WebSocket instead ([`follow`], logfollow.rs).
+//! service logs. Live, they're followed over one WebSocket instead
+//! ([`follow`], logfollow.rs).
 
 use crate::error::Json;
 use crate::error::Query;
