@@ -32,6 +32,14 @@ A service with a domain and no volumes can run a new version next to the current
 
 `deploy_service` is refused while traffic is split. These tools are found with `search_api` and run with `call_api`.
 
+## Cron jobs
+
+A cron job is a command that a service runs on a schedule, in UTC, with the service's image and variables.
+
+- `list_cron_jobs` shows a team's jobs with their ids and latest runs.
+- `save_cron_job` adds a job. With a job's `id` it changes only the fields you send, so `paused` alone pauses or resumes it.
+- `run_cron_job` runs a job now. `list_cron_runs` shows how its runs ended and what they printed.
+
 ## Other operations
 
 Use the MCP tool `search_api` to find an operation, such as adding a domain or scaling a service. Run it with `call_api`.

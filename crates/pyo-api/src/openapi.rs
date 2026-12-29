@@ -41,6 +41,7 @@ use crate::{auth::KeyAccess, error::ErrorBody, ops::Op};
         crate::ops::service_preview,
         crate::traffic::get,
         crate::splits::get,
+        crate::cronruns::jobs,
         crate::cronruns::list,
         crate::ops::metrics,
         crate::ops::observability_settings,

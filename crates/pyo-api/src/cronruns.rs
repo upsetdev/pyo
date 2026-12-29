@@ -1,4 +1,4 @@
-//! Cron job run history: what the clusters report, kept past the few runs
+//! A team's cron jobs, and their run history: what the clusters report, kept past the few runs
 //! Kubernetes holds on to. A run that fails says so in the activity feed,
 //! once, which is what notifications follow.
 
@@ -128,6 +128,81 @@ pub async fn record(
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
+pub struct JobsQuery {
+    /// The team's id.
+    team: String,
+    /// Only this service's (`svc_…`).
+    service: Option<String>,
+}
+
+/// Cron jobs
+///
+/// The commands a team's services run on a schedule, and the services that
+/// are cron jobs themselves, with each one's latest run.
+#[utoipa::path(get, path = "/cron-jobs", operation_id = "listCronJobs", tag = "Cron jobs",
+    params(JobsQuery),
+    responses(
+        (status = 200, description = "`jobs`: each with `id` (null for a service that is itself a cron job), `serviceId`, `service` (its name), `name`, `schedule` (five fields, in UTC), `command`, `paused` and `lastRun` (`startedAt`, and `succeeded`: null while it runs), null before the first run.", body = Object),
+        (status = 400, description = "No `team`.", body = crate::error::ErrorBody),
+        (status = 404, description = "No such team, or you aren't in it.", body = crate::error::ErrorBody),
+    ),
+    extensions(("x-pyo-access" = json!("read"))))]
+pub async fn jobs(
+    State(s): State<AppState>,
+    SessionUser(user): SessionUser,
+    Query(q): Query<JobsQuery>,
+) -> ApiResult<Json<Value>> {
+    let mut tx = crate::rls::begin(&s.db, &user).await?;
+    crate::ops::require_role(&mut tx, &user, &q.team, crate::ops::Role::Viewer).await?;
+    let services: Vec<(String, String, String, Value, Value)> = sqlx::query_as(
+        "SELECT id, name, status, spec, coalesce(runtime, '{}') FROM pyo.services
+          WHERE team_id = $1 AND ($2::text IS NULL OR id = $2) AND NOT deleting
+            AND (spec->>'workloadKind' = 'CronJob' OR spec ? 'cronJobs')
+          ORDER BY name, id",
+    )
+    .bind(&q.team)
+    .bind(&q.service)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let jobs: Vec<Value> = services
+        .iter()
+        .flat_map(|(id, name, status, spec, runtime)| {
+            jobs_of(id, name, status == "stopped", spec, runtime)
+        })
+        .collect();
+    Ok(Json(json!({ "jobs": jobs })))
+}
+
+/// A service's cron jobs as `listCronJobs` gives them: the service itself
+/// when it is one, else the jobs that run with its image.
+fn jobs_of(id: &str, service: &str, stopped: bool, spec: &Value, runtime: &Value) -> Vec<Value> {
+    if spec["workloadKind"] == "CronJob" {
+        return vec![json!({
+            "id": null, "serviceId": id, "service": service, "name": service,
+            "schedule": spec["schedule"], "command": spec["command"],
+            "paused": stopped, "lastRun": runtime["lastRun"],
+        })];
+    }
+    let live = runtime["cronJobs"].as_array();
+    spec["cronJobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|j| {
+            let run = live.and_then(|l| l.iter().find(|r| r["id"] == j["id"]));
+            json!({
+                "id": j["id"], "serviceId": id, "service": service, "name": j["name"],
+                "schedule": j["schedule"], "command": j["command"],
+                "paused": j["paused"] == json!(true),
+                "lastRun": run.map(|r| r["lastRun"].clone()),
+            })
+        })
+        .collect()
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct RunsQuery {
     /// The service's id (`svc_…`).
     service: String,
@@ -173,6 +248,36 @@ pub async fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_a_services_jobs_and_cron_job_services() {
+        let spec = json!({ "workloadKind": "Deployment", "cronJobs": [
+            { "id": "crn_a", "name": "nightly", "schedule": "0 3 * * *", "command": "npm run cleanup", "paused": false },
+            { "id": "crn_b", "name": "hourly", "schedule": "0 * * * *", "command": "true", "paused": true },
+        ] });
+        let run = json!({ "startedAt": 1, "succeeded": true });
+        let runtime = json!({ "cronJobs": [{ "id": "crn_a", "suspended": false, "lastRun": run }] });
+        let jobs = jobs_of("svc_1", "web", false, &spec, &runtime);
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0]["name"], "nightly");
+        assert_eq!(jobs[0]["service"], "web");
+        assert_eq!(jobs[0]["lastRun"], run);
+        assert_eq!(jobs[1]["paused"], true);
+        assert!(jobs[1]["lastRun"].is_null(), "no run yet");
+
+        // A service that is a cron job: no id, and stopped is paused.
+        let spec = json!({ "workloadKind": "CronJob", "schedule": "0 3 * * *", "command": "true" });
+        let jobs = jobs_of("svc_2", "report", true, &spec, &json!({ "lastRun": run }));
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0]["id"].is_null());
+        assert_eq!(jobs[0]["paused"], true);
+        assert_eq!(jobs[0]["lastRun"], run);
+
+        // Stopping a service doesn't pause the jobs that run with its image.
+        let spec = json!({ "cronJobs": [{ "id": "crn_a", "name": "n", "schedule": "0 3 * * *", "command": "true" }] });
+        assert_eq!(jobs_of("svc_1", "web", true, &spec, &json!({}))[0]["paused"], false);
+        assert!(jobs_of("svc_1", "web", false, &json!({}), &json!({})).is_empty());
+    }
 
     /// The cluster keeps its last few failed Jobs after Pyo pruned them:
     /// they're not new runs, so no new failure each heartbeat.

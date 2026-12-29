@@ -140,6 +140,7 @@ pub fn routes() -> Router<AppState> {
         // API reference: scripts use `/metrics`.
         .route("/usage", get(metrics))
         .route("/observability/settings", get(observability_settings))
+        .route("/cron-jobs", get(crate::cronruns::jobs))
         .route("/cron-runs", get(crate::cronruns::list))
         .route("/services/{id}/traffic", get(crate::traffic::get))
         .route("/services/{id}/split", get(crate::splits::get))
@@ -2795,21 +2796,28 @@ pub(crate) enum Op {
         #[serde(default)]
         confirm: bool,
     },
-    /// Add a cron job to a service, or change one (by id).
+    /// Add a cron job to a service: a command it runs on a schedule, with its image and variables. With `id` it changes that one, and what's left out stays as it is, so `paused` alone pauses or resumes it.
     SaveCronJob {
         service_id: String,
+        /// The cron job to change, from `listCronJobs`. Left out, a new one is added.
         id: Option<String>,
-        name: String,
-        /// Five fields, in UTC: minute, hour, day of month, month, day of week.
-        schedule: String,
-        /// What it runs, through `sh -c`. Empty runs the image's default command.
-        command: String,
-        paused: bool,
+        /// Needed for a new one.
+        name: Option<String>,
+        /// Five fields, in UTC: minute, hour, day of month, month, day of week. Needed for a new one.
+        schedule: Option<String>,
+        /// What it runs, through `sh -c`, like npm run cleanup. Needed for a new one.
+        command: Option<String>,
+        /// Paused jobs don't run on their schedule. A new one isn't paused when left out.
+        paused: Option<bool>,
     },
     /// Remove a cron job from a service.
     RemoveCronJob { service_id: String, id: String },
-    /// Run a cron job now.
-    RunCronJob { service_id: String, id: String },
+    /// Run a cron job now, outside its schedule. `listCronRuns` shows how it went.
+    RunCronJob {
+        service_id: String,
+        /// The cron job's id. Left out for a service that is itself a cron job.
+        id: Option<String>,
+    },
     /// Turn autoscaling on or change it. Null turns it off.
     SetAutoscale {
         id: String,
@@ -7450,26 +7458,23 @@ async fn apply(
             command,
             paused,
         } => {
-            let name = require_text(&name, "Name", 60)?;
-            let schedule = schedule.split_whitespace().collect::<Vec<_>>().join(" ");
-            check_schedule(&schedule)?;
-            let command = command.trim().to_owned();
-            if command.is_empty() || command.len() > 4096 {
-                return Err(ApiError::bad_request(
-                    "Enter the command to run, like npm run cleanup.",
-                ));
-            }
+            // An id with only some fields changes a job that has to be there.
+            let partial = id.is_some() && (name.is_none() || schedule.is_none() || command.is_none());
             let id = id.unwrap_or_else(|| new_id("crn"));
-            let title = format!("Saved cron job {name}");
-            update_cron_jobs(tx, user, &service_id, wake, &title, |jobs| {
-                let task = pyo_proto::CronTask {
-                    id: id.clone(),
+            update_cron_jobs(tx, user, &service_id, wake, |jobs| {
+                let at = jobs.iter().position(|j| j.id == id);
+                if at.is_none() && partial {
+                    return Err(ApiError::not_found("Cron job"));
+                }
+                let change = CronChange {
                     name,
                     schedule,
                     command,
                     paused,
                 };
-                match jobs.iter().position(|j| j.id == id) {
+                let task = cron_task(&id, at.map(|i| &jobs[i]), change)?;
+                let title = format!("Saved cron job {}", task.name);
+                match at {
                     Some(i) => jobs[i] = task,
                     None if jobs.len() >= 20 => {
                         return Err(ApiError::bad_request(
@@ -7478,19 +7483,19 @@ async fn apply(
                     }
                     None => jobs.push(task),
                 }
-                Ok(())
+                Ok(title)
             })
             .await?;
             Ok(json!({ "ok": true, "id": id }))
         }
         Op::RemoveCronJob { service_id, id } => {
-            update_cron_jobs(tx, user, &service_id, wake, "Removed a cron job", |jobs| {
+            update_cron_jobs(tx, user, &service_id, wake, |jobs| {
                 let before = jobs.len();
                 jobs.retain(|j| j.id != id);
                 if jobs.len() == before {
                     Err(ApiError::not_found("Cron job"))
                 } else {
-                    Ok(())
+                    Ok("Removed a cron job".to_owned())
                 }
             })
             .await?;
@@ -7504,6 +7509,15 @@ async fn apply(
                     .bind(&service_id)
                     .fetch_one(&mut **tx)
                     .await?;
+            let Some(id) = id else {
+                if spec["workloadKind"] != json!("CronJob") {
+                    return Err(ApiError::bad_request(format!(
+                        "Say which of {name}'s cron jobs to run, by its id."
+                    )));
+                }
+                // The service is the cron job: a restart runs it now.
+                return service_command(tx, user, &service_id, wake, true).await;
+            };
             let jobs: Vec<pyo_proto::CronTask> =
                 serde_json::from_value(spec["cronJobs"].clone()).unwrap_or_default();
             let job = jobs
@@ -9572,14 +9586,56 @@ async fn settle_delete_entry(
     Ok(())
 }
 
+/// What a saveCronJob sets. None keeps what the job has.
+struct CronChange {
+    name: Option<String>,
+    schedule: Option<String>,
+    command: Option<String>,
+    paused: Option<bool>,
+}
+
+/// A service's cron job with `c` on top of `old`, checked. A new one needs
+/// its name, schedule and command.
+fn cron_task(
+    id: &str,
+    old: Option<&pyo_proto::CronTask>,
+    c: CronChange,
+) -> ApiResult<pyo_proto::CronTask> {
+    let name = c.name.or(old.map(|o| o.name.clone())).unwrap_or_default();
+    let name = require_text(&name, "Name", 60)?;
+    let schedule = c
+        .schedule
+        .or(old.map(|o| o.schedule.clone()))
+        .unwrap_or_default();
+    let schedule = schedule.split_whitespace().collect::<Vec<_>>().join(" ");
+    check_schedule(&schedule)?;
+    let command = c
+        .command
+        .or(old.map(|o| o.command.clone()))
+        .unwrap_or_default();
+    let command = command.trim().to_owned();
+    if command.is_empty() || command.len() > 4096 {
+        return Err(ApiError::bad_request(
+            "Enter the command to run, like npm run cleanup.",
+        ));
+    }
+    Ok(pyo_proto::CronTask {
+        id: id.to_owned(),
+        name,
+        schedule,
+        command,
+        paused: c.paused.unwrap_or(old.is_some_and(|o| o.paused)),
+    })
+}
+
 /// Change a service's cron jobs and send the whole list to its cluster.
+/// `change` gives the activity's title.
 async fn update_cron_jobs(
     tx: &mut Transaction<'_, Postgres>,
     user: &User,
     service_id: &str,
     wake: &mut Vec<String>,
-    title: &str,
-    change: impl FnOnce(&mut Vec<pyo_proto::CronTask>) -> ApiResult<()>,
+    change: impl FnOnce(&mut Vec<pyo_proto::CronTask>) -> ApiResult<String>,
 ) -> ApiResult<()> {
     let team_id = team_of(tx, "services", service_id).await?;
     require_role(tx, user, &team_id, Role::Developer).await?;
@@ -9604,7 +9660,7 @@ async fn update_cron_jobs(
     }
     let mut jobs: Vec<pyo_proto::CronTask> =
         serde_json::from_value(spec["cronJobs"].clone()).unwrap_or_default();
-    change(&mut jobs)?;
+    let title = change(&mut jobs)?;
     let value = json!(jobs);
     sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{cronJobs}', $2), updated_at = now() WHERE id = $1").bind(service_id).bind(&value).execute(&mut **tx).await?;
     if let Some(current) = &current {
@@ -12512,6 +12568,160 @@ mod usage_route_tests {
                 assert_eq!(res.status(), expected, "{path}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod cron_job_tests {
+    use super::*;
+    use crate::auth::{KeyAccess, KeyScope};
+
+    fn change(name: Option<&str>, schedule: Option<&str>, command: Option<&str>, paused: Option<bool>) -> CronChange {
+        let own = |v: Option<&str>| v.map(str::to_owned);
+        CronChange { name: own(name), schedule: own(schedule), command: own(command), paused }
+    }
+
+    #[test]
+    fn what_a_save_leaves_out_stays() {
+        let new = cron_task("crn_1", None, change(Some("nightly"), Some("0  3 * * *"), Some(" npm run cleanup "), None)).unwrap();
+        assert_eq!((new.schedule.as_str(), new.command.as_str(), new.paused), ("0 3 * * *", "npm run cleanup", false));
+        let paused = cron_task("crn_1", Some(&new), change(None, None, None, Some(true))).unwrap();
+        assert_eq!((paused.name.as_str(), paused.command.as_str(), paused.paused), ("nightly", "npm run cleanup", true));
+        // Another change doesn't resume it.
+        let later = cron_task("crn_1", Some(&paused), change(None, Some("0 4 * * *"), None, None)).unwrap();
+        assert_eq!((later.schedule.as_str(), later.paused), ("0 4 * * *", true));
+        // A new one needs all three, and a change is checked too.
+        for c in [
+            change(None, Some("0 3 * * *"), Some("true"), None),
+            change(Some("n"), None, Some("true"), None),
+            change(Some("n"), Some("0 3 * * *"), None, None),
+        ] {
+            assert!(cron_task("crn_1", None, c).is_err());
+        }
+        assert!(cron_task("crn_1", Some(&new), change(None, Some("daily"), None, None)).is_err());
+        assert!(cron_task("crn_1", Some(&new), change(None, None, Some(" "), None)).is_err());
+    }
+
+    /// Through MCP, as an assistant does it: add, list, pause, run and
+    /// remove, with each access's limits, and never another team's.
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::cron_job_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn assistants_manage_cron_jobs() {
+        crate::teamsec_tests::run_big(manage());
+    }
+
+    async fn manage() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let state = crate::sandbox::e2e::test_state(db.clone());
+        let run = new_id("t");
+        let id = |kind: &str, who: &str| format!("{kind}_{who}{run}");
+        let q = |sql: &'static str| sqlx::query(sql);
+        for who in ["a", "b"] {
+            let (user, team, cluster, project) = (id("usr", who), id("team", who), id("cl", who), id("prj", who));
+            q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@cron.test', 'ci', '')").bind(&user).execute(&db).await.unwrap();
+            q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+            q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@cron.test', 'developer', 'active')")
+                .bind(id("mem", who)).bind(&team).bind(&user).execute(&db).await.unwrap();
+            q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at) VALUES ($1, $2, $1, $1, 'connected', now())")
+                .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+            q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+                .bind(&project).bind(&team).bind(project.replace('_', "-")).execute(&db).await.unwrap();
+            for (kind, name, spec) in [
+                ("svc_w", "web", json!({ "workloadKind": "Deployment" })),
+                ("svc_r", "report", json!({ "workloadKind": "CronJob", "schedule": "0 5 * * *", "command": "true" })),
+            ] {
+                let (service, dep) = (id(kind, who), id(&format!("dpl_{name}"), who));
+                q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, $5, $6, 'running')")
+                    .bind(&service).bind(&team).bind(&project).bind(&cluster).bind(name).bind(&spec).execute(&db).await.unwrap();
+                q("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'succeeded', '{}', $6)")
+                    .bind(&dep).bind(&team).bind(&project).bind(&service).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+                q("UPDATE pyo.services SET current_deployment_id = $2 WHERE id = $1").bind(&service).bind(&dep).execute(&db).await.unwrap();
+            }
+        }
+        let user = |access: KeyAccess| User {
+            id: id("usr", "a"),
+            name: "ci".into(),
+            email: format!("{}@cron.test", id("usr", "a")),
+            timezone: "UTC".into(),
+            is_admin: false,
+            must_set_up: false,
+            key: Some(KeyScope { access, teams: None }),
+        };
+        let (full, deploy, read) = (user(KeyAccess::Full), user(KeyAccess::Deploy), user(KeyAccess::Read));
+        let (web, report, team) = (id("svc_w", "a"), id("svc_r", "a"), id("team", "a"));
+        let tool = |who: &User, name: &'static str, args: Value| {
+            let (state, who) = (state.clone(), who.clone());
+            async move { crate::mcp::dispatch(&state, &who, name, &args).await }
+        };
+        let commands = |kind: &'static str| {
+            let (db, cluster) = (db.clone(), id("cl", "a"));
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pyo.commands WHERE cluster_id = $1 AND command->>'kind' = $2")
+                    .bind(cluster).bind(kind).fetch_one(&db).await.unwrap()
+            }
+        };
+
+        // Add one, with only what a new one needs.
+        let added = tool(&full, "save_cron_job", json!({ "serviceId": web, "name": "nightly", "schedule": "0 3 * * *", "command": "npm run cleanup" })).await.unwrap();
+        let job = added["id"].as_str().unwrap().to_owned();
+        // Pause it by its id alone.
+        tool(&full, "save_cron_job", json!({ "serviceId": web, "id": job, "paused": true })).await.unwrap();
+        assert_eq!(commands("sync_cron_jobs").await, 2);
+        let jobs = tool(&read, "list_cron_jobs", json!({ "team": team })).await.unwrap()["jobs"].clone();
+        assert_eq!(jobs, json!([
+            { "id": null, "serviceId": report, "service": "report", "name": "report", "schedule": "0 5 * * *", "command": "true", "paused": false, "lastRun": null },
+            { "id": job, "serviceId": web, "service": "web", "name": "nightly", "schedule": "0 3 * * *", "command": "npm run cleanup", "paused": true, "lastRun": null },
+        ]));
+        let one = tool(&read, "list_cron_jobs", json!({ "team": team, "service": report })).await.unwrap();
+        assert_eq!(one["jobs"].as_array().unwrap().len(), 1);
+
+        // Run both kinds with deploy access.
+        tool(&deploy, "run_cron_job", json!({ "serviceId": web, "id": job })).await.unwrap();
+        assert_eq!(commands("run_cron_job").await, 1);
+        tool(&deploy, "run_cron_job", json!({ "serviceId": report })).await.unwrap();
+        assert_eq!(commands("restart").await, 1);
+        // Without an id, a service that isn't a cron job is never restarted.
+        let e = tool(&deploy, "run_cron_job", json!({ "serviceId": web })).await.unwrap_err();
+        assert!(e.contains("by its id"), "{e}");
+        assert_eq!(commands("restart").await, 1);
+
+        // Each access's limits.
+        assert!(tool(&deploy, "save_cron_job", json!({ "serviceId": web, "id": job, "paused": false })).await.is_err());
+        assert!(tool(&read, "run_cron_job", json!({ "serviceId": web, "id": job })).await.is_err());
+        // A change to one that isn't there adds nothing.
+        assert!(tool(&full, "save_cron_job", json!({ "serviceId": web, "id": "crn_none", "paused": true })).await.is_err());
+        // Another team's stay out of reach.
+        assert!(tool(&full, "list_cron_jobs", json!({ "team": id("team", "b") })).await.is_err());
+        let theirs = tool(&full, "list_cron_jobs", json!({ "team": team, "service": id("svc_r", "b") })).await.unwrap();
+        assert_eq!(theirs, json!({ "jobs": [] }));
+        assert!(tool(&full, "run_cron_job", json!({ "serviceId": id("svc_r", "b") })).await.is_err());
+        assert!(tool(&full, "save_cron_job", json!({ "serviceId": id("svc_w", "b"), "name": "n", "schedule": "0 3 * * *", "command": "true" })).await.is_err());
+
+        // Database logs too: the range is read, and another team's database isn't found.
+        q("INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, namespace, password, token) VALUES ($1, $2, $3, 'main', 'postgres', '18', 'small', 1, 1, 'shop', '', '')")
+            .bind(id("db", "b")).bind(id("team", "b")).bind(id("cl", "b")).execute(&db).await.unwrap();
+        let e = tool(&read, "get_database_logs", json!({ "id": id("db", "b"), "range": "1h" })).await.unwrap_err();
+        assert!(e.contains("not found") || e.contains("No such"), "{e}");
+        let e = tool(&read, "get_database_logs", json!({ "id": id("db", "b"), "range": "2h" })).await.unwrap_err();
+        assert!(e.contains("The range is"), "{e}");
+
+        tool(&full, "remove_cron_job", json!({ "serviceId": web, "id": job })).await.unwrap();
+        let left = tool(&read, "list_cron_jobs", json!({ "team": team, "service": web })).await.unwrap();
+        assert_eq!(left, json!({ "jobs": [] }));
+
+        for who in ["a", "b"] {
+            q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(id("cl", who)).execute(&db).await.unwrap();
+            q("DELETE FROM pyo.teams WHERE id = $1").bind(id("team", who)).execute(&db).await.unwrap();
+            q("DELETE FROM pyo.users WHERE id = $1").bind(id("usr", who)).execute(&db).await.unwrap();
+        }
     }
 }
 

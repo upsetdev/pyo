@@ -14,9 +14,10 @@
 //! the connection's access allows is listed or found.
 //!
 //! A long tool list makes assistants worse at picking one, so tools/list
-//! gives the written tools and three more: `search_api` finds the rest of
-//! the catalog by what it does, `call_api` runs one of them by name, and
-//! `read_docs` reads a page of Pyo's docs from pyo.dev. Connected at
+//! gives the written tools, a few of the API's own ([`LISTED`]) and three
+//! more: `search_api` finds the rest of the catalog by what it does,
+//! `call_api` runs one of them by name, and `read_docs` reads a page of
+//! Pyo's docs from pyo.dev. Connected at
 //! `/api/mcp?tools=all`, tools/list gives the whole catalog instead. Every
 //! catalog tool can be called by its name either way.
 
@@ -213,12 +214,10 @@ const COVERED: &[(&str, &str)] = &[
 /// Endpoints with no tool: the dashboard's own helpers. getMyAddress is the
 /// address a request comes from, which for an assistant is its own server's,
 /// not the person's.
-// Database logs stay out of MCP for now.
 // A dump's file is sent as a request body, which a tool can't send: an
 // assistant imports from a URL.
 const NOT_TOOLS: &[&str] = &[
     "getMyAddress",
-    "getDatabaseLogs",
     "createDatabaseDumpUpload",
     "uploadDatabaseDump",
     "uploadDatabaseDumpPart",
@@ -250,6 +249,16 @@ const NOT_TOOLS: &[&str] = &[
     // person, in the dashboard.
     "issueSandboxServerCertificate",
     "createSandboxServerDnsRecord",
+];
+
+/// Tools from the API reference that tools/list gives by default too, after
+/// the written ones: what people ask an assistant for often enough that it
+/// shouldn't have to search.
+const LISTED: &[&str] = &[
+    "list_cron_jobs",
+    "save_cron_job",
+    "run_cron_job",
+    "list_cron_runs",
 ];
 
 /// Tools whose generated name would clash or say too little.
@@ -588,7 +597,7 @@ fn finders() -> Vec<Value> {
 
 /// tools/list: the tools the connection's access allows, a page at a time.
 /// The sandbox tools only once there's a sandbox server. Unless `all`, only
-/// the written ones and the finders: search_api finds the rest.
+/// the written ones, `LISTED` and the finders: search_api finds the rest.
 fn list_tools(
     user: &User,
     sandboxes: bool,
@@ -598,7 +607,7 @@ fn list_tools(
     let mut mine: Vec<Value> = catalog()
         .iter()
         .filter(|t| allowed(user).allows(t.access) && (sandboxes || !t.sandbox))
-        .filter(|t| all || t.run == Run::Written)
+        .filter(|t| all || t.run == Run::Written || LISTED.contains(&t.name()))
         .map(|t| t.def.clone())
         .collect();
     if !all {
@@ -636,6 +645,17 @@ fn without_env_values(mut snap: Value) -> Value {
         hide(a.get_mut("previews").and_then(|p| p.get_mut("env")));
     }
     snap
+}
+
+/// Database logs without `raw`, the JSON line `message` was read from: it
+/// says the same at several times the length.
+fn without_raw(mut v: Value) -> Value {
+    for l in v["logs"].as_array_mut().into_iter().flatten() {
+        if let Some(l) = l.as_object_mut() {
+            l.remove("raw");
+        }
+    }
+    v
 }
 
 /// Every string in `v` as plain text: container output (deployment logs,
@@ -696,6 +716,9 @@ async fn run_endpoint(s: &AppState, user: &User, id: &str, args: &Value) -> Resu
             )
             .await,
         ),
+        "listCronJobs" => {
+            json_of(crate::cronruns::jobs(st(), me(), Query(args_as(args)?)).await)
+        }
         "listCronRuns" => {
             json_of(crate::cronruns::list(st(), me(), Query(args_as(args)?)).await).map(plain_text)
         }
@@ -714,6 +737,11 @@ async fn run_endpoint(s: &AppState, user: &User, id: &str, args: &Value) -> Resu
         "listDatabases" => json_of(crate::databases::list(st(), me(), Query(args_as(args)?)).await),
         "getDatabase" => {
             json_of(crate::databases::get(st(), me(), Path(arg(args, "id")?.to_owned())).await)
+        }
+        "getDatabaseLogs" => {
+            json_of(crate::database_logs::logs(st(), me(), path_id()?, Query(args_as(args)?)).await)
+                .map(without_raw)
+                .map(plain_text)
         }
         "listDatabaseExtensions" => json_of(crate::databases::extensions(me()).await),
         "getDatabaseAnalytics" => json_of(
@@ -814,7 +842,7 @@ fn find_tool(user: &User, name: &str) -> Result<&'static Tool, String> {
     Ok(t)
 }
 
-async fn dispatch(s: &AppState, user: &User, name: &str, args: &Value) -> Result<Value, String> {
+pub(crate) async fn dispatch(s: &AppState, user: &User, name: &str, args: &Value) -> Result<Value, String> {
     let t = find_tool(user, name)?;
     if t.sandbox && !sandboxes_on(s, user).await {
         return Err(format!("Unknown tool {name}"));
@@ -2284,6 +2312,45 @@ mod tests {
         );
     }
 
+    /// Cron jobs: seen with read access, run with deploy access, changed
+    /// with full access. Pausing one takes only its id.
+    #[test]
+    fn cron_jobs_are_tools() {
+        let by = |n: &str| {
+            catalog()
+                .iter()
+                .find(|t| t.name() == n)
+                .unwrap_or_else(|| panic!("no tool {n}"))
+        };
+        for (n, access) in [
+            ("list_cron_jobs", KeyAccess::Read),
+            ("list_cron_runs", KeyAccess::Read),
+            ("run_cron_job", KeyAccess::Deploy),
+            ("save_cron_job", KeyAccess::Full),
+            ("remove_cron_job", KeyAccess::Full),
+        ] {
+            assert_eq!(by(n).access, access, "{n}");
+        }
+        for n in ["save_cron_job", "run_cron_job"] {
+            assert_eq!(
+                by(n).def["inputSchema"]["required"],
+                json!(["serviceId"]),
+                "{n}"
+            );
+        }
+    }
+
+    #[test]
+    fn database_logs_are_a_tool_without_raw_lines() {
+        let t = catalog()
+            .iter()
+            .find(|t| t.name() == "get_database_logs")
+            .unwrap();
+        assert_eq!(t.access, KeyAccess::Read);
+        let v = without_raw(json!({ "logs": [{ "message": "ready", "raw": { "msg": "ready" } }], "events": [] }));
+        assert_eq!(v, json!({ "logs": [{ "message": "ready" }], "events": [] }));
+    }
+
     #[test]
     fn database_imports_are_tools() {
         let by = |n: &str| {
@@ -2439,7 +2506,7 @@ mod tests {
         out
     }
 
-    /// By default: the written tools and the three finders. With
+    /// By default: the written tools, `LISTED` and the three finders. With
     /// ?tools=all: the whole catalog, as before.
     #[test]
     fn the_default_list_is_short() {
@@ -2449,10 +2516,13 @@ mod tests {
             .map(|t| t.name().to_owned())
             .collect();
         let short = listed(Some(KeyAccess::Full), true, false);
-        assert_eq!(short.len(), written.len() + 3);
+        assert_eq!(short.len(), written.len() + LISTED.len() + 3);
         assert_eq!(short[..written.len()], written[..]);
+        for t in LISTED {
+            assert!(short.contains(&(*t).into()), "{t}");
+        }
         assert_eq!(
-            short[written.len()..],
+            short[short.len() - 3..],
             ["search_api", "call_api", "read_docs"]
         );
         assert!(!short.contains(&"save_service".into()));
