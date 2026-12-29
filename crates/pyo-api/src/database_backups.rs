@@ -259,10 +259,11 @@ pub async fn queue(
     id: &str,
     trigger: &str,
 ) -> ApiResult<String> {
-    // A KV database's: its own login and namespace, from it.
+    // A KV database's: its own login, namespace and primary, from it. Older
+    // rows hold pyo-kv's address, which can't be dumped.
     let (team, cluster, service_id, name, engine, host, port, database, sealed, keep, login, db_namespace): Row =
         sqlx::query_as(
-            "SELECT d.team_id, d.cluster_id, d.service_id, d.name, d.engine, d.host, d.port, d.database, coalesce(m.password, d.password_sealed), d.keep, d.login, m.namespace
+            "SELECT d.team_id, d.cluster_id, d.service_id, d.name, d.engine, coalesce(m.name || '-primary.' || m.namespace || '.svc.cluster.local', d.host), d.port, d.database, coalesce(m.password, d.password_sealed), d.keep, d.login, m.namespace
                FROM pyo.backup_databases d LEFT JOIN pyo.databases m ON m.id = d.database_id WHERE d.id = $1",
         )
             .bind(id)
