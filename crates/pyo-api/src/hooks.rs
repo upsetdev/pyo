@@ -93,7 +93,7 @@ async fn trigger(
     ratelimit::take(&s.db, &[(ratelimit::DEPLOY_HOOK_CALLS, &hook_id)]).await?;
     let services: Vec<(String, String, String)> = match &service_id {
         Some(a) => sqlx::query_as("SELECT id, name, status FROM pyo.services WHERE id = $1 AND NOT deleting").bind(a).fetch_all(&s.db).await?,
-        None => sqlx::query_as("SELECT id, name, status FROM pyo.services WHERE project_id = $1 AND NOT deleting ORDER BY created_at").bind(&project_id).fetch_all(&s.db).await?,
+        None => sqlx::query_as("SELECT id, name, status FROM pyo.services WHERE project_id = $1 AND NOT deleting AND split IS NULL ORDER BY created_at").bind(&project_id).fetch_all(&s.db).await?,
     };
     let actor = format!("Deploy hook \"{name}\"");
     let (mut started, mut skipped) = (vec![], vec![]);
@@ -108,15 +108,18 @@ async fn trigger(
         // One transaction per service: a busy service doesn't stop the others.
         let mut tx = s.db.begin().await?;
         let dep = new_id("dpl");
+        // While its traffic is split, the new version gets the deploy.
+        let split = crate::splits::replaceable(&mut tx, &id).await?;
         match deploy::create(
             &mut tx,
             DeployRequest {
                 deployment_id: &dep,
-                service_id: &id,
+                service_id: split.as_deref().unwrap_or(&id),
                 trigger: "deploy_hook",
                 actor: &actor,
                 rollback_of: None,
                 retry_of: None,
+                promote: None,
                 commit: None,
                 upload: None,
                 reference: reference.as_deref(),

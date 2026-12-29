@@ -50,6 +50,7 @@ export const TRIGGER_LABEL: Record<Deployment["trigger"], string> = {
   retry: "Retry",
   deploy_hook: "Deploy hook",
   preview: "Preview",
+  split: "Traffic split",
 };
 
 /**
@@ -122,7 +123,8 @@ export function useDeploymentActions(s: PyoState) {
     const busy = app ? !!activeDeploymentFor(s, app.id) : true;
     const current = app?.currentDeploymentId === d.id;
     const previous = current && app ? previousVersion(s, app.id) : undefined;
-    const why = busy ? "A deploy is running" : undefined;
+    const split = !!app?.split;
+    const why = split ? "Traffic is split" : busy ? "A deploy is running" : undefined;
     return [
       {
         label: "View details",
@@ -144,7 +146,7 @@ export function useDeploymentActions(s: PyoState) {
             {
               label: "Retry",
               icon: <ArrowClockwiseIcon size={14} />,
-              disabled: busy || !app,
+              disabled: busy || split || !app,
               hint: why,
               onSelect: () => {
                 const id = api.retry(d.id);
@@ -159,7 +161,7 @@ export function useDeploymentActions(s: PyoState) {
             {
               label: "Roll back to previous version",
               icon: <ArrowCounterClockwiseIcon size={14} />,
-              disabled: busy,
+              disabled: busy || split,
               hint: why,
               onSelect: () => setRollbackTo(previous),
             },
@@ -171,7 +173,7 @@ export function useDeploymentActions(s: PyoState) {
             {
               label: "Roll back to this version",
               icon: <ArrowCounterClockwiseIcon size={14} />,
-              disabled: busy || !app || !!d.imageExpired,
+              disabled: busy || split || !app || !!d.imageExpired,
               hint: d.imageExpired ? "Image cleaned up" : why,
               onSelect: () => setRollbackTo(d),
             },
@@ -415,6 +417,10 @@ export function DeploymentsTable({
                 const app = s.services.find((a) => a.id === d.serviceId);
                 const cluster = s.clusters.find((c) => c.id === d.clusterId);
                 const current = app?.currentDeploymentId === d.id;
+                // A split's new version, listed with the service's own.
+                const share = current
+                  ? s.services.find((a) => a.split?.newServiceId === d.serviceId)?.split?.percent
+                  : undefined;
                 const st = deployStatus(d.status);
                 return (
                   <li
@@ -438,7 +444,7 @@ export function DeploymentsTable({
                         )}
                         {current ? (
                           <span className="shrink-0 rounded-md bg-primary/15 px-1.5 text-[11px] font-medium text-primary">
-                            Current
+                            {share === undefined ? "Current" : `${share}% of visitors`}
                           </span>
                         ) : null}
                       </p>

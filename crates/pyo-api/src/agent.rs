@@ -1122,6 +1122,8 @@ async fn command_result(
     }
     crate::volumes::finished(&mut tx, &cluster.id, &command, r.ok, shown.as_deref()).await?;
     crate::routes::finished(&mut tx, &cluster.team_id, &command, r.ok, shown.as_deref()).await?;
+    let mut wake: Vec<String> = vec![];
+    crate::splits::routes_synced(&mut tx, &id, &command, r.ok, &mut wake).await?;
     // A finished delete removes the service's row (and its deployments),
     // then the volumes deleted with it. A failed one brings it back, and
     // says so.
@@ -1174,6 +1176,9 @@ async fn command_result(
         }
     }
     tx.commit().await?;
+    for c in wake {
+        s.wake(&c).await;
+    }
     Ok(Json(json!({ "ok": true })))
 }
 

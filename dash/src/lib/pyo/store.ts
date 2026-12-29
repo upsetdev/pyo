@@ -2605,6 +2605,30 @@ export const api = {
     void send("deploy", { serviceId: serviceId, deploymentId: id, trigger });
     return id;
   },
+  /** Runs a new version next to the current one, for a share of visitors. */
+  startSplit(
+    serviceId: string,
+    percent: number,
+    version: { commit?: string; reference?: string },
+  ) {
+    return send<{ deploymentId: string; warning?: string }>("startSplit", {
+      serviceId,
+      percent,
+      ...version,
+    });
+  },
+  setSplit(serviceId: string, percent: number) {
+    return send("setSplit", { serviceId, percent });
+  },
+  stopSplit(serviceId: string) {
+    return send("stopSplit", { serviceId });
+  },
+  /** The service itself gets the new version, then the split ends. */
+  finishSplit(serviceId: string) {
+    return send<{ deploymentId: string; warning?: string }>("finishSplit", {
+      serviceId,
+    });
+  },
   retry(deploymentId: string) {
     let id = "";
     let serviceId = "";

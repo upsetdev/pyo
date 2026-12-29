@@ -6,6 +6,8 @@ import {
   ArrowUpRightIcon,
   ArrowsOutLineHorizontalIcon,
   ArrowsOutSimpleIcon,
+  ArrowsSplitIcon,
+  CaretDownIcon,
   ChartLineUpIcon,
   DotsThreeIcon,
   MinusIcon,
@@ -17,6 +19,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { ReplicaPicker } from "~/components/pyo/ReplicaPicker";
+import { SplitDialog, splitBlocked } from "~/components/pyo/TrafficSplit";
 import { RoomNote } from "~/components/pyo/RoomNote";
 import { AppLink } from "~/components/ui/AppLink";
 import { bigChange, MAX_REPLICAS, serviceRoomWarning } from "~/lib/pyo/capacity";
@@ -65,6 +68,7 @@ function AppLayout() {
     null,
   );
   const [scaling, setScaling] = useState(false);
+  const [splitting, setSplitting] = useState(false);
   const app = s.services.find((a) => a.id === serviceId);
 
   // Saved settings that need a deploy: a toast that stays until it's handled,
@@ -73,6 +77,7 @@ function AppLayout() {
     !!app &&
     app.teamId === s.currentTeamId &&
     app.pendingChanges &&
+    !app.split &&
     !activeDeploymentFor(s, app.id);
   useEffect(() => {
     if (!unapplied) return;
@@ -138,7 +143,10 @@ function AppLayout() {
   const cron = app.workloadKind === "CronJob";
   const stopped = app.status === "stopped";
   const live = s.deployments.find((d) => d.id === app.currentDeploymentId);
-  const deployments = s.deployments.filter((d) => d.serviceId === app.id).length;
+  // A split's new version is listed with them.
+  const deployments = s.deployments.filter(
+    (d) => d.serviceId === app.id || d.serviceId === app.split?.newServiceId,
+  ).length;
   const tabs = routeTabs(serviceTabs(app), base).map((tab) =>
     tab.to === `${base}/deployments` && deployments ? { ...tab, count: deployments } : tab,
   );
@@ -189,8 +197,9 @@ function AppLayout() {
               {parent ? (
                 <>
                   <span>
-                    Preview of{" "}
-                    <AppLink href={servicePath(parent.id, "previews")} className="hover:text-foreground">
+                    {parent.split?.newServiceId === app.id ? "New version of" : "Preview of"}{" "}
+                    <AppLink
+                      href={servicePath(parent.id, parent.split?.newServiceId === app.id ? "deployments" : "previews")} className="hover:text-foreground">
                       {parent.name}
                     </AppLink>
                   </span>
@@ -211,6 +220,17 @@ function AppLayout() {
                 </Badge>
               ) : null}
             </LabelRow>
+            {app.split ? (
+              <AppLink href={`${base}/deployments`} className="rounded-md hover:brightness-110">
+                <Badge tone={app.split.error ? "danger" : "info"}>
+                  {app.split.state === "starting"
+                    ? app.split.error
+                      ? "Split: didn't start"
+                      : "Split: starting"
+                    : `Split: ${app.split.percent}% on new`}
+                </Badge>
+              </AppLink>
+            ) : null}
             {live ? <span>Deployed {timeAgo(live.finishedAt ?? live.createdAt)}</span> : null}
           </p>
         </div>
@@ -219,10 +239,38 @@ function AppLayout() {
             <ButtonLink href={deploymentPath(active.id)} size="sm" variant="secondary">
               View rollout
             </ButtonLink>
-          ) : (
+          ) : stopped || cron || app.previewOf ? (
             <Button size="sm" onClick={deploy}>
               <RocketLaunchIcon size={14} /> {stopped ? "Start" : "Deploy"}
             </Button>
+          ) : (
+            <span className="inline-flex" title={app.split ? "End the traffic split first" : undefined}>
+              <Button size="sm" className="rounded-r-none pr-2.5" disabled={!!app.split} onClick={deploy}>
+                <RocketLaunchIcon size={14} /> Deploy
+              </Button>
+              <Menu
+                label="More ways to deploy"
+                items={[
+                  {
+                    label: "Deploy to everyone",
+                    icon: <RocketLaunchIcon size={14} />,
+                    onSelect: deploy,
+                  },
+                  {
+                    label: "Split traffic",
+                    icon: <ArrowsSplitIcon size={14} />,
+                    disabled: !!splitBlocked(s, app),
+                    hint: splitBlocked(s, app),
+                    onSelect: () => setSplitting(true),
+                  },
+                ]}
+                trigger={(t) => (
+                  <Button {...t} size="sm" className="rounded-l-none border-l border-l-primary-foreground/25 px-2" disabled={!!app.split}>
+                    <CaretDownIcon size={12} weight="bold" />
+                  </Button>
+                )}
+              />
+            </span>
           )}
           {current ? (
             <Button
@@ -260,7 +308,8 @@ function AppLayout() {
               {
                 label: cron ? "Pause" : "Stop",
                 icon: <StopIcon size={14} />,
-                disabled: stopped || !!active,
+                disabled: stopped || !!active || !!app.split,
+                hint: app.split ? "Traffic is split" : undefined,
                 onSelect: () => setConfirm("stop"),
               },
               ...(!cron && app.domains.length
@@ -316,6 +365,13 @@ function AppLayout() {
         app={app}
         open={scaling}
         onClose={() => setScaling(false)}
+      />
+      <SplitDialog
+        key={`split-${splitting}`}
+        app={app}
+        open={splitting}
+        onClose={() => setSplitting(false)}
+        onStarted={() => navigate({ href: teamPath(currentSlug(), `${base}/deployments`) })}
       />
       <ConfirmDialog
         open={confirm === "restart"}

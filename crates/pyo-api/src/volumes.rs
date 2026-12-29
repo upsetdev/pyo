@@ -103,6 +103,12 @@ pub async fn target_ok(
     if deleting {
         return Err(ApiError::not_found("Service"));
     }
+    crate::splits::none_running(
+        tx,
+        service_id,
+        "This service's traffic is split between two versions, which can't share a volume. End the split first.",
+    )
+    .await?;
     if spec.get("autoscale").is_some_and(|a| !a.is_null()) {
         return Err(ApiError::conflict(
             "Turn off autoscaling first: a service with a volume runs as one replica.",

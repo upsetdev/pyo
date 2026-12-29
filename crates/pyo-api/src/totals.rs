@@ -59,6 +59,7 @@ const TRAFFIC_COLUMNS: &str = "
     servers SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     server_errors SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     server_latency SimpleAggregateFunction(sumMap, Map(String, UInt64)),
+    versions SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     blocked SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     blocked_countries SimpleAggregateFunction(sumMap, Map(String, UInt64)),
     blocked_paths SimpleAggregateFunction(sumMap, Map(String, UInt64)),
@@ -151,11 +152,15 @@ pub fn schema() -> Vec<String> {
         add_column("traffic_1h", "user_agents", "oses"),
         add_column("traffic_1m", "ips", "user_agents"),
         add_column("traffic_1h", "ips", "user_agents"),
+        // Later: a traffic split's versions.
+        add_column("traffic_1m", "versions", "server_latency"),
+        add_column("traffic_1h", "versions", "server_latency"),
         // The hourly rollup lists its columns, so a new column needs a new
         // view. The new one is made before the old one goes, so no minute
         // misses its hour.
-        view("traffic_1h_mv2", "traffic_1m", "traffic_1h", TRAFFIC_COLUMNS, "team_id, service_id, host"),
+        view("traffic_1h_mv3", "traffic_1m", "traffic_1h", TRAFFIC_COLUMNS, "team_id, service_id, host"),
         "DROP VIEW IF EXISTS pyo_observability.traffic_1h_mv".to_owned(),
+        "DROP VIEW IF EXISTS pyo_observability.traffic_1h_mv2".to_owned(),
         table("ports_1m", PORT_COLUMNS, "team_id, service_id, port, protocol, ts", "toYYYYMMDD(ts)", "ts + INTERVAL 3 DAY"),
         table("ports_1h", PORT_COLUMNS, "team_id, service_id, port, protocol, ts", "toYYYYMM(ts)", "ts + INTERVAL 12 MONTH"),
         view("ports_1h_mv", "ports_1m", "ports_1h", PORT_COLUMNS, "team_id, service_id, port, protocol"),
@@ -213,6 +218,7 @@ pub fn host_row(cluster_id: &str, o: &Owner, h: &HostTotals) -> Value {
         "oses": capped(&h.oses, 32), "user_agents": capped(&h.user_agents, 800), "ips": capped(&h.ips, 64),
         "params": capped(&h.params, 300),
         "servers": capped(&h.servers, 260), "server_errors": capped(&h.server_errors, 260), "server_latency": capped(&h.server_latency, 270),
+        "versions": capped(&h.versions, 16),
         "blocked": capped(&h.blocked, 200), "blocked_countries": capped(&h.blocked_countries, 8), "blocked_paths": capped(&h.blocked_paths, 400),
         "waf_blocked": capped(&h.waf_blocked, 16), "waf_logged": capped(&h.waf_logged, 16),
         "waf_countries": capped(&h.waf_countries, 10), "waf_paths": capped(&h.waf_paths, 400), "waf_visitors": hll(&h.waf_visitors),
@@ -484,6 +490,29 @@ fn histogram(v: &Value) -> BTreeMap<u16, u64> {
 
 fn q(h: &BTreeMap<u16, u64>, q: f64) -> f64 {
     latency_quantile(h, q).round()
+}
+
+/// One version's totals out of `versions` ("<version>|requests",
+/// "<version>|errors", "<version>|<latency bucket>").
+fn version_totals(all: &[(String, f64)], version: &str) -> Value {
+    let (mut requests, mut errors, mut h) = (0.0, 0.0, BTreeMap::new());
+    for (k, n) in all {
+        match k.split_once('|') {
+            Some((v, "requests")) if v == version => requests = *n,
+            Some((v, "errors")) if v == version => errors = *n,
+            Some((v, b)) if v == version => {
+                if let Ok(b) = b.parse::<u16>() {
+                    h.insert(b, *n as u64);
+                }
+            }
+            _ => {}
+        }
+    }
+    json!({
+        "requests": requests, "errors": errors,
+        "errorRate": if requests > 0.0 { errors / requests } else { 0.0 },
+        "p95": if requests > 0.0 { json!(q(&h, 0.95)) } else { Value::Null },
+    })
 }
 
 /// `[a,b]` as a ClickHouse array literal parameter.
@@ -778,6 +807,28 @@ impl Observability {
             .collect())
     }
 
+    /// Requests, server errors and response times of each version while a
+    /// service's traffic is split, since `since_s`: `current` and `new`.
+    /// None without storage. The first whole minute after `since_s` on (its
+    /// hour, for splits older than two days).
+    pub async fn split_versions(&self, team_id: &str, service_id: &str, hosts: &[String], since_s: i64) -> ApiResult<Option<Value>> {
+        let Some(ch) = self.store().await else { return Ok(None) };
+        let step = summary_step(pyo_proto::now_ms() / 1000, since_s);
+        let table = if step == 60 { "1m" } else { "1h" };
+        let from = if step == 60 { (since_s + 59) / 60 * 60 } else { since_s / step * step };
+        let r = ch
+            .rows(
+                format!(
+                    "SELECT sumMap(versions) AS versions FROM pyo_observability.traffic_{table}
+                      WHERE team_id = {{team:String}} AND has({{hosts:Array(String)}}, host) AND service_id = {{service:String}} AND ts >= toDateTime({{from:Int64}})"
+                ),
+                vec![("team", team_id.to_owned()), ("hosts", array_param(hosts)), ("service", service_id.to_owned()), ("from", from.to_string())],
+            )
+            .await?;
+        let all = r.first().map(|r| pairs(&r["versions"])).unwrap_or_default();
+        Ok(Some(json!({ "current": version_totals(&all, "current"), "new": version_totals(&all, "new") })))
+    }
+
     /// Requests per answering server per hour, for the last `hours`
     /// (sparklines). Empty without storage.
     pub async fn per_server_hourly(&self, team_id: &str, hosts: &[String], services: &[String], hours: i64) -> ApiResult<Vec<Value>> {
@@ -1044,23 +1095,35 @@ mod tests {
     }
 
     #[test]
+    fn a_splits_versions_are_told_apart() {
+        let all: Vec<(String, f64)> = [("current|requests", 90.0), ("current|errors", 9.0), ("current|3", 90.0), ("new|requests", 10.0), ("new|3", 10.0)]
+            .map(|(k, n)| (k.to_owned(), n))
+            .into();
+        let (current, new) = (version_totals(&all, "current"), version_totals(&all, "new"));
+        assert_eq!((current["requests"].as_f64(), current["errorRate"].as_f64()), (Some(90.0), Some(0.1)));
+        assert_eq!((new["requests"].as_f64(), new["errorRate"].as_f64()), (Some(10.0), Some(0.0)));
+        assert!(new["p95"].as_f64().is_some_and(|p| p > 0.0));
+        assert_eq!(version_totals(&[], "new")["p95"], Value::Null);
+    }
+
+    #[test]
     fn hourly_views_merge_every_column() {
         let s = schema();
-        assert_eq!(s.len(), 16);
-        let view = s.iter().find(|x| x.contains("traffic_1h_mv2 ")).unwrap();
+        assert_eq!(s.len(), 19);
+        let view = s.iter().find(|x| x.contains("traffic_1h_mv3 ")).unwrap();
         assert!(view.contains("sumMap(statuses) AS statuses"));
         assert!(view.contains("maxMap(visitors) AS visitors"));
         assert!(view.contains("sum(requests) AS requests"));
         assert!(view.contains("anyLast(cluster_id) AS cluster_id"));
         // Every aggregate column is in the view, and nothing else but the keys.
-        assert_eq!(merges(TRAFFIC_COLUMNS).len(), 33);
+        assert_eq!(merges(TRAFFIC_COLUMNS).len(), 34);
         assert!(view.contains("sumMap(error_paths) AS error_paths"));
         // Existing tables get the new column, and the old view goes after the new one is made.
         assert_eq!(
             s[2],
             "ALTER TABLE pyo_observability.traffic_1m ADD COLUMN IF NOT EXISTS error_paths SimpleAggregateFunction(sumMap, Map(String, UInt64)) AFTER paths"
         );
-        let new_view = s.iter().position(|x| x.contains("traffic_1h_mv2 ")).unwrap();
+        let new_view = s.iter().position(|x| x.contains("traffic_1h_mv3 ")).unwrap();
         let drop_old = s.iter().position(|x| x.contains("DROP VIEW IF EXISTS pyo_observability.traffic_1h_mv")).unwrap();
         assert!(new_view < drop_old);
         assert_eq!(merges(PORT_COLUMNS).len(), 11);

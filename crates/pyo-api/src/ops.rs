@@ -142,6 +142,7 @@ pub fn routes() -> Router<AppState> {
         .route("/observability/settings", get(observability_settings))
         .route("/cron-runs", get(crate::cronruns::list))
         .route("/services/{id}/traffic", get(crate::traffic::get))
+        .route("/services/{id}/split", get(crate::splits::get))
         .route("/services/{id}/connections", get(connections))
         .route("/firewall/blocked", get(firewall_blocked))
         .route("/firewall/me", get(firewall_me))
@@ -459,7 +460,7 @@ fn with_warning(mut ok: Value, warning: Option<String>) -> Value {
 /// When the replicas a service is set to run don't fit on its servers.
 /// `before`: what it was set to, for a change that asks first when it's
 /// very large.
-async fn deploy_warning(
+pub(crate) async fn deploy_warning(
     tx: &mut Transaction<'_, Postgres>,
     service_id: &str,
     before: Option<i64>,
@@ -670,6 +671,7 @@ fn service_spec_from(service: &Value) -> Value {
             "wafState",
             "behindCdn",
             "previewOf",
+            "split",
             "createdAt",
             "updatedAt",
         ] {
@@ -2750,6 +2752,32 @@ pub(crate) enum Op {
         #[serde(default)]
         reference: Option<String>,
     },
+    /// Split a service's traffic: run a new version next to the current one and give it to a share of the visitors on its domains. They get it once it's ready. A visitor stays on one version by IP address. Both versions use the same variables and databases. While traffic is split the service itself can't be deployed, and a push or a deploy hook replaces the new version. Returns `deploymentId` (the new version's) and `newServiceId`. For services with a domain and no volumes, run from an image or built from Git.
+    #[serde(rename = "startSplit")]
+    StartSplit {
+        service_id: String,
+        /// How many of 100 visitors get the new version: 1 to 99.
+        percent: i32,
+        /// The commit to build, in full. The branch's latest without one. For services built from Git.
+        #[serde(default)]
+        commit: Option<String>,
+        /// A tag or digest of the service's own image repository. The service's own without one. For services that run an image.
+        #[serde(default)]
+        reference: Option<String>,
+    },
+    /// Change how many visitors get a split's new version. Raising it moves nobody back to the current one.
+    #[serde(rename = "setSplit")]
+    SetSplit {
+        service_id: String,
+        /// How many of 100 visitors get the new version: 1 to 99.
+        percent: i32,
+    },
+    /// Stop a split: everyone gets the current version again, and the new one is removed.
+    #[serde(rename = "stopSplit")]
+    StopSplit { service_id: String },
+    /// Send everyone to a split's new version. The service is deployed with what the new version runs, then the split ends. Returns that `deploymentId`. If it fails, the split goes on.
+    #[serde(rename = "finishSplit")]
+    FinishSplit { service_id: String },
     /// Cancel a deployment that hasn't finished.
     Cancel { deployment_id: String },
     /// Restart a service's replicas one by one, with the same configuration.
@@ -3723,6 +3751,10 @@ pub(crate) fn key_access_for(op: &Op) -> Option<KeyAccess> {
         Op::Deploy { .. }
             | Op::Cancel { .. }
             | Op::RedeployPreview { .. }
+            | Op::StartSplit { .. }
+            | Op::SetSplit { .. }
+            | Op::StopSplit { .. }
+            | Op::FinishSplit { .. }
             | Op::RestartService { .. }
             | Op::StopService { .. }
             | Op::SetAutoscale { .. }
@@ -3768,6 +3800,10 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         | Op::RevealSecret { .. } => ("Services", "svc"),
         Op::Deploy { .. } | Op::Cancel { .. } => ("Deployments", "dpl"),
         Op::DeletePreview { .. } | Op::RedeployPreview { .. } => ("Deployments", "pvw"),
+        Op::StartSplit { .. }
+        | Op::SetSplit { .. }
+        | Op::StopSplit { .. }
+        | Op::FinishSplit { .. } => ("Deployments", "svc"),
         Op::CreateDeployHook { .. } | Op::RevealDeployHook { .. } | Op::RemoveDeployHook { .. } => {
             ("Deployments", "hook")
         }
@@ -6743,6 +6779,11 @@ async fn apply(
             let (old_name, current, old_spec, pending): (String, Option<String>, Value, bool) =
                 sqlx::query_as("SELECT name, current_deployment_id, spec, pending_changes FROM pyo.services WHERE id = $1").bind(&id).fetch_one(&mut **tx).await?;
             // A preview's copy follows the service it previews.
+            if crate::splits::is_copy(tx, &id).await? {
+                return Err(ApiError::conflict(
+                    "This is the new version of a split. Change the service itself. It gets the change once the split ends and it's deployed.",
+                ));
+            }
             if crate::previews::is_copy(&mut **tx, &id).await? {
                 return Err(ApiError::conflict(
                     "This is a preview. Change the service it previews: the next push brings the change here.",
@@ -6990,6 +7031,7 @@ async fn apply(
                         actor: &user.name,
                         rollback_of: None,
                         retry_of: None,
+                        promote: None,
                         commit: None,
                         upload: None,
                         reference: None,
@@ -7054,6 +7096,7 @@ async fn apply(
             crate::git::queue_sync_for(tx, &[&source]).await?;
             // Its previews go with it (or, for a preview's copy, its preview).
             crate::previews::service_deleted(tx, &id, wake).await?;
+            crate::splits::service_deleted(tx, &id, wake).await?;
             sqlx::query("UPDATE pyo.deployments SET status = 'cancelled', finished_at = now() WHERE service_id = $1 AND status NOT IN ('succeeded', 'failed', 'cancelled')")
                 .bind(&id)
                 .execute(&mut **tx)
@@ -7134,6 +7177,7 @@ async fn apply(
                     actor: &user.name,
                     rollback_of: rollback_of.as_deref(),
                     retry_of: retry_of.as_deref(),
+                    promote: None,
                     commit: None,
                     upload: upload_id.as_deref(),
                     reference: reference.as_deref(),
@@ -7151,6 +7195,29 @@ async fn apply(
             );
             Ok(with_warning(ok, warning))
         }
+        Op::StartSplit {
+            service_id,
+            percent,
+            commit,
+            reference,
+        } => {
+            crate::splits::start(
+                tx,
+                user,
+                &service_id,
+                percent,
+                commit.as_deref(),
+                reference.as_deref(),
+                wake,
+            )
+            .await
+        }
+        Op::SetSplit {
+            service_id,
+            percent,
+        } => crate::splits::set(tx, user, &service_id, percent, wake).await,
+        Op::StopSplit { service_id } => crate::splits::stop(tx, user, &service_id, wake).await,
+        Op::FinishSplit { service_id } => crate::splits::finish(tx, user, &service_id, wake).await,
         Op::Cancel { deployment_id } => {
             let team_id = team_of(tx, "deployments", &deployment_id).await?;
             require_role(tx, user, &team_id, Role::Developer).await?;
@@ -9581,6 +9648,14 @@ async fn service_command(
         return Err(ApiError::conflict("This service hasn't been deployed yet."));
     }
     crate::volumes::not_restoring(tx, id).await?;
+    if !restart {
+        crate::splits::none_running(
+            tx,
+            id,
+            "This service's traffic is split between two versions. Stop the split first.",
+        )
+        .await?;
+    }
     let service = service_ref(tx, id).await?;
     let cron = service.workload_kind == "CronJob";
     let (cmd, kind, title, status) = if restart {
@@ -10835,6 +10910,7 @@ pub(crate) async fn create_service(
             actor: &user.name,
             rollback_of: None,
             retry_of: None,
+            promote: None,
             commit: None,
             upload,
             reference: None,

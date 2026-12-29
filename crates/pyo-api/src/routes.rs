@@ -361,6 +361,7 @@ async fn target(
         .unwrap_or(true);
     let mut specs = domain_specs(&domains);
     served(&mut specs, tailnet_web);
+    let split = crate::splits::spec_for(tx, service_id).await?;
     Ok(Some((
         cluster_id,
         FirewallTarget {
@@ -372,6 +373,7 @@ async fn target(
             request_timeout: request_timeout(&timeout),
             compression: false,
             idle_timeout: None,
+            split,
             network_isolation: isolation,
             firewall,
             waf,
@@ -430,11 +432,13 @@ async fn current(db: &PgPool, o: &mut Value) -> anyhow::Result<()> {
         let mut conn = db.acquire().await?;
         let mut specs = crate::paths::specs(&mut conn, id, &routing["domains"]).await?;
         served(&mut specs, tailnet_web);
+        let split = crate::splits::spec_for(&mut conn, id).await?;
         let d = Defaults::of(request_default, compression, idle_default);
         o["domains"] = serde_json::to_value(specs).unwrap_or(json!([]));
         o["requestTimeout"] = json!(d.request_timeout(request_timeout(&routing)));
         o["compression"] = json!(d.compression);
         o["idleTimeout"] = json!(d.idle_timeout);
+        o["split"] = json!(split);
         o["routesRevision"] = json!(revision);
     }
     Ok(())

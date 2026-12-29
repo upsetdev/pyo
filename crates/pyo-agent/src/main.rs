@@ -850,6 +850,7 @@ mod tests {
                 request_timeout: None,
                 compression: false,
                 idle_timeout: None,
+                split: None,
                 network_isolation: false,
                 firewall: Default::default(),
                 waf: None,

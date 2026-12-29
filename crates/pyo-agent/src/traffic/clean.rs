@@ -24,6 +24,8 @@ pub enum Cleaned {
         params: Vec<String>,
         /// The operating system, from the user agent.
         os: String,
+        /// The version that answered, during a traffic split.
+        version: &'static str,
     },
     Connection {
         row: ConnectionRow,
@@ -257,7 +259,7 @@ impl Cleaner<'_> {
             country,
         };
         let visitor = hash(&[self.salt, &ip, ua, &host]);
-        Some(Cleaned::Request { row, visitor, pageview, params: keys, os })
+        Some(Cleaned::Request { row, visitor, pageview, params: keys, os, version: pyo_proto::traffic::split_version(&l.upstream) })
     }
 }
 
@@ -289,7 +291,7 @@ mod tests {
         let line = json!({ "start_time": "2026-11-06T12:28:32.253Z", "host": "Shop.example.com:443", "method": "GET", "path": "/reset?token=abc&page=2",
             "status": 200, "content_type": "text/html", "peer": "10.0.2.2", "remote": "203.0.113.9", "duration_ms": 12, "bytes": 900,
             "referer": "https://www.news.example/a", "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", "PyoNode": "sg-1" });
-        let Some(Cleaned::Request { row, visitor, pageview, params, os }) = c.clean(&line, 0) else {
+        let Some(Cleaned::Request { row, visitor, pageview, params, os, .. }) = c.clean(&line, 0) else {
             panic!("a request")
         };
         assert_eq!(os, "Windows 10");

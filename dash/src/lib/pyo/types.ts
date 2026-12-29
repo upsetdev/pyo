@@ -1677,6 +1677,8 @@ export type Application = {
   previews?: PreviewSettings;
   /** Set on a preview copy: the service it previews. Hidden from lists. */
   previewOf?: ID;
+  /** Its traffic is split: the new version's service (a copy, with previewOf) and its share. */
+  split?: TrafficSplit | null;
   /** Being deleted: listed apart (PyoState.deletingServices) until it's gone. */
   deleting?: boolean;
   /** Why its last delete failed. */
@@ -1772,7 +1774,21 @@ export type DeploymentTrigger =
   | "retry"
   | "deploy_hook"
   /** A pull request's preview (previews). */
-  | "preview";
+  | "preview"
+  /** A traffic split's new version, or that version for everyone. */
+  | "split";
+
+/** A service's traffic split between its current version and a new one. */
+export type TrafficSplit = {
+  newServiceId: ID;
+  /** Visitors in 100 who get the new version. */
+  percent: number;
+  /** "starting": the new version isn't up yet. "finishing": everyone is moving to it. */
+  state: "starting" | "running" | "finishing" | "stopping";
+  startedAt?: Timestamp | null;
+  /** What went wrong last. */
+  error?: string | null;
+};
 
 /** A personal API token (for MCP clients and scripts); the token itself is shown once. */
 /** What a cluster's agent may do there, as it reports. */

@@ -600,7 +600,8 @@ pub struct Capabilities {
     #[serde(default)]
     pub resolve_tag: bool,
     /// Which of Pyo Gateway's rules the agent writes (rules.rs): 1 for
-    /// redirects and header rules, 2 for paths too. 0 from older agents.
+    /// redirects and header rules, 2 for paths too, 3 for traffic splits
+    /// too. 0 from older agents.
     #[serde(default)]
     pub gateway_rules: u8,
     /// The agent writes the Gateway section's settings: `SetWebSettings`
@@ -2256,6 +2257,10 @@ pub struct DeploySpec {
     /// the client policies' 1 hour ([`system::IDLE_TIMEOUT_SECS`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_timeout: Option<u32>,
+    /// A new version next to this one that some visitors get. Like
+    /// `domains`, the service's own: the API puts its current one in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<SplitSpec>,
     pub resources: Resources,
     pub health_check: HealthCheck,
     pub volumes: Vec<VolumeSpec>,
@@ -2548,6 +2553,9 @@ pub struct FirewallTarget {
     /// As [`DeploySpec::idle_timeout`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_timeout: Option<u32>,
+    /// As [`DeploySpec::split`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<SplitSpec>,
     #[serde(default)]
     pub network_isolation: bool,
     pub firewall: firewall::Firewall,
@@ -2780,6 +2788,25 @@ pub struct DomainSpec {
     /// "" for the entry that holds it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub primary_of: String,
+}
+
+/// A traffic split: a share of the visitors on a service's domains get a
+/// new version, which runs next to the current one as a service of its own
+/// in the same namespace. A visitor stays on one version by IP address
+/// (the gateway picks by a hash of it), so raising the share moves nobody
+/// back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitSpec {
+    /// The new version's service.
+    pub service: ServiceRef,
+    /// How many of 100 visitors get it: 1 to 99.
+    pub percent: u8,
+    /// Its ports. A domain's port it doesn't have isn't split.
+    pub ports: Vec<PortSpec>,
+    /// Its files, when it's a static site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<site::SiteSpec>,
 }
 
 impl DomainSpec {

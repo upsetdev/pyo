@@ -359,6 +359,7 @@ pub async fn sync(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiRe
             request_timeout: crate::routes::request_timeout(&timeout),
             compression: false,
             idle_timeout: None,
+            split: None,
             network_isolation: isolation,
             firewall,
             waf: waf_for(tx, engine, &service_id).await?,

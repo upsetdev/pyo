@@ -1085,13 +1085,16 @@ pub enum Follow<'a> {
 /// Deploy `sha` to every service that follows the repository at `branch`
 /// with deploy on push. Skips services pinned to a commit, rolled back,
 /// already on `sha`, or mid-deploy (the poller picks those up once they're
-/// free).
+/// free). While a service's traffic is split, its new version gets the
+/// commit (splits.rs). `polled`: found by looking at the branch, without a
+/// webhook.
 pub async fn deploy_push(
     s: &AppState,
     follow: Follow<'_>,
     branch: &str,
     sha: &str,
     actor: &str,
+    polled: bool,
 ) -> ApiResult<usize> {
     let connection = match &follow {
         Follow::Github(_) => None,
@@ -1124,6 +1127,11 @@ pub async fn deploy_push(
             continue;
         }
         let mut tx = s.db.begin().await?;
+        let Some(target) = crate::splits::push_target(&mut tx, &service_id, sha, polled).await? else {
+            tx.commit().await?;
+            continue;
+        };
+        let service_id = target;
         // Off the newest deploy: what it built, whether it's a rollback, whether it's running.
         let last: Option<(String, Value)> = sqlx::query_as("SELECT status, data FROM pyo.deployments WHERE service_id = $1 ORDER BY created_at DESC LIMIT 1").bind(&service_id).fetch_optional(&mut *tx).await?;
         let current_trigger: Option<String> = sqlx::query_scalar("SELECT d.data->>'trigger' FROM pyo.services a JOIN pyo.deployments d ON d.id = a.current_deployment_id WHERE a.id = $1").bind(&service_id).fetch_optional(&mut *tx).await?.flatten();
@@ -1146,6 +1154,7 @@ pub async fn deploy_push(
                 actor,
                 rollback_of: None,
                 retry_of: None,
+                promote: None,
                 commit: Some(sha),
                 upload: None,
                 reference: None,
@@ -1244,6 +1253,7 @@ async fn webhook(
         &push.branch,
         &push.sha,
         &push.actor,
+        false,
     )
     .await?;
     Ok((
@@ -1448,7 +1458,7 @@ async fn poll_once(s: &AppState, sync: bool) {
         match head {
             Ok(sha) => {
                 let follow = Follow::Connection { conn, repo: &repo };
-                if let Err(e) = deploy_push(s, follow, &branch, &sha, conn.name()).await {
+                if let Err(e) = deploy_push(s, follow, &branch, &sha, conn.name(), true).await {
                     tracing::warn!(%repo, error = ?e.message, "push poll");
                 }
             }
