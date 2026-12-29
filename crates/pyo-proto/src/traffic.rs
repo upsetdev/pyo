@@ -422,6 +422,18 @@ pub fn latency_quantile(hist: &BTreeMap<u16, u64>, q: f64) -> f64 {
     hist.keys().last().map(|b| latency_of(*b)).unwrap_or(0.0)
 }
 
+/// Which version of a service answered during a traffic split ("current" or
+/// "new"), from the access log's upstream cluster. Envoy Gateway names a
+/// rule's clusters after the backend's place in it, and the agent writes the
+/// current version first (gateway.rs). "" without a split.
+pub fn split_version(upstream: &str) -> &'static str {
+    match upstream.rsplit_once("/backend/") {
+        Some((_, "0")) => "current",
+        Some((_, "1")) => "new",
+        _ => "",
+    }
+}
+
 /// The top keys of a stream with bounded memory (Space-Saving): at most
 /// `cap` keys are counted; a new key takes the place of the smallest,
 /// starting from its count. Keys that matter keep their exact counts.
@@ -527,6 +539,10 @@ pub struct HostTotals {
     pub server_errors: BTreeMap<String, u64>,
     /// "<server>|<latency bucket>" -> requests.
     pub server_latency: BTreeMap<String, u64>,
+    /// During a traffic split, per version ("current" or "new"):
+    /// "<version>|requests", "<version>|errors" (5xx answers) and
+    /// "<version>|<latency bucket>" -> requests. Older agents send none.
+    pub versions: BTreeMap<String, u64>,
     /// The firewall's refusals: rule (or "blocked", "rate-limit", "cdn")
     /// -> requests, by country and top paths.
     pub blocked: BTreeMap<String, u64>,
@@ -846,6 +862,14 @@ mod tests {
 
     /// The proxy's access log, as Vector sends it: every field analytics uses
     /// comes from a field the proxy writes.
+    #[test]
+    fn a_splits_versions_by_their_place_in_the_rule() {
+        assert_eq!(split_version("httproute/pyo-gateway/shop-web-https-http/rule/0/backend/0"), "current");
+        assert_eq!(split_version("httproute/pyo-gateway/shop-web-https-http/rule/0/backend/1"), "new");
+        assert_eq!(split_version("httproute/pyo-gateway/shop-web-https-http/rule/0"), "");
+        assert_eq!(split_version(""), "");
+    }
+
     #[test]
     fn access_log_fields() {
         let envoy = json!({ "bytes": 354, "client_ip": "203.0.113.9", "content_type": "text/html; charset=utf-8", "duration_ms": 6, "host": "shop.example.com",

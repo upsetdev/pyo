@@ -40,6 +40,7 @@ use crate::{auth::KeyAccess, error::ErrorBody, ops::Op};
         crate::volumes::delete_snapshot,
         crate::ops::service_preview,
         crate::traffic::get,
+        crate::splits::get,
         crate::cronruns::list,
         crate::ops::metrics,
         crate::ops::observability_settings,

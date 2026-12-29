@@ -365,6 +365,10 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
             'waf', a.waf, 'behindCdn', a.behind_cdn,
             -- A preview's copy: the service it previews (previews/).
             'previewOf', a.preview_of,
+            -- Its traffic is split: the new version's service and its share
+            -- (splits.rs).
+            'split', (SELECT jsonb_build_object('newServiceId', n.id, 'percent', n.split->'percent', 'state', n.split->'state', 'startedAt', n.split->'startedAt', 'error', n.split->'error')
+                        FROM pyo.services n WHERE n.preview_of = a.id AND n.split IS NOT NULL AND NOT n.deleting),
             'createdAt', pyo.ms(a.created_at), 'updatedAt', pyo.ms(a.updated_at))
            -- Being deleted (kept apart below), or why the last delete failed.
            || CASE WHEN a.deleting THEN jsonb_build_object('deleting', true) ELSE '{}' END

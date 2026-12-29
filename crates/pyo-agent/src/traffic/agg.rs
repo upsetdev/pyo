@@ -86,7 +86,7 @@ pub struct Aggregator {
 impl Aggregator {
     pub fn add(&mut self, c: &Cleaned) {
         match c {
-            Cleaned::Request { row, visitor, pageview, params, os } => {
+            Cleaned::Request { row, visitor, pageview, params, os, version } => {
                 let Some(a) = self.host(row.at, &row.host, &row.service_id) else { return };
                 let h = &mut a.t;
                 h.requests += 1;
@@ -100,6 +100,13 @@ impl Aggregator {
                 bump(&mut h.methods, &row.method);
                 let b = latency_bucket(row.duration_ms);
                 *h.latency.entry(b).or_insert(0) += 1;
+                if !version.is_empty() {
+                    bump(&mut h.versions, &format!("{version}|requests"));
+                    bump(&mut h.versions, &format!("{version}|{b}"));
+                    if row.status >= 500 {
+                        bump(&mut h.versions, &format!("{version}|errors"));
+                    }
+                }
                 hll_insert(&mut h.visitors, *visitor);
                 bump(&mut h.countries, &row.country);
                 if !row.server.is_empty() {
@@ -240,6 +247,7 @@ mod tests {
             visitor,
             pageview,
             params: vec![],
+            version: "",
             os: "Linux".into(),
         }
     }

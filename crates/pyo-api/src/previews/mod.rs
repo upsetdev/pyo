@@ -969,6 +969,7 @@ async fn start(
             actor: &actor,
             rollback_of: None,
             retry_of: None,
+            promote: None,
             commit: Some(&pull.head_sha),
             upload: None,
             reference: None,
@@ -1027,7 +1028,7 @@ async fn remove(
 
 /// Deletes a copy as DeleteService does: what runs stops, the agent removes
 /// its objects, and the row goes when it reports back.
-async fn delete_copy(
+pub(crate) async fn delete_copy(
     tx: &mut Transaction<'_, Postgres>,
     copy: &str,
     wake: &mut Vec<String>,

@@ -924,9 +924,10 @@ pub fn admission_with(
                     (size(object.spec.authorization.rules) >= 2 && object.spec.authorization.rules[0] == {acme_rule} && object.spec.authorization.rules[1] == {gate_rule})))) || \
             (request.resource.resource == 'backendtrafficpolicies' && (request.operation == 'DELETE' || variables.portPolicy && variables.familyRoutes && \
                 ((variables.toPortRoute && object.spec.all(k, k in ['targetRefs', 'proxyProtocol']) && object.spec.proxyProtocol.all(k, k == 'version') && object.spec.proxyProtocol.version in ['V1', 'V2']) || \
-                 (variables.toWebRoute && object.spec.all(k, k in ['targetRefs', 'rateLimit', 'responseOverride', 'compressor', 'timeout']) && (has(object.spec.rateLimit) || has(object.spec.responseOverride)) && \
+                 (variables.toWebRoute && object.spec.all(k, k in ['targetRefs', 'rateLimit', 'responseOverride', 'compressor', 'timeout', 'loadBalancer']) && (has(object.spec.rateLimit) || has(object.spec.responseOverride)) && \
                     (!has(object.spec.responseOverride) || object.spec.responseOverride == {fw_override}) && \
                     (!has(object.spec.compressor) || object.spec.compressor == {compressors}) && \
+                    (!has(object.spec.loadBalancer) || object.spec.loadBalancer == {by_visitor}) && \
                     (!has(object.spec.timeout) || (object.spec.timeout.all(k, k == 'http') && object.spec.timeout.http.all(k, k == 'streamIdleTimeout') && object.spec.timeout.http.streamIdleTimeout.matches('^[0-9]{{2,5}}s$') && \
                         duration(object.spec.timeout.http.streamIdleTimeout) >= duration('{idle_min}s') && duration(object.spec.timeout.http.streamIdleTimeout) <= duration('{idle_max}s'))) && \
                     (!has(object.spec.rateLimit) || object.spec.rateLimit == {fw_idle_rate} || (object.spec.rateLimit.all(k, k in ['type', 'local']) && object.spec.rateLimit.type == 'Local' && \
@@ -1061,6 +1062,7 @@ pub fn admission_with(
             // Compression on website routes: the one list (system.rs
             // `compressors`), and an idle timeout of 1 minute to 24 hours.
             compressors = cel_literal(&system::compressors()),
+            by_visitor = cel_literal(&system::by_visitor()),
             idle_min = system::MIN_IDLE_TIMEOUT_SECS,
             idle_max = system::MAX_IDLE_TIMEOUT_SECS,
             not_found_ref = cel_literal(&system::not_found_ref()),
@@ -2745,7 +2747,8 @@ mod tests {
             let end = all[start..].find("request.resource.resource == 'envoyextensionpolicies'").unwrap();
             &all[start..start + end]
         };
-        assert!(btp.contains("['targetRefs', 'rateLimit', 'responseOverride', 'compressor', 'timeout']"));
+        assert!(btp.contains("['targetRefs', 'rateLimit', 'responseOverride', 'compressor', 'timeout', 'loadBalancer']"));
+        assert!(btp.contains(&format!("object.spec.loadBalancer == {}", system::cel_literal(&system::by_visitor()))));
         assert!(btp.contains(&format!("object.spec.compressor == {}", system::cel_literal(&system::compressors()))));
         assert!(btp.contains("duration(object.spec.timeout.http.streamIdleTimeout) >= duration('60s')"));
         assert!(btp.contains("duration(object.spec.timeout.http.streamIdleTimeout) <= duration('86400s')"));

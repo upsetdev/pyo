@@ -993,7 +993,7 @@ async fn webhook(
     };
     let pusher = v["pusher"]["name"].as_str().unwrap_or("GitHub").to_owned();
     let n =
-        crate::git::deploy_push(&s, crate::git::Follow::Github(repo), branch, sha, &pusher).await?;
+        crate::git::deploy_push(&s, crate::git::Follow::Github(repo), branch, sha, &pusher, false).await?;
     Ok((
         StatusCode::OK,
         if n > 0 {
@@ -1041,6 +1041,7 @@ async fn poll_once(s: &AppState) {
                         &branch,
                         &sha,
                         "GitHub",
+                        true,
                     )
                     .await
                     {

@@ -931,6 +931,24 @@ export type ServiceTraffic = {
 export const fetchTraffic = (serviceId: string) =>
   request<ServiceTraffic>(`/api/v1/services/${encodeURIComponent(serviceId)}/traffic`);
 
+/** One version's numbers while traffic is split. Null while they aren't counted. */
+export type SplitVersion = {
+  requests: number | null;
+  errors: number | null;
+  errorRate: number | null;
+  p95: number | null;
+};
+export const fetchSplit = (serviceId: string) =>
+  request<{
+    split: {
+      countedFrom: number | null;
+      /** The new version fails clearly more often. */
+      worse: boolean;
+      current: SplitVersion;
+      new: SplitVersion;
+    } | null;
+  }>(`/api/v1/services/${encodeURIComponent(serviceId)}/split`);
+
 /** What this Pyo is: its version and the dashboard features turned on (a hosted build's billing). */
 export type Meta = {
   version: string;

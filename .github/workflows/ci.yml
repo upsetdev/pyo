@@ -206,7 +206,7 @@ jobs:
       - name: Imports and previews (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored platform_import::tests previews::tests
+        run: cargo test --locked -p pyo-api --lib -- --ignored platform_import::tests previews::tests splits::tests
       # Signing in and setting up: rate limits and lockouts, two-factor
       # codes, the CLI's sign-in, GitHub installations, the first install
       # and connect tokens, a hosted Pyo's bootstrap codes, and assistants'

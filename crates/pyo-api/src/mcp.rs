@@ -683,6 +683,7 @@ async fn run_endpoint(s: &AppState, user: &User, id: &str, args: &Value) -> Resu
         }
         "getServicePreview" => json_of(ops::service_preview(st(), me(), path_id()?).await),
         "getServiceTraffic" => json_of(crate::traffic::get(st(), me(), path_id()?).await),
+        "getSplit" => json_of(crate::splits::get(st(), me(), path_id()?).await),
         "listVolumeSnapshots" => json_of(crate::volumes::snapshots(st(), me(), path_id()?).await),
         "deleteVolumeSnapshot" => json_of(
             crate::volumes::delete_snapshot(

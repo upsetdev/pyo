@@ -22,6 +22,16 @@ A project with a `pyo.jsonc` file deploys to Pyo. The file names the service and
 
 The CLI has the same reads: `pyo status` and `pyo logs`.
 
+## Try a version on some visitors
+
+A service with a domain and no volumes can run a new version next to the current one.
+
+1. `start_split` with the service id and `percent`, the share of visitors who get it. For a Git service it builds the branch head, or `commit`. For an image it runs `reference`.
+2. `get_split` has its state, and requests, errors and p95 per version. `worse` is true when the new version fails clearly more often.
+3. `set_split` changes the share. `finish_split` gives the new version to everyone. `stop_split` goes back to the current one. Ask the user before `finish_split`.
+
+`deploy_service` is refused while traffic is split. These tools are found with `search_api` and run with `call_api`.
+
 ## Other operations
 
 Use the MCP tool `search_api` to find an operation, such as adding a domain or scaling a service. Run it with `call_api`.

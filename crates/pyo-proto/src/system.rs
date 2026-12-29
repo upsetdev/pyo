@@ -251,6 +251,18 @@ pub fn static_backend_spec() -> Value {
     )
 }
 
+/// During a traffic split: the version a request goes to, "current" or
+/// "new", for the service to read.
+pub const VERSION_HEADER: &str = "x-pyo-version";
+
+/// How a split's route policy picks a version: by a hash of the visitor's
+/// address, so a visitor stays on one. `tableSize` is Envoy Gateway's
+/// default, written out: the admission policy compares the object after the
+/// cluster filled its defaults in.
+pub fn by_visitor() -> Value {
+    json!({ "type": "ConsistentHash", "consistentHash": { "type": "SourceIP", "tableSize": 65537 } })
+}
+
 /// The header filter on a static site's route rules.
 pub fn static_filter(service_id: &str, deploy: &str) -> Value {
     json!({ "type": "RequestHeaderModifier", "requestHeaderModifier": { "set": [{ "name": STATIC_HEADER, "value": format!("{service_id}/{deploy}") }] } })
@@ -3554,6 +3566,8 @@ mod tests {
             http_gateway(),
             waf_backend(),
         ];
+        pinned.push(json!({ "apiVersion": "gateway.envoyproxy.io/v1alpha1", "kind": "BackendTrafficPolicy", "metadata": { "name": "ns-web-https-http" },
+            "spec": { "loadBalancer": by_visitor() } }));
         for https in [false, true] {
             pinned.extend(client_policy_variants(https).into_iter().map(|spec| json!({ "apiVersion": "gateway.envoyproxy.io/v1alpha1", "kind": "ClientTrafficPolicy", "spec": spec })));
         }

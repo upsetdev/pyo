@@ -214,6 +214,31 @@ pub fn route_objects(spec: &DeploySpec) -> Routes {
     // Each request may take the service's request timeout (Envoy's own
     // default is 15 seconds); a WebSocket isn't held to it.
     let timeouts = json!({ "request": system::request_timeout(spec.request_timeout) });
+    // A traffic split: a rule's requests go to both versions by weight.
+    let split_backends = |p: &str| -> Option<Value> {
+        let s = spec.split.as_ref()?;
+        split_port(s, p)?;
+        let version = |name: String, service_id: &str, site: Option<&pyo_proto::site::SiteSpec>, version: &str, weight: u8| {
+            // Each version's own filter: without one, Envoy Gateway puts
+            // both in one cluster and the weights don't count
+            // (envoyproxy/gateway#9775). It also tells the service which
+            // version the visitor got.
+            let mut set = vec![json!({ "name": system::VERSION_HEADER, "value": version })];
+            if let Some(site) = site {
+                set.push(json!({ "name": system::STATIC_HEADER, "value": format!("{service_id}/{}", site.deploy) }));
+            }
+            json!({
+                "group": "gateway.envoyproxy.io", "kind": "Backend", "name": name, "weight": weight,
+                "filters": [{ "type": "RequestHeaderModifier", "requestHeaderModifier": { "set": set } }],
+            })
+        };
+        // The current one first: the access log tells them apart by place
+        // (traffic/clean.rs).
+        Some(json!([
+            version(backend_name(p), &spec.service.service_id, spec.site.as_ref(), "current", 100 - s.percent.clamp(1, 99)),
+            version(new_backend_name(&base, p), &s.service.service_id, s.site.as_ref(), "new", s.percent.clamp(1, 99)),
+        ]))
+    };
     let web_rule = |p: &str| match &spec.site {
         Some(site) => {
             json!({ "backendRefs": [backend_ref(p)], "filters": [system::static_filter(&spec.service.service_id, &site.deploy)], "timeouts": timeouts })
@@ -316,6 +341,20 @@ pub fn route_objects(spec: &DeploySpec) -> Routes {
         .collect();
     for p in &ports {
         out.objects.push(backend(p));
+        if let Some(s) = &spec.split
+            && let Some(port) = split_port(s, p)
+        {
+            let new = match &s.site {
+                Some(_) => system::static_backend_spec(),
+                None => {
+                    json!({ "endpoints": [{ "fqdn": { "hostname": format!("{}.{}.svc.cluster.local", s.service.name, s.service.namespace), "port": port } }] })
+                }
+            };
+            out.objects.push(json!({
+                "apiVersion": "gateway.envoyproxy.io/v1alpha1", "kind": "Backend", "metadata": meta(&new_backend_name(&base, p)),
+                "spec": new,
+            }));
+        }
     }
     // A domain that only redirects has no port: it still gets its
     // listener and certificate, and its redirects (below).
@@ -576,7 +615,12 @@ pub fn route_objects(spec: &DeploySpec) -> Routes {
         // The cluster's compression (HTTPS only: the shared :80's filters
         // are every service's) and idle timeout. Routes only: the anchor
         // keeps the compressor filters on every HTTPS chain.
-        let policy = system::with_route_settings(policy, spec.compression && !plain, spec.idle_timeout);
+        let mut policy = system::with_route_settings(policy, spec.compression && !plain, spec.idle_timeout);
+        // A split picks a visitor's version by their address, not at random
+        // for each request.
+        if spec.split.is_some() {
+            policy["loadBalancer"] = system::by_visitor();
+        }
         out.objects.push(json!({ "apiVersion": "gateway.envoyproxy.io/v1alpha1", "kind": "BackendTrafficPolicy", "metadata": meta(family), "spec": policy }));
     }
     // The HTTPS Gateway's anchor: a route that always compresses (and
@@ -702,7 +746,180 @@ pub fn route_objects(spec: &DeploySpec) -> Routes {
             }));
         }
     }
+    if spec.split.is_some() {
+        // Both versions are a rule of their own, after the service's.
+        // Envoy drops a rule's cluster a moment before it takes the routes
+        // that don't use it any more, and a request in between fails. So
+        // the service's own rule stays while the split runs, for no one
+        // (`kept`). `begin_split` and `end_split` do the rest.
+        for o in out.objects.iter_mut().filter(|o| o["kind"] == "HTTPRoute") {
+            let Some(rules) = o["spec"]["rules"].as_array_mut() else {
+                continue;
+            };
+            for i in 0..rules.len() {
+                let Some(both) = ports
+                    .iter()
+                    .find(|p| rules[i]["backendRefs"][0]["name"] == backend_name(p))
+                    .and_then(|p| split_backends(p))
+                else {
+                    continue;
+                };
+                rules.push(split_rule(rules[i].clone(), both));
+                rules[i] = kept(rules[i].take());
+            }
+        }
+    }
     out
+}
+
+/// The new version's port behind a domain's port, by name. None: it hasn't
+/// got one, so that port isn't split.
+fn split_port(s: &pyo_proto::SplitSpec, name: &str) -> Option<i32> {
+    s.ports.iter().find(|p| p.name == name).map(|p| p.container_port)
+}
+
+/// Asks for a rule that's only kept for its cluster ([`kept`]). A visitor
+/// who sends it gets one of the service's two versions, as anyone does.
+const KEPT_HEADER: &str = "x-pyo-kept";
+
+/// A rule no visitor's request matches, so its cluster stays while the
+/// routes change.
+fn kept(mut rule: Value) -> Value {
+    if !rule["matches"].as_array().is_some_and(|m| !m.is_empty()) {
+        rule["matches"] = json!([{ "path": { "type": "PathPrefix", "value": "/" } }]);
+    }
+    for m in rule["matches"].as_array_mut().into_iter().flatten() {
+        let header = json!({ "type": "Exact", "name": KEPT_HEADER, "value": "1" });
+        match m.get_mut("headers").and_then(Value::as_array_mut) {
+            Some(hs) if hs.contains(&header) => {}
+            Some(hs) => hs.push(header),
+            None => m["headers"] = json!([header]),
+        }
+    }
+    rule
+}
+
+/// A service's rule with both versions behind it. Which site's files it
+/// gets is each version's own (`both`), so the rule doesn't say.
+fn split_rule(mut rule: Value, both: Value) -> Value {
+    rule["backendRefs"] = both;
+    // (`get_mut`, as `[..]` would add what isn't there as null.)
+    if let Some(filters) = rule.get_mut("filters").and_then(Value::as_array_mut) {
+        for f in filters.iter_mut() {
+            if let Some(set) = f.pointer_mut("/requestHeaderModifier/set").and_then(Value::as_array_mut) {
+                set.retain(|h| h["name"] != system::STATIC_HEADER);
+            }
+        }
+        filters.retain(|f| {
+            f["type"] != "RequestHeaderModifier"
+                || f["requestHeaderModifier"].as_object().is_some_and(|m| {
+                    m.values().any(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+                })
+        });
+        if filters.is_empty() {
+            rule.as_object_mut().map(|r| r.remove("filters"));
+        }
+    }
+    rule
+}
+
+/// A route's rule with both versions behind it, if it has one.
+fn split_rules(spec: &Value) -> Vec<Value> {
+    spec["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["backendRefs"].as_array().is_some_and(|b| b.len() == 2))
+        .cloned()
+        .collect()
+}
+
+/// Before a split's routes: the new version is there for no one
+/// ([`kept`]), so Envoy knows its address by the time a visitor is sent to
+/// it. The policy that keeps a visitor on one version goes first: when it's
+/// refused, everyone stays on the service.
+async fn begin_split(client: &Client, spec: &DeploySpec, objects: &[Value]) -> anyhow::Result<()> {
+    let api = api_of(client, "HTTPRoute");
+    let live = api
+        .list(&ListParams::default().labels(&format!("{SERVICE_LABEL}={}", spec.service.service_id)))
+        .await?;
+    let mut plain = spec.clone();
+    plain.split = None;
+    let mut steps: Vec<Value> = vec![];
+    for mut before in route_objects(&plain).objects.into_iter().filter(|o| o["kind"] == "HTTPRoute") {
+        let name = before["metadata"]["name"].as_str().unwrap_or("").to_owned();
+        let split: Vec<Value> = objects
+            .iter()
+            .filter(|o| o["kind"] == "HTTPRoute" && o["metadata"]["name"] == name.as_str())
+            .flat_map(|o| split_rules(&o["spec"]))
+            .map(kept)
+            .collect();
+        // Not there yet: no one uses it. Split already: only its share
+        // changes.
+        let unsplit = live.items.iter().any(|o| o.name_any() == name && split_rules(&o.data["spec"]).is_empty());
+        if split.is_empty() || !unsplit {
+            continue;
+        }
+        if let Some(rules) = before["spec"]["rules"].as_array_mut() {
+            rules.extend(split);
+        }
+        steps.push(before);
+    }
+    if steps.is_empty() {
+        return Ok(());
+    }
+    let of = |kind: &'static str| objects.iter().filter(move |o| o["kind"] == kind);
+    for o in of("BackendTrafficPolicy").filter(|o| !is_anchor(o)).chain(of("Backend")).chain(&steps) {
+        let (kind, name) = (o["kind"].as_str().unwrap_or(""), o["metadata"]["name"].as_str().unwrap_or(""));
+        api_of(client, kind)
+            .patch(name, &pp(), &Patch::Apply(o))
+            .await
+            .map_err(|e| anyhow::anyhow!("{kind} {name}: {e}"))?;
+    }
+    tokio::time::sleep(ROUTES_SETTLE).await;
+    Ok(())
+}
+
+/// Before a split's rules go: everyone is on the service's own rule again,
+/// and the split's stays a moment for no one ([`kept`]). Nothing to do for
+/// routes without one.
+async fn end_split(client: &Client, spec: &DeploySpec, objects: &[Value]) {
+    let api = api_of(client, "HTTPRoute");
+    let Ok(live) = api
+        .list(&ListParams::default().labels(&format!("{SERVICE_LABEL}={}", spec.service.service_id)))
+        .await
+    else {
+        return;
+    };
+    let mut changed = false;
+    for o in live.items {
+        let name = o.name_any();
+        let split: Vec<Value> = split_rules(&o.data["spec"]).into_iter().map(kept).collect();
+        let new = objects
+            .iter()
+            .find(|n| n["kind"] == "HTTPRoute" && n["metadata"]["name"] == name.as_str());
+        let (false, Some(new)) = (split.is_empty(), new) else {
+            continue;
+        };
+        let mut new = new.clone();
+        if let Some(rules) = new["spec"]["rules"].as_array_mut() {
+            rules.extend(split);
+        }
+        match api.patch(&name, &pp(), &Patch::Apply(&new)).await {
+            Ok(_) => changed = true,
+            // The routes are written again right after, and say what's wrong.
+            Err(e) => tracing::warn!(error = %e, name = %name, "couldn't end the split in two steps"),
+        }
+    }
+    if changed {
+        tokio::time::sleep(ROUTES_SETTLE).await;
+    }
+}
+
+/// The Backend of a split's new version. No port name has a dot, so it's
+/// never another port's Backend.
+fn new_backend_name(base: &str, port: &str) -> String {
+    format!("{base}-{port}.new")
 }
 
 /// What a route's BackendTrafficPolicy and WAF policy are named after: its
@@ -775,6 +992,11 @@ fn older_form(o: &Value) -> Option<Vec<Value>> {
             // The Gateway section's route settings, which it doesn't know.
             spec.remove("compressor");
             spec.remove("timeout");
+            // Without it a split's visitors would change version from one
+            // request to the next: refused instead.
+            if spec.contains_key("loadBalancer") {
+                return None;
+            }
             Some(o["spec"].get("responseOverride").into_iter().map(|_| o.clone()).collect())
         }
         _ => None,
@@ -808,7 +1030,7 @@ fn is_anchor(o: &Value) -> bool {
 
 /// Which of Pyo Gateway's rules this agent writes
 /// ([`pyo_proto::Capabilities::gateway_rules`]).
-pub const RULES: u8 = 2;
+pub const RULES: u8 = 3;
 
 /// A domain's routes go with the others of its port, unless it has rules
 /// of its own (header rules, a path, another entry's listener): then in a
@@ -1167,6 +1389,10 @@ pub async fn apply_with(
         });
         secrets.patch(secret, &pp(), &Patch::Apply(&obj)).await?;
     }
+    match spec.split {
+        Some(_) => begin_split(client, spec, &r.objects).await?,
+        None => end_split(client, spec, &r.objects).await,
+    }
     let mut wanted: BTreeMap<(String, String), ()> = BTreeMap::new();
     for o in &r.objects {
         let kind = o["kind"].as_str().unwrap_or("").to_owned();
@@ -1297,7 +1523,7 @@ pub struct RouteState(std::sync::Arc<RouteStateInner>);
 
 /// A service's newest routes revision, with its domains, request timeout,
 /// compression and idle timeout.
-type Newest = (i64, Vec<DomainSpec>, Option<u32>, bool, Option<u32>);
+type Newest = (i64, Vec<DomainSpec>, Option<u32>, bool, Option<u32>, Option<pyo_proto::SplitSpec>);
 
 #[derive(Default)]
 pub struct RouteStateInner {
@@ -1322,11 +1548,12 @@ impl RouteState {
     pub fn settle(&self, spec: &mut DeploySpec) {
         let mut newest = self.0.newest.lock().unwrap_or_else(|e| e.into_inner());
         match newest.get(&spec.service.service_id) {
-            Some((revision, domains, timeout, compression, idle)) if *revision > spec.routes_revision => {
+            Some((revision, domains, timeout, compression, idle, split)) if *revision > spec.routes_revision => {
                 spec.domains = domains.clone();
                 spec.request_timeout = *timeout;
                 spec.compression = *compression;
                 spec.idle_timeout = *idle;
+                spec.split = split.clone();
                 spec.routes_revision = *revision;
             }
             _ => {
@@ -1338,6 +1565,7 @@ impl RouteState {
                         spec.request_timeout,
                         spec.compression,
                         spec.idle_timeout,
+                        spec.split.clone(),
                     ),
                 );
             }
@@ -1352,7 +1580,7 @@ pub fn target_spec(t: &pyo_proto::FirewallTarget, waf: bool) -> anyhow::Result<D
     Ok(serde_json::from_value(json!({
         "deploymentId": "", "service": t.service, "projectId": t.project_id, "image": "", "replicas": 0, "env": [],
         "ports": t.ports, "domains": t.domains, "routesRevision": t.routes_revision, "requestTimeout": t.request_timeout,
-        "compression": t.compression, "idleTimeout": t.idle_timeout,
+        "compression": t.compression, "idleTimeout": t.idle_timeout, "split": t.split,
         "resources": { "cpuRequest": 0, "cpuLimit": 0, "memoryRequest": 0, "memoryLimit": 0 },
         "healthCheck": { "type": "none", "path": "", "port": 0, "command": "", "initialDelaySeconds": 0, "periodSeconds": 0 },
         "volumes": [], "timeoutSeconds": 0, "networkIsolation": t.network_isolation, "firewall": t.firewall,
@@ -3950,6 +4178,120 @@ mod tests {
         );
     }
 
+    /// Both versions by weight, each with its own filter (without one Envoy
+    /// Gateway ignores the weights), a visitor's version picked by their
+    /// address, and everything else about the routes as it was.
+    #[test]
+    fn a_split_sends_a_share_to_the_new_version() {
+        let mut s = spec(vec![
+            domain("shop.example.com", "http", "letsencrypt", true),
+            domain("plain.example.com", "http", "", false),
+        ]);
+        let before = route_objects(&s);
+        s.split = serde_json::from_value(json!({
+            "service": { "serviceId": "svc_new", "name": "web-new", "namespace": "shop", "workloadKind": "Deployment" },
+            "percent": 10, "ports": [{ "name": "http", "containerPort": 9090, "protocol": "HTTP", "exposure": "internal", "publicPort": null }],
+        }))
+        .unwrap();
+        let r = route_objects(&s);
+        let new = find(&r, "Backend", "shop-web-http.new");
+        assert_eq!(new["spec"]["endpoints"][0]["fqdn"], json!({ "hostname": "web-new.shop.svc.cluster.local", "port": 9090 }));
+        for route in ["shop-web-https-http", "shop-web-http-http"] {
+            let rules = &find(&r, "HTTPRoute", route)["spec"]["rules"];
+            // The service's own rule stays, for no one.
+            assert_eq!(rules[0]["backendRefs"], find(&before, "HTTPRoute", route)["spec"]["rules"][0]["backendRefs"]);
+            assert_eq!(rules[0]["matches"][0]["headers"][0]["name"], KEPT_HEADER);
+            assert_eq!(rules.as_array().unwrap().len(), 2);
+            assert!(!rules.to_string().contains("null"), "the API server refuses nulls: {rules}");
+            let rule = &rules[1];
+            assert_eq!(rule["matches"], find(&before, "HTTPRoute", route)["spec"]["rules"][0]["matches"]);
+            let refs = rule["backendRefs"].as_array().unwrap();
+            let seen: Vec<_> = refs
+                .iter()
+                .map(|b| (b["name"].as_str().unwrap(), b["weight"].as_i64().unwrap(), b["filters"][0]["requestHeaderModifier"]["set"][0]["value"].as_str().unwrap()))
+                .collect();
+            // The current one first: the traffic store tells them apart by it.
+            assert_eq!(seen, [("shop-web-http", 90, "current"), ("shop-web-http.new", 10, "new")], "{route}");
+            assert_eq!(find(&r, "BackendTrafficPolicy", route)["spec"]["loadBalancer"], system::by_visitor());
+        }
+        // The share alone changes the weights alone.
+        s.split.as_mut().unwrap().percent = 75;
+        let more = route_objects(&s);
+        assert_eq!(find(&more, "HTTPRoute", "shop-web-https-http")["spec"]["rules"][1]["backendRefs"][1]["weight"], 75);
+        assert_eq!(find(&more, "BackendTrafficPolicy", "shop-web-https-http"), find(&r, "BackendTrafficPolicy", "shop-web-https-http"));
+        // An install that refuses the policy: not written without it.
+        assert!(older_form(find(&r, "BackendTrafficPolicy", "shop-web-https-http")).is_none());
+        // A static site's files, per version.
+        s.split.as_mut().unwrap().site = Some(pyo_proto::site::SiteSpec { deploy: "dpl_9".into(), index_fallback: false });
+        let site = route_objects(&s);
+        assert_eq!(find(&site, "Backend", "shop-web-http.new")["spec"], system::static_backend_spec());
+        assert_eq!(
+            find(&site, "HTTPRoute", "shop-web-https-http")["spec"]["rules"][1]["backendRefs"][1]["filters"][0]["requestHeaderModifier"]["set"][1]["value"],
+            "svc_new/dpl_9"
+        );
+        // A port the new version hasn't got isn't split, and an ended split
+        // leaves nothing behind.
+        s.split.as_mut().unwrap().ports.clear();
+        assert_eq!(find(&route_objects(&s), "HTTPRoute", "shop-web-https-http"), find(&before, "HTTPRoute", "shop-web-https-http"));
+        s.split = None;
+        assert_eq!(route_objects(&s).objects, before.objects);
+    }
+
+    /// Which site's files a request gets is each version's to say, next to
+    /// the domain's own header rules.
+    #[test]
+    fn a_split_static_sites_rule_leaves_the_files_to_each_version() {
+        let own = json!({ "name": "x-a", "value": "b" });
+        let mut rule = json!({ "backendRefs": [], "filters": [system::static_filter("svc_web", "dpl_1")] });
+        assert_eq!(split_rule(rule.clone(), json!([])), json!({ "backendRefs": [] }));
+        let rewrite = json!({ "type": "URLRewrite", "urlRewrite": {} });
+        assert_eq!(split_rule(json!({ "filters": [rewrite] }), json!([]))["filters"], json!([rewrite]));
+        rule["filters"][0]["requestHeaderModifier"]["set"].as_array_mut().unwrap().push(own.clone());
+        assert_eq!(split_rule(rule, json!([]))["filters"][0]["requestHeaderModifier"]["set"], json!([own]));
+    }
+
+    /// A split's rule comes for no one first and goes for no one last.
+    #[tokio::test]
+    async fn a_splits_rule_is_there_before_and_after_anyone_uses_it() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let mut s = spec(vec![domain("plain.example.com", "http", "", false)]);
+        s.split = serde_json::from_value(json!({
+            "service": { "serviceId": "svc_new", "name": "web-new", "namespace": "shop", "workloadKind": "Deployment" },
+            "percent": 10, "ports": [{ "name": "http", "containerPort": 9090, "protocol": "HTTP", "exposure": "internal", "publicPort": null }],
+        }))
+        .unwrap();
+        let path = route_path("shop-web-http-http");
+        let both = route_objects(&s);
+        let split = s.split.take();
+        let r = route_objects(&s);
+        let plain = find(&r, "HTTPRoute", "shop-web-http-http");
+        kube.put(&path, plain.clone());
+        s.split = split;
+        begin_split(&client, &s, &both.objects).await.unwrap();
+        let before = kube.get(&path).unwrap();
+        assert_eq!(before["spec"]["rules"][0], plain["spec"]["rules"][0], "everyone gets the service");
+        assert_eq!(before["spec"]["rules"][1]["matches"][0]["headers"][0]["name"], KEPT_HEADER);
+        let there = |plural: &str, name: &str| kube.get(&format!("apis/gateway.envoyproxy.io/v1alpha1/namespaces/{GATEWAY_NS}/{plural}/{name}"));
+        assert_eq!(there("backendtrafficpolicies", "shop-web-http-http").unwrap()["spec"]["loadBalancer"], system::by_visitor());
+        assert!(there("backends", "shop-web-http.new").is_some());
+        kube.put(&path, find(&both, "HTTPRoute", "shop-web-http-http").clone());
+        // Split already: its routes aren't taken back for another share.
+        begin_split(&client, &s, &both.objects).await.unwrap();
+        assert!(kube.get(&path).unwrap()["spec"]["rules"][1]["matches"][0]["headers"].is_null());
+        s.split = None;
+        end_split(&client, &s, &r.objects).await;
+        let between = kube.get(&path).unwrap();
+        assert_eq!(between["spec"]["rules"][0], plain["spec"]["rules"][0], "everyone gets the service");
+        assert_eq!(between["spec"]["rules"][1]["backendRefs"].as_array().unwrap().len(), 2);
+        assert_eq!(between["spec"]["rules"][1]["matches"][0]["headers"][0]["name"], KEPT_HEADER);
+        // Again: nothing is added twice.
+        end_split(&client, &s, &r.objects).await;
+        assert_eq!(kube.get(&path).unwrap()["spec"]["rules"][1]["matches"][0]["headers"].as_array().unwrap().len(), 1);
+        let pyo = PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        apply(&client, &pyo, &s).await.expect("the routes");
+        assert_eq!(kube.get(&path).unwrap()["spec"]["rules"], plain["spec"]["rules"]);
+    }
+
     #[test]
     fn no_domains_no_routes() {
         assert!(route_objects(&spec(vec![])).objects.is_empty());
@@ -5871,6 +6213,18 @@ mod tests {
             .await
             .unwrap();
 
+        // A traffic split's routes and Backends.
+        let mut two = s.clone();
+        two.split = serde_json::from_value(json!({
+            "service": { "serviceId": "svc_new", "name": "web-new", "namespace": "shop", "workloadKind": "Deployment" },
+            "percent": 10, "ports": two.ports,
+        }))
+        .unwrap();
+        for o in route_objects(&two).objects.into_iter().filter(|o| matches!(o["kind"].as_str(), Some("HTTPRoute" | "Backend" | "BackendTrafficPolicy"))) {
+            let what = o["metadata"]["name"].clone();
+            apply(o).await.unwrap_or_else(|e| panic!("a traffic split's {what}: {e}"));
+        }
+
         // Rate limits: the service's, but nothing else in them.
         // Its plain HTTP route has no message: as an HTTPS route has it.
         let mut btp = find(&r, "BackendTrafficPolicy", "shop-web-http-http").clone();
@@ -5893,6 +6247,14 @@ mod tests {
         let mut theirs = split.clone();
         theirs["spec"]["targetRefs"][1]["name"] = json!("shop-web-http-http-other");
         assert!(apply(theirs).await.is_err(), "another route");
+        // A traffic split's visitors by their address, and no other way.
+        let mut by_visitor = btp.clone();
+        by_visitor["spec"]["loadBalancer"] = system::by_visitor();
+        apply(by_visitor.clone())
+            .await
+            .unwrap_or_else(|e| panic!("a traffic split: {e}"));
+        by_visitor["spec"]["loadBalancer"] = json!({ "type": "Random" });
+        assert!(apply(by_visitor).await.is_err(), "another load balancer");
         // The idle rate limit, exactly: no other count for every client.
         let mut idle = btp.clone();
         idle["spec"]["rateLimit"] = pyo_proto::firewall::idle_rate_limit();
@@ -6506,6 +6868,7 @@ mod tests {
                 request_timeout: None,
                 compression: false,
                 idle_timeout: None,
+                split: None,
                 network_isolation: false,
                 firewall: Default::default(),
                 waf: None,

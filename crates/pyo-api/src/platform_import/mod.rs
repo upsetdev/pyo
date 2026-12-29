@@ -2186,6 +2186,7 @@ async fn first_deploy(s: &AppState, user: &User, service_id: &str) -> ApiResult<
             actor: &user.name,
             rollback_of: None,
             retry_of: None,
+            promote: None,
             commit: None,
             upload: None,
             reference: None,

@@ -502,6 +502,7 @@ pub fn build_spec(
         request_timeout: crate::routes::request_timeout(spec),
         compression: false,
         idle_timeout: None,
+        split: None,
         resources: Resources {
             cpu_request: int_at(r, &["cpuRequest"], 100),
             cpu_limit: int_at(r, &["cpuLimit"], 500),
@@ -562,6 +563,9 @@ pub struct DeployRequest<'a> {
     pub actor: &'a str,
     pub rollback_of: Option<&'a str>,
     pub retry_of: Option<&'a str>,
+    /// Run exactly what this deployment of the service's split runs
+    /// (splits.rs `finish`), with the service's own settings.
+    pub promote: Option<&'a str>,
     /// Build this commit instead of the source's pin or branch head (a push).
     pub commit: Option<&'a str>,
     /// Build this uploaded folder (source_uploads.rs) instead of the
@@ -746,6 +750,9 @@ pub async fn create(
         row.ok_or_else(|| ApiError::not_found("Service"))?;
     crate::check_deploy(tx, &team_id).await?;
     crate::volumes::not_restoring(tx, req.service_id).await?;
+    if req.promote.is_none() {
+        crate::splits::none_running(tx, req.service_id, crate::splits::DEPLOY_REFUSED).await?;
+    }
     // Values are sealed at rest (vault.rs); the deploy needs them in the clear.
     crate::vault::get().open_env(&mut spec).await?;
 
@@ -813,6 +820,30 @@ pub async fn create(
             .await?;
     }
 
+    // What the split's new version runs. An image service keeps its tag.
+    let promoted: Option<(Value, Value)> = match req.promote {
+        Some(id) => {
+            let p: (Value, Value) =
+                sqlx::query_as("SELECT spec, data FROM pyo.deployments WHERE id = $1 AND team_id = $2")
+                    .bind(id)
+                    .bind(&team_id)
+                    .fetch_optional(&mut **tx)
+                    .await?
+                    .ok_or_else(|| ApiError::not_found("Deployment"))?;
+            let tag = str_at(&p.1, &["source", "reference"]).trim();
+            if service_kind == "image" && tag != str_at(&spec, &["source", "reference"]).trim() {
+                spec["source"]["reference"] = json!(tag);
+                sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{source,reference}', to_jsonb($2::text)) WHERE id = $1")
+                    .bind(req.service_id)
+                    .bind(tag)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+            Some(p)
+        }
+        None => None,
+    };
+
     // Rollbacks and retries reuse the exact spec of an earlier deployment.
     let earlier = req.rollback_of.or(req.retry_of);
     let (mut deploy_spec, source) = if let Some(prev_id) = earlier {
@@ -878,6 +909,21 @@ pub async fn create(
         // `${{postgres.DATABASE_URL}}` and the like, from the project's services.
         crate::refs::resolve(tx, &project_id, &namespace, &mut built.env).await?;
         match &upload {
+            _ if promoted.is_some() => {
+                let (from, data) = promoted.as_ref().unwrap_or(&(Value::Null, Value::Null)).clone();
+                let mut source = spec["source"].clone();
+                source["commit"] = data["source"]["commit"].clone();
+                // A static site's files are each service's own, so it's
+                // built again from the same commit.
+                if from["site"].is_null() {
+                    built.image = data["pinnedImage"]
+                        .as_str()
+                        .or(from["image"].as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                }
+                (built, source)
+            }
             Some(u) => (built, upload_source(&spec["source"], u)),
             // A service from a folder deployed again without one: the image
             // built last, with the settings it has now.
@@ -1043,7 +1089,7 @@ pub async fn create(
     let mut resolved_here = false;
     // Why the tag couldn't be looked up here, when the servers pull it fresh.
     let mut unresolved: Option<String> = None;
-    if service_kind == "image" && req.rollback_of.is_none() {
+    if service_kind == "image" && req.rollback_of.is_none() && req.promote.is_none() {
         match tag_at(&deploy_spec.image, in_this_cluster) {
             Some(TagAt::Here { repository, tag }) => {
                 let digest = crate::registry::tag_digest(
@@ -1148,6 +1194,10 @@ pub async fn create(
             r => r.chars().take(19).collect(),
         }
     };
+    let revision_label = match &promoted {
+        Some((_, data)) => str_at(data, &["revisionLabel"]).to_owned(),
+        None => revision_label,
+    };
     let stages: &[&str] = if needs_build { &GIT_STAGES } else { &STAGES };
     let mut data = json!({
         "source": source,
@@ -1215,7 +1265,7 @@ pub async fn create(
         let job = build_job(
             &job_id,
             req.deployment_id,
-            req.service_id,
+            &crate::splits::image_owner(tx, req.service_id).await?,
             &source,
             crate::sites::serves_static(&spec),
             upload.map(|u| u.job).or(retried_upload),
@@ -1712,6 +1762,7 @@ pub async fn apply_progress(
     }
 
     let finished = is_final(&p.status);
+    let mut wake: Vec<String> = vec![];
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE pyo.deployments SET status = $2, data = $3{} WHERE id = $1",
         if finished {
@@ -1746,6 +1797,8 @@ pub async fn apply_progress(
             )
             .await?;
         }
+        crate::splits::deployment_settled(&mut tx, &service_id, deployment_id, &p.status, &mut wake)
+            .await?;
         if crate::git::reports_status(&data["source"]) {
             let msg = data["failure"]["message"].as_str().unwrap_or("");
             let (gh, text) = match p.status.as_str() {
@@ -1769,6 +1822,9 @@ pub async fn apply_progress(
         }
     }
     tx.commit().await?;
+    for c in wake {
+        state.wake(&c).await;
+    }
     Ok(())
 }
 
@@ -2350,7 +2406,8 @@ pub async fn finish_build(
     }
     match (&r.digest, r.ok) {
         (Some(digest), true) => {
-            let image = format!("{}/pyo/services/{service_id}@{digest}", registry().pull);
+            let owner = crate::splits::image_owner(&mut tx, &service_id).await?;
+            let image = format!("{}/pyo/services/{owner}@{digest}", registry().pull);
             // First deploy of a service whose single port is still the wizard's
             // guess: use the port the Dockerfile EXPOSEs instead.
             if let Some(&port) = r.exposed_ports.first() {
