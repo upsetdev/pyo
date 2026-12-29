@@ -27,13 +27,22 @@ KERNEL_SHA256=e47276bbbc8aa191c5421ff2f6e0da87e25073042bc242e4afb1e53ab4ddcd80
 CONFIG_X86_64_SHA256=153ca1b40f3312bfb40b7587b471ea548a915f98f480f0d0892a1537957a2147
 CONFIG_AARCH64_SHA256=5c73202d00b5591ad987d9f808208a318e317fd32dbc17de613c5a93fabe2939
 CI_CONFIG_SHA256=6ce47107d9fb695a873ffc4733a1d8e1b4941c4f272e20dac4bf163dfb77f47e
-# What k3s needs on top, for sandboxes in machine mode:
-# kube-proxy's comment and multiport matches, and IP sets for its network
-# policy controller. Firecracker's config leaves them out, so they're
-# turned on here.
-K3S="NETFILTER_XT_MATCH_COMMENT NETFILTER_XT_MATCH_MULTIPORT IP_SET
-  IP_SET_HASH_IP IP_SET_HASH_NET IP_SET_HASH_IPPORT IP_SET_HASH_IPPORTNET
-  IP_SET_HASH_NETPORT NETFILTER_XT_SET"
+# What k3s needs on top, for sandboxes in machine mode. Firecracker's config
+# leaves them out, so they're turned on here:
+# - kube-proxy: the comment, multiport, statistic (a Service with two pods)
+#   and recent (session affinity) matches, and conntrack over netlink, to
+#   drop UDP flows to a pod that's gone.
+# - its network policy controller: IP sets, limit, NFLOG and physdev.
+#   iptables-nft turns limit and NFLOG into nftables' own limit and log.
+# - both: nftables for IPv6, which ip6tables-nft can't do without.
+# Each loads its rules in one go, so one missing match fails them all.
+K3S="NETFILTER_XT_MATCH_COMMENT NETFILTER_XT_MATCH_MULTIPORT
+  NETFILTER_XT_MATCH_STATISTIC NETFILTER_XT_MATCH_RECENT NF_CT_NETLINK
+  IP_SET IP_SET_HASH_IP IP_SET_HASH_NET IP_SET_HASH_IPPORT
+  IP_SET_HASH_IPPORTNET IP_SET_HASH_NETPORT NETFILTER_XT_SET
+  NETFILTER_XT_MATCH_LIMIT NETFILTER_XT_TARGET_NFLOG
+  NETFILTER_XT_MATCH_PHYSDEV NFT_LIMIT NFT_LOG
+  NF_TABLES_IPV6"
 # What sandboxes rely on, built in (there are no modules): vsock for
 # pyo-envd, virtio disks and network, ext4 and overlay for the root, and
 # what Docker inside a sandbox needs.
