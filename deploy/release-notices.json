@@ -1,10 +1,11 @@
 {
-  "version": "0.57.0",
+  "version": "0.58.0",
   "minFrom": null,
   "manualOnly": true,
   "beforeYouUpdate": [
-    "On each sandbox server, run sudo pyo-server update --version 0.57.0 to fix resizing after a server update. Running sandboxes stay up.",
-    "On clusters that don't update their agent's roles by themselves, run the connect command under Refresh this cluster once. Their databases restart once when it runs. Other clusters need nothing.",
-    "Pyo Gateway restarts once on each server. Open WebSockets reconnect."
+    "The WAF restarts once on each server, for a security fix in its Go modules.",
+    "KV databases with a placement restart their Sentinels and pyo-kv once, one at a time, to move them onto the placement's servers. Clients may have to reconnect once.",
+    "On clusters that don't update their agent's roles by themselves, run the connect command under Refresh this cluster once. Traffic splitting needs it. Their databases restart once when it runs. Other clusters need nothing.",
+    "On each sandbox server, run sudo pyo-server update --version 0.58.0 for a kernel where k3s network policies work. New sandboxes get it. Running sandboxes stay up."
   ]
 }
