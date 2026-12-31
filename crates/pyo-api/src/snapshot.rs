@@ -222,6 +222,8 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
     // Clusters whose databases restart once their install is this Pyo's
     // (the cluster settings say so by the refresh command).
     let databases_restart = crate::bundles::databases_restart(&mut *db, &ids).await?;
+    // Each cluster's capabilities as kept, for the outbound servers below.
+    let mut outbound: std::collections::HashMap<String, Value> = Default::default();
     for c in &mut clusters {
         if c["id"]
             .as_str()
@@ -243,7 +245,8 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
                 .flatten()
                 .filter_map(|s| s.as_str().map(str::to_owned)),
         );
-        c["capabilities"] = capabilities(&c["capabilities"]);
+        outbound.insert(c["id"].as_str().unwrap_or("").to_owned(), c["capabilities"].take());
+        c["capabilities"] = capabilities(&outbound[c["id"].as_str().unwrap_or("")]);
     }
 
     let servers = values(
@@ -258,6 +261,12 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
         &team_ids,
     )
     .await?;
+    // Whether a service there can have an outbound server.
+    for c in &mut clusters {
+        let mine = servers.iter().filter(|n| n["clusterId"] == c["id"] && n["removal"].is_null()).count();
+        let stored = &outbound[c["id"].as_str().unwrap_or("")];
+        c["capabilities"]["outbound"] = crate::outbound_server::capability(stored, mine);
+    }
     // Its Cloudflare Tunnel, if it has one.
     crate::cloudflare::tunnel_loop::attach(&mut *db, &team_ids, &mut clusters).await?;
     // Its traffic paths, as the Traffic card's switches show them.
@@ -392,6 +401,12 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
             let dd = c["tunnel"]["defaultDomain"].as_str().map(str::to_owned);
             crate::traffic_paths::mark(&mut a["domains"], paths, dd.as_deref());
         }
+    }
+    // The server each one's outbound traffic leaves from, and how it goes.
+    for a in &mut services {
+        let stored = a["clusterId"].as_str().and_then(|c| outbound.get(c)).unwrap_or(&Value::Null);
+        a["outboundState"] = crate::outbound_server::shown_state(a, a["id"].as_str().unwrap_or(""), stored);
+        a["outbound"] = json!(crate::outbound_server::of(a));
     }
     // A service with its WAF on: where it stands ("installing" while the
     // engine starts on its cluster, "ready", "failed" with a message).

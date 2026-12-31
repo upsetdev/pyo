@@ -374,6 +374,9 @@ async fn heartbeat(
         "agentScope": hb.scope,
         // Whether its install is this Pyo's (install.rs).
         "agentInstall": agent_install,
+        // Whether its network can take a service out through another server
+        // (outbound_server.rs).
+        "outboundNetwork": caps.outbound,
         // Each server's Tailscale (tailscale.rs).
         "tailnet": hb.tailnet,
     });
@@ -382,8 +385,8 @@ async fn heartbeat(
         w.message = w.message.as_deref().map(said);
     }
     let workloads = serde_json::to_value(&workloads).map_err(anyhow::Error::from)?;
-    let (was, routes_were): (String, Option<String>) = sqlx::query_as(
-        "SELECT status, capabilities->>'routesVersion' FROM pyo.clusters WHERE id = $1 FOR UPDATE",
+    let (was, routes_were, caps_were): (String, Option<String>, Value) = sqlx::query_as(
+        "SELECT status, capabilities->>'routesVersion', coalesce(capabilities, '{}') FROM pyo.clusters WHERE id = $1 FOR UPDATE",
     )
     .bind(&cluster.id)
     .fetch_one(&mut *tx)
@@ -437,6 +440,8 @@ async fn heartbeat(
     crate::bundles::sync_databases(&mut tx, &cluster.id, false).await?;
     // Pyo Storage too, where it's installed (storage.rs).
     crate::storage::heartbeat(&mut tx, &cluster.id).await?;
+    // And the outbound servers' pods, with what they say.
+    crate::outbound_server::heartbeat(&mut tx, &cluster.team_id, &cluster.id, &caps_were, hb.outbound.as_ref()).await?;
     // The WAF's engine and Pyo Static too (where the cluster uses them),
     // once the install that pins their images is current again.
     let became_current =
@@ -788,7 +793,9 @@ async fn heartbeat(
         .bind(&cluster.id)
         .fetch_one(&s.db)
         .await?;
-    let reply = json!({ "ok": true, "clusterId": cluster.id, "serverLocations": server_locations, "serverTags": server_tags, "gpuPolicies": gpu_policies, "publicTraffic": public_traffic, "freeDomainAddress": free_domain_address, "projectTeams": project_teams, "observability": observability, "tailnet": tailnet, "publicDashboard": public_dashboard, "tunnel": tunnel, "publicPorts": public_ports, "tailnetWeb": tailnet_web });
+    // The services with an outbound server, and which.
+    let outbound = crate::outbound_server::wanted(&mut *s.db.acquire().await?, &cluster.id).await?;
+    let reply = json!({ "outbound": outbound, "ok": true, "clusterId": cluster.id, "serverLocations": server_locations, "serverTags": server_tags, "gpuPolicies": gpu_policies, "publicTraffic": public_traffic, "freeDomainAddress": free_domain_address, "projectTeams": project_teams, "observability": observability, "tailnet": tailnet, "publicDashboard": public_dashboard, "tunnel": tunnel, "publicPorts": public_ports, "tailnetWeb": tailnet_web });
     Ok(Json(signed_reply(&cluster.id, &headers, reply).await))
 }
 

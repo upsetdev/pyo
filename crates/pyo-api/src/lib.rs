@@ -65,6 +65,7 @@ pub mod totals;
 pub mod openapi;
 pub mod ops;
 mod outbound;
+mod outbound_server;
 mod passkeys;
 mod paths;
 mod twofactor;
