@@ -179,12 +179,7 @@ export function RouteTabs({
   label: string;
   pill?: boolean;
 }) {
-  const pathname = useTeamPathname();
-  const active = tabs.find((t) =>
-    t.exact
-      ? pathname === t.to
-      : [t.to, ...(t.also ?? [])].some((to) => pathname === to || pathname.startsWith(`${to}/`)),
-  )?.to;
+  const active = activeRouteTab(tabs, useTeamPathname());
   // Each tab is its own page, so this remounts: remember the last one so the
   // active line or pill slides over from it.
   // Recorded once, as the page opens: by the time this unmounts the path is
@@ -208,6 +203,14 @@ export function RouteTabs({
 }
 
 const lastRouteTab = new Map<string, string>();
+
+/** The tab a team-relative path is on. */
+export const activeRouteTab = (tabs: { to: string; exact?: boolean; also?: string[] }[], pathname: string) =>
+  tabs.find((t) =>
+    t.exact
+      ? pathname === t.to || t.also?.includes(pathname)
+      : [t.to, ...(t.also ?? [])].some((to) => pathname === to || pathname.startsWith(`${to}/`)),
+  )?.to;
 
 export function SearchInput({
   value,

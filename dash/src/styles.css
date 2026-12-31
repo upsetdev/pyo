@@ -20,8 +20,33 @@ html:not([data-boot="auth"]) #boot .boot-auth {
 }
 /* The content's outline: a page's own (data-boot-page), else the generic one. */
 html:not([data-boot-page="cluster-settings"]) #boot .boot-page-cluster-settings,
-html[data-boot-page] #boot .boot-page-any {
+html[data-boot-page] #boot .boot-page-any,
+html:not([data-boot-section]) #boot .boot-section {
   display: none;
+}
+/* In a project, service, database or cluster the menu is icons only, as in AppShell. */
+@media (width >= 64rem) {
+  html[data-boot-section] #boot .boot-sidebar {
+    width: 280px;
+  }
+  html[data-boot-section] #boot .boot-main {
+    padding-left: 280px;
+  }
+}
+html[data-boot-section] #boot .boot-menu {
+  flex: none;
+  width: 60px;
+}
+html[data-boot-section] #boot .boot-menu-head {
+  border-color: hsl(var(--shell-border));
+}
+html[data-boot-section] #boot .boot-menu-label {
+  visibility: hidden;
+  width: 0;
+}
+html[data-boot-section] #boot [data-boot-href] {
+  width: 36px;
+  overflow: hidden;
 }
 
 @layer base {

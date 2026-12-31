@@ -34,8 +34,9 @@ import {
   SETTINGS_PAGES,
 } from "~/lib/pyo/paths";
 import { AppLink } from "~/components/ui/AppLink";
+import { Tooltip } from "~/components/ui/Tooltip";
 import { UserAvatar } from "~/components/ui/UserAvatar";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Logo } from "~/components/site/Logo";
 import { useTheme } from "~/components/site/ThemeProvider";
 import { Badge, Dot, LabelRow } from "~/components/ui/Badge";
@@ -70,6 +71,7 @@ import {
   roleIn,
 } from "~/lib/pyo/store";
 import { TeamSwitcher } from "./TeamSwitcher";
+import { SectionNav, SidebarOpen, sectionOf, type Section } from "./section";
 import { CrumbSwitcher, type Switcher } from "./CrumbSwitcher";
 import { CaretDownIcon } from "@phosphor-icons/react";
 import { NAV_GROUPS, NAV_ICON_WEIGHT, NAV_LABEL, currentHref, navChildClass, navIconClass, navItemClass, navLinks, type NavItem } from "./nav";
@@ -83,6 +85,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const s = usePyo();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const crumbs = crumbsFor(pathname, s);
+  // On pages outside a team (/profile, /backups) nothing is open.
+  const inTeam = !!(useParams({ strict: false }) as { team?: string }).team;
+  const section = inTeam ? sectionOf(pathname, s) : null;
 
   useEffect(() => setDrawerOpen(false), [pathname]);
   // Deploying gets the whole screen: the sidebar steps aside on /deploy pages
@@ -123,9 +128,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <aside
         aria-hidden={!sidebarOpen || undefined}
-        className={`hidden border-r border-shell-border bg-sidebar transition-transform duration-300 ease-out lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-60 lg:flex-col ${sidebarOpen ? "" : "lg:pointer-events-none lg:-translate-x-full"}`}
+        className={`hidden border-r border-shell-border bg-sidebar transition-[translate,width] duration-300 ease-out lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:flex-col ${section ? "lg:w-[280px]" : "lg:w-60"} ${sidebarOpen ? "" : "lg:pointer-events-none lg:-translate-x-full"}`}
       >
-        <Sidebar pathname={pathname} />
+        <Sidebar pathname={pathname} section={section} />
       </aside>
 
       {/* Mobile drawer: always rendered so the slide runs both ways; inert while closed. */}
@@ -148,7 +153,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       <div
-        className={`flex min-h-dvh min-w-0 flex-col transition-[padding] duration-300 ease-out ${sidebarOpen ? "lg:pl-60" : "lg:pl-0"}`}
+        className={`flex min-h-dvh min-w-0 flex-col transition-[padding] duration-300 ease-out ${sidebarOpen ? (section ? "lg:pl-[280px]" : "lg:pl-60") : "lg:pl-0"}`}
       >
         <div className="flex min-h-dvh min-w-0 flex-1 flex-col bg-canvas">
           <Unreachable />
@@ -182,7 +187,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </header>
           <main id="main" className="min-w-0 flex-1">
-            {children}
+            <SidebarOpen value={sidebarOpen}>{children}</SidebarOpen>
           </main>
         </div>
       </div>
@@ -283,8 +288,11 @@ let lastMenu: "team" | "account" | null = null;
 
 function Sidebar({
   pathname,
+  section = null,
 }: {
   pathname: string;
+  /** In a project, service, database or cluster: the menu as icons, its pages beside it. */
+  section?: Section | null;
 }) {
   // On pages outside a team (/profile, /backups) no team link is current.
   const inTeam = !!(useParams({ strict: false }) as { team?: string }).team;
@@ -330,7 +338,13 @@ function Sidebar({
     if (here) showGroup(here);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
+  // The column slides in when you open an item, not on the first load.
+  const hadSection = useRef(!!section);
+  useEffect(() => {
+    hadSection.current = !!section;
+  });
   const link = (item: NavItem) => {
+    if (section) return <RailLink key={item.label} item={item} current={current} />;
     if (item.children)
       return (
         <NavGroup
@@ -356,7 +370,7 @@ function Sidebar({
     <>
       {/* Mark, then the team it's showing: "D / Acme". The mark sits
           over the nav icons (both centered 30px in). */}
-      <div className="flex h-14 shrink-0 items-center px-3">
+      <div className={`flex h-14 shrink-0 items-center border-b px-3 ${section ? "border-shell-border" : "border-transparent"}`}>
         <AppLink
           href="/"
           aria-label="Pyo overview"
@@ -383,19 +397,23 @@ function Sidebar({
       {!inTeam ? (
         <AccountNav pathname={pathname} className={enter} />
       ) : (
-        <nav
-          className={`mt-4 scrollbar-none flex flex-1 flex-col overflow-y-auto px-3 pb-10 ${enter}`}
-          aria-label="Main"
-        >
-          <div className="space-y-8">
-            {NAV_GROUPS.map((g, i) => (
-              <div key={i}>
-                {g.label ? <p className={NAV_LABEL}>{g.label}</p> : null}
-                <ul className="flex flex-col gap-1">{g.items.filter((it) => (!it.feature || features.includes(it.feature)) && (!it.admin || teamAdmin)).map(link)}</ul>
-              </div>
-            ))}
-          </div>
-        </nav>
+        <div className="flex min-h-0 flex-1">
+          <nav
+            className={`scrollbar-none flex flex-col overflow-y-auto px-3 pb-10 pt-4 ${section ? "w-[60px] shrink-0" : "flex-1"} ${enter}`}
+            aria-label="Main"
+          >
+            <div className="space-y-8">
+              {NAV_GROUPS.map((g, i) => (
+                <div key={i}>
+                  {/* Beside a section its line stays empty, so the icons don't move. */}
+                  {g.label ? <p className={`${NAV_LABEL} ${section ? "invisible w-0" : ""}`}>{g.label}</p> : null}
+                  <ul className="flex flex-col gap-1">{g.items.filter((it) => (!it.feature || features.includes(it.feature)) && (!it.admin || teamAdmin)).map(link)}</ul>
+                </div>
+              ))}
+            </div>
+          </nav>
+          {section ? <SectionNav section={section} slideIn={!hadSection.current} /> : null}
+        </div>
       )}
       {/* Nothing until the API says whether Pyo is hosted (updates are ours there). */}
       <UpdateNotice
@@ -415,6 +433,28 @@ const loadOpen = (): string | null => {
     return null;
   }
 };
+
+/** A menu item as its icon, beside a section's pages. A group opens its first page. */
+function RailLink({ item, current }: { item: NavItem; current?: string }) {
+  const here = item.children?.find((c) => c.href === current)?.href;
+  const active = !!here || item.href === current;
+  const Icon = item.icon;
+  return (
+    <li>
+      <Tooltip content={item.label} side="right" focusable={false} className="rounded-lg">
+        <AppLink
+          href={here ?? item.children?.[0].href ?? item.href}
+          activeOptions={{ exact: true }}
+          aria-current={active ? "page" : undefined}
+          className={`${navItemClass(active)} w-9 overflow-hidden`}
+        >
+          <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(active)} />
+          <span className="whitespace-nowrap">{item.label}</span>
+        </AppLink>
+      </Tooltip>
+    </li>
+  );
+}
 
 /** A collapsible menu item. The sidebar keeps one open at a time. */
 function NavGroup({

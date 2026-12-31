@@ -23,8 +23,8 @@ export function BootShell() {
   const bar = BAR;
   return (
     <div className="boot-app h-full bg-sidebar">
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col">
-        <div className="flex h-14 shrink-0 items-center px-3">
+      <aside className="boot-sidebar hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col">
+        <div className="boot-menu-head flex h-14 shrink-0 items-center border-b border-transparent px-3">
           <span className="flex h-8 shrink-0 items-center px-[7px]">
             <Logo showName={false} />
           </span>
@@ -44,46 +44,62 @@ export function BootShell() {
             <div className={`h-4 w-28 animate-pulse ${bar}`} />
           </div>
         </div>
-        <div className="mt-4 flex flex-1 flex-col overflow-hidden px-3 pb-4">
-          <div className="space-y-8">
-            {NAV_GROUPS.map((g, i) => (
-              <div key={i}>
-                {g.label ? <p className={NAV_LABEL}>{g.label}</p> : null}
-                <ul className="flex flex-col gap-1">
-                  {g.items
-                    .filter((item) => !item.feature)
-                    .map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <li key={item.href}>
-                          <div
-                            data-boot-href={item.href}
-                            data-exact={item.exact ? "" : undefined}
-                            data-match={item.match?.join(",")}
-                            data-on={navItemClass(true)}
-                            data-icon-on={navIconClass(true)}
-                            className={navItemClass(false)}
-                            suppressHydrationWarning
-                          >
-                            <Icon
-                              size={16}
-                              weight={NAV_ICON_WEIGHT}
-                              className={navIconClass(false)}
+        <div className="flex min-h-0 flex-1">
+          <div className="boot-menu flex flex-1 flex-col overflow-hidden px-3 pb-4 pt-4">
+            <div className="space-y-8">
+              {NAV_GROUPS.map((g, i) => (
+                <div key={i}>
+                  {g.label ? <p className={`boot-menu-label ${NAV_LABEL}`}>{g.label}</p> : null}
+                  <ul className="flex flex-col gap-1">
+                    {g.items
+                      .filter((item) => !item.feature)
+                      .map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <li key={item.href}>
+                            <div
+                              data-boot-href={item.href}
+                              data-exact={item.exact ? "" : undefined}
+                              data-match={item.match?.join(",")}
+                              data-on={navItemClass(true)}
+                              data-icon-on={navIconClass(true)}
+                              className={navItemClass(false)}
                               suppressHydrationWarning
-                            />
-                            {item.label}
-                          </div>
-                        </li>
-                      );
-                    })}
-                </ul>
-              </div>
-            ))}
+                            >
+                              <Icon
+                                size={16}
+                                weight={NAV_ICON_WEIGHT}
+                                className={navIconClass(false)}
+                                suppressHydrationWarning
+                              />
+                              <span className="whitespace-nowrap">{item.label}</span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+          {/* A project's, service's, database's or cluster's pages (section.tsx). */}
+          <div className="boot-section min-w-0 flex-1 border-l border-shell-border px-3 pt-4">
+            <div className="mb-2 flex h-[34px] items-center px-2.5">
+              <div className={`h-3.5 w-20 animate-pulse ${bar}`} />
+            </div>
+            <div className="flex animate-pulse flex-col gap-1">
+              {["w-16", "w-20", "w-14", "w-16"].map((w, i) => (
+                <div key={i} className="flex h-[34px] items-center gap-3 px-2.5">
+                  <div className={`h-4 w-4 ${bar}`} />
+                  <div className={`h-3.5 ${w} ${bar}`} />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </aside>
       <script dangerouslySetInnerHTML={{ __html: markCurrent }} />
-      <div className="flex h-full min-w-0 flex-col lg:pl-60">
+      <div className="boot-main flex h-full min-w-0 flex-col lg:pl-60">
         <div className="flex min-h-0 flex-1 flex-col bg-canvas">
           <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-canvas/85 px-4 md:px-8">
             <span className="-ml-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground lg:hidden">
@@ -188,7 +204,8 @@ function ClusterSettingsBoot() {
             <div className="h-8 w-44 rounded-full border border-input bg-card" />
           </div>
         </div>
-        <div className="flex h-9 items-center gap-6 border-b border-border">
+        {/* Its tabs: from lg up the sidebar lists them. */}
+        <div className="flex h-9 items-center gap-6 border-b border-border lg:hidden">
           {["w-16", "w-14", "w-20", "w-20", "w-14", "w-14"].map((w, i) => (
             <div key={i} className={`h-3.5 ${w} ${bar}`} />
           ))}

@@ -1,4 +1,4 @@
-import { RouteTabs } from "~/components/ui/Table";
+import { SectionTabs } from "~/components/shell/section";
 import { DeleteProjectDialog } from "~/components/pyo/VolumeDialogs";
 import {
   ArrowUpRightIcon,
@@ -170,14 +170,7 @@ function ProjectLayout() {
         </>
       }
     >
-      <RouteTabs
-        label="Project sections"
-        tabs={[
-          { label: "Overview", to: base, exact: true, also: [`${base}/services`] },
-          { label: "Deployments", to: `${base}/deployments` },
-          { label: "Settings", to: `${base}/settings`, also: [`${base}/networking`, `${base}/storage`] },
-        ]}
-      />
+      <SectionTabs />
       <Outlet />
       <ProjectDialog
         open={editing}
