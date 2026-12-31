@@ -2157,6 +2157,8 @@ export type ActivityType =
   | "service.restarted"
   | "service.stopped"
   | "service.scaled"
+  | "service.outbound_blocked"
+  | "service.outbound_back"
   | "deployment.started"
   | "deployment.succeeded"
   | "deployment.failed"

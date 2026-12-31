@@ -15,16 +15,25 @@ import {
   outboundIps,
   outboundProblem,
   outboundServers,
+  outboundShown,
   sameOutbound,
 } from "~/lib/pyo/outbound";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
-import type { Application, ClusterServer, Outbound, OutboundCapability } from "~/lib/pyo/types";
+import type { Application, Cluster, ClusterServer, Outbound, OutboundCapability } from "~/lib/pyo/types";
 
 const WIDTH = "w-44 sm:w-80";
 
 /** The server a service's internet traffic leaves from, and its backup. */
-export function OutboundTraffic({ app, capability }: { app: Application; capability: OutboundCapability }) {
+export function OutboundTraffic({
+  app,
+  capability,
+  install,
+}: {
+  app: Application;
+  capability: OutboundCapability;
+  install: Cluster["capabilities"]["agentInstall"];
+}) {
   const s = usePyo();
   const admin = useTeamAdmin();
   const saved = app.outbound ?? null;
@@ -33,18 +42,18 @@ export function OutboundTraffic({ app, capability }: { app: Application; capabil
   const [asking, setAsking] = useState(false);
   const value = draft === undefined ? saved : draft;
   const servers = outboundServers(s.servers, app.clusterId);
-  const block = outboundBlock(capability);
+  const block = outboundBlock(capability, install);
   // A cluster that can't do it anymore: it can still be turned off.
   const disabled = !admin || (!!block && !saved);
-  const state = saved ? app.outboundState : null;
-  const problem = saved && state ? outboundProblem(saved, state.state) : null;
+  const state = outboundShown(app);
+  const problem = saved && state ? outboundProblem(saved, state) : null;
   const effect = outboundEffect(app, value, s.volumes.some((v) => v.serviceId === app.id));
 
   const save = async () => {
-    if (await api.setServiceOutbound(app.id, value)) {
-      setDraft(undefined);
-      toast({ title: "Outbound traffic saved" });
-    }
+    const res = await api.setServiceOutbound(app.id, value);
+    if (!res) return;
+    setDraft(undefined);
+    toast({ tone: res.warning ? "warning" : "success", title: "Outbound traffic saved", description: res.warning });
   };
   const options = (list: ClusterServer[], current?: string) => (
     <>
@@ -70,7 +79,7 @@ export function OutboundTraffic({ app, capability }: { app: Application; capabil
       icon={SignOutIcon}
       actions={
         <>
-          {state ? <Status {...OUTBOUND_STATE[state.state]} /> : null}
+          {state ? <Status {...OUTBOUND_STATE[state]} /> : null}
           <LearnMore page="outbound-server" />
         </>
       }

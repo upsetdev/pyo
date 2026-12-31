@@ -8,6 +8,7 @@ import {
   outboundIps,
   outboundProblem,
   outboundServers,
+  outboundShown,
   outboundUsers,
   sameOutbound,
 } from "../src/lib/pyo/outbound";
@@ -32,6 +33,30 @@ test("each reason a cluster can't do it has its words", () => {
   expect(outboundBlock({ available: false, reason: "network" })).toBe("Only works with k3s's default pod network.");
   expect(outboundBlock({ available: false, reason: "servers" })).toBe("Needs 2 or more servers.");
   expect(outboundBlock({ available: false, reason: null })).toBe("Not available on this cluster.");
+});
+
+test("the agent's words follow its install", () => {
+  const block = (state: "current" | "updating" | "outdated" | "roles") =>
+    outboundBlock({ available: false, reason: "agent" }, { state });
+  expect(block("current")).toBe("Update this cluster's agent first.");
+  expect(block("updating")).toBe("This cluster is updating. Try again when its update finishes.");
+  const refresh = "Run the command under Refresh this cluster in the cluster's settings first.";
+  expect(block("outdated")).toBe(refresh);
+  expect(block("roles")).toBe(refresh);
+  expect(outboundBlock({ available: false, reason: "servers" }, { state: "outdated" })).toBe("Needs 2 or more servers.");
+});
+
+test("shows no state while nothing runs", () => {
+  const shown = (state: "starting" | "active" | "blocked", more: Partial<Application> = {}) =>
+    outboundShown(app({ outbound: { server: "server-1" }, outboundState: { state, server: null }, ...more }));
+  expect(shown("starting")).toBe("starting");
+  expect(shown("starting", { status: "deploying" })).toBe("starting");
+  expect(shown("starting", { status: "stopped" })).toBeNull();
+  expect(shown("active", { status: "stopped" })).toBeNull();
+  expect(shown("starting", { workloadKind: "CronJob" })).toBeNull();
+  expect(shown("active", { workloadKind: "CronJob" })).toBe("active");
+  expect(shown("blocked", { status: "degraded" })).toBe("blocked");
+  expect(outboundShown(app({ outboundState: { state: "active", server: null } }))).toBeNull();
 });
 
 test("offers the cluster's servers, not build-only ones or ones being removed", () => {

@@ -2228,7 +2228,7 @@ export const api = {
         a.outboundState = { state: "starting", server: null };
       a.outbound = outbound;
     });
-    return send("setServiceOutbound", { serviceId, outbound });
+    return send<{ warning?: string }>("setServiceOutbound", { serviceId, outbound });
   },
   setPorts(id: string, ports: PortMapping[]) {
     update((s) => {

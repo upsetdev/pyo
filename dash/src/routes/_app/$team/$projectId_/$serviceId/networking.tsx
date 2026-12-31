@@ -175,7 +175,11 @@ function Networking({ app }: { app: Application }) {
       {app.workloadKind !== "CronJob" ? <RequestTimeout app={app} /> : null}
       {/* Absent from an older API. A static site has no traffic of its own. */}
       {cluster?.capabilities.outbound && !app.runtime.static ? (
-        <OutboundTraffic app={app} capability={cluster.capabilities.outbound} />
+        <OutboundTraffic
+          app={app}
+          capability={cluster.capabilities.outbound}
+          install={cluster.capabilities.agentInstall}
+        />
       ) : null}
     </div>
   );
