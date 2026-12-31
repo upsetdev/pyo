@@ -240,6 +240,24 @@ enum Command {
         #[arg(long, conflicts_with_all = ["servers", "tags"])]
         any: bool,
     },
+    /// Show or choose the server a service's outbound traffic leaves from,
+    /// so what it calls sees that server's IP address. It applies right
+    /// away, without a redeploy. While neither that server nor the backup
+    /// can be reached, outbound traffic stops, and never leaves from
+    /// another server. Without options, shows how it leaves now.
+    Outbound {
+        #[command(flatten)]
+        which: Which,
+        /// The server it leaves from, by name.
+        #[arg(long)]
+        server: Option<String>,
+        /// The server that takes over while that one can't be reached.
+        #[arg(long, requires = "server")]
+        backup: Option<String>,
+        /// Leave from each replica's own server again.
+        #[arg(long, conflicts_with_all = ["server", "backup"])]
+        off: bool,
+    },
     /// How many replicas the service runs. It changes right away, without
     /// a redeploy, and in pyo.jsonc too. Without a number, shows how many
     /// run now and where.
@@ -1213,6 +1231,21 @@ async fn run(mut cli: Cli) -> anyhow::Result<()> {
             )
             .await
         }
+        Command::Outbound {
+            which,
+            server,
+            backup,
+            off,
+        } => {
+            service::outbound(
+                &config::client(url, token)?,
+                which.service.as_deref(),
+                server,
+                backup,
+                off,
+            )
+            .await
+        }
         Command::Scale {
             replicas,
             which,
@@ -1663,6 +1696,19 @@ mod tests {
             (file.as_str(), out.as_deref(), secrets),
             (".env", Some("prod.env"), true)
         );
+    }
+
+    #[test]
+    fn outbound_parses() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args);
+        assert!(matches!(
+            parse(&["pyo", "outbound", "-s", "api", "--server", "server-1", "--backup", "server-2"]),
+            Ok(Cli { command: Command::Outbound { server: Some(s), backup: Some(b), off: false, .. }, .. }) if s == "server-1" && b == "server-2"
+        ));
+        assert!(parse(&["pyo", "outbound"]).is_ok());
+        assert!(parse(&["pyo", "outbound", "--off"]).is_ok());
+        assert!(parse(&["pyo", "outbound", "--off", "--server", "a"]).is_err());
+        assert!(parse(&["pyo", "outbound", "--backup", "a"]).is_err());
     }
 
     #[test]
