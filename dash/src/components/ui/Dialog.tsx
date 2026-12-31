@@ -5,6 +5,7 @@ import {
   useRef,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Button } from "./Button";
 
@@ -73,6 +74,41 @@ function useNativeDialog(open: boolean, onClose: () => void) {
   return ref;
 }
 
+/** Space between an anchored dialog and its button, and around it on a small screen. */
+const GAP = 6;
+const EDGE = 16;
+/** With less room than this under its button, it moves up over it. */
+const LEAST = 320;
+
+/** Keeps the dialog under `anchor`, their right edges in line, and on the screen. */
+function useAnchor(ref: RefObject<HTMLDialogElement | null>, open: boolean, anchor?: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const d = ref.current;
+    if (!d || !open || !anchor) return;
+    const place = () => {
+      const r = anchor.current?.getBoundingClientRect();
+      if (!r) return;
+      const top = r.bottom + GAP;
+      // Taller than the room under the button: it scrolls inside.
+      d.style.setProperty("--room", `${Math.max(LEAST, window.innerHeight - EDGE - top)}px`);
+      const fit = (at: number, size: number, room: number) => Math.max(EDGE, Math.min(at, room - EDGE - size));
+      d.style.left = `${fit(r.right - d.offsetWidth, d.offsetWidth, document.documentElement.clientWidth)}px`;
+      d.style.top = `${fit(top, d.offsetHeight, window.innerHeight)}px`;
+    };
+    place();
+    // Its height changes with what's in it.
+    const ro = new ResizeObserver(place);
+    ro.observe(d);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [ref, open, anchor]);
+}
+
 export function Dialog({
   open,
   onClose,
@@ -84,6 +120,7 @@ export function Dialog({
   width = "max-w-lg",
   fullOnPhone = false,
   bare = false,
+  anchor,
 }: {
   open: boolean;
   onClose: () => void;
@@ -98,8 +135,11 @@ export function Dialog({
   fullOnPhone?: boolean;
   /** Content made of groups (Grouped.tsx): the page's gap between them. */
   bare?: boolean;
+  /** Opens under this button, with the page undimmed, instead of centered. */
+  anchor?: RefObject<HTMLElement | null>;
 }) {
   const ref = useNativeDialog(open, onClose);
+  useAnchor(ref, open, anchor);
   const Body = onSubmit ? "form" : "div";
   const phone = fullOnPhone ? "max-sm:m-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0" : "";
   return (
@@ -108,7 +148,7 @@ export function Dialog({
       tabIndex={-1}
       aria-labelledby="dialog-title"
       onClick={(e) => e.target === e.currentTarget && onClose()}
-      className={`m-auto w-[calc(100%-2rem)] ${width} overflow-visible rounded-2xl p-0 ${POPUP} ${phone}`}
+      className={`${anchor ? "m-0 [--backdrop:transparent]" : "m-auto"} w-[calc(100%-2rem)] ${width} overflow-visible rounded-2xl p-0 ${POPUP} ${phone}`}
     >
       {open ? (
         <Body
@@ -121,7 +161,7 @@ export function Dialog({
               : undefined
           }
           noValidate
-          className={`flex max-h-[85dvh] flex-col ${fullOnPhone ? "max-sm:h-full max-sm:max-h-none" : ""}`}
+          className={`flex max-h-[min(85dvh,var(--room,85dvh))] flex-col ${fullOnPhone ? "max-sm:h-full max-sm:max-h-none" : ""}`}
         >
           <div className={HEADER}>
             <div className="min-w-0">
