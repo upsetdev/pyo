@@ -5,9 +5,10 @@
 //! `routes_revision`. Every command that carries domains (a deploy and its
 //! fallback, a routes sync, a firewall sync) gets the service's current ones
 //! when it's handed to the agent ([`refresh`]), so a rollback, a retry or a
-//! deploy that waited for its build uses the domains of today; and the agent
-//! applies the newest revision it has seen (gateway.rs `RouteState`), so a
-//! sync and a deploy racing each other end on the newest domains.
+//! deploy that waited for its build uses the domains of today (and the
+//! service's firewall and WAF of today, firewall.rs); and the agent applies
+//! the newest revision it has seen (gateway.rs `RouteState`), so a sync and
+//! a deploy racing each other end on the newest domains.
 
 use pyo_proto::{Command, DomainSpec, FirewallTarget};
 use serde_json::{Value, json};
@@ -391,9 +392,11 @@ pub fn served(specs: &mut Vec<DomainSpec>, tailnet_web: bool) {
 }
 
 /// A command as it's handed to the agent: whatever it carries of a
-/// service's routes gets the service's domains as they are now (a deploy
-/// and the version it falls back to, a routes sync, each service of a
-/// firewall sync). The queued command itself stays as it was.
+/// service's routes gets the service's domains, firewall and WAF as they
+/// are now (a deploy and the version it falls back to, a routes sync, each
+/// service of a firewall sync). The queued command itself stays as it was.
+/// The deployment keeps the firewall and WAF it went out with, to tell
+/// whether they changed since (firewall.rs `resend_if_changed`).
 pub async fn refresh(db: &PgPool, command: &mut Value) -> anyhow::Result<()> {
     match command["kind"].as_str() {
         Some("deploy") => {
@@ -401,6 +404,12 @@ pub async fn refresh(db: &PgPool, command: &mut Value) -> anyhow::Result<()> {
             if command["fallback"].is_object() {
                 current(db, &mut command["fallback"]).await?;
             }
+            sqlx::query("UPDATE pyo.deployments SET spec = spec || jsonb_build_object('firewall', $2::jsonb, 'waf', $3::jsonb) WHERE id = $1")
+                .bind(command["deploymentId"].as_str())
+                .bind(&command["firewall"])
+                .bind(&command["waf"])
+                .execute(db)
+                .await?;
         }
         Some("sync_routes") => current(db, command).await?,
         Some("sync_firewall") => {
@@ -414,25 +423,29 @@ pub async fn refresh(db: &PgPool, command: &mut Value) -> anyhow::Result<()> {
 }
 
 /// One spec or target with its service's current domains, request
-/// timeout and revision, and its cluster's route settings (the Gateway
-/// section's compression and timeout defaults).
+/// timeout, revision, firewall and WAF, and its cluster's route settings
+/// (the Gateway section's compression and timeout defaults).
 async fn current(db: &PgPool, o: &mut Value) -> anyhow::Result<()> {
     let Some(id) = o["service"]["serviceId"].as_str() else {
         return Ok(());
     };
-    let row: Option<(Value, i64, bool, i32, bool, i32)> = sqlx::query_as(
-        "SELECT jsonb_build_object('domains', coalesce(a.spec->'domains', '[]'), 'requestTimeout', a.spec->'requestTimeout'), a.routes_revision,
+    let row: Option<(String, Value, i64, bool, i32, bool, i32)> = sqlx::query_as(
+        "SELECT a.cluster_id, jsonb_build_object('domains', coalesce(a.spec->'domains', '[]'), 'requestTimeout', a.spec->'requestTimeout'), a.routes_revision,
                 coalesce(c.tailnet_web, true), coalesce(c.request_timeout, 300), coalesce(c.compression, false), coalesce(c.idle_timeout, 3600)
            FROM pyo.services a LEFT JOIN pyo.clusters c ON c.id = a.cluster_id WHERE a.id = $1",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    if let Some((routing, revision, tailnet_web, request_default, compression, idle_default)) = row {
-        let mut conn = db.acquire().await?;
-        let mut specs = crate::paths::specs(&mut conn, id, &routing["domains"]).await?;
+    if let Some((cluster_id, routing, revision, tailnet_web, request_default, compression, idle_default)) = row {
+        let mut tx = db.begin().await?;
+        let mut specs = crate::paths::specs(&mut tx, id, &routing["domains"]).await?;
         served(&mut specs, tailnet_web);
-        let split = crate::splits::spec_for(&mut conn, id).await?;
+        let split = crate::splits::spec_for(&mut tx, id).await?;
+        let (firewall, waf) = crate::firewall::current(&mut tx, &cluster_id, id)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.message))?;
+        tx.commit().await?;
         let d = Defaults::of(request_default, compression, idle_default);
         o["domains"] = serde_json::to_value(specs).unwrap_or(json!([]));
         o["requestTimeout"] = json!(d.request_timeout(request_timeout(&routing)));
@@ -440,6 +453,8 @@ async fn current(db: &PgPool, o: &mut Value) -> anyhow::Result<()> {
         o["idleTimeout"] = json!(d.idle_timeout);
         o["split"] = json!(split);
         o["routesRevision"] = json!(revision);
+        o["firewall"] = json!(firewall);
+        o["waf"] = json!(waf);
     }
     Ok(())
 }
