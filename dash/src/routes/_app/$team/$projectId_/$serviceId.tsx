@@ -30,7 +30,7 @@ import {
   Outlet,
   useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button, ButtonLink, buttonClass } from "~/components/ui/Button";
 import { ConfirmDialog, Dialog } from "~/components/ui/Dialog";
 import { Field, Stepper, Switch } from "~/components/ui/Field";
@@ -68,6 +68,7 @@ function AppLayout() {
     null,
   );
   const [scaling, setScaling] = useState(false);
+  const scaleButton = useRef<HTMLButtonElement>(null);
   const [splitting, setSplitting] = useState(false);
   const app = s.services.find((a) => a.id === serviceId);
 
@@ -284,8 +285,11 @@ function AppLayout() {
           ) : null}
           {current && !cron ? (
             <Button
+              ref={scaleButton}
               size="sm"
               variant="secondary"
+              aria-haspopup="dialog"
+              aria-expanded={scaling}
               disabled={!!active}
               title={active ? "A deploy is running" : "Change how many replicas run"}
               onClick={() => setScaling(true)}
@@ -365,6 +369,7 @@ function AppLayout() {
         app={app}
         open={scaling}
         onClose={() => setScaling(false)}
+        anchor={scaleButton}
       />
       <SplitDialog
         key={`split-${splitting}`}
@@ -420,10 +425,13 @@ function ScaleDialog({
   app,
   open,
   onClose,
+  anchor,
 }: {
   app: Application;
   open: boolean;
   onClose: () => void;
+  /** The Scale button, which it opens under. */
+  anchor: RefObject<HTMLButtonElement | null>;
 }) {
   const s = usePyo();
   const stopped = app.status === "stopped";
@@ -480,6 +488,8 @@ function ScaleDialog({
     <Dialog
       open={open}
       onClose={onClose}
+      anchor={anchor}
+      width="max-w-[400px]"
       title={asking ? asking.title : `Scale ${app.name}`}
       description={
         asking
