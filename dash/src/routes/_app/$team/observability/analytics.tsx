@@ -1,23 +1,20 @@
-import { AppLink } from "~/components/ui/AppLink";
 import {
   ArrowDownRightIcon,
   ArrowUpRightIcon,
   ChartLineUpIcon,
   CpuIcon,
   GlobeSimpleIcon,
+  PlugsConnectedIcon,
   TreeStructureIcon,
-  CaretRightIcon,
-  CornersOutIcon,
-  CheckIcon,
-  CopyIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import { TimeSeriesChart } from "~/components/charts/Charts";
+import { Card } from "~/components/pyo/AnalyticsCard";
+import { PortAnalytics } from "~/components/pyo/PortAnalytics";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ButtonLink } from "~/components/ui/Button";
-import { Dialog } from "~/components/ui/Dialog";
 import { MenuPath } from "~/components/ui/MenuPath";
 import { Segmented } from "~/components/ui/Field";
 import { StatTab } from "~/components/ui/Stat";
@@ -25,12 +22,10 @@ import { EmptyState, ErrorState, Skeleton } from "~/components/ui/Panel";
 import { FilterChip } from "~/components/ui/FilterChip";
 import { Group, Section } from "~/components/ui/Grouped";
 import { ProjectIcon } from "~/components/ui/ProjectIcon";
-import { SearchInput } from "~/components/ui/Table";
-import { copyText } from "~/lib/pyo/clipboard";
-import { Tooltip } from "~/components/ui/Tooltip";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
 import { compact, plural } from "~/lib/pyo/format";
+import { gatewayPorts } from "~/lib/pyo/gatewayPorts";
 import { countryName } from "~/lib/pyo/location";
 import { useQuery } from "~/lib/pyo/query";
 import { oneByHostname } from "~/lib/pyo/hosts";
@@ -43,8 +38,10 @@ export const Route = createFileRoute("/_app/$team/observability/analytics")({
     project: z.string().optional(),
     site: z.string().optional(),
     range: z.enum(["1h", "24h", "7d", "30d"]).optional().catch(undefined),
-    view: z.enum(["web", "server"]).optional().catch(undefined),
+    view: z.enum(["web", "server", "ports"]).optional().catch(undefined),
     cluster: z.string().optional(),
+    service: z.string().optional(),
+    port: z.string().regex(/^\d+\/(TCP|UDP)$/).optional().catch(undefined),
   }),
   head: () => ({ meta: seo({ title: "Analytics" }) }),
   component: AnalyticsPage,
@@ -64,10 +61,11 @@ const RANGE_LABEL: Record<TimeRange, string> = {
 };
 
 /**
- * Two views of a team's services over time. Web analytics: every domain's
+ * Three views of a team's services over time. Web analytics: every domain's
  * traffic, from ingress access logs; project and service links land here
  * pre-filtered. Server metrics: CPU and memory of servers and services, from the
- * agents' samples. Laid out like Vercel's: filters, one chart with metric
+ * agents' samples. Ports: connections to a service's public TCP and UDP ports,
+ * from the gateway. Laid out like Vercel's: filters, one chart with metric
  * tabs, then lists.
  */
 function AnalyticsPage() {
@@ -125,14 +123,22 @@ function AnalyticsPage() {
   const cluster = clusters.some((c) => c.id === search.cluster)
     ? search.cluster!
     : "all";
-  // Server metrics default to a day: they only go back 30 days, sampled each minute.
-  const range: TimeRange = search.range ?? (view === "server" ? "24h" : "7d");
+  // Services with public ports through the gateway, one shown at a time.
+  const portServices = servicesIn(s).filter((a) => gatewayPorts(a).length);
+  const portService = portServices.find((a) => a.id === search.service) ?? portServices[0];
+  const port = !search.service || search.service === portService?.id ? search.port : undefined;
+  // Server metrics default to a day: they only go back 30 days, sampled each
+  // minute. Ports do too, as on the service's Connections card.
+  const defaultRange = view === "web" ? "7d" : "24h";
+  const range: TimeRange = search.range ?? defaultRange;
   const setFilter = (next: {
     project?: string;
     site?: string;
     range?: TimeRange;
-    view?: "web" | "server";
+    view?: "web" | "server" | "ports";
     cluster?: string;
+    service?: string;
+    port?: string;
   }) =>
     void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true });
   const filter = { team: s.currentTeamId, project, site, range };
@@ -157,11 +163,12 @@ function AnalyticsPage() {
       options={(Object.keys(RANGE_LABEL) as TimeRange[]).map((r) => ({ value: r, label: r, ariaLabel: RANGE_LABEL[r], title: RANGE_LABEL[r] }))}
     />
   );
-  const defaultRange = view === "server" ? "24h" : "7d";
   const filtered =
     (view === "web"
       ? project !== "all" || site !== "all"
-      : cluster !== "all") || range !== defaultRange;
+      : view === "server"
+        ? cluster !== "all"
+        : !!port || portService !== portServices[0]) || range !== defaultRange;
   const reset = filtered ? (
     <button
       type="button"
@@ -170,6 +177,8 @@ function AnalyticsPage() {
           project: undefined,
           site: undefined,
           cluster: undefined,
+          service: undefined,
+          port: undefined,
           range: undefined,
         })
       }
@@ -203,6 +212,14 @@ function AnalyticsPage() {
           label: (
             <span className="inline-flex items-center gap-1.5">
               <CpuIcon size={12} /> Servers
+            </span>
+          ),
+        },
+        {
+          value: "ports",
+          label: (
+            <span className="inline-flex items-center gap-1.5">
+              <PlugsConnectedIcon size={12} /> Ports
             </span>
           ),
         },
@@ -249,19 +266,37 @@ function AnalyticsPage() {
             range={range}
           />
         </>
-      ) : !allSites.length ? (
-        <Group>
-          <EmptyState
-            icon={ChartLineUpIcon}
-            title="No websites to analyze yet"
-            description="Add a domain to a service."
-            action={
-              <ButtonLink href="/projects" size="sm">
-                Go to projects
-              </ButtonLink>
-            }
-          />
-        </Group>
+      ) : view === "ports" && portService ? (
+        <PortAnalytics
+          services={portServices.map((a) => ({
+            value: a.id,
+            // Two projects can each have a service of the same name.
+            label: portServices.some((b) => b !== a && b.name === a.name)
+              ? `${a.name} (${projectsIn(s).find((p) => p.id === a.projectId)?.name})`
+              : a.name,
+          }))}
+          app={portService}
+          port={port}
+          range={range}
+          onFilter={setFilter}
+          bar={bar}
+        />
+      ) : view === "ports" || !allSites.length ? (
+        <>
+          <div className="flex">{viewSwitch}</div>
+          <Group>
+            <EmptyState
+              icon={ChartLineUpIcon}
+              title={view === "ports" ? "No public ports to analyze yet" : "No websites to analyze yet"}
+              description={view === "ports" ? "Add a public TCP or UDP port to a service." : "Add a domain to a service."}
+              action={
+                <ButtonLink href="/projects" size="sm">
+                  Go to projects
+                </ButtonLink>
+              }
+            />
+          </Group>
+        </>
       ) : (
         <>
           {bar(
@@ -622,141 +657,6 @@ const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.ro
 const change = (now: number, before: number) =>
   before ? (now - before) / before : Number.NaN;
 
-type Row = {
-  key: string;
-  label: ReactNode;
-  /** The label as text: for the filter, and shown on hover. */
-  text?: string;
-  value: number;
-  /** Shown under the row when it's opened (a path's full URLs). */
-  children?: Row[];
-  /** Where the row leads (its requests in Logs). */
-  href?: string;
-  /** Its full address, shown on hover with a copy button. */
-  tip?: string;
-};
-/** Rows a card shows; the expand button shows them all. */
-const SHOWN = 8;
-
-/**
- * One breakdown as its own card: a title and a summary line, the column's
- * name, the top rows over bars as long as their share, and an expand
- * button that opens every row with a filter.
- */
-function Card({
-  title,
-  summary,
-  column,
-  rows,
-  mono,
-  note,
-  empty = "No data for this range",
-}: {
-  title: string;
-  summary: ReactNode;
-  column: string;
-  rows: Row[];
-  mono?: boolean;
-  note?: string;
-  empty?: ReactNode;
-}) {
-  const [all, setAll] = useState(false);
-  const sorted = [...rows].sort((x, y) => y.value - x.value);
-  return (
-    <section aria-label={title} className="flex h-full min-w-0 flex-col rounded-xl border border-frame-border bg-muted">
-      <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
-        <div className="min-w-0">
-          <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
-          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{summary}</p>
-        </div>
-        {rows.length > SHOWN ? (
-          <button
-            type="button"
-            onClick={() => setAll(true)}
-            aria-label={`Show all: ${title}`}
-            title="Show all"
-            className="-mr-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <CornersOutIcon size={14} />
-          </button>
-        ) : null}
-      </div>
-      {rows.length ? (
-        <>
-          <div className="flex justify-end px-4 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            {column}
-          </div>
-          <Rows rows={sorted.slice(0, SHOWN)} mono={mono} />
-        </>
-      ) : (
-        <p className="flex min-h-40 flex-1 items-center justify-center px-4 pb-6 text-center text-[12.5px] text-muted-foreground">
-          {empty}
-        </p>
-      )}
-      <Dialog open={all} onClose={() => setAll(false)} title={title} description={summary} width="max-w-2xl">
-        {all ? <AllRows rows={sorted} mono={mono} column={column} note={note} /> : null}
-      </Dialog>
-    </section>
-  );
-}
-
-/** Rows over bars, each opening to its children (a path's URLs). */
-function Rows({ rows, mono }: { rows: Row[]; mono?: boolean }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const top = Math.max(1, ...rows.map((r) => r.value));
-  return (
-    <ul className="flex-1 space-y-0.5 px-2 pb-2">
-      {rows.map((r) => {
-        const opened = open === r.key && !!r.children?.length;
-        return (
-          <li key={r.key}>
-            <BarRow
-              r={r}
-              top={top}
-              mono={mono}
-              open={r.children?.length ? opened : undefined}
-              onToggle={() => setOpen(opened ? null : r.key)}
-            />
-            {opened ? (
-              <ul className="mb-1 ml-4 space-y-0.5 border-l border-divider pl-2">
-                {r.children!.map((c) => (
-                  <li key={c.key}>
-                    <BarRow r={c} top={top} mono small />
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** Every row of a card, with a filter. */
-function AllRows({ rows, mono, column, note }: { rows: Row[]; mono?: boolean; column: string; note?: string }) {
-  const [query, setQuery] = useState("");
-  const shown = rows.filter(
-    (r) => !query || (r.text ?? String(r.label)).toLowerCase().includes(query.toLowerCase()),
-  );
-  return (
-    <div className="space-y-2">
-      <SearchInput value={query} onChange={setQuery} placeholder="Filter…" label="Filter" className="w-full" />
-      <div className="max-h-[60vh] overflow-y-auto rounded-xl bg-background/40">
-        <div className="flex justify-end px-4 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-          {column}
-        </div>
-        {shown.length ? (
-          <Rows rows={shown} mono={mono} />
-        ) : (
-          <p className="px-4 py-8 text-center text-[12.5px] text-muted-foreground">Nothing matches</p>
-        )}
-      </div>
-      {note ? <p className="px-1 text-[12px] text-muted-foreground">{note}</p> : null}
-    </div>
-  );
-}
-
 const STATUS_TONE: Record<string, string> = {
   "2xx": "bg-success",
   "3xx": "bg-muted-foreground/50",
@@ -780,115 +680,6 @@ function StatusBar({ codes }: { codes: AnalyticsResponse["summary"]["statusCodes
         ))}
       </div>
     </div>
-  );
-}
-
-/** A row of a top list: its label over a bar as long as its share, the
- * number on the right. A row with an address shows it on hover, with a
- * copy button at the end. */
-function BarRow({
-  r,
-  top,
-  mono,
-  small,
-  open,
-  onToggle,
-}: {
-  r: Row;
-  top: number;
-  mono?: boolean;
-  small?: boolean;
-  /** Whether its children show; undefined when it has none. */
-  open?: boolean;
-  onToggle?: () => void;
-}) {
-  const text = (
-    <span
-      className={`block min-w-0 truncate ${mono ? (small ? "font-mono text-[11.5px]" : "font-mono text-[12px]") : ""}`}
-      title={r.tip ? undefined : (r.text ?? (typeof r.label === "string" ? r.label : undefined))}
-    >
-      {r.label}
-    </span>
-  );
-  const body = (
-    <>
-      <span
-        aria-hidden
-        className="absolute inset-y-0 left-0 rounded-md bg-primary/10 transition-colors group-hover:bg-primary/18"
-        style={{ width: `${(r.value / top) * 100}%` }}
-      />
-      <span className="relative flex min-w-0 items-center gap-1.5">
-        {open !== undefined ? (
-          <CaretRightIcon
-            size={11}
-            className={`shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
-          />
-        ) : null}
-        {r.tip ? (
-          <>
-            <Tooltip
-              focusable={false}
-              className="min-w-0"
-              content={<span className="block max-w-[28rem] break-all font-mono text-[10.5px] leading-snug">{r.tip}</span>}
-            >
-              {text}
-            </Tooltip>
-            <CopyInline value={r.tip} />
-          </>
-        ) : (
-          text
-        )}
-      </span>
-      <span className={`relative shrink-0 tabular-nums ${small ? "text-[12px] text-muted-foreground" : ""}`}>
-        {compact(r.value)}
-      </span>
-    </>
-  );
-  // w-full: a button is only as wide as its content otherwise, so the
-  // number would sit beside the label and a long label couldn't truncate.
-  const cls = `group relative flex w-full min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2.5 text-left ${small ? "h-7 text-[12px]" : "h-8 text-[13px]"}`;
-  const row =
-    open !== undefined ? (
-      <button type="button" aria-expanded={open} onClick={onToggle} className={cls}>
-        {body}
-      </button>
-    ) : r.href ? (
-      <AppLink href={r.href} className={`${cls} transition-colors hover:bg-accent/40`}>
-        {body}
-      </AppLink>
-    ) : (
-      <div className={cls}>{body}</div>
-    );
-  return row;
-}
-
-/** A copy button right after a row's label. The row itself is a link or a
- * button, so this is a span that keeps its click to itself. */
-function CopyInline({ value }: { value: string }) {
-  const [done, setDone] = useState(false);
-  const copy = async (e: React.SyntheticEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      await copyText(value);
-      setDone(true);
-      setTimeout(() => setDone(false), 1200);
-    } catch {
-      // Nothing could copy it.
-    }
-  };
-  return (
-    <span
-      role="button"
-      tabIndex={0}
-      aria-label="Copy the address"
-      title="Copy the address"
-      onClick={copy}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && copy(e)}
-      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition hover:bg-accent hover:text-foreground focus:opacity-100 group-hover:opacity-100"
-    >
-      {done ? <CheckIcon size={12} className="text-success" /> : <CopyIcon size={12} />}
-    </span>
   );
 }
 
