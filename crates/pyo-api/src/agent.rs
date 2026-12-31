@@ -391,6 +391,15 @@ async fn heartbeat(
     .bind(&cluster.id)
     .fetch_one(&mut *tx)
     .await?;
+    // The services it's about to update, before anything else of the cluster
+    // and a copy after its service: the order a change takes them in. Any
+    // other order is a deadlock with one.
+    let ids: Vec<&str> = hb.services.iter().map(|a| a.service_id.as_str()).collect();
+    sqlx::query("SELECT 1 FROM pyo.services WHERE cluster_id = $1 AND id = ANY($2) ORDER BY preview_of NULLS FIRST, id FOR NO KEY UPDATE")
+        .bind(&cluster.id)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
     // How its agent writes routes, kept while an agent doesn't say
     // (routes.rs `resend_on_change`).
     capabilities["routesVersion"] = if hb.routes_version.is_empty() {
@@ -2538,7 +2547,9 @@ mod routes_resend_tests {
             assert!(caps.get("gateway").is_some());
 
             // A change holds the service while a heartbeat is under way, then
-            // sends its command: neither waits for the other.
+            // sends its command and the outbound servers: neither waits for
+            // the other forever.
+            q("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state, objects) VALUES ($1, 'outbound', '1', 'applied', '[]')").bind(&cluster).execute(&db).await.unwrap();
             let mut change = db.begin().await.unwrap();
             q("SELECT 1 FROM pyo.services WHERE id = $1 FOR UPDATE").bind(&svc).execute(&mut *change).await.unwrap();
             let runs: pyo_proto::ServiceRuntime = serde_json::from_value(json!({
@@ -2550,6 +2561,7 @@ mod routes_resend_tests {
             assert!(!beating.is_finished(), "the heartbeat waits for the service");
             let command = pyo_proto::Command::SetOutbound { service: service.clone(), outbound: None, cron_jobs: vec![] };
             crate::deploy::enqueue(&mut change, &cluster, command).await.unwrap();
+            q("SELECT 1 FROM pyo.cluster_bundles WHERE cluster_id = $1 FOR UPDATE").bind(&cluster).execute(&mut *change).await.unwrap();
             change.commit().await.unwrap();
             beating.await.unwrap();
 
