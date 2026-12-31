@@ -551,7 +551,7 @@ uninstall() {
       kept=1
       t='{"spec":{"template":{"metadata":{"labels":{"pyo/outbound":null}},"spec":{"initContainers":[{"name":"pyo-outbound","$patch":"delete"}]}}}}'
       [ "$kind" != CronJob ] || t='{"spec":{"jobTemplate":'$t'}}'
-      act -n "$ns" patch "$kind" "$name" -p "$t" >/dev/null || true
+      act -n "$ns" patch "$kind" "$name" -p "$t" 2>&1 >/dev/null | grep -v '^Warning: ' >&2 || true
     done < <(kc get deployments,statefulsets,cronjobs -A -o jsonpath='{range .items[*]}{.kind} {.metadata.namespace} {.metadata.name} {.spec.template.metadata.labels.pyo/outbound}{.spec.jobTemplate.spec.template.metadata.labels.pyo/outbound}{"\n"}{end}' 2>/dev/null || true)
     [ -z "$kept" ] || echo "The outbound traffic of the kept services leaves from the servers they run on from now on."
     act -n pyo-outbound patch configmap pyo-outbound --type=merge -p '{"data":{"off":"true"}}' >/dev/null || true
