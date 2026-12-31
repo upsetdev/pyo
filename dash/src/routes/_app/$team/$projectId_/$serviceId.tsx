@@ -52,6 +52,7 @@ import {
 import { dismissToast, toast } from "~/lib/pyo/toast";
 import type { Application } from "~/lib/pyo/types";
 import { cpu, domainUrl, mem, timeAgo } from "~/lib/pyo/format";
+import { gatewayPorts } from "~/lib/pyo/gatewayPorts";
 import { seo } from "~/lib/seo";
 import { teamPath, currentSlug } from "~/lib/pyo/paths";
 
@@ -312,7 +313,7 @@ function AppLayout() {
                 hint: app.split ? "Traffic is split" : undefined,
                 onSelect: () => setConfirm("stop"),
               },
-              ...(!cron && app.domains.length
+              ...(!cron && (app.domains.length || gatewayPorts(app).length)
                 ? [
                     {
                       label: "View analytics",

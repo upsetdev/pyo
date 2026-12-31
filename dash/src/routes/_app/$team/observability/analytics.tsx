@@ -4,6 +4,7 @@ import {
   ChartLineUpIcon,
   CpuIcon,
   GlobeSimpleIcon,
+  PlugsConnectedIcon,
   TreeStructureIcon,
 } from "@phosphor-icons/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -11,6 +12,7 @@ import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import { TimeSeriesChart } from "~/components/charts/Charts";
 import { Card } from "~/components/pyo/AnalyticsCard";
+import { PortAnalytics } from "~/components/pyo/PortAnalytics";
 import { ServerMetrics } from "~/components/pyo/ServerMetrics";
 import { ButtonLink } from "~/components/ui/Button";
 import { MenuPath } from "~/components/ui/MenuPath";
@@ -23,6 +25,7 @@ import { ProjectIcon } from "~/components/ui/ProjectIcon";
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
 import { fetchAnalytics, type AnalyticsResponse } from "~/lib/pyo/backend";
 import { compact, plural } from "~/lib/pyo/format";
+import { gatewayPorts } from "~/lib/pyo/gatewayPorts";
 import { countryName } from "~/lib/pyo/location";
 import { useQuery } from "~/lib/pyo/query";
 import { oneByHostname } from "~/lib/pyo/hosts";
@@ -35,8 +38,10 @@ export const Route = createFileRoute("/_app/$team/observability/analytics")({
     project: z.string().optional(),
     site: z.string().optional(),
     range: z.enum(["1h", "24h", "7d", "30d"]).optional().catch(undefined),
-    view: z.enum(["web", "server"]).optional().catch(undefined),
+    view: z.enum(["web", "server", "ports"]).optional().catch(undefined),
     cluster: z.string().optional(),
+    service: z.string().optional(),
+    port: z.string().regex(/^\d+\/(TCP|UDP)$/).optional().catch(undefined),
   }),
   head: () => ({ meta: seo({ title: "Analytics" }) }),
   component: AnalyticsPage,
@@ -56,10 +61,11 @@ const RANGE_LABEL: Record<TimeRange, string> = {
 };
 
 /**
- * Two views of a team's services over time. Web analytics: every domain's
+ * Three views of a team's services over time. Web analytics: every domain's
  * traffic, from ingress access logs; project and service links land here
  * pre-filtered. Server metrics: CPU and memory of servers and services, from the
- * agents' samples. Laid out like Vercel's: filters, one chart with metric
+ * agents' samples. Ports: connections to a service's public TCP and UDP ports,
+ * from the gateway. Laid out like Vercel's: filters, one chart with metric
  * tabs, then lists.
  */
 function AnalyticsPage() {
@@ -117,14 +123,22 @@ function AnalyticsPage() {
   const cluster = clusters.some((c) => c.id === search.cluster)
     ? search.cluster!
     : "all";
-  // Server metrics default to a day: they only go back 30 days, sampled each minute.
-  const range: TimeRange = search.range ?? (view === "server" ? "24h" : "7d");
+  // Services with public ports through the gateway, one shown at a time.
+  const portServices = servicesIn(s).filter((a) => gatewayPorts(a).length);
+  const portService = portServices.find((a) => a.id === search.service) ?? portServices[0];
+  const port = !search.service || search.service === portService?.id ? search.port : undefined;
+  // Server metrics default to a day: they only go back 30 days, sampled each
+  // minute. Ports do too, as on the service's Connections card.
+  const defaultRange = view === "web" ? "7d" : "24h";
+  const range: TimeRange = search.range ?? defaultRange;
   const setFilter = (next: {
     project?: string;
     site?: string;
     range?: TimeRange;
-    view?: "web" | "server";
+    view?: "web" | "server" | "ports";
     cluster?: string;
+    service?: string;
+    port?: string;
   }) =>
     void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true });
   const filter = { team: s.currentTeamId, project, site, range };
@@ -149,11 +163,12 @@ function AnalyticsPage() {
       options={(Object.keys(RANGE_LABEL) as TimeRange[]).map((r) => ({ value: r, label: r, ariaLabel: RANGE_LABEL[r], title: RANGE_LABEL[r] }))}
     />
   );
-  const defaultRange = view === "server" ? "24h" : "7d";
   const filtered =
     (view === "web"
       ? project !== "all" || site !== "all"
-      : cluster !== "all") || range !== defaultRange;
+      : view === "server"
+        ? cluster !== "all"
+        : !!port || portService !== portServices[0]) || range !== defaultRange;
   const reset = filtered ? (
     <button
       type="button"
@@ -162,6 +177,8 @@ function AnalyticsPage() {
           project: undefined,
           site: undefined,
           cluster: undefined,
+          service: undefined,
+          port: undefined,
           range: undefined,
         })
       }
@@ -195,6 +212,14 @@ function AnalyticsPage() {
           label: (
             <span className="inline-flex items-center gap-1.5">
               <CpuIcon size={12} /> Servers
+            </span>
+          ),
+        },
+        {
+          value: "ports",
+          label: (
+            <span className="inline-flex items-center gap-1.5">
+              <PlugsConnectedIcon size={12} /> Ports
             </span>
           ),
         },
@@ -241,19 +266,37 @@ function AnalyticsPage() {
             range={range}
           />
         </>
-      ) : !allSites.length ? (
-        <Group>
-          <EmptyState
-            icon={ChartLineUpIcon}
-            title="No websites to analyze yet"
-            description="Add a domain to a service."
-            action={
-              <ButtonLink href="/projects" size="sm">
-                Go to projects
-              </ButtonLink>
-            }
-          />
-        </Group>
+      ) : view === "ports" && portService ? (
+        <PortAnalytics
+          services={portServices.map((a) => ({
+            value: a.id,
+            // Two projects can each have a service of the same name.
+            label: portServices.some((b) => b !== a && b.name === a.name)
+              ? `${a.name} (${projectsIn(s).find((p) => p.id === a.projectId)?.name})`
+              : a.name,
+          }))}
+          app={portService}
+          port={port}
+          range={range}
+          onFilter={setFilter}
+          bar={bar}
+        />
+      ) : view === "ports" || !allSites.length ? (
+        <>
+          <div className="flex">{viewSwitch}</div>
+          <Group>
+            <EmptyState
+              icon={ChartLineUpIcon}
+              title={view === "ports" ? "No public ports to analyze yet" : "No websites to analyze yet"}
+              description={view === "ports" ? "Add a public TCP or UDP port to a service." : "Add a domain to a service."}
+              action={
+                <ButtonLink href="/projects" size="sm">
+                  Go to projects
+                </ButtonLink>
+              }
+            />
+          </Group>
+        </>
       ) : (
         <>
           {bar(

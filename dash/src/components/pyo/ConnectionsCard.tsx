@@ -1,4 +1,5 @@
 import { ObservabilityOff, useObservabilityOn } from "~/components/pyo/ObservabilityOff";
+import { AppLink } from "~/components/ui/AppLink";
 import { StatTab } from "~/components/ui/Stat";
 import { useState } from "react";
 import { Badge, LabelRow } from "~/components/ui/Badge";
@@ -20,7 +21,7 @@ import type { Application } from "~/lib/pyo/types";
 
 const RANGES = ["24h", "7d", "30d"] as const;
 
-const bytes = (n: number) =>
+export const bytes = (n: number) =>
   n >= 1e9
     ? `${+(n / 1e9).toFixed(1)} GB`
     : n >= 1e6
@@ -88,7 +89,15 @@ export function ConnectionsCard({ app }: { app: Application }) {
       description="Counted when a connection closes."
       action={
         proxied.length ? (
-          <RangeChip value={range} onChange={setRange} ranges={RANGES} />
+          <>
+            <AppLink
+              href={`/observability/analytics?view=ports&service=${app.id}`}
+              className="text-[12px] text-muted-foreground hover:text-foreground"
+            >
+              View analytics
+            </AppLink>
+            <RangeChip value={range} onChange={setRange} ranges={RANGES} />
+          </>
         ) : null
       }
     >

@@ -510,13 +510,17 @@ export type ConnectionsResponse = {
     bytesOut: number;
     outcome: "ok" | "blocked" | "limited" | "unreachable";
   }[];
-  ipMode: "none" | "anonymized" | "full";
+  /** Missing when the cluster wasn't asked. */
+  ipMode?: "none" | "anonymized" | "full";
 };
 
-export const fetchConnections = (serviceId: string, range: string) =>
-  request<ConnectionsResponse>(
-    `/api/v1/services/${encodeURIComponent(serviceId)}/connections?${new URLSearchParams({ range })}`,
+/** `port`: only this one ("5353/UDP"). `ports` still lists them all. */
+export const fetchConnections = (serviceId: string, range: string, port?: string) => {
+  const [number, protocol] = port?.split("/") ?? [];
+  return request<ConnectionsResponse>(
+    `/api/v1/services/${encodeURIComponent(serviceId)}/connections?${new URLSearchParams({ range, ...(port ? { port: number, protocol } : {}) })}`,
   );
+};
 
 /** What a service's firewall turned away. */
 export type BlockedResponse = {
