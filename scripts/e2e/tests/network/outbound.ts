@@ -94,7 +94,10 @@ export default {
     });
     const serviceId = project!.services.caller;
     const set = (outbound: unknown) => pyo.api.op({ op: "setServiceOutbound", serviceId, outbound });
-    const state = async () => (await pyo.api.state()).services.find((s: any) => s.id === serviceId)?.outboundState;
+    // A server that's down answers for Pyo's address too, until Kubernetes
+    // takes it out: a call sent there hangs, so each gets 10 seconds.
+    const late = () => Bun.sleep(10_000).then(() => Promise.reject(new Error("Pyo didn't answer in 10 seconds")));
+    const state = async () => (await Promise.race([pyo.api.state(), late()])).services.find((s: any) => s.id === serviceId)?.outboundState;
     await ctx.step("it leaves from its own server", () => comesFrom(own));
 
     await ctx.step("on: from the chosen server", async () => {
@@ -117,7 +120,7 @@ export default {
       await comesFrom(backup);
       const all = await outside.exec(`awk '$1 > ${from} { print $2 }' /root/outbound.log | sort -u`);
       check(!all.stdout.includes(own.address), `A request came from its own server: ${all.stdout.trim()}`);
-      await waitFor("Pyo says so", async () => (await state())?.state === "backup", { timeoutMs: 60_000 });
+      await waitFor("Pyo says so", async () => (await state())?.state === "backup", { timeoutMs: 2 * 60_000 });
     });
 
     await ctx.step("both are down: nothing leaves", async () => {
