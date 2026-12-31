@@ -386,7 +386,7 @@ async fn heartbeat(
     }
     let workloads = serde_json::to_value(&workloads).map_err(anyhow::Error::from)?;
     let (was, routes_were, caps_were): (String, Option<String>, Value) = sqlx::query_as(
-        "SELECT status, capabilities->>'routesVersion', coalesce(capabilities, '{}') FROM pyo.clusters WHERE id = $1 FOR UPDATE",
+        "SELECT status, capabilities->>'routesVersion', coalesce(capabilities, '{}') FROM pyo.clusters WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(&cluster.id)
     .fetch_one(&mut *tx)
@@ -2453,11 +2453,12 @@ mod routes_resend_tests {
                 .await
                 .unwrap();
 
-            let beat = |routes_version: &str| {
+            let beat_with = |routes_version: &str, services: Vec<pyo_proto::ServiceRuntime>| {
                 let hb = Heartbeat {
                     protocol: PROTOCOL_VERSION,
                     agent_version: "0.5.2".into(),
                     routes_version: routes_version.into(),
+                    services,
                     ..Default::default()
                 };
                 let (s, cluster, team) = (s.clone(), cluster.clone(), team.clone());
@@ -2475,6 +2476,7 @@ mod routes_resend_tests {
                     .unwrap();
                 }
             };
+            let beat = |routes_version: &str| beat_with(routes_version, vec![]);
             let syncs = || async {
                 sqlx::query_scalar::<_, Value>(
                     "SELECT command FROM pyo.commands WHERE cluster_id = $1 AND command->>'kind' = 'sync_firewall' ORDER BY created_at",
@@ -2534,6 +2536,22 @@ mod routes_resend_tests {
                 .unwrap();
             assert_eq!(caps["gatewaySettings"], json!(false));
             assert!(caps.get("gateway").is_some());
+
+            // A change holds the service while a heartbeat is under way, then
+            // sends its command: neither waits for the other.
+            let mut change = db.begin().await.unwrap();
+            q("SELECT 1 FROM pyo.services WHERE id = $1 FOR UPDATE").bind(&svc).execute(&mut *change).await.unwrap();
+            let runs: pyo_proto::ServiceRuntime = serde_json::from_value(json!({
+                "serviceId": svc, "desired": 1, "readyReplicas": 1, "restarts": 0, "cpuMillis": 0.0, "memoryMi": 0.0,
+            }))
+            .unwrap();
+            let beating = tokio::spawn(beat_with("2222222222222222", vec![runs]));
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            assert!(!beating.is_finished(), "the heartbeat waits for the service");
+            let command = pyo_proto::Command::SetOutbound { service: service.clone(), outbound: None, cron_jobs: vec![] };
+            crate::deploy::enqueue(&mut change, &cluster, command).await.unwrap();
+            change.commit().await.unwrap();
+            beating.await.unwrap();
 
             // A cluster without running services just notes it.
             q("UPDATE pyo.services SET current_deployment_id = NULL WHERE id = $1")
