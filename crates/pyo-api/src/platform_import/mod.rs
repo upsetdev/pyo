@@ -480,6 +480,18 @@ impl Web {
             ));
             return;
         }
+        // A service lists each port once: the first stays (its domain's).
+        if self
+            .ports
+            .iter()
+            .any(|p| p.container_port == target && (p.protocol == "UDP") == (protocol == "UDP"))
+        {
+            self.warnings.push(format!(
+                "Port {published}/{} leads to port {target}, which the service already has, so it's left out. You can change how port {target} is reached in the service's settings.",
+                protocol.to_lowercase()
+            ));
+            return;
+        }
         self.ports.push(PlanPort {
             name: format!("{}-{published}", protocol.to_lowercase()),
             container_port: target,

@@ -51,6 +51,27 @@ fn connect(database: &str, env: &[(&str, &str)]) -> ImportConnect {
     }
 }
 
+/// Ports published to one the service already has: listed once, so the
+/// service can be created, and the rest is said.
+#[test]
+fn a_port_published_twice_is_listed_once() {
+    let mut web = Web::default();
+    web.port(80, false);
+    web.published(8080, 80, "tcp");
+    web.published(5353, 53, "tcp");
+    web.published(5354, 53, "tcp");
+    web.published(5353, 53, "udp");
+    let ports: Vec<(&str, u16)> = web
+        .ports
+        .iter()
+        .map(|p| (p.name.as_str(), p.container_port))
+        .collect();
+    assert_eq!(ports, [("http", 80), ("tcp-5353", 53), ("udp-5353", 53)]);
+    assert_eq!(web.warnings.len(), 2, "{:?}", web.warnings);
+    assert!(has(&web.warnings, "Port 8080/tcp leads to port 80"));
+    assert!(has(&web.warnings, "Port 5354/tcp leads to port 53"));
+}
+
 // ── Variables that point at the import's databases ───────────────────────────
 
 /// Coolify sends `real_value` with `{{environment.X}}` resolved: read by

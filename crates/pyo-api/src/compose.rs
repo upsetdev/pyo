@@ -2252,6 +2252,23 @@ mod tests {
             .any(|w| w.service.as_deref() == service && w.field == field)
     }
 
+    /// Two host ports for one container port: the port is listed once.
+    #[test]
+    fn a_port_published_twice_is_listed_once() {
+        let file = "services:\n  web:\n    image: nginx\n    ports: ['8080:80', '8081:80']\n  dns:\n    image: example/dns\n    ports: ['5353:53', '853:53', '5353:53/udp']\n";
+        let p = plan(&Input {
+            file,
+            name_hint: "imported",
+            ..Default::default()
+        })
+        .unwrap();
+        let ports = |name: &str| -> Vec<(u16, String)> {
+            svc(&p, name).ports.iter().map(|p| (p.container_port, p.protocol.clone())).collect()
+        };
+        assert_eq!(ports("web"), [(80, "HTTP".into())]);
+        assert_eq!(ports("dns").len(), 2, "TCP and UDP");
+    }
+
     #[test]
     fn interpolation() {
         let vars: BTreeMap<String, String> = [

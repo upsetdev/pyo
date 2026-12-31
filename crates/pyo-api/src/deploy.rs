@@ -312,6 +312,25 @@ pub fn port_spec(p: &Value) -> Option<PortSpec> {
     })
 }
 
+/// Each container port is listed once per protocol (HTTP is TCP): Kubernetes
+/// tells a container's ports apart by number and protocol, and refuses the
+/// deployment otherwise.
+pub fn check_ports_once(ports: &[PortSpec]) -> ApiResult<()> {
+    for (i, p) in ports.iter().enumerate() {
+        if ports[..i]
+            .iter()
+            .any(|o| o.container_port == p.container_port && o.transport() == p.transport())
+        {
+            return Err(ApiError::bad_request(format!(
+                "Port {}/{} is defined twice.",
+                p.container_port,
+                p.transport()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// An address or range as a range ("203.0.113.7" is "203.0.113.7/32"),
 /// with the host bits cleared; none when it's neither.
 pub fn normalize_cidr(s: &str) -> Option<String> {
@@ -958,6 +977,8 @@ pub async fn create(
             None => (built, spec["source"].clone()),
         }
     };
+    // Its list may be from before saves checked it.
+    check_ports_once(&deploy_spec.ports)?;
     // A retried build of an upload builds the same folder, while Pyo has it.
     let retried_upload = match (req.retry_of, &source["type"]) {
         (Some(_), t) if t == "upload" && deploy_spec.image.is_empty() => Some(
