@@ -64,6 +64,8 @@ fn why_a_cluster_cant() {
         capability(&ok, 1),
         json!({ "available": false, "reason": "servers" })
     );
+    // A build-only server isn't one a service could pick.
+    assert!(pickable(&json!({ "status": "not_ready" })) && !pickable(&json!({ "builder": true })));
     assert_eq!(
         unavailable(&caps(json!(false), "current"), 3),
         Some("network")

@@ -89,7 +89,8 @@ fn put(spec: &mut Value, outbound: Option<&Outbound>) {
 }
 
 /// Whether a cluster can do it, and why not: "agent" (it, or its install,
-/// is too old), "network" (not k3s's own) or "servers" (fewer than two).
+/// is too old), "network" (not k3s's own) or "servers" (fewer than two a
+/// service could pick).
 /// `stored`: the cluster's capabilities as its heartbeat left them.
 fn unavailable(stored: &Value, servers: usize) -> Option<&'static str> {
     let install = &stored["agentInstall"];
@@ -106,6 +107,12 @@ fn unavailable(stored: &Value, servers: usize) -> Option<&'static str> {
         Some(true) if servers < 2 => Some("servers"),
         Some(true) => None,
     }
+}
+
+/// Whether a service could pick this server, by its report. Only builds run
+/// on a build-only one.
+pub fn pickable(report: &Value) -> bool {
+    report["builder"] != json!(true)
 }
 
 /// `capabilities.outbound` as the dashboard gets it.
@@ -140,7 +147,7 @@ fn refusal(o: &Outbound, old: Option<&Outbound>, servers: &[Server]) -> Option<S
         let Some(s) = servers.iter().find(|s| s.name == *name) else {
             return Some(format!("{name} isn't a server of this cluster."));
         };
-        if s.report["builder"] == json!(true) {
+        if !pickable(&s.report) {
             return Some(format!("{name} only runs builds. Pick another server."));
         }
         if s.report["status"] != json!("ready") {
@@ -165,7 +172,8 @@ pub async fn check(
             .fetch_one(&mut **tx)
             .await?;
     let servers = crate::placement::servers(tx, cluster_id).await?;
-    match unavailable(&stored, servers.len()) {
+    let count = servers.iter().filter(|s| pickable(&s.report)).count();
+    match unavailable(&stored, count) {
         Some("agent") => return Err(ApiError::conflict(AGENT_FIRST)),
         Some("network") => return Err(ApiError::conflict(OTHER_NETWORK)),
         Some(_) => return Err(ApiError::conflict(TWO_SERVERS)),

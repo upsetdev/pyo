@@ -263,7 +263,10 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
     .await?;
     // Whether a service there can have an outbound server.
     for c in &mut clusters {
-        let mine = servers.iter().filter(|n| n["clusterId"] == c["id"] && n["removal"].is_null()).count();
+        let mine = servers
+            .iter()
+            .filter(|n| n["clusterId"] == c["id"] && n["removal"].is_null() && crate::outbound_server::pickable(n))
+            .count();
         let stored = &outbound[c["id"].as_str().unwrap_or("")];
         c["capabilities"]["outbound"] = crate::outbound_server::capability(stored, mine);
     }
