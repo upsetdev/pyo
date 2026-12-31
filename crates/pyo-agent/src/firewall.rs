@@ -47,11 +47,17 @@ pub fn anywhere() -> Vec<Value> {
     ]
 }
 
+/// One rebuild of the proxy pods' policy at a time, from its first read to
+/// its write: of two at once, the one that read first could write last and
+/// drop the other's port or its rule.
+static REBUILD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Rebuild the proxy pods' policy from every UDP route's firewall: those
 /// ports only from their ranges, everything else the proxy listens on from
 /// anywhere, and the cluster's own pods to any port. No restricted UDP
 /// port: no policy (everything gets in).
 pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
+    let _one = REBUILD.lock().await;
     let api: Api<NetworkPolicy> = Api::namespaced(client.clone(), GATEWAY_NS);
     let routes = Api::<kube::api::DynamicObject>::namespaced_with(
         client.clone(),
@@ -357,5 +363,33 @@ mod tests {
         );
         proxy_policy(&client).await.unwrap();
         assert_eq!(policy_ports(&kube), want);
+    }
+
+    /// Two services at once: the second rebuild reads only once the first
+    /// has written, so the last one written has both rules.
+    #[tokio::test]
+    async fn policy_rebuilds_take_turns() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        gateway::apply(&client, &pyo, &ports_spec("a", &[("UDP", 27015)], true)).await.unwrap();
+        let first = REBUILD.lock().await;
+        let second = tokio::spawn({
+            let client = client.clone();
+            async move { proxy_policy(&client).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        // The first one's service gets its route meanwhile.
+        for o in gateway::route_objects(&ports_spec("b", &[("UDP", 27016)], true)).objects {
+            if o["kind"] == "UDPRoute" {
+                let name = o["metadata"]["name"].as_str().unwrap().to_owned();
+                gateway::api_of_kind(&client, "UDPRoute")
+                    .patch(&name, &PatchParams::apply(MANAGER).force(), &Patch::Apply(&o))
+                    .await
+                    .unwrap();
+            }
+        }
+        drop(first);
+        second.await.unwrap().unwrap();
+        assert_eq!(policy_ports(&kube).1, ["UDP/27015", "UDP/27016"]);
     }
 }
