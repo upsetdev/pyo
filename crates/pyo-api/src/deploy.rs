@@ -977,8 +977,6 @@ pub async fn create(
             None => (built, spec["source"].clone()),
         }
     };
-    // Its list may be from before saves checked it.
-    check_ports_once(&deploy_spec.ports)?;
     // A retried build of an upload builds the same folder, while Pyo has it.
     let retried_upload = match (req.retry_of, &source["type"]) {
         (Some(_), t) if t == "upload" && deploy_spec.image.is_empty() => Some(
@@ -1001,6 +999,12 @@ pub async fn create(
     // connect command first.
     if deploy_spec.site.is_some() && crate::bundles::static_blocked(tx, &cluster_id).await? {
         return Err(ApiError::conflict(crate::install::outdated_deploy()));
+    }
+    // Its port list may be from before saves checked it. A static site runs
+    // no container, and what a build is, is known once it's done
+    // (`finish_build`).
+    if deploy_spec.site.is_none() && !deploy_spec.image.is_empty() {
+        check_ports_once(&deploy_spec.ports)?;
     }
     // Its volumes as they are now, rollbacks included: a volume detached
     // (or attached) since isn't mounted (or is) by an older version.
@@ -1523,12 +1527,16 @@ async fn release_waiting(state: &AppState) -> ApiResult<()> {
 
 /// A rollout that needs what the cluster's outdated install refuses.
 fn outdated_failure() -> DeploymentProgress {
-    let message = crate::install::outdated_deploy();
+    not_sent("AgentOutdated", crate::install::outdated_deploy())
+}
+
+/// A deployment that fails here, before it goes to the agent.
+fn not_sent(reason: &str, message: String) -> DeploymentProgress {
     DeploymentProgress {
         status: "failed".into(),
         failure: Some(pyo_proto::Failure {
             stage: "applying".into(),
-            reason: "AgentOutdated".into(),
+            reason: reason.into(),
             message: message.clone(),
         }),
         logs: vec![pyo_proto::LogLine {
@@ -2542,6 +2550,15 @@ pub async fn finish_build(
             }
             crate::vault::get().open_env(&mut spec).await?;
             let deploy: DeploySpec = serde_json::from_value(spec).map_err(anyhow::Error::from)?;
+            // It runs a container, which can't list a port twice (`create`).
+            if deploy.site.is_none()
+                && let Err(e) = check_ports_once(&deploy.ports)
+            {
+                tx.commit().await?;
+                let p = not_sent("PortRepeated", e.message);
+                apply_progress(state, &cluster_id, &deployment_id, p).await?;
+                return Ok(None);
+            }
             send_or_hold(
                 &mut tx,
                 &cluster_id,

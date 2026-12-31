@@ -12736,6 +12736,42 @@ mod port_list_tests {
         op(json!({ "op": "saveService", "service": more })).await.unwrap();
         op(deploy("dpl_b")).await.unwrap();
 
+        // From Git, what it is shows once it's built. A container fails with
+        // the message on the deployment, and a static site deploys.
+        let (site, builder) = (id("svc_site"), id("bld"));
+        spec["name"] = json!("site");
+        spec["source"] = json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main" });
+        spec["ports"] = json!([port("http", 80, "HTTP", None), port("raw", 80, "TCP", None)]);
+        q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, 'site', $5, 'stopped')")
+            .bind(&site).bind(&team).bind(&project).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, status) VALUES ($1, $2, $1, 'cluster', $3, 's', $1, 'ready')")
+            .bind(&builder).bind(&team).bind(&cluster).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state) VALUES ($1, $2, '1', 'applied')")
+            .bind(&cluster).bind(pyo_proto::bundles::STATIC_ID).execute(&db).await.unwrap();
+        for (dep, is_static) in [(id("dpl_c"), false), (id("dpl_d"), true)] {
+            op(json!({ "op": "deploy", "serviceId": site, "deploymentId": dep, "trigger": "manual" })).await.unwrap();
+            let job: String = sqlx::query_scalar("UPDATE pyo.build_jobs SET status = 'running', builder_id = $2 WHERE deployment_id = $1 RETURNING id")
+                .bind(&dep).bind(&builder).fetch_one(&db).await.unwrap();
+            if is_static {
+                q("INSERT INTO pyo.static_sites (deployment_id, team_id, service_id, cluster_id, manifest, files, bytes, complete) VALUES ($1, $2, $3, $4, '{\"files\": []}', 1, 1, true)")
+                    .bind(&dep).bind(&team).bind(&site).bind(&cluster).execute(&db).await.unwrap();
+            }
+            let built = serde_json::from_value(json!({
+                "ok": true, "commit": "", "digest": format!("sha256:{}", "2".repeat(64)), "staticSite": is_static,
+                "site": is_static.then(|| json!({ "files": 1, "bytes": 1 })),
+            })).unwrap();
+            let sent = crate::deploy::finish_build(&s, &job, &builder, built).await.unwrap();
+            let (status, data): (String, Value) = sqlx::query_as("SELECT status, data FROM pyo.deployments WHERE id = $1")
+                .bind(&dep).fetch_one(&db).await.unwrap();
+            if is_static {
+                assert_eq!((sent.as_deref(), &data["failure"]), (Some(cluster.as_str()), &Value::Null));
+                assert_ne!(status, "failed");
+            } else {
+                assert_eq!((sent, status.as_str()), (None, "failed"));
+                assert_eq!(data["failure"]["message"], "Port 80/TCP is defined twice.");
+            }
+        }
+
         q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
         q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
         q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
