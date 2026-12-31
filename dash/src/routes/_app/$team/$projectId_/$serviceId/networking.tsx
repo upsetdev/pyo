@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { serviceSettingsNav, SettingsFrame } from "~/components/pyo/SettingsFrame";
 import { useState } from "react";
+import { OutboundTraffic } from "~/components/pyo/Outbound";
 import { PortEditor, publicPortError } from "~/components/pyo/editors";
 import { Button } from "~/components/ui/Button";
 import { TimerIcon } from "@phosphor-icons/react";
@@ -172,6 +173,10 @@ function Networking({ app }: { app: Application }) {
         </div>
       </Panel>
       {app.workloadKind !== "CronJob" ? <RequestTimeout app={app} /> : null}
+      {/* Absent from an older API. A static site has no traffic of its own. */}
+      {cluster?.capabilities.outbound && !app.runtime.static ? (
+        <OutboundTraffic app={app} capability={cluster.capabilities.outbound} />
+      ) : null}
     </div>
   );
 }
