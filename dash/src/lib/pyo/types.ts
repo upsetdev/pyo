@@ -552,6 +552,8 @@ export type Cluster = {
     trafficLocal?: boolean;
     /** The agent can run a Cloudflare Tunnel connector. */
     tunnel?: boolean;
+    /** Services can use an outbound server; absent from an older API. */
+    outbound?: OutboundCapability;
     /** The agent writes the Gateway section's settings. */
     gatewaySettings?: boolean;
     /** What the agent may do on the cluster; null until it reports it. */
@@ -583,6 +585,26 @@ export type Cluster = {
   serviceCidr: string;
   createdAt: Timestamp;
   lastSeenAt: Timestamp;
+};
+
+/**
+ * Whether a cluster's services can use an outbound server, and why not:
+ * the agent is too old, the pod network isn't k3s's default, or it has
+ * fewer than 2 servers.
+ */
+export type OutboundCapability = {
+  available: boolean;
+  reason: null | "agent" | "network" | "servers";
+};
+
+/** The servers a service's internet traffic leaves from, by name. */
+export type Outbound = { server: string; backup?: string };
+
+/** "blocked": neither server can be reached, so the traffic is stopped. */
+export type OutboundState = {
+  state: "starting" | "active" | "backup" | "blocked";
+  /** The one in use. */
+  server: string | null;
 };
 
 /** How a cluster takes web traffic. */
@@ -1620,6 +1642,10 @@ export type Application = {
   serverTags?: string[];
   /** How services saved before `placement` kept their servers. */
   servers?: string[];
+  /** Its internet traffic leaves from this server. Absent or null: each replica's own. */
+  outbound?: Outbound | null;
+  /** As its cluster last reported; null while `outbound` is off. */
+  outboundState?: OutboundState | null;
   replicas: number;
   /** Replicas follow CPU use, between min and max. */
   autoscale?: Autoscale;

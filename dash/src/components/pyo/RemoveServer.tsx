@@ -12,6 +12,7 @@ import { StatusNote } from "~/components/ui/StatusNote";
 import { CopyButton } from "~/components/ui/Table";
 import { cpu, mem, timeAgo } from "~/lib/pyo/format";
 import { parseLocation } from "~/lib/pyo/location";
+import { outboundUsers } from "~/lib/pyo/outbound";
 import { api, serversOf, listedServices, usePyo, type PyoState } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { Application, ClusterServer } from "~/lib/pyo/types";
@@ -64,6 +65,8 @@ export function removalCheck(s: PyoState, n: ClusterServer) {
   const moving = running.filter(
     (a) => !withData.includes(a) && !pinned.includes(a),
   );
+  // The API refuses it, offline too.
+  const outbound = outboundUsers(listedServices(s), n);
   const builders = s.builders.filter(
     (b) =>
       b.kind === "cluster" && b.clusterId === n.clusterId && b.server === n.name,
@@ -92,6 +95,7 @@ export function removalCheck(s: PyoState, n: ClusterServer) {
     moving,
     withData,
     pinned,
+    outbound,
     builders,
     need,
     free,
@@ -109,15 +113,17 @@ export function RemoveServerDialog({
 }) {
   const s = usePyo();
   const [busy, setBusy] = useState(false);
+  // The API's refusal: a toast would be behind the dialog.
+  const [refused, setRefused] = useState<{ id: string; message: string } | null>(null);
   const n = node;
   const c = n ? removalCheck(s, n) : null;
   const force = !!c && !c.online;
   // Made by Pyo at Hetzner: deleted there once it's out of the cluster.
   const cloud = n ? cloudServerOf(s, n.clusterId, n.name) : undefined;
-  // Offline: what's on it is lost or restarts elsewhere anyway, so only control-plane/last-server block.
+  // Offline: what's on it is lost or restarts elsewhere anyway, so only control-plane, last-server and outbound block.
   const stop =
     c &&
-    (c.blocked || (!force && (c.withData.length > 0 || c.pinned.length > 0)));
+    (c.blocked || c.outbound.length > 0 || (!force && (c.withData.length > 0 || c.pinned.length > 0)));
   // Names alone repeat across projects ("nginx" twice), so those get theirs.
   const names = (apps: Application[]) =>
     apps
@@ -141,11 +147,12 @@ export function RemoveServerDialog({
       onSubmit={async () => {
         if (!n || stop) return;
         setBusy(true);
-        const r = cloud
-          ? await api.deleteCloudServer(cloud.id)
-          : await api.removeServer(n.id, force);
+        setRefused(null);
+        const why = cloud ? null : await api.removeServer(n.id, force);
+        const done = cloud ? !!(await api.deleteCloudServer(cloud.id)) : !why;
         setBusy(false);
-        if (r) {
+        if (why) setRefused({ id: n.id, message: why });
+        if (done) {
           toast({
             title: force ? `Removing ${n.name}` : `Draining ${n.name}`,
             description: force
@@ -181,6 +188,13 @@ export function RemoveServerDialog({
       {n && c ? (
         <div className="space-y-3 text-[13px]">
           {c.blocked ? <Callout tone="danger">{c.blocked}</Callout> : null}
+          {!c.blocked && c.outbound.length ? (
+            <Callout tone="danger">
+              Outbound traffic uses {n.name}. Choose another server on their
+              Networking page first: <strong>{names(c.outbound)}</strong>.
+            </Callout>
+          ) : null}
+          {refused?.id === n.id ? <Callout tone="danger">{refused.message}</Callout> : null}
           {!c.blocked && !force && c.withData.length ? (
             <Callout tone="danger">
               Their volumes keep data on {n.name}&apos;s disk, so they
