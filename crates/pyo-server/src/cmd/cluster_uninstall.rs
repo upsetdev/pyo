@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     cmd::connect::{AUTO_UPDATE_FILE, INSTALL_URL_FILE, VERIFY_BIN, verify_remove},
@@ -86,6 +86,71 @@ impl Un<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The outbound servers (pyo-agent's outbound), before their pods go:
+    /// kept services no longer wait for them, and each server takes back
+    /// its routes. Left behind, they'd hold for whatever gets a replica's
+    /// address next.
+    fn outbound_off(&self) {
+        use pyo_proto::outbound::{LABEL, NAME, NS, OFF_KEY, STATUS_MARK, WAIT_CONTAINER};
+        let ui = self.ctx.ui;
+        let mut kept = false;
+        for w in self.k.items(self.ctx, &["deployments,statefulsets,cronjobs", "-A"]) {
+            let kind = w["kind"].as_str().unwrap_or("");
+            let cron = kind == "CronJob";
+            let template = if cron { &w["spec"]["jobTemplate"]["spec"]["template"] } else { &w["spec"]["template"] };
+            if template["metadata"]["labels"][LABEL].is_null() {
+                continue;
+            }
+            kept = true;
+            let mut patch = json!({ "spec": { "template": {
+                "metadata": { "labels": { LABEL: null } },
+                "spec": { "initContainers": [{ "name": WAIT_CONTAINER, "$patch": "delete" }] },
+            } } });
+            if cron {
+                patch = json!({ "spec": { "jobTemplate": patch } });
+            }
+            self.act(&["-n", kube::namespace(&w), "patch", kind, kube::name(&w), "-p", &patch.to_string()]);
+        }
+        if kept {
+            ui.line("The outbound traffic of the kept services leaves from the servers they run on from now on.");
+        }
+        let off = json!({ "data": { OFF_KEY: "true" } }).to_string();
+        self.act(&["-n", NS, "patch", "configmap", NAME, "--type=merge", "-p", &off]);
+        if self.dry {
+            return;
+        }
+        let label = format!("app.kubernetes.io/name={NAME}");
+        let until = self.ctx.clock.now() + 300;
+        let left = loop {
+            let mut left = Vec::new();
+            let mut wait = false;
+            for p in self.k.items(self.ctx, &["-n", NS, "pods", "-l", &label]) {
+                let ready = p["status"]["conditions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|c| c["type"] == "Ready" && c["status"] == "True");
+                // A server that's off can't say, and isn't waited for.
+                let clean = ready && {
+                    let log = self.k.run(self.ctx, &["-n", NS, "logs", kube::name(&p), "--tail=200"]).text();
+                    let last = log.lines().rev().find_map(|l| l.strip_prefix(STATUS_MARK));
+                    last.and_then(|l| serde_json::from_str::<Value>(l).ok()).is_some_and(|s| s["clean"] == true)
+                };
+                if !clean {
+                    left.push(p["spec"]["nodeName"].as_str().unwrap_or("?").to_owned());
+                    wait |= ready;
+                }
+            }
+            if !wait || self.ctx.clock.now() >= until {
+                break left;
+            }
+            self.ctx.clock.sleep(std::time::Duration::from_secs(3));
+        };
+        if !left.is_empty() {
+            ui.err_line(&format!("Couldn't clear the outbound routes on: {}. Restart those servers to clear them.", left.join(" ")));
+        }
     }
 
     fn ours(&self, args: &[&str]) -> bool {
@@ -363,6 +428,9 @@ pub fn run(
             continue;
         }
         ui.line(&format!("Removing the {id} system ({ns})…"));
+        if id == pyo_proto::bundles::OUTBOUND_ID {
+            un.outbound_off();
+        }
         let label = format!("pyo.dev/bundle={id}");
         un.act(&["delete", "validatingwebhookconfiguration,mutatingwebhookconfiguration", "-l", &label, "--ignore-not-found"]);
         un.act(&["delete", "validatingadmissionpolicybinding,validatingadmissionpolicy", "-l", &label, "--ignore-not-found"]);
@@ -581,6 +649,47 @@ mod tests {
         assert!(!k.tools.ran("k3s kubectl delete namespace pyo-databases"), "the databases system stays");
         assert!(!k.tools.ran("k3s kubectl patch pv pv-1"), "pyo-databases stays, so its volume isn't touched");
         assert!(k.said().contains("Kept: shop-prod."));
+    }
+
+    /// The servers' routes go before the pods that know them, and a kept
+    /// service doesn't wait for those pods any more.
+    #[test]
+    fn the_outbound_routes_go_first() {
+        let k = Kit::new();
+        cluster(&k);
+        k.tools.says(
+            "k3s kubectl get namespace -l pyo.dev/bundle -o json",
+            true,
+            r#"{"items":[{"metadata":{"name":"pyo-outbound","labels":{"pyo.dev/bundle":"outbound"}}}]}"#,
+        );
+        k.tools.says(
+            "k3s kubectl get deployments,statefulsets,cronjobs -A -o json",
+            true,
+            r#"{"items":[
+                {"kind":"Deployment","metadata":{"name":"web","namespace":"shop-prod"},"spec":{"template":{"metadata":{"labels":{"pyo/outbound":"svc_a"}}}}},
+                {"kind":"CronJob","metadata":{"name":"web-daily","namespace":"shop-prod"},"spec":{"jobTemplate":{"spec":{"template":{"metadata":{"labels":{"pyo/outbound":"svc_a"}}}}}}},
+                {"kind":"Deployment","metadata":{"name":"other","namespace":"shop-prod"},"spec":{"template":{"metadata":{"labels":{}}}}}]}"#,
+        );
+        let pod = |name: &str, node: &str, ready: &str| {
+            json!({ "metadata": { "name": name }, "spec": { "nodeName": node }, "status": { "conditions": [{ "type": "Ready", "status": ready }] } })
+        };
+        k.tools.says(
+            "k3s kubectl get -n pyo-outbound pods -l app.kubernetes.io/name=pyo-outbound -o json",
+            true,
+            &json!({ "items": [pod("o-1", "server-1", "True"), pod("o-2", "server-2", "False")] }).to_string(),
+        );
+        k.tools.says(
+            "k3s kubectl -n pyo-outbound logs o-1",
+            true,
+            "pyoOutbound {\"services\":{},\"clean\":false}\npyoOutbound {\"services\":{},\"clean\":true}\n",
+        );
+        go(&k, Ask { yes: true, keep_data: true, ..Ask::default() }, None).unwrap();
+        let log = k.tools.log();
+        let at = |s: &str| log.find(s).unwrap_or_else(|| panic!("{s} not run:\n{log}"));
+        assert!(at("-n shop-prod patch Deployment web ") < at("-n pyo-outbound patch configmap pyo-outbound"));
+        assert!(at("-n pyo-outbound patch configmap pyo-outbound") < at("delete namespace pyo-outbound"));
+        assert!(log.contains("patch CronJob web-daily") && !log.contains("patch Deployment other"));
+        assert!(k.said().contains("Couldn't clear the outbound routes on: server-2. Restart those servers"));
     }
 
     #[test]

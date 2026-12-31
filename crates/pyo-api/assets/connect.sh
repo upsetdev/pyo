@@ -541,6 +541,37 @@ uninstall() {
     done
   }
 
+  # The outbound servers (pyo-agent's outbound), before their pods go: kept
+  # services no longer wait for them, and each server takes back its routes.
+  # Left behind, they'd hold for whatever gets a replica's address next.
+  outbound_off() {
+    local kind ns name id t i node pod ready ok left="" kept=""
+    while read -r kind ns name id; do
+      [ -n "$id" ] || continue
+      kept=1
+      t='{"spec":{"template":{"metadata":{"labels":{"pyo/outbound":null}},"spec":{"initContainers":[{"name":"pyo-outbound","$patch":"delete"}]}}}}'
+      [ "$kind" != CronJob ] || t='{"spec":{"jobTemplate":'$t'}}'
+      act -n "$ns" patch "$kind" "$name" -p "$t" >/dev/null || true
+    done < <(kc get deployments,statefulsets,cronjobs -A -o jsonpath='{range .items[*]}{.kind} {.metadata.namespace} {.metadata.name} {.spec.template.metadata.labels.pyo/outbound}{.spec.jobTemplate.spec.template.metadata.labels.pyo/outbound}{"\n"}{end}' 2>/dev/null || true)
+    [ -z "$kept" ] || echo "The outbound traffic of the kept services leaves from the servers they run on from now on."
+    act -n pyo-outbound patch configmap pyo-outbound --type=merge -p '{"data":{"off":"true"}}' >/dev/null || true
+    [ -z "$DRY_RUN" ] || return 0
+    for ((i = 0; i < 300; i += 3)); do
+      left="" ok=1
+      while read -r node pod ready; do
+        [ -n "$pod" ] || continue
+        if [ "$ready" != True ]; then
+          left+=" $node"
+        elif ! kc -n pyo-outbound logs "$pod" --tail=200 2>/dev/null </dev/null | grep '^pyoOutbound ' | tail -n1 | grep -q '"clean":true'; then
+          left+=" $node" ok=""
+        fi
+      done < <(kc -n pyo-outbound get pods -l app.kubernetes.io/name=pyo-outbound -o jsonpath='{range .items[*]}{.spec.nodeName} {.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null || true)
+      [ -z "$ok" ] || break
+      sleep 3
+    done
+    [ -z "$left" ] || echo "Couldn't clear the outbound routes on:$left. Restart those servers to clear them." >&2
+  }
+
   exec 4>&1
   has namespace kube-system || { echo "Can't reach the cluster with ${KC[*]}." >&2; exit 1; }
   local server
@@ -701,6 +732,7 @@ uninstall() {
     id=${line%%=*} ns=${line#*=}
     [ -n "$keep_db_system" ] && [ "$id" = databases ] && continue
     echo "Removing the $id system ($ns)…"
+    [ "$id" != outbound ] || outbound_off
     act delete validatingwebhookconfiguration,mutatingwebhookconfiguration -l "pyo.dev/bundle=$id" --ignore-not-found >/dev/null
     act delete validatingadmissionpolicybinding,validatingadmissionpolicy -l "pyo.dev/bundle=$id" --ignore-not-found >/dev/null 2>&1 || true
     act delete rolebinding -A -l "pyo.dev/bundle=$id" --ignore-not-found >/dev/null
