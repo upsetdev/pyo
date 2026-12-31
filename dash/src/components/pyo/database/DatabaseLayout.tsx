@@ -10,8 +10,8 @@ import { Menu } from "~/components/ui/Menu";
 import { importing } from "~/lib/pyo/imports";
 import { EmptyState, Page } from "~/components/ui/Panel";
 import { GroupedPage } from "~/components/ui/Grouped";
-import { RouteTabs } from "~/components/ui/Table";
-import { databaseTabs, routeTabs, tabPaths } from "~/lib/pyo/tabs";
+import { SectionTabs } from "~/components/shell/section";
+import { databaseTabs, tabPaths } from "~/lib/pyo/tabs";
 import { DB_SECTION, api, databaseHref, getState, usePyo, type DbSection } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import type { Database } from "~/lib/pyo/types";
@@ -149,7 +149,7 @@ function DatabaseLayout({ section }: { section: DbSection }) {
         </span>
       }
     >
-      <RouteTabs label="Database sections" tabs={routeTabs(databaseTabs(d), base)} />
+      <SectionTabs />
       <Outlet />
       <ConfirmDialog
         open={restartOpen}

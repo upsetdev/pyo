@@ -12,6 +12,7 @@ import { BootShell } from "~/components/shell/BootShell";
 import { Logo } from "~/components/site/Logo";
 import { ThemeProvider, themeScript } from "~/components/site/ThemeProvider";
 import { Button, ButtonLink } from "~/components/ui/Button";
+import { RESERVED_PROJECT_SLUGS, SETTINGS_PAGES } from "~/lib/pyo/paths";
 import { seo } from "~/lib/seo";
 import appCss from "~/styles.css?url";
 
@@ -56,9 +57,10 @@ function RootDocument({ children }: { children: ReactNode }) {
 }
 
 // data-boot-page picks the content's outline for pages with their own (styles.css).
+// data-boot-section: in a project, service, database, cluster or settings, whose pages the sidebar lists.
 // The sign-in form's outline on its pages, and also when this browser isn't
 // signed in (no session hint, lib/pyo/sessionHint.ts).
-const bootScript = `(function(){var d=document.documentElement.dataset,p=location.pathname;d.boot=/^\\/(login|signup|setup)(\\/|$)/.test(p)||!/(?:^|;\\s*)pyo_session_hint=1(?:;|$)/.test(document.cookie)?"auth":"app";if(/^\\/[^/]+\\/clusters\\/[^/]+\\/settings\\/?$/.test(p))d.bootPage="cluster-settings"})()`;
+const bootScript = `(function(){var d=document.documentElement.dataset,p=location.pathname;d.boot=/^\\/(login|signup|setup)(\\/|$)/.test(p)||!/(?:^|;\\s*)pyo_session_hint=1(?:;|$)/.test(document.cookie)?"auth":"app";if(/^\\/[^/]+\\/clusters\\/[^/]+\\/settings\\/?$/.test(p))d.bootPage="cluster-settings";var s=p.split("/").filter(Boolean),a=s[1],b=s[2];if(!a?${JSON.stringify(SETTINGS_PAGES)}.indexOf("/"+s[0])>=0:!/^(oauth|api)$/.test(s[0])&&(a==="settings"||(/^(postgres|mysql|kv)$/.test(a)?b&&b!=="new":a==="clusters"?b&&!/^(new|workloads|networking|storage)$/.test(b):${JSON.stringify(RESERVED_PROJECT_SLUGS)}.indexOf(a)<0)))d.bootSection=""})()`;
 
 /**
  * What shows from the first paint, before any JavaScript, until a page marked

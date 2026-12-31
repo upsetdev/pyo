@@ -1,6 +1,5 @@
-import { RouteTabs } from "~/components/ui/Table";
+import { SectionTabs } from "~/components/shell/section";
 import { DeleteServiceDialog } from "~/components/pyo/VolumeDialogs";
-import { routeTabs, serviceTabs } from "~/lib/pyo/tabs";
 import {
   ArrowClockwiseIcon,
   ArrowUpRightIcon,
@@ -144,13 +143,6 @@ function AppLayout() {
   const cron = app.workloadKind === "CronJob";
   const stopped = app.status === "stopped";
   const live = s.deployments.find((d) => d.id === app.currentDeploymentId);
-  // A split's new version is listed with them.
-  const deployments = s.deployments.filter(
-    (d) => d.serviceId === app.id || d.serviceId === app.split?.newServiceId,
-  ).length;
-  const tabs = routeTabs(serviceTabs(app), base).map((tab) =>
-    tab.to === `${base}/deployments` && deployments ? { ...tab, count: deployments } : tab,
-  );
   const projectLink = project ? (
     <Link
       to="/$team/$projectId"
@@ -356,7 +348,7 @@ function AppLayout() {
         ) : null}
       </div>
       <div className="mt-6">
-        <RouteTabs label="Service sections" tabs={tabs} />
+        <SectionTabs />
       </div>
       <div className="mt-7">
         <Outlet />

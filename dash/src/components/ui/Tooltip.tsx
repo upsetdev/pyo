@@ -17,11 +17,14 @@ export function Tooltip({
   content,
   children,
   focusable = true,
+  side = "top",
   className = "",
 }: {
   content: ReactNode;
   children: ReactNode;
   focusable?: boolean;
+  /** "right": beside the trigger, for a column of icons. */
+  side?: "top" | "right";
   /** On the trigger, e.g. `min-w-0` so a long label can truncate. */
   className?: string;
 }) {
@@ -30,6 +33,7 @@ export function Tooltip({
   const id = useId();
   const [anchor, setAnchor] = useState<{
     cx: number;
+    right: number;
     top: number;
     bottom: number;
   } | null>(null);
@@ -43,7 +47,7 @@ export function Tooltip({
   const show = () => {
     const r = trigger.current?.getBoundingClientRect();
     if (r)
-      setAnchor({ cx: r.left + r.width / 2, top: r.top, bottom: r.bottom });
+      setAnchor({ cx: r.left + r.width / 2, right: r.right, top: r.top, bottom: r.bottom });
   };
   const hide = () => {
     setAnchor(null);
@@ -54,6 +58,10 @@ export function Tooltip({
   useLayoutEffect(() => {
     if (!anchor || !tip.current) return;
     const { width, height } = tip.current.getBoundingClientRect();
+    if (side === "right") {
+      setPlace({ left: anchor.right + 8, arrow: 0, above: false, y: (anchor.top + anchor.bottom - height) / 2 });
+      return;
+    }
     const left = Math.min(
       Math.max(8, anchor.cx - width / 2),
       window.innerWidth - width - 8,
@@ -65,7 +73,7 @@ export function Tooltip({
       above,
       y: above ? anchor.top - height - 8 : anchor.bottom + 8,
     });
-  }, [anchor]);
+  }, [anchor, side]);
 
   return (
     <>
@@ -97,8 +105,8 @@ export function Tooltip({
               {content}
               <span
                 aria-hidden
-                style={{ left: (place?.arrow ?? 0) - 4 }}
-                className={`absolute h-2 w-2 rotate-45 border-border-strong bg-popover ${place?.above === false ? "-top-[5px] border-l border-t" : "-bottom-[5px] border-b border-r"}`}
+                style={side === "right" ? undefined : { left: (place?.arrow ?? 0) - 4 }}
+                className={`absolute h-2 w-2 rotate-45 border-border-strong bg-popover ${side === "right" ? "-left-[5px] top-1/2 -mt-1 border-b border-l" : place?.above === false ? "-top-[5px] border-l border-t" : "-bottom-[5px] border-b border-r"}`}
               />
             </span>,
             document.body,

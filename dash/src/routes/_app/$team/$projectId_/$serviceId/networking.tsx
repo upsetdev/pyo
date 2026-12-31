@@ -55,7 +55,7 @@ function Networking({ app }: { app: Application }) {
       p.exposure === "http" &&
       !app.domains.some((d) => d.portName === p.name)
     )
-      errors[`port.${p.id}`] = "Add a domain on the Domains tab to route HTTP.";
+      errors[`port.${p.id}`] = "Add a domain on the Domains page to route HTTP.";
     else if (
       p.exposure === "nodeport" &&
       p.publicPort !== undefined &&

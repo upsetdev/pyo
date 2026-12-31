@@ -1,4 +1,4 @@
-import { RouteTabs } from "~/components/ui/Table";
+import { SectionTabs } from "~/components/shell/section";
 import { PlusIcon, TreeStructureIcon } from "@phosphor-icons/react";
 import { TagsBeside } from "~/components/ui/TagInput";
 import { createFileRoute, Outlet } from "@tanstack/react-router";
@@ -8,7 +8,7 @@ import { ClusterStatusBadge } from "~/components/ui/Badge";
 import { TunnelBadge } from "~/components/pyo/Tunnel";
 import { ButtonLink } from "~/components/ui/Button";
 import { EmptyState, Page, PageHeader } from "~/components/ui/Panel";
-import { api, clusterByRef, clusterSummary, usePyo } from "~/lib/pyo/store";
+import { api, clusterByRef, usePyo } from "~/lib/pyo/store";
 import { seo } from "~/lib/seo";
 
 export const Route = createFileRoute("/_app/$team/clusters/$clusterId")({
@@ -35,7 +35,6 @@ function ClusterLayout() {
         />
       </Page>
     );
-  const sum = clusterSummary(s, c);
   const base = `/clusters/${c.name}`;
   return (
     <Page>
@@ -86,17 +85,7 @@ function ClusterLayout() {
             </>
           }
         />
-        <RouteTabs
-          label="Cluster sections"
-          tabs={[
-            { label: "Overview", to: base, exact: true },
-            { label: "Servers", to: `${base}/servers`, count: sum.servers },
-            { label: "Workloads", to: `${base}/workloads`, count: sum.workloads },
-            { label: "Networking", to: `${base}/networking` },
-            { label: "Storage", to: `${base}/storage` },
-            { label: "Settings", to: `${base}/settings` },
-          ]}
-        />
+        <SectionTabs />
       </div>
       <Outlet />
     </Page>
