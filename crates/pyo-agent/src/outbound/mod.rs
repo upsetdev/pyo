@@ -592,9 +592,11 @@ pub async fn apply(kube: &Client, wanted: &BTreeMap<String, Outbound>) {
 
 async fn write(kube: &Client, wanted: &BTreeMap<String, Outbound>) -> anyhow::Result<()> {
     let api = Api::<ConfigMap>::namespaced(kube.clone(), NS);
-    let text = api
-        .get(NAME)
-        .await?
+    // Gone while the servers' pods are being removed.
+    let Some(settings) = api.get_opt(NAME).await? else {
+        return Ok(());
+    };
+    let text = settings
         .data
         .and_then(|mut d| d.remove(CONFIG_KEY));
     let had: Config = text
