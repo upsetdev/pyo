@@ -3,8 +3,8 @@
 //!
 //! - **The servers' pods** (`pyo-agent outbound`, a DaemonSet): [`run_pod`]
 //!   keeps the rules and routes of the replicas on its server (keeper.rs
-//!   decides them, netlink.rs sets them), answers whether a replica's route
-//!   is in place, and says on a log line how each service leaves.
+//!   decides them, netlink.rs sets them), tells a replica once its route is
+//!   in place, and says on a log line how each service leaves.
 //! - **A replica's first container** (`pyo-agent outbound-wait`): [`wait`].
 //! - **The agent**: writes the pods' settings after each heartbeat's reply
 //!   ([`apply`]), the only thing that does, and reports what they say
@@ -31,7 +31,7 @@ mod netlink;
 
 use std::{
     collections::{BTreeMap, HashMap},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -48,14 +48,14 @@ use kube::{
 use pyo_proto::{
     CronTask, ServiceRef,
     outbound::{
-        CONFIG_KEY, Config, LABEL, NAME, NS, Outbound, PORT, READY, Report, STATUS_MARK, Server,
-        ServerStatus, WAIT_CONTAINER, set_wait,
+        CONFIG_KEY, Config, LABEL, NAME, NS, OFF_KEY, Outbound, PORT, READY, Report, STATUS_MARK,
+        Server, ServerStatus, WAIT_CONTAINER, set_wait,
     },
 };
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     sync::Notify,
 };
 
@@ -78,6 +78,8 @@ struct Shared {
     knock: Mutex<BTreeMap<String, Ipv4Addr>>,
     /// The addresses whose route is in place, and the replica each is of.
     ready: Mutex<HashMap<IpAddr, String>>,
+    /// Those of them that still wait to hear so.
+    waiting: Mutex<Vec<(Ipv4Addr, String)>>,
     /// Look again.
     wake: Notify,
 }
@@ -129,7 +131,7 @@ pub async fn run_pod() -> anyhow::Result<()> {
         });
     }
     tokio::spawn(knock(shared.clone()));
-    tokio::spawn(answer(shared.clone()));
+    tokio::spawn(tell(shared.clone()));
 
     // Nothing is touched before the whole list is known: a rule would look
     // like nobody's.
@@ -138,13 +140,18 @@ pub async fn run_pod() -> anyhow::Result<()> {
     let mut said = String::new();
     let mut said_at = Instant::now();
     loop {
-        let config = settings
-            .state()
-            .first()
-            .and_then(|c| c.data.as_ref()?.get(CONFIG_KEY).cloned())
-            .and_then(|text| serde_json::from_str::<Config>(&text).ok());
+        let data = settings.state().first().and_then(|c| c.data.clone());
+        let off = data.as_ref().is_some_and(|d| d.contains_key(OFF_KEY));
+        let config = data
+            .as_ref()
+            .and_then(|d| d.get(CONFIG_KEY))
+            .and_then(|text| serde_json::from_str::<Config>(text).ok());
         // No settings yet: what's there stays as it is.
-        if let Some(config) = config {
+        if let Some(mut config) = config {
+            // Pyo is being removed from the cluster.
+            if off {
+                config.services.clear();
+            }
             let boot = Boot::read();
             let replicas: Vec<Replica> = pods
                 .state()
@@ -189,6 +196,18 @@ fn look(shared: &Shared, config: &Config, replicas: &[Replica]) -> ServerStatus 
         // Not known to be in place: no replica starts.
         lock(&shared.ready).clear();
     }
+    *lock(&shared.waiting) = {
+        let ready = lock(&shared.ready);
+        let waiting = replicas.iter().filter(|r| r.waiting);
+        waiting
+            .flat_map(|r| r.ips.iter().map(move |ip| (ip, &r.uid)))
+            .filter(|(ip, uid)| ready.get(*ip) == Some(*uid))
+            .filter_map(|(ip, uid)| match ip {
+                IpAddr::V4(ip) => Some((*ip, uid.clone())),
+                IpAddr::V6(_) => None,
+            })
+            .collect()
+    };
     let services = lock(&shared.keeper).states(config, replicas, &lock(&shared.ready));
     ServerStatus {
         services,
@@ -363,6 +382,13 @@ fn replica(p: &Pod, boot: Boot) -> Option<Replica> {
             .filter_map(|i| i.ip.parse().ok())
             .collect(),
         fresh: started || boot.up > 600.0,
+        // Its first container hasn't ended.
+        waiting: !status
+            .and_then(|s| s.init_container_statuses.as_ref())
+            .into_iter()
+            .flatten()
+            .filter(|c| c.name == WAIT_CONTAINER)
+            .any(|c| c.state.as_ref().is_some_and(|s| s.terminated.is_some())),
     })
 }
 
@@ -396,105 +422,62 @@ async fn knock(shared: Arc<Shared>) {
     }
 }
 
-/// Answers replicas on the server's address in its pod network. It's there
-/// once the server has had a pod, and may change with the network.
-async fn answer(shared: Arc<Shared>) {
-    let address = || {
-        Routing::open()
-            .ok()
-            .and_then(|r| r.address(netlink::POD_BRIDGE))
-    };
+/// Tells the replicas that wait once their route is in place. The server
+/// calls them, as Kubernetes' own checks do: a firewall on the server that
+/// drops what pods send to it (ufw does) would leave them waiting.
+async fn tell(shared: Arc<Shared>) {
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        let Some(ip) = address() else {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            continue;
-        };
-        let listener = match tokio::net::TcpListener::bind((ip, PORT)).await {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!(error = %e, "couldn't listen for replicas");
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                continue;
+        tick.tick().await;
+        let waiting = lock(&shared.waiting).clone();
+        let calls = waiting.into_iter().map(|(ip, uid)| {
+            let shared = shared.clone();
+            async move {
+                let call = async {
+                    let mut s = TcpStream::connect((ip, PORT)).await?;
+                    // As it is now, not as it was when the call started.
+                    if lock(&shared.ready).get(&IpAddr::V4(ip)) == Some(&uid) {
+                        s.write_all(format!("{uid}\n").as_bytes()).await?;
+                    }
+                    std::io::Result::Ok(())
+                };
+                // Not there yet, or gone by now: again in a moment.
+                let _ = tokio::time::timeout(KNOCK, call).await;
             }
-        };
-        let s = shared.clone();
-        let app =
-            axum::Router::new().route(
-                "/{uid}",
-                axum::routing::get(
-                    move |axum::extract::Path(uid): axum::extract::Path<String>,
-                          axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<
-                        SocketAddr,
-                    >| async move {
-                        if lock(&s.ready).get(&from.ip()) == Some(&uid) {
-                            (http::StatusCode::OK, READY)
-                        } else {
-                            (http::StatusCode::SERVICE_UNAVAILABLE, "Not yet.")
-                        }
-                    },
-                ),
-            );
-        let moved = async {
-            while address().is_none_or(|now| now == ip) {
-                tokio::time::sleep(EVERY).await;
-            }
-        };
-        tokio::select! {
-            r = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => {
-                tracing::warn!(error = ?r.err(), "stopped listening for replicas");
-            }
-            _ = moved => {}
-        }
+        });
+        futures::future::join_all(calls).await;
     }
 }
 
 // ── A replica's first container ─────────────────────────────────────────────
 
-/// Until the replica's route is in place, however long that takes: the
-/// service doesn't start without it.
-pub async fn wait() {
-    let uid = std::env::var("PYO_POD_UID").unwrap_or_default();
+/// Until its server says the replica's route is in place, however long that
+/// takes: the service doesn't start without it.
+pub async fn wait() -> anyhow::Result<()> {
+    let uid = std::env::var("PYO_POD_UID")?;
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).await?;
     println!("Waiting for the outbound route.");
-    let mut last = String::new();
     loop {
-        let why = match ask(&uid).await {
-            Ok(()) => {
-                println!("{READY}");
-                return;
-            }
-            Err(e) => format!("{e:#}"),
+        let Ok((s, from)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
         };
-        if why != last {
-            println!("Still waiting: {why}");
-            last = why;
+        let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+        let mut said = String::new();
+        let mut s = s.take(256);
+        let _ = tokio::time::timeout(Duration::from_secs(3), s.read_to_string(&mut said)).await;
+        if told(&routes, from.ip(), &uid, &said) {
+            println!("{READY}");
+            return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 
-async fn ask(uid: &str) -> anyhow::Result<()> {
-    let routes = std::fs::read_to_string("/proc/net/route")?;
-    let server =
-        gateway(&routes).ok_or_else(|| anyhow::anyhow!("this replica has no network yet"))?;
-    let call = async {
-        let mut s = TcpStream::connect((server, PORT)).await?;
-        s.write_all(format!("GET /{uid} HTTP/1.0\r\nHost: {NAME}\r\n\r\n").as_bytes())
-            .await?;
-        let mut out = vec![];
-        s.take(4096).read_to_end(&mut out).await?;
-        anyhow::Ok(String::from_utf8_lossy(&out).into_owned())
-    };
-    let said = tokio::time::timeout(Duration::from_secs(3), call)
-        .await
-        .map_err(|_| anyhow::anyhow!("its server doesn't answer"))?
-        .map_err(|_| anyhow::anyhow!("its server doesn't answer"))?;
-    // The words too: something else on that port isn't an answer.
-    anyhow::ensure!(ready(&said), "its server is still setting it up");
-    Ok(())
-}
-
-fn ready(answer: &str) -> bool {
-    answer.split(' ').nth(1) == Some("200") && answer.ends_with(READY)
+/// Only the replica's own server may say so, and only of this replica: the
+/// address may have been another's a moment ago.
+fn told(routes: &str, from: IpAddr, uid: &str, said: &str) -> bool {
+    !uid.is_empty() && gateway(routes).map(IpAddr::V4) == Some(from) && said.trim_end() == uid
 }
 
 /// The default gateway in /proc/net/route: the server.
@@ -805,6 +788,19 @@ mod tests {
             (r.uid.as_str(), r.service.as_str(), r.ips.len(), r.fresh),
             ("u-1", "svc_a", 2, true)
         );
+        assert!(r.waiting);
+        let mut done = pod(waiting("2027-01-01T00:00:09Z"));
+        done.status
+            .as_mut()
+            .unwrap()
+            .init_container_statuses
+            .as_mut()
+            .unwrap()[0]
+            .state = serde_json::from_value(
+            json!({ "terminated": { "exitCode": 0, "startedAt": "2027-01-01T00:00:09Z" } }),
+        )
+        .unwrap();
+        assert!(!replica(&done, BOOT).unwrap().waiting);
         // Still as before the server restarted.
         let old = pod(waiting("2026-12-31T23:00:00Z"));
         assert!(!replica(&old, BOOT).unwrap().fresh);
@@ -835,16 +831,13 @@ mod tests {
                       eth0\t00000000\t01002A0A\t0003\t0\t0\t0\t00000000\t0\t0\t0\n";
         assert_eq!(gateway(routes), Some("10.42.0.1".parse().unwrap()));
         assert_eq!(gateway("Iface\n"), None);
-        assert!(ready(&format!(
-            "HTTP/1.0 200 OK\r\ncontent-length: 1\r\n\r\n{READY}"
-        )));
-        assert!(
-            !ready("HTTP/1.0 200 OK\r\n\r\nHello from an app"),
-            "something else on the port"
-        );
-        assert!(!ready(&format!(
-            "HTTP/1.0 503 Service Unavailable\r\n\r\n{READY}"
-        )));
+        let (server, other) = ("10.42.0.1".parse().unwrap(), "10.42.0.9".parse().unwrap());
+        assert!(told(routes, server, "u-1", "u-1\n"));
+        assert!(!told(routes, other, "u-1", "u-1\n"), "another pod");
+        assert!(!told(routes, server, "u-1", "u-2\n"), "another replica");
+        assert!(!told(routes, server, "u-1", ""), "a check of the port");
+        assert!(!told(routes, server, "", ""), "it doesn't know who it is");
+        assert!(!told("", server, "u-1", "u-1\n"), "no network yet");
     }
 
     fn node(name: &str, backend: &str, pods: &[&str]) -> Node {

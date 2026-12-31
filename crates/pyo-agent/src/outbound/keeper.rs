@@ -52,6 +52,8 @@ pub struct Replica {
     /// the cluster still lists the ones from before for a moment, which
     /// other pods may have by now.
     pub fresh: bool,
+    /// It hasn't heard yet that its route is in place.
+    pub waiting: bool,
 }
 
 /// "10.42.1.0/24".
@@ -412,6 +414,7 @@ mod tests {
             service: "svc_a".into(),
             ips: ips.iter().map(|i| i.parse().unwrap()).collect(),
             fresh: true,
+            waiting: true,
         }
     }
 

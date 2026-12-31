@@ -10,8 +10,9 @@
 //!   traffic to the server in use over the cluster's own network, or
 //!   nowhere while neither answers.
 //! - **On a replica**: the label [`LABEL`] and a first container
-//!   ([`wait_container`]) that ends once the server says the replica's
-//!   route is in place ([`PORT`]), so nothing of the service runs before.
+//!   ([`wait_container`]) that ends once the server calls it to say the
+//!   replica's route is in place ([`PORT`]), so nothing of the service runs
+//!   before.
 //! - **The agent** writes the pods' settings ([`Config`]) from each
 //!   heartbeat's reply and reports what they say ([`Report`]).
 
@@ -26,6 +27,9 @@ pub const NAME: &str = "pyo-outbound";
 /// The ConfigMap's key with the [`Config`]. Without it (a new install), the
 /// pods change nothing.
 pub const CONFIG_KEY: &str = "config.json";
+/// And the one that's there once Pyo is being removed from the cluster
+/// (connect.sh and pyo-server's uninstall): as with no services.
+pub const OFF_KEY: &str = "off";
 /// On every replica that waits for its route, cron runs included: the id
 /// of its service.
 pub const LABEL: &str = "pyo/outbound";
@@ -34,11 +38,11 @@ pub const MODE: &str = "outbound";
 pub const WAIT_MODE: &str = "outbound-wait";
 /// The replica's first container.
 pub const WAIT_CONTAINER: &str = "pyo-outbound";
-/// Where a server's pod answers whether a replica's route is in place, on
-/// the server's address in its own pod network. Also what the other
-/// servers' pods knock on to see that the server is there.
+/// Where a waiting replica hears from its server that its route is in place.
+/// Also what the servers' pods knock on at the other servers to see that
+/// they're there: nothing listens, and the answer is a refusal.
 pub const PORT: u16 = 8977;
-/// The answer once it is.
+/// What the first container says once it is.
 pub const READY: &str = "The outbound route is in place.";
 /// A server's pod's status line in its log starts with this, then the
 /// [`ServerStatus`] as JSON.

@@ -6,6 +6,7 @@ use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
 /// The interface every pod's traffic comes in on, and the one that takes
@@ -297,7 +298,6 @@ pub fn index(interface: &str) -> Option<u32> {
 // ── Rules, routes and interfaces ────────────────────────────────────────────
 
 const NEW_LINK: u16 = 16;
-const GET_ADDRESS: u16 = 22;
 const NEW_ROUTE: u16 = 24;
 const GET_ROUTE: u16 = 26;
 const NEW_RULE: u16 = 32;
@@ -474,24 +474,6 @@ impl Routing {
         )
     }
 
-    /// An interface's IPv4 address.
-    pub fn address(&self, interface: &str) -> Option<Ipv4Addr> {
-        let on = index(interface)?;
-        self.list(GET_ADDRESS, &[family(false), 0, 0, 0, 0, 0, 0, 0], |body| {
-            let mine = u32_of(body.get(4..)?) == on;
-            let ip = attrs(body.get(8..)?)
-                .find(|(ty, _)| *ty == 2)
-                .and_then(|(_, p)| ip_of(p));
-            match ip {
-                Some(IpAddr::V4(ip)) if mine => Some(ip),
-                _ => None,
-            }
-        })
-        .ok()?
-        .into_iter()
-        .next()
-    }
-
     /// An interface's rp_filter, over netlink: /proc/sys can't be written
     /// in a pod that isn't privileged.
     pub fn set_rp_filter(&self, interface: &str, value: u32) -> io::Result<()> {
@@ -534,6 +516,31 @@ fn nft(kind: u16, flags: u16, v6: bool) -> Msg {
     Msg::new(kind, flags, &[family(v6), 0, 0, 0])
 }
 
+fn be(v: u32) -> [u8; 4] {
+    v.to_be_bytes()
+}
+
+/// A part of a rule: its kind and what it takes.
+fn expr(name: &str, data: Vec<Vec<u8>>) -> Vec<u8> {
+    nest(1, &[attr(1, &text(name)), nest(2, &data)])
+}
+
+fn value(ty: u16, v: &[u8]) -> Vec<u8> {
+    nest(ty, &[attr(1, v)])
+}
+
+/// Goes on only when the register (1) is this.
+fn equals(v: &[u8]) -> Vec<u8> {
+    expr("cmp", vec![attr(1, &be(1)), attr(2, &be(0)), value(3, v)])
+}
+
+/// An interface's name as the register has it.
+fn interface(name: &str) -> [u8; 16] {
+    let mut v = [0; 16];
+    v[..name.len()].copy_from_slice(name.as_bytes());
+    v
+}
+
 /// Messages that go in all together, or not at all.
 fn batch(messages: Vec<Vec<u8>>) -> Vec<u8> {
     let edge = |kind| Msg::new(kind, 0, &[0, 0, 0, 10]).done();
@@ -545,19 +552,13 @@ fn batch(messages: Vec<Vec<u8>>) -> Vec<u8> {
 /// Everything else from the pod goes by its rule, so without this (someone
 /// flushed nftables) those answers get lost, and nothing leaves elsewhere.
 fn reply_rule() -> Vec<u8> {
-    let reg = 1u32.to_be_bytes();
-    let expr = |name: &str, data: Vec<Vec<u8>>| nest(1, &[attr(1, &text(name)), nest(2, &data)]);
-    let be = |v: u32| v.to_be_bytes();
-    let value = |ty: u16, v: &[u8]| nest(ty, &[attr(1, v)]);
-    let mut bridge = [0; 16];
-    bridge[..POD_BRIDGE.len()].copy_from_slice(POD_BRIDGE.as_bytes());
-    let equals = |v: &[u8]| expr("cmp", vec![attr(1, &reg), attr(2, &be(0)), value(3, v)]);
+    let reg = be(1);
     nest(
         4,
         &[
             // meta: into the register (1), the interface's name (6).
             expr("meta", vec![attr(1, &reg), attr(2, &be(6))]),
-            equals(&bridge),
+            equals(&interface(POD_BRIDGE)),
             // ct: its direction (1), one byte: 1 is a reply.
             expr("ct", vec![attr(1, &reg), attr(2, &be(1))]),
             equals(&[1]),
@@ -578,15 +579,61 @@ fn reply_rule() -> Vec<u8> {
     )
 }
 
+/// `iifname "flannel.1" fib daddr type local tcp dport <port> reject with
+/// tcp reset`: the answer to another server's knock. Before routing, so a
+/// firewall on this server that drops what isn't allowed in (ufw does)
+/// doesn't make it look down.
+fn knock_rule() -> Vec<u8> {
+    let reg = be(1);
+    nest(
+        4,
+        &[
+            expr("meta", vec![attr(1, &reg), attr(2, &be(6))]),
+            equals(&interface(TUNNEL)),
+            // meta: the protocol (16) is TCP.
+            expr("meta", vec![attr(1, &reg), attr(2, &be(16))]),
+            equals(&[libc::IPPROTO_TCP as u8]),
+            // fib: the kind (3) of the destination (flag 2) is local (2),
+            // not one of this server's pods.
+            expr("fib", vec![attr(1, &reg), attr(2, &be(3)), attr(3, &be(2))]),
+            equals(&2u32.to_ne_bytes()),
+            // payload: in TCP's header (2), the two bytes at 2.
+            expr(
+                "payload",
+                vec![
+                    attr(1, &reg),
+                    attr(2, &be(2)),
+                    attr(3, &be(2)),
+                    attr(4, &be(2)),
+                ],
+            ),
+            equals(&pyo_proto::outbound::PORT.to_be_bytes()),
+            expr("reject", vec![attr(1, &be(1))]),
+        ],
+    )
+}
+
+/// Kernels before 5.9 have no refusal before routing. The kernel's own
+/// comes later, unless a firewall drops the knock first.
+static NO_KNOCK_RULE: AtomicBool = AtomicBool::new(false);
+
 /// Our nftables table.
 pub struct Nftables(Socket);
+
+/// What's in it: the servers only talk to each other over IPv4.
+fn rules(v6: bool) -> Vec<Vec<u8>> {
+    match v6 || NO_KNOCK_RULE.load(Relaxed) {
+        true => vec![reply_rule()],
+        false => vec![reply_rule(), knock_rule()],
+    }
+}
 
 impl Nftables {
     pub fn open() -> io::Result<Self> {
         Socket::open(libc::NETLINK_NETFILTER, 0).map(Nftables)
     }
 
-    /// Whether the rule is there.
+    /// Whether the rules are there.
     pub fn there(&self, v6: bool) -> bool {
         let mut n = 0;
         let ask = nft(NFT_GET_RULE, DUMP, v6)
@@ -597,11 +644,21 @@ impl Nftables {
                 attrs(body.get(4..).unwrap_or(&[])).any(|(ty, p)| ty == 1 && p == text(NFT_TABLE));
             n += usize::from(ours);
         });
-        r.is_ok() && n == 1
+        r.is_ok() && n == rules(v6).len()
     }
 
-    /// The table made anew with the rule, at once.
+    /// The table made anew with the rules, at once.
     pub fn set(&self, v6: bool) -> io::Result<()> {
+        let done = self.set_rules(v6, rules(v6));
+        if done.is_ok() || v6 || NO_KNOCK_RULE.load(Relaxed) {
+            return done;
+        }
+        self.set_rules(v6, vec![reply_rule()])?;
+        NO_KNOCK_RULE.store(true, Relaxed);
+        Ok(())
+    }
+
+    fn set_rules(&self, v6: bool, rules: Vec<Vec<u8>>) -> io::Result<()> {
         let table = |kind, flags| nft(kind, flags, v6).attr(1, &text(NFT_TABLE)).done();
         let mut chain = nft(NFT_NEW_CHAIN, CREATE, v6)
             .attr(1, &text(NFT_TABLE))
@@ -615,17 +672,22 @@ impl Nftables {
             ],
         ));
         let chain = chain.attr(7, &text("filter"));
-        let mut rule = nft(NFT_NEW_RULE, CREATE | ACK, v6)
-            .attr(1, &text(NFT_TABLE))
-            .attr(2, &text(NFT_CHAIN));
-        rule.0.extend(reply_rule());
-        let all = vec![
+        let mut all = vec![
             table(NFT_NEW_TABLE, CREATE),
             table(NFT_DELETE_TABLE, 0),
             table(NFT_NEW_TABLE, CREATE),
             chain.done(),
-            rule.done(),
         ];
+        let last = rules.len() - 1;
+        for (i, r) in rules.iter().enumerate() {
+            // APPEND, and one answer for all of them.
+            let flags = CREATE | 0x800 | if i == last { ACK } else { 0 };
+            let mut m = nft(NFT_NEW_RULE, flags, v6)
+                .attr(1, &text(NFT_TABLE))
+                .attr(2, &text(NFT_CHAIN));
+            m.0.extend(r);
+            all.push(m.done());
+        }
         self.0.call(&batch(all), |_, _| {})
     }
 
@@ -730,17 +792,20 @@ mod tests {
     }
 
     /// The nftables rule's expressions, in order, with what they compare.
-    #[test]
-    fn the_reply_rule() {
-        let all = reply_rule();
-        let (_, list) = attrs(&all).next().unwrap();
-        let exprs: Vec<(String, Vec<u8>)> = attrs(list)
+    fn parts(rule: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let (_, list) = attrs(rule).next().unwrap();
+        attrs(list)
             .map(|(_, e)| {
                 let parts: Vec<(u16, &[u8])> = attrs(e).collect();
                 let name = String::from_utf8(parts[0].1.to_vec()).unwrap();
                 (name.trim_end_matches('\0').to_owned(), parts[1].1.to_vec())
             })
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn the_reply_rule() {
+        let exprs = parts(&reply_rule());
         let names: Vec<&str> = exprs.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -750,5 +815,24 @@ mod tests {
         assert!(has(1, b"cni0\0\0\0\0\0\0\0\0\0\0\0\0"));
         assert!(has(3, &attr(1, &[1])), "replies only");
         assert!(has(5, &REPLY_MARK.to_ne_bytes()) && has(5, &(!REPLY_MARK).to_ne_bytes()));
+    }
+    /// Only a knock from another server on this one's own address.
+    #[test]
+    fn the_knock_rule() {
+        let exprs = parts(&knock_rule());
+        let names: Vec<&str> = exprs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "meta", "cmp", "meta", "cmp", "fib", "cmp", "payload", "cmp", "reject"
+            ]
+        );
+        let has = |i: usize, what: &[u8]| exprs[i].1.windows(what.len()).any(|w| w == what);
+        assert!(has(1, b"flannel.1\0\0\0\0\0\0\0"));
+        assert!(has(3, &attr(1, &[6])), "TCP");
+        assert!(has(5, &attr(1, &2u32.to_ne_bytes())), "local");
+        assert!(has(7, &attr(1, &8977u16.to_be_bytes())), "the port");
+        // IPv6 has only the replies' rule.
+        assert_eq!((rules(false).len(), rules(true).len()), (2, 1));
     }
 }

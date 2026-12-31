@@ -186,8 +186,7 @@ async fn main() -> anyhow::Result<()> {
         return outbound::run_pod().await;
     }
     if args.get(1).map(String::as_str) == Some(pyo_proto::outbound::WAIT_MODE) {
-        outbound::wait().await;
-        return Ok(());
+        return outbound::wait().await;
     }
     // A tunnel connector's init container (tunnel.rs): waits until the
     // tunnel trusts its pod. Always ends well, so cloudflared starts.
