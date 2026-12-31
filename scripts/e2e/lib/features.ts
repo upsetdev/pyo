@@ -10,6 +10,10 @@ export const FEATURES: Record<string, { since: string | null; about: string }> =
     since: null,
     about: "post-quantum key exchange and listener limits on Pyo Gateway (feat/gateway-hardening)",
   },
+  "outbound-server": {
+    since: null,
+    about: "a service's outbound server (feat/outbound-server)",
+  },
 };
 
 /** Compares X.Y.Z versions. Pre-release suffixes are ignored. */

@@ -68,6 +68,7 @@ its release for [features](#features).
 | install/join | Sets up Tailscale for the team with a throwaway tailnet's token, gets a join command (`joinServer`), runs it on a second machine, waits until the server is ready. Removes the server and the team's Tailscale at the end. |
 | deploy/image | Deploys `traefik/whoami` with a nip.io domain. HTTPS answers, plain HTTP redirects to HTTPS, and a redeploy loses no request (5 requests a second, a new connection each, no retries). |
 | network/tls | TLS 1.3, TLS 1.2 and HTTP/2 on a service's domain. A client that offers only `X25519MLKEM768` connects (feature `gateway-hardening`). |
+| network/outbound | Two more servers join the cluster as plain k3s agents, and an outside machine records whose address a service's requests come from: its own server, the chosen one, the backup while that one is down, nobody while both are, and its own again when it's off. Public machines only (feature `outbound-server`). |
 | database/postgres | Creates a Postgres database, connects a service to it, runs `psql "$DATABASE_URL"` in the service with `pyo exec`, restarts it when the Pyo has `restartDatabase`, deletes it. |
 | upgrade/previous | Installs the release before `--version` on its own machine, deploys a service, sends it requests, updates with install.sh of `--version`. No request may fail. `PYO_E2E_FROM` picks another starting release. |
 | install/registry-fallback | Runs `scripts/registry-fallback-e2e.sh` as root on a fresh machine. |
@@ -226,6 +227,7 @@ release ships it, set `since` to that version.
 | Feature | Checks |
 |---|---|
 | `gateway-hardening` | network/tls: a client offering only `X25519MLKEM768` connects. From `feat/gateway-hardening`. |
+| `outbound-server` | network/outbound, as a whole. From `feat/outbound-server`. |
 
 Ops are checked on the Pyo itself instead: `ctx.pyo.api.hasOp("restartDatabase")`.
 
