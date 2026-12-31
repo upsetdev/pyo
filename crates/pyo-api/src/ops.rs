@@ -1747,7 +1747,9 @@ fn check_build_args(args: &Value) -> ApiResult<()> {
     Ok(())
 }
 
-fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
+/// A service's settings, before they're saved. `old`: what's saved now, null
+/// for a new service.
+fn validate_service_spec(spec: &mut Value, old: &Value) -> ApiResult<()> {
     if spec["workloadKind"] == json!("CronJob") {
         check_schedule(spec["schedule"].as_str().unwrap_or(""))?;
         if spec["command"].as_str().is_some_and(|c| c.len() > 4096) {
@@ -1816,6 +1818,12 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
         require_dns_label(p["name"].as_str().unwrap_or(""), "Port name")?;
         validate_public_port(p)?;
     }
+    // A list saved before this was checked stays until it's changed, so the
+    // service's other settings still save (its next deploy says it).
+    let listed = port_list(spec);
+    if listed != port_list(old) {
+        deploy::check_ports_once(&listed)?;
+    }
     // Two proxied ports the proxy would listen on at the same place inside
     // (53 and 10053 both end up on 10053).
     let mut inside: Vec<(String, i32)> = vec![];
@@ -1873,6 +1881,23 @@ fn validate_service_spec(spec: &mut Value) -> ApiResult<()> {
         }
     }
     Ok(())
+}
+
+/// A service's ports, to tell whether a save changes them. Exposure "http"
+/// only says a domain uses the port.
+fn port_list(spec: &Value) -> Vec<pyo_proto::PortSpec> {
+    spec["ports"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(deploy::port_spec)
+        .map(|mut p| {
+            if p.exposure == "http" {
+                p.exposure = "internal".into();
+            }
+            p
+        })
+        .collect()
 }
 
 /// A service's request timeout: seconds, 0 for no limit, or unset for the
@@ -2682,7 +2707,7 @@ pub(crate) enum Op {
     CreateService {
         /// The service, as in the snapshot's services: id (`svc_…`), projectId, clusterId, name, source, ports, env and the rest.
         /// A template's service records where it came from in `source`: `templateVersion`, `appVersion`, `images` (each Compose service's image, `repository:tag@digest`, by name) and `fields` (the deploy form's values, with a secret one only as `{"secret": true, "set": …, "env": …}`). Saves keep them. Responses add `customized` when its image is no longer the template's.
-        /// Its ports: `name`, `containerPort`, `protocol` ("HTTP", "TCP" or "UDP"), `exposure` ("internal", "http" for a website, "nodeport", or "loadbalancer" for a public TCP or UDP port) and `publicPort`.
+        /// Its ports: `name`, `containerPort`, `protocol` ("HTTP", "TCP" or "UDP"), `exposure` ("internal", "http" for a website, "nodeport", or "loadbalancer" for a public TCP or UDP port) and `publicPort`. Each `containerPort` is listed once per protocol, and "HTTP" counts as TCP.
         /// A public TCP or UDP port goes through the gateway unless `proxy` is false. Then, for TCP only, it can have `ipFilter` (`{"mode": "allow" or "deny", "cidrs": [...]}`), `connectionLimit` (open connections on the port, from everyone together), `sendProxyProtocol` ("V1" or "V2", to the service) and `acceptProxyProtocol` (read the visitor's address from a header sent by a load balancer in front, while connections without one still work). Ports 22, 53, 80, 443 and a few others can't be public. Each public port belongs to one service on its cluster.
         /// Its `healthCheck`, which says when a replica is ready: `type` ("http" for a request to `path` on `port` answered with 2xx or 3xx, "tcp" for `port` accepting connections, "exec" to run `command`, or "none" so deploys don't wait for it), `initialDelaySeconds` (the start period: the check runs from the start, failures in this time don't count, and the replica is ready at the first pass) and `periodSeconds`. With `auto` ("default" or "static") Pyo picks it from what each build finds: a static site or single-page app gets an HTTP check of `/`. A check without `auto` is kept as it is.
         /// A Git `source` has `buildArgs` (`[{"key": …, "value": …}]`), used by its next build: Dockerfile build arguments, or Railpack settings such as `RAILPACK_BUILD_CMD`. They can end up in the image, so no secrets.
@@ -2712,7 +2737,7 @@ pub(crate) enum Op {
     #[serde(rename = "saveService")]
     SaveService {
         /// The whole service, as in the snapshot.
-        /// Its ports: `name`, `containerPort`, `protocol` ("HTTP", "TCP" or "UDP"), `exposure` ("internal", "http" for a website, "nodeport", or "loadbalancer" for a public TCP or UDP port) and `publicPort`.
+        /// Its ports: `name`, `containerPort`, `protocol` ("HTTP", "TCP" or "UDP"), `exposure` ("internal", "http" for a website, "nodeport", or "loadbalancer" for a public TCP or UDP port) and `publicPort`. Each `containerPort` is listed once per protocol, and "HTTP" counts as TCP.
         /// A public TCP or UDP port goes through the gateway unless `proxy` is false. Then, for TCP only, it can have `ipFilter` (`{"mode": "allow" or "deny", "cidrs": [...]}`), `connectionLimit` (open connections on the port, from everyone together), `sendProxyProtocol` ("V1" or "V2", to the service) and `acceptProxyProtocol` (read the visitor's address from a header sent by a load balancer in front, while connections without one still work). Ports 22, 53, 80, 443 and a few others can't be public. Each public port belongs to one service on its cluster.
         /// Its `healthCheck`, which says when a replica is ready: `type` ("http" for a request to `path` on `port` answered with 2xx or 3xx, "tcp" for `port` accepting connections, "exec" to run `command`, or "none" so deploys don't wait for it), `initialDelaySeconds` (the start period: the check runs from the start, failures in this time don't count, and the replica is ready at the first pass) and `periodSeconds`. With `auto` ("default" or "static") Pyo picks it from what each build finds: a static site or single-page app gets an HTTP check of `/`. A check without `auto` is kept as it is.
         /// A Git `source` has `buildArgs` (`[{"key": …, "value": …}]`), used by its next build: Dockerfile build arguments, or Railpack settings such as `RAILPACK_BUILD_CMD`. They can end up in the image, so no secrets.
@@ -6875,7 +6900,7 @@ async fn apply(
                 }
             }
             crate::placement::normalize(&mut spec)?;
-            validate_service_spec(&mut spec)?;
+            validate_service_spec(&mut spec, &old_spec)?;
             crate::previews::check_settings(&mut spec)?;
             let placed = crate::placement::Placement::of(&spec);
             let placement_changed = placed != crate::placement::Placement::of(&old_spec);
@@ -10890,7 +10915,7 @@ pub(crate) async fn create_service(
     crate::registry::label_source(tx, &team_id, &mut spec).await?;
     crate::template_source::scrub_fields(&mut spec);
     crate::placement::normalize(&mut spec)?;
-    validate_service_spec(&mut spec)?;
+    validate_service_spec(&mut spec, &Value::Null)?;
     crate::previews::check_settings(&mut spec)?;
     gpu_ok(tx, &cluster_id, &spec).await?;
     crate::placement::check(tx, &cluster_id, None, &spec, true).await?;
@@ -12564,7 +12589,7 @@ mod saved_reference_tests {
 
     fn saved(source: serde_json::Value) -> Result<(), String> {
         let mut spec = json!({ "name": "web", "replicas": 1, "source": source });
-        match super::validate_service_spec(&mut spec) {
+        match super::validate_service_spec(&mut spec, &serde_json::Value::Null) {
             Err(e) if e.message.contains("tag") || e.message.contains("digest") => Err(e.message),
             _ => Ok(()),
         }
@@ -12589,6 +12614,167 @@ mod saved_reference_tests {
             saved(json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main", "reference": "x y" })),
             Ok(())
         );
+    }
+}
+
+#[cfg(test)]
+mod port_list_tests {
+    use serde_json::{Value, json};
+
+    fn port(name: &str, port: u16, protocol: &str, public: Option<u16>) -> Value {
+        let exposure = if public.is_some() { "loadbalancer" } else { "internal" };
+        json!({ "id": name, "name": name, "containerPort": port, "protocol": protocol, "exposure": exposure, "publicPort": public })
+    }
+
+    fn save(ports: &Value, old: &Value) -> Result<(), String> {
+        let mut spec = json!({ "name": "dns", "replicas": 1, "source": { "type": "image", "image": "registry.example.com/dns" }, "ports": ports });
+        super::validate_service_spec(&mut spec, old).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn a_port_is_listed_once_per_protocol() {
+        let new = |ports: Value| save(&ports, &Value::Null);
+        let twice = |port: &str| Err(format!("Port {port} is defined twice."));
+        assert_eq!(
+            new(json!([port("dns", 53, "TCP", Some(5353)), port("tls", 53, "TCP", Some(853))])),
+            twice("53/TCP")
+        );
+        assert_eq!(new(json!([port("a", 53, "UDP", None), port("b", 53, "UDP", None)])), twice("53/UDP"));
+        // HTTP is TCP underneath.
+        assert_eq!(new(json!([port("web", 80, "HTTP", None), port("raw", 80, "TCP", None)])), twice("80/TCP"));
+        // The same number on TCP and UDP is two ports.
+        assert_eq!(new(json!([port("tcp", 53, "TCP", Some(5353)), port("udp", 53, "UDP", Some(5353))])), Ok(()));
+        assert_eq!(new(json!([port("web", 80, "HTTP", None), port("quic", 80, "UDP", None)])), Ok(()));
+    }
+
+    #[test]
+    fn a_list_saved_earlier_stays_until_its_changed() {
+        let ports = json!([port("web", 80, "HTTP", None), port("raw", 80, "TCP", Some(8081))]);
+        let old = json!({ "ports": ports });
+        assert_eq!(save(&ports, &old), Ok(()));
+        // A domain added to one of them leaves the list as it is.
+        let mut routed = ports.clone();
+        routed[0]["exposure"] = json!("http");
+        assert_eq!(save(&routed, &old), Ok(()));
+        // A change of the list has to fix it.
+        let mut moved = ports.clone();
+        moved[1]["publicPort"] = json!(8082);
+        assert_eq!(save(&moved, &old), Err("Port 80/TCP is defined twice.".into()));
+        assert_eq!(save(&json!([ports[0]]), &old), Ok(()));
+    }
+
+    /// A service saved with a repeated port before this was checked: its
+    /// other settings still save, and a deploy says what's wrong.
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::port_list_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn a_service_saved_earlier_isnt_stuck() {
+        crate::teamsec_tests::run_big(saved_earlier());
+    }
+
+    async fn saved_earlier() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let s = crate::sandbox::e2e::test_state(db.clone());
+        let run = crate::ids::new_id("t");
+        let id = |kind: &str| format!("{kind}_{run}");
+        let (user, team, cluster, project, dns) = (id("usr"), id("team"), id("cl"), id("prj"), id("svc"));
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@ports.test', 'ci', '')").bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@ports.test', 'developer', 'active')")
+            .bind(id("mem")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at) VALUES ($1, $2, $1, $1, 'connected', now())")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project).bind(&team).bind(project.replace('_', "-")).execute(&db).await.unwrap();
+        let service = |id: &str, name: &str, ports: Value| json!({
+            "id": id, "projectId": project, "clusterId": cluster, "name": name,
+            "source": { "type": "image", "image": "registry.example.com/dns", "reference": format!("sha256:{}", "1".repeat(64)) },
+            "replicas": 1, "env": [], "ports": ports, "domains": [], "resources": {}, "healthCheck": { "type": "none" },
+        });
+        let ports = json!([port("dns", 53, "TCP", Some(5353)), port("tls", 53, "TCP", Some(853))]);
+        let mut spec = service(&dns, "dns", ports.clone());
+        for k in ["id", "projectId", "clusterId"] {
+            spec.as_object_mut().unwrap().remove(k);
+        }
+        q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, 'dns', $5, 'stopped')")
+            .bind(&dns).bind(&team).bind(&project).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+        let who = crate::auth::User {
+            id: user.clone(),
+            name: "ci".into(),
+            email: format!("{user}@ports.test"),
+            timezone: "UTC".into(),
+            is_admin: false,
+            must_set_up: false,
+            key: None,
+        };
+        let op = |body: Value| {
+            let (s, who) = (s.clone(), who.clone());
+            async move { crate::ops::run_json(&s, &who, body).await.map_err(|e| e.message) }
+        };
+        let twice = "Port 53/TCP is defined twice.";
+
+        // A new one is refused.
+        let new = service(&id("svc_new"), "dns-2", ports.clone());
+        let e = op(json!({ "op": "createService", "service": new, "deploymentId": id("dpl_new") })).await.unwrap_err();
+        assert_eq!(e, twice);
+        // Another setting of the saved one still saves, but it doesn't deploy.
+        let mut more = service(&dns, "dns", ports.clone());
+        more["replicas"] = json!(2);
+        op(json!({ "op": "saveService", "service": more })).await.unwrap();
+        let deploy = |n: &str| json!({ "op": "deploy", "serviceId": dns, "deploymentId": id(n), "trigger": "manual" });
+        assert_eq!(op(deploy("dpl_a")).await.unwrap_err(), twice);
+        // With the repeat gone, it does.
+        more["ports"] = json!([ports[0]]);
+        op(json!({ "op": "saveService", "service": more })).await.unwrap();
+        op(deploy("dpl_b")).await.unwrap();
+
+        // From Git, what it is shows once it's built. A container fails with
+        // the message on the deployment, and a static site deploys.
+        let (site, builder) = (id("svc_site"), id("bld"));
+        spec["name"] = json!("site");
+        spec["source"] = json!({ "type": "git", "repoUrl": "https://git.example.com/shop/site", "branch": "main" });
+        spec["ports"] = json!([port("http", 80, "HTTP", None), port("raw", 80, "TCP", None)]);
+        q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, 'site', $5, 'stopped')")
+            .bind(&site).bind(&team).bind(&project).bind(&cluster).bind(&spec).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, status) VALUES ($1, $2, $1, 'cluster', $3, 's', $1, 'ready')")
+            .bind(&builder).bind(&team).bind(&cluster).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state) VALUES ($1, $2, '1', 'applied')")
+            .bind(&cluster).bind(pyo_proto::bundles::STATIC_ID).execute(&db).await.unwrap();
+        for (dep, is_static) in [(id("dpl_c"), false), (id("dpl_d"), true)] {
+            op(json!({ "op": "deploy", "serviceId": site, "deploymentId": dep, "trigger": "manual" })).await.unwrap();
+            let job: String = sqlx::query_scalar("UPDATE pyo.build_jobs SET status = 'running', builder_id = $2 WHERE deployment_id = $1 RETURNING id")
+                .bind(&dep).bind(&builder).fetch_one(&db).await.unwrap();
+            if is_static {
+                q("INSERT INTO pyo.static_sites (deployment_id, team_id, service_id, cluster_id, manifest, files, bytes, complete) VALUES ($1, $2, $3, $4, '{\"files\": []}', 1, 1, true)")
+                    .bind(&dep).bind(&team).bind(&site).bind(&cluster).execute(&db).await.unwrap();
+            }
+            let built = serde_json::from_value(json!({
+                "ok": true, "commit": "", "digest": format!("sha256:{}", "2".repeat(64)), "staticSite": is_static,
+                "site": is_static.then(|| json!({ "files": 1, "bytes": 1 })),
+            })).unwrap();
+            let sent = crate::deploy::finish_build(&s, &job, &builder, built).await.unwrap();
+            let (status, data): (String, Value) = sqlx::query_as("SELECT status, data FROM pyo.deployments WHERE id = $1")
+                .bind(&dep).fetch_one(&db).await.unwrap();
+            if is_static {
+                assert_eq!((sent.as_deref(), &data["failure"]), (Some(cluster.as_str()), &Value::Null));
+                assert_ne!(status, "failed");
+            } else {
+                assert_eq!((sent, status.as_str()), (None, "failed"));
+                assert_eq!(data["failure"]["message"], "Port 80/TCP is defined twice.");
+            }
+        }
+
+        q("DELETE FROM pyo.commands WHERE cluster_id = $1").bind(&cluster).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
     }
 }
 

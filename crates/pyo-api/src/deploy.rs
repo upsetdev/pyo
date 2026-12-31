@@ -312,6 +312,25 @@ pub fn port_spec(p: &Value) -> Option<PortSpec> {
     })
 }
 
+/// Each container port is listed once per protocol (HTTP is TCP): Kubernetes
+/// tells a container's ports apart by number and protocol, and refuses the
+/// deployment otherwise.
+pub fn check_ports_once(ports: &[PortSpec]) -> ApiResult<()> {
+    for (i, p) in ports.iter().enumerate() {
+        if ports[..i]
+            .iter()
+            .any(|o| o.container_port == p.container_port && o.transport() == p.transport())
+        {
+            return Err(ApiError::bad_request(format!(
+                "Port {}/{} is defined twice.",
+                p.container_port,
+                p.transport()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// An address or range as a range ("203.0.113.7" is "203.0.113.7/32"),
 /// with the host bits cleared; none when it's neither.
 pub fn normalize_cidr(s: &str) -> Option<String> {
@@ -981,6 +1000,12 @@ pub async fn create(
     if deploy_spec.site.is_some() && crate::bundles::static_blocked(tx, &cluster_id).await? {
         return Err(ApiError::conflict(crate::install::outdated_deploy()));
     }
+    // Its port list may be from before saves checked it. A static site runs
+    // no container, and what a build is, is known once it's done
+    // (`finish_build`).
+    if deploy_spec.site.is_none() && !deploy_spec.image.is_empty() {
+        check_ports_once(&deploy_spec.ports)?;
+    }
     // Its volumes as they are now, rollbacks included: a volume detached
     // (or attached) since isn't mounted (or is) by an older version.
     deploy_spec.volumes = volume_specs(&attached_volumes(tx, req.service_id).await?);
@@ -1502,12 +1527,16 @@ async fn release_waiting(state: &AppState) -> ApiResult<()> {
 
 /// A rollout that needs what the cluster's outdated install refuses.
 fn outdated_failure() -> DeploymentProgress {
-    let message = crate::install::outdated_deploy();
+    not_sent("AgentOutdated", crate::install::outdated_deploy())
+}
+
+/// A deployment that fails here, before it goes to the agent.
+fn not_sent(reason: &str, message: String) -> DeploymentProgress {
     DeploymentProgress {
         status: "failed".into(),
         failure: Some(pyo_proto::Failure {
             stage: "applying".into(),
-            reason: "AgentOutdated".into(),
+            reason: reason.into(),
             message: message.clone(),
         }),
         logs: vec![pyo_proto::LogLine {
@@ -2529,6 +2558,15 @@ pub async fn finish_build(
             }
             crate::vault::get().open_env(&mut spec).await?;
             let deploy: DeploySpec = serde_json::from_value(spec).map_err(anyhow::Error::from)?;
+            // It runs a container, which can't list a port twice (`create`).
+            if deploy.site.is_none()
+                && let Err(e) = check_ports_once(&deploy.ports)
+            {
+                tx.commit().await?;
+                let p = not_sent("PortRepeated", e.message);
+                apply_progress(state, &cluster_id, &deployment_id, p).await?;
+                return Ok(None);
+            }
             send_or_hold(
                 &mut tx,
                 &cluster_id,
