@@ -134,7 +134,7 @@ async function dashboardOp(m: Machine, body: Record<string, unknown>): Promise<a
   const r = await m.exec(
     `set -euo pipefail
 curl -sS -m 300 -w '\\n%{http_code}' -b /root/.pyoe2e/jar -c /root/.pyoe2e/jar -H 'x-pyo-csrf: 1' -H 'Content-Type: application/json' \\
-  --data-binary @- http://127.0.0.1:8000/api/ops <<'PYOE2E_BODY'
+  --data-binary @- http://127.0.0.1:8000/api/v1/ops <<'PYOE2E_BODY'
 ${json}
 PYOE2E_BODY
 `,
