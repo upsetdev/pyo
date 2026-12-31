@@ -1,10 +1,13 @@
 import {
+  ArrowsClockwiseIcon,
   BracketsCurlyIcon,
   ChartLineUpIcon,
   CloudArrowUpIcon,
   CreditCardIcon,
   CubeIcon,
+  EnvelopeSimpleIcon,
   GaugeIcon,
+  GithubLogoIcon,
   GitPullRequestIcon,
   GlobeIcon,
   HardDriveIcon,
@@ -15,15 +18,18 @@ import {
   PulseIcon,
   PuzzlePieceIcon,
   RocketLaunchIcon,
+  ShieldCheckIcon,
   SlidersHorizontalIcon,
   type Icon,
 } from "@phosphor-icons/react";
+import { Link, useParams } from "@tanstack/react-router";
 import { useContext, useState } from "react";
 import { projectSettingsNav, serviceSettingsNav, type SettingsItem } from "~/components/pyo/SettingsFrame";
+import { useUpdateAvailable } from "~/components/pyo/UpdateSettings";
 import { AppLink } from "~/components/ui/AppLink";
 import { RouteTabs, activeRouteTab } from "~/components/ui/Table";
 import { fetchMeta } from "~/lib/pyo/backend";
-import { CLUSTER_TABS, useTeamPathname } from "~/lib/pyo/paths";
+import { CLUSTER_TABS, SETTINGS_PAGES, useTeamPathname } from "~/lib/pyo/paths";
 import { useQuery } from "~/lib/pyo/query";
 import {
   clusterByRef,
@@ -44,8 +50,8 @@ import { databaseTabs, routeTabs, serviceTabs } from "~/lib/pyo/tabs";
 import { NAV_ICON_WEIGHT, navIconClass, navItemClass } from "./nav";
 import { SidebarOpen } from "./sidebarOpen";
 
-// The pages of one project, service, database or cluster, and of the team's
-// settings. They're a second column in the sidebar, and tabs on the page where
+// The pages of one project, service, database or cluster, of the team's
+// settings, and of the installation's. They're a second column in the sidebar, and tabs on the page where
 // the sidebar isn't shown (small screens, or hidden).
 
 export type Section = {
@@ -56,16 +62,43 @@ export type Section = {
   tabs: SectionTab[];
   /** The pages behind its Settings tab: the menu lists them in the tab's place. */
   settings?: SettingsItem[];
+  /** Its pages sit outside any team (/backups, /email). */
+  root?: boolean;
 };
-type SectionTab = { label: string; to: string; icon?: Icon; exact?: boolean; count?: number; also?: string[] };
+type SectionTab = { label: string; to: string; icon?: Icon; exact?: boolean; count?: number; also?: string[]; dot?: boolean };
 
 /** Pages under /clusters that aren't a cluster. */
 const CLUSTER_LISTS = ["new", "workloads", "networking", "storage"];
+
+const SETTINGS_LABELS: Record<(typeof SETTINGS_PAGES)[number], string> = {
+  "/backups": "Backups",
+  "/email": "Email",
+  "/github": "GitHub",
+  "/observability": "Observability",
+  "/security": "Security",
+  "/updates": "Updates",
+};
 
 /** The section a team-relative path is in. */
 export function useSection(pathname: string): Section | null {
   const s = usePyo();
   const meta = useQuery("meta", fetchMeta);
+  const updateAvailable = useUpdateAvailable();
+  // Outside a team, /observability and /security are the installation's.
+  const inTeam = !!(useParams({ strict: false }) as { team?: string }).team;
+  if (!inTeam)
+    return SETTINGS_PAGES.some((p) => p === pathname)
+      ? {
+          label: "Installation settings",
+          name: "Installation",
+          root: true,
+          tabs: SETTINGS_PAGES.map((to) => ({
+            label: SETTINGS_LABELS[to],
+            to,
+            dot: to === "/updates" && updateAvailable,
+          })),
+        }
+      : null;
   return sectionOf(pathname, s, meta.status === "success" ? meta.data.features : []);
 }
 
@@ -176,6 +209,10 @@ const ICONS: Record<string, Icon> = {
   Storage: HardDriveIcon,
   Observability: PulseIcon,
   Billing: CreditCardIcon,
+  Email: EnvelopeSimpleIcon,
+  GitHub: GithubLogoIcon,
+  Security: ShieldCheckIcon,
+  Updates: ArrowsClockwiseIcon,
 };
 
 /** The sidebar's second column: the item's name, then its pages. */
@@ -191,20 +228,34 @@ export function SectionNav({ section, slideIn }: { section: Section; slideIn: bo
   const link = (t: SectionTab) => {
     const Icon = t.icon ?? ICONS[t.label];
     const on = t.to === active;
+    const props = {
+      activeOptions: { exact: true },
+      "aria-current": on ? ("page" as const) : undefined,
+      className: navItemClass(on),
+    };
+    const body = (
+      <>
+        {Icon ? <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(on)} /> : null}
+        {t.label}
+        {t.count !== undefined ? (
+          <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">{t.count}</span>
+        ) : null}
+        {t.dot ? (
+          <span className="ml-auto h-1.5 w-1.5 rounded-full bg-info" role="img" aria-label="Update available" />
+        ) : null}
+      </>
+    );
     return (
       <li key={t.to}>
-        <AppLink
-          href={t.to}
-          activeOptions={{ exact: true }}
-          aria-current={on ? "page" : undefined}
-          className={navItemClass(on)}
-        >
-          {Icon ? <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(on)} /> : null}
-          {t.label}
-          {t.count !== undefined ? (
-            <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">{t.count}</span>
-          ) : null}
-        </AppLink>
+        {section.root ? (
+          <Link to={t.to} {...props}>
+            {body}
+          </Link>
+        ) : (
+          <AppLink href={t.to} {...props}>
+            {body}
+          </AppLink>
+        )}
       </li>
     );
   };

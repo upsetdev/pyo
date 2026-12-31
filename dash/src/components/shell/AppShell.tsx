@@ -86,10 +86,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const s = usePyo();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const crumbs = crumbsFor(pathname, s);
-  // On pages outside a team (/profile, /backups) nothing is open.
-  const inTeam = !!(useParams({ strict: false }) as { team?: string }).team;
-  const open = useSection(pathname);
-  const section = inTeam ? open : null;
+  const section = useSection(pathname);
 
   useEffect(() => setDrawerOpen(false), [pathname]);
   // Deploying gets the whole screen: the sidebar steps aside on /deploy pages
@@ -203,9 +200,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 /** The account's sidebar: back to the team, then profile, settings and developer pages. */
 function AccountNav({
   pathname,
+  rail,
   className = "",
 }: {
   pathname: string;
+  /** As icons, beside the settings pages. */
+  rail: boolean;
   className?: string;
 }) {
   const s = usePyo();
@@ -223,56 +223,47 @@ function AccountNav({
       // The settings pages sit at the root (/backups, /email).
       (to === "/settings" &&
         SETTINGS_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`)));
-    return (
-      <li>
-        <Link
-          to={to}
-          aria-current={active ? "page" : undefined}
-          className={navItemClass(active)}
-        >
-          <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(active)} />
-          {label}
-          {dot ? (
-            <span
-              className="ml-auto h-1.5 w-1.5 rounded-full bg-info"
-              role="img"
-              aria-label="Update available"
-            />
-          ) : null}
-        </Link>
-      </li>
+    const link = (
+      <Link
+        to={to}
+        aria-current={active ? "page" : undefined}
+        className={`${navItemClass(active)} ${rail ? RAIL : ""}`}
+      >
+        <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(active)} />
+        <span className="whitespace-nowrap">{label}</span>
+        {dot && !rail ? (
+          <span
+            className="ml-auto h-1.5 w-1.5 rounded-full bg-info"
+            role="img"
+            aria-label="Update available"
+          />
+        ) : null}
+      </Link>
     );
+    return <li>{rail ? <RailTip label={label}>{link}</RailTip> : link}</li>;
   };
+  const back = team ? (
+    <AppLink href="/" aria-label={`Back to ${team.name}`} className={`${navItemClass(false)} ${rail ? RAIL : ""}`}>
+      <ArrowLeftIcon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(false)} />
+      Overview
+    </AppLink>
+  ) : null;
   return (
     <nav
-      className={`mt-4 scrollbar-none flex flex-1 flex-col overflow-y-auto px-3 pb-10 ${className}`}
+      className={`scrollbar-none flex flex-col overflow-y-auto px-3 pb-10 pt-4 ${rail ? "w-[60px] shrink-0" : "flex-1"} ${className}`}
       aria-label="Account"
     >
       <ul className="flex flex-col gap-1">
         {/* Back to the team: a link like the others, to its Overview. */}
         {team ? (
-          <li>
-            <AppLink
-              href="/"
-              aria-label={`Back to ${team.name}`}
-              className={navItemClass(false)}
-            >
-              <ArrowLeftIcon
-                size={16}
-                weight={NAV_ICON_WEIGHT}
-                aria-hidden
-                className={navIconClass(false)}
-              />
-              Overview
-            </AppLink>
-          </li>
+          <li>{rail ? <RailTip label={`Back to ${team.name}`}>{back}</RailTip> : back}</li>
         ) : null}
         {item("/profile", "Profile", UserCircleIcon)}
         {opensInstallationSettings(s.user)
           ? item("/settings", "Settings", GearSixIcon, updateAvailable)
           : null}
       </ul>
-      <p className={`mt-8 ${NAV_LABEL}`}>Developers</p>
+      <p className={`mt-8 ${NAV_LABEL} ${rail ? "invisible w-0" : ""}`}>Developers</p>
       <ul className="flex flex-col gap-1">
         {item("/api-keys", "API keys", KeyIcon)}
         {item("/mcp", "MCP", PlugsConnectedIcon)}
@@ -293,7 +284,7 @@ function Sidebar({
   section = null,
 }: {
   pathname: string;
-  /** In a project, service, database, cluster or team settings: the menu as icons, its pages beside it. */
+  /** In a project, service, database, cluster or settings: the menu as icons, its pages beside it. */
   section?: Section | null;
 }) {
   // On pages outside a team (/profile, /backups) no team link is current.
@@ -396,10 +387,10 @@ function Sidebar({
           <TeamSwitcher />
         </div>
       </div>
-      {!inTeam ? (
-        <AccountNav pathname={pathname} className={enter} />
-      ) : (
-        <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1">
+        {!inTeam ? (
+          <AccountNav pathname={pathname} rail={!!section} className={enter} />
+        ) : (
           <nav
             className={`scrollbar-none flex flex-col overflow-y-auto px-3 pb-10 pt-4 ${section ? "w-[60px] shrink-0" : "flex-1"} ${enter}`}
             aria-label="Main"
@@ -414,9 +405,9 @@ function Sidebar({
               ))}
             </div>
           </nav>
-          {section ? <SectionNav section={section} slideIn={!hadSection.current} /> : null}
-        </div>
-      )}
+        )}
+        {section ? <SectionNav section={section} slideIn={!hadSection.current || !!enter} /> : null}
+      </div>
       {/* Nothing until the API says whether Pyo is hosted (updates are ours there). */}
       <UpdateNotice
         managed={meta.status !== "success" || features.includes("managed")}
@@ -436,6 +427,15 @@ const loadOpen = (): string | null => {
   }
 };
 
+/** A menu link beside a section's pages: only its icon shows. */
+const RAIL = "w-9 overflow-hidden";
+/** Its name, on hover. */
+const RailTip = ({ label, children }: { label: string; children: ReactNode }) => (
+  <Tooltip content={label} side="right" focusable={false} className="rounded-lg">
+    {children}
+  </Tooltip>
+);
+
 /** A menu item as its icon, beside a section's pages. A group opens its first page. */
 function RailLink({ item, current }: { item: NavItem; current?: string }) {
   const here = item.children?.find((c) => c.href === current)?.href;
@@ -443,17 +443,17 @@ function RailLink({ item, current }: { item: NavItem; current?: string }) {
   const Icon = item.icon;
   return (
     <li>
-      <Tooltip content={item.label} side="right" focusable={false} className="rounded-lg">
+      <RailTip label={item.label}>
         <AppLink
           href={here ?? item.children?.[0].href ?? item.href}
           activeOptions={{ exact: true }}
           aria-current={active ? "page" : undefined}
-          className={`${navItemClass(active)} w-9 overflow-hidden`}
+          className={`${navItemClass(active)} ${RAIL}`}
         >
           <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(active)} />
           <span className="whitespace-nowrap">{item.label}</span>
         </AppLink>
-      </Tooltip>
+      </RailTip>
     </li>
   );
 }

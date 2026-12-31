@@ -24,7 +24,7 @@ html[data-boot-page] #boot .boot-page-any,
 html:not([data-boot-section]) #boot .boot-section {
   display: none;
 }
-/* In a project, service, database, cluster or team settings the menu is icons only, as in AppShell. */
+/* In a project, service, database, cluster or settings the menu is icons only, as in AppShell. */
 @media (width >= 64rem) {
   html[data-boot-section] #boot .boot-sidebar {
     width: 280px;

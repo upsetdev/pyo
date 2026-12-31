@@ -5,13 +5,12 @@ import {
   redirect,
   useRouterState,
 } from "@tanstack/react-router";
-import { useUpdateAvailable } from "~/components/pyo/UpdateSettings";
+import { useContext } from "react";
 import { AppShell } from "~/components/shell/AppShell";
+import { useSection } from "~/components/shell/section";
+import { SidebarOpen } from "~/components/shell/sidebarOpen";
 import { Page, PageHeader } from "~/components/ui/Panel";
-import {
-  opensInstallationSettings,
-  type SETTINGS_PAGES,
-} from "~/lib/pyo/paths";
+import { opensInstallationSettings } from "~/lib/pyo/paths";
 import { getState } from "~/lib/pyo/store";
 import { seo } from "~/lib/seo";
 
@@ -34,59 +33,67 @@ export const Route = createFileRoute("/_app/_settings")({
   component: InstallationSettings,
 });
 
-const TABS: { to: (typeof SETTINGS_PAGES)[number]; label: string }[] = [
-  { to: "/backups", label: "Backups" },
-  { to: "/email", label: "Email" },
-  { to: "/github", label: "GitHub" },
-  { to: "/observability", label: "Observability" },
-  { to: "/security", label: "Security" },
-  { to: "/updates", label: "Updates" },
-];
-
 function InstallationSettings() {
-  const pathname = useRouterState({ select: (r) => r.location.pathname });
-  const updateAvailable = useUpdateAvailable();
+  const pathname = usePathname();
+  const page = useSection(pathname)?.tabs.find((t) => t.to === pathname);
   return (
     <AppShell>
       <Page narrow>
         <div className="space-y-4">
-          <PageHeader title="Settings" description="For this Pyo installation, across all teams." />
-          {/* The page tabs' look (ui/Tabs, underline). These are links to
-              root pages, which the team-relative tabs can't point at. */}
-          <nav
-            aria-label="Settings sections"
-            className="scrollbar-none flex gap-4 overflow-x-auto border-b border-divider"
-          >
-            {TABS.map((t) => {
-              const active = pathname === t.to;
-              return (
-                <Link
-                  key={t.to}
-                  to={t.to}
-                  aria-current={active ? "page" : undefined}
-                  className={`relative my-1 flex shrink-0 items-center gap-1.5 rounded px-2 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
-                    active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {t.label}
-                  {t.to === "/updates" && updateAvailable ? (
-                    <span className="h-1.5 w-1.5 rounded-full bg-info" aria-label="Update available" role="img" />
-                  ) : null}
-                  {active ? (
-                    <span className="absolute inset-x-0 -bottom-[5px] h-0.5 rounded-full bg-primary" />
-                  ) : null}
-                </Link>
-              );
-            })}
-          </nav>
+          <PageHeader
+            title={page?.label ?? "Settings"}
+            description="For this Pyo installation, across all teams."
+          />
+          <SettingsTabs />
         </div>
         <Outlet />
       </Page>
     </AppShell>
   );
 }
+const usePathname = () => useRouterState({ select: (r) => r.location.pathname.replace(/\/$/, "") });
 
-/** A tab's body: its groups of settings, one under the other. */
+/**
+ * The pages as tabs, where the sidebar doesn't list them. The page tabs' look
+ * (ui/Tabs, underline). These are links to root pages, which the
+ * team-relative tabs can't point at.
+ */
+function SettingsTabs() {
+  const pathname = usePathname();
+  const section = useSection(pathname);
+  const inSidebar = useContext(SidebarOpen);
+  if (!section) return null;
+  return (
+    <nav
+      aria-label={section.label}
+      className={`scrollbar-none flex gap-4 overflow-x-auto border-b border-divider ${inSidebar ? "lg:hidden" : ""}`}
+    >
+      {section.tabs.map((t) => {
+        const active = pathname === t.to;
+        return (
+          <Link
+            key={t.to}
+            to={t.to}
+            aria-current={active ? "page" : undefined}
+            className={`relative my-1 flex shrink-0 items-center gap-1.5 rounded px-2 py-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+              active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {t.label}
+            {t.dot ? (
+              <span className="h-1.5 w-1.5 rounded-full bg-info" aria-label="Update available" role="img" />
+            ) : null}
+            {active ? (
+              <span className="absolute inset-x-0 -bottom-[5px] h-0.5 rounded-full bg-primary" />
+            ) : null}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** A page's body: its groups of settings, one under the other. */
 export function SettingsSection({ children }: { children: React.ReactNode }) {
   return <div className="space-y-7">{children}</div>;
 }
