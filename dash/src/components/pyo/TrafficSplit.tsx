@@ -31,7 +31,7 @@ export function splitBlocked(s: PyoState, app: Application): string | undefined 
   if (!app.domains.some((d) => app.ports.some((p) => p.name === d.portName)))
     return "Needs a domain";
   if (s.volumes.some((v) => v.serviceId === app.id)) return "Has a volume";
-  if (app.source.type === "upload") return "Not for folder uploads";
+  if (app.source.type === "upload") return "Folder upload";
 }
 
 function SharePicker({

@@ -7,7 +7,6 @@ import {
   ArrowsOutLineHorizontalIcon,
   ArrowsOutSimpleIcon,
   ArrowsSplitIcon,
-  CaretDownIcon,
   ChartLineUpIcon,
   DotsThreeIcon,
   MinusIcon,
@@ -142,6 +141,7 @@ function AppLayout() {
   const domain = app.domains.find((d) => d.status === "active");
   const cron = app.workloadKind === "CronJob";
   const stopped = app.status === "stopped";
+  const noSplit = active ? "Deploying" : splitBlocked(s, app);
   const live = s.deployments.find((d) => d.id === app.currentDeploymentId);
   // A split's new version is listed with them.
   const deployments = s.deployments.filter(
@@ -239,37 +239,11 @@ function AppLayout() {
             <ButtonLink href={deploymentPath(active.id)} size="sm" variant="secondary">
               View rollout
             </ButtonLink>
-          ) : stopped || cron || app.previewOf ? (
-            <Button size="sm" onClick={deploy}>
-              <RocketLaunchIcon size={14} /> {stopped ? "Start" : "Deploy"}
-            </Button>
           ) : (
             <span className="inline-flex" title={app.split ? "End the traffic split first" : undefined}>
-              <Button size="sm" className="rounded-r-none pr-2.5" disabled={!!app.split} onClick={deploy}>
-                <RocketLaunchIcon size={14} /> Deploy
+              <Button size="sm" disabled={!!app.split} onClick={deploy}>
+                <RocketLaunchIcon size={14} /> {stopped ? "Start" : "Deploy"}
               </Button>
-              <Menu
-                label="More ways to deploy"
-                items={[
-                  {
-                    label: "Deploy to everyone",
-                    icon: <RocketLaunchIcon size={14} />,
-                    onSelect: deploy,
-                  },
-                  {
-                    label: "Split traffic",
-                    icon: <ArrowsSplitIcon size={14} />,
-                    disabled: !!splitBlocked(s, app),
-                    hint: splitBlocked(s, app),
-                    onSelect: () => setSplitting(true),
-                  },
-                ]}
-                trigger={(t) => (
-                  <Button {...t} size="sm" className="rounded-l-none border-l border-l-primary-foreground/25 px-2" disabled={!!app.split}>
-                    <CaretDownIcon size={12} weight="bold" />
-                  </Button>
-                )}
-              />
             </span>
           )}
           {current ? (
@@ -302,6 +276,17 @@ function AppLayout() {
                       label: "Terminal",
                       icon: <TerminalWindowIcon size={14} />,
                       href: `${base}/terminal`,
+                    },
+                  ]
+                : []),
+              ...(current && !cron && !stopped && !app.previewOf && !app.split
+                ? [
+                    {
+                      label: "Split traffic",
+                      icon: <ArrowsSplitIcon size={14} />,
+                      disabled: !!noSplit,
+                      hint: noSplit,
+                      onSelect: () => setSplitting(true),
                     },
                   ]
                 : []),
