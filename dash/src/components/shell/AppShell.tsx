@@ -71,7 +71,7 @@ import {
   roleIn,
 } from "~/lib/pyo/store";
 import { TeamSwitcher } from "./TeamSwitcher";
-import { SectionNav, sectionOf, type Section } from "./section";
+import { SectionNav, useSection, type Section } from "./section";
 import { SidebarOpen } from "./sidebarOpen";
 import { CrumbSwitcher, type Switcher } from "./CrumbSwitcher";
 import { CaretDownIcon } from "@phosphor-icons/react";
@@ -88,7 +88,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const crumbs = crumbsFor(pathname, s);
   // On pages outside a team (/profile, /backups) nothing is open.
   const inTeam = !!(useParams({ strict: false }) as { team?: string }).team;
-  const section = inTeam ? sectionOf(pathname, s) : null;
+  const open = useSection(pathname);
+  const section = inTeam ? open : null;
 
   useEffect(() => setDrawerOpen(false), [pathname]);
   // Deploying gets the whole screen: the sidebar steps aside on /deploy pages
@@ -292,7 +293,7 @@ function Sidebar({
   section = null,
 }: {
   pathname: string;
-  /** In a project, service, database or cluster: the menu as icons, its pages beside it. */
+  /** In a project, service, database, cluster or team settings: the menu as icons, its pages beside it. */
   section?: Section | null;
 }) {
   // On pages outside a team (/profile, /backups) no team link is current.

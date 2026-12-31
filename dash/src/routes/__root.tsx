@@ -57,10 +57,10 @@ function RootDocument({ children }: { children: ReactNode }) {
 }
 
 // data-boot-page picks the content's outline for pages with their own (styles.css).
-// data-boot-section: in a project, service, database or cluster, whose pages the sidebar lists.
+// data-boot-section: in a project, service, database, cluster or team settings, whose pages the sidebar lists.
 // The sign-in form's outline on its pages, and also when this browser isn't
 // signed in (no session hint, lib/pyo/sessionHint.ts).
-const bootScript = `(function(){var d=document.documentElement.dataset,p=location.pathname;d.boot=/^\\/(login|signup|setup)(\\/|$)/.test(p)||!/(?:^|;\\s*)pyo_session_hint=1(?:;|$)/.test(document.cookie)?"auth":"app";if(/^\\/[^/]+\\/clusters\\/[^/]+\\/settings\\/?$/.test(p))d.bootPage="cluster-settings";var s=p.split("/").filter(Boolean),a=s[1],b=s[2];if(a&&!/^(oauth|api)$/.test(s[0])&&(/^(postgres|mysql|kv)$/.test(a)?b&&b!=="new":a==="clusters"?b&&!/^(new|workloads|networking|storage)$/.test(b):${JSON.stringify(RESERVED_PROJECT_SLUGS)}.indexOf(a)<0))d.bootSection=""})()`;
+const bootScript = `(function(){var d=document.documentElement.dataset,p=location.pathname;d.boot=/^\\/(login|signup|setup)(\\/|$)/.test(p)||!/(?:^|;\\s*)pyo_session_hint=1(?:;|$)/.test(document.cookie)?"auth":"app";if(/^\\/[^/]+\\/clusters\\/[^/]+\\/settings\\/?$/.test(p))d.bootPage="cluster-settings";var s=p.split("/").filter(Boolean),a=s[1],b=s[2];if(a&&!/^(oauth|api)$/.test(s[0])&&(a==="settings"||(/^(postgres|mysql|kv)$/.test(a)?b&&b!=="new":a==="clusters"?b&&!/^(new|workloads|networking|storage)$/.test(b):${JSON.stringify(RESERVED_PROJECT_SLUGS)}.indexOf(a)<0)))d.bootSection=""})()`;
 
 /**
  * What shows from the first paint, before any JavaScript, until a page marked

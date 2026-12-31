@@ -2,6 +2,7 @@ import {
   BracketsCurlyIcon,
   ChartLineUpIcon,
   CloudArrowUpIcon,
+  CreditCardIcon,
   CubeIcon,
   GaugeIcon,
   GitPullRequestIcon,
@@ -11,6 +12,7 @@ import {
   ListMagnifyingGlassIcon,
   NetworkIcon,
   PlugsConnectedIcon,
+  PulseIcon,
   PuzzlePieceIcon,
   RocketLaunchIcon,
   SlidersHorizontalIcon,
@@ -20,14 +22,19 @@ import { useContext, useState } from "react";
 import { projectSettingsNav, serviceSettingsNav, type SettingsItem } from "~/components/pyo/SettingsFrame";
 import { AppLink } from "~/components/ui/AppLink";
 import { RouteTabs, activeRouteTab } from "~/components/ui/Table";
+import { fetchMeta } from "~/lib/pyo/backend";
 import { CLUSTER_TABS, useTeamPathname } from "~/lib/pyo/paths";
+import { useQuery } from "~/lib/pyo/query";
 import {
   clusterByRef,
   clusterSummary,
+  currentTeam,
   databaseHref,
   isDbSection,
+  isTeamAdmin,
   projectByRef,
   projectPath,
+  roleIn,
   serviceByRef,
   servicePath,
   usePyo,
@@ -37,9 +44,9 @@ import { databaseTabs, routeTabs, serviceTabs } from "~/lib/pyo/tabs";
 import { NAV_ICON_WEIGHT, navIconClass, navItemClass } from "./nav";
 import { SidebarOpen } from "./sidebarOpen";
 
-// The pages of one project, service, database or cluster. They're a second
-// column in the sidebar, and tabs on the page where the sidebar isn't shown
-// (small screens, or hidden).
+// The pages of one project, service, database or cluster, and of the team's
+// settings. They're a second column in the sidebar, and tabs on the page where
+// the sidebar isn't shown (small screens, or hidden).
 
 export type Section = {
   /** What the menu lists, for screen readers. */
@@ -55,10 +62,29 @@ type SectionTab = { label: string; to: string; icon?: Icon; exact?: boolean; cou
 /** Pages under /clusters that aren't a cluster. */
 const CLUSTER_LISTS = ["new", "workloads", "networking", "storage"];
 
-/** The project, service, database or cluster a team-relative path is in. */
-export function sectionOf(pathname: string, s: PyoState): Section | null {
+/** The section a team-relative path is in. */
+export function useSection(pathname: string): Section | null {
+  const s = usePyo();
+  const meta = useQuery("meta", fetchMeta);
+  return sectionOf(pathname, s, meta.status === "success" ? meta.data.features : []);
+}
+
+function sectionOf(pathname: string, s: PyoState, features: string[]): Section | null {
   const [a, b, c] = pathname.split("/").filter(Boolean);
   if (!a) return null;
+  if (a === "settings")
+    return {
+      label: "Team settings",
+      name: currentTeam(s)?.name ?? "Team",
+      tabs: [
+        { label: "Settings", to: "/settings", exact: true },
+        { label: "Observability", to: "/settings/observability" },
+        // On a Pyo that bills, for owners and admins, as in the main menu.
+        ...(features.includes("billing") && isTeamAdmin(roleIn(s))
+          ? [{ label: "Billing", to: "/settings/billing" }]
+          : []),
+      ],
+    };
   if (isDbSection(a)) {
     const d = s.databases.find((x) => x.id === b && x.teamId === s.currentTeamId);
     return d
@@ -120,14 +146,14 @@ export function sectionOf(pathname: string, s: PyoState): Section | null {
   };
 }
 
-/** The item's pages as tabs, where the sidebar doesn't list them. */
-export function SectionTabs() {
-  const section = sectionOf(useTeamPathname(), usePyo());
+/** The section's pages as tabs, where the sidebar doesn't list them. */
+export function SectionTabs({ pill }: { pill?: boolean }) {
+  const section = useSection(useTeamPathname());
   const inSidebar = useContext(SidebarOpen);
   if (!section) return null;
   return (
     <div className={inSidebar ? "lg:hidden" : undefined}>
-      <RouteTabs label={section.label} tabs={section.tabs} />
+      <RouteTabs pill={pill} label={section.label} tabs={section.tabs} />
     </div>
   );
 }
@@ -148,6 +174,8 @@ const ICONS: Record<string, Icon> = {
   Workloads: CubeIcon,
   Networking: NetworkIcon,
   Storage: HardDriveIcon,
+  Observability: PulseIcon,
+  Billing: CreditCardIcon,
 };
 
 /** The sidebar's second column: the item's name, then its pages. */

@@ -82,7 +82,7 @@ export function BootShell() {
               ))}
             </div>
           </div>
-          {/* A project's, service's, database's or cluster's pages (section.tsx). */}
+          {/* A project's, service's, database's, cluster's or team settings' pages (section.tsx). */}
           <div className="boot-section min-w-0 flex-1 border-l border-shell-border px-3 pt-4">
             <div className="mb-2 flex h-[34px] items-center px-2.5">
               <div className={`h-3.5 w-20 animate-pulse ${bar}`} />
