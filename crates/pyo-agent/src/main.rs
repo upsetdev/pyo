@@ -32,6 +32,7 @@ mod logfollow;
 mod observability;
 mod observe;
 mod operators;
+mod outbound;
 mod pods;
 mod publicdash;
 mod refused;
@@ -179,6 +180,15 @@ async fn main() -> anyhow::Result<()> {
     if args.get(1).map(String::as_str) == Some("tailnet") {
         return tailnet::run_pod().await;
     }
+    // A server's outbound pod, and a replica's first container that waits
+    // for its route (outbound/).
+    if args.get(1).map(String::as_str) == Some(pyo_proto::outbound::MODE) {
+        return outbound::run_pod().await;
+    }
+    if args.get(1).map(String::as_str) == Some(pyo_proto::outbound::WAIT_MODE) {
+        outbound::wait().await;
+        return Ok(());
+    }
     // A tunnel connector's init container (tunnel.rs): waits until the
     // tunnel trusts its pod. Always ends well, so cloudflared starts.
     if args.get(1).map(String::as_str) == Some(pyo_proto::system::TUNNEL_GATE) {
@@ -292,6 +302,13 @@ async fn heartbeat_loop(agent: Agent) {
                 hb.scope = Some(scope::detect(&agent.kube, policy.clone()).await);
                 hb.tailnet = tailnet::statuses(&agent.kube).await;
                 hb.tunnel = Some(tunnel::report(&agent.kube).await);
+                let outbound_pods = hb
+                    .bundles
+                    .iter()
+                    .any(|b| b.id == pyo_proto::bundles::OUTBOUND_ID);
+                if outbound_pods {
+                    hb.outbound = outbound::report(&agent.kube).await;
+                }
                 match agent.api.heartbeat(&hb).await {
                     Ok(_) if policy.read_only => {}
                     Ok(reply) => {
@@ -320,6 +337,11 @@ async fn heartbeat_loop(agent: Agent) {
                         databases::label_teams(&agent.kube, &reply.project_teams).await;
                         if let Some(t) = &reply.tailnet {
                             tailnet::apply(&agent.kube, t, agent.api.same_cluster()).await;
+                        }
+                        if let Some(o) = &reply.outbound
+                            && outbound_pods
+                        {
+                            outbound::apply(&agent.kube, o).await;
                         }
                         if let Some(w) = &reply.tunnel {
                             tunnel::follow(&agent.kube, w).await;
@@ -437,7 +459,9 @@ fn ordered_keys(c: &Command) -> Vec<String> {
         ],
         // Two changes of where a service runs land in the order made, and
         // never put back the objects of a service being deleted.
-        Command::Place { service, .. } => vec![format!("service/{}", service.service_id)],
+        Command::Place { service, .. } | Command::SetOutbound { service, .. } => {
+            vec![format!("service/{}", service.service_id)]
+        }
         // A bundle turned off and on again: its install waits for the
         // removal (which ends once its namespace is gone).
         Command::ApplyBundle { bundle, .. } => vec![format!("bundle/{}", bundle.id)],
@@ -746,6 +770,7 @@ fn command_kind(c: &Command) -> &'static str {
         Command::Scale { .. } => "scale",
         Command::Autoscale { .. } => "autoscale",
         Command::Place { .. } => "place",
+        Command::SetOutbound { .. } => "set_outbound",
         Command::SyncCronJobs { .. } => "sync_cron_jobs",
         Command::RunCronJob { .. } => "run_cron_job",
         Command::DeleteService(_) => "delete_service",

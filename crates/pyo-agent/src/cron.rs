@@ -47,6 +47,10 @@ fn labels(service: &ServiceRef, id: &str) -> Value {
 pub fn manifest(service: &ServiceRef, task: &CronTask, pod: &Value) -> Value {
     let mut template = pod.clone();
     template["metadata"] = json!({ "labels": labels(service, &task.id) });
+    // It leaves from the service's outbound server too.
+    if let Some(l) = pod["metadata"]["labels"].get(pyo_proto::outbound::LABEL) {
+        template["metadata"]["labels"][pyo_proto::outbound::LABEL] = l.clone();
+    }
     let spec = &mut template["spec"];
     spec["restartPolicy"] = json!("Never");
     if let Some(containers) = spec["containers"].as_array_mut() {
@@ -215,6 +219,29 @@ mod tests {
         assert!(labels.get(SERVICE_LABEL).is_none());
         assert_eq!(labels[CRON_LABEL], "crn_abc123def456");
         assert_eq!(labels[CRON_SERVICE_LABEL], "svc_web");
+        assert!(labels.get(pyo_proto::outbound::LABEL).is_none());
+    }
+
+    /// A run of a service with an outbound server waits for its route as
+    /// the service's replicas do.
+    #[test]
+    fn its_runs_leave_from_the_outbound_server_too() {
+        let mut pod = pod();
+        pyo_proto::outbound::set_wait(&mut pod, "svc_web", Some("agent:1"));
+        let m = manifest(&service(), &task(), &pod);
+        let template = &m["spec"]["jobTemplate"]["spec"]["template"];
+        assert_eq!(
+            template["metadata"]["labels"][pyo_proto::outbound::LABEL],
+            "svc_web"
+        );
+        assert_eq!(
+            template["spec"]["initContainers"],
+            pod["spec"]["initContainers"]
+        );
+        assert_eq!(
+            template["spec"]["containers"][0]["command"][2],
+            "npm run cleanup"
+        );
     }
 
     #[test]

@@ -34,6 +34,8 @@ jiff = "0.2.38"
 jsonc-parser = { version = "0.34.0", features = ["cst", "serde"] }
 zeroize = "1"
 hex = "0.4.3"
+# The outbound servers' routes, over netlink (outbound/netlink.rs).
+libc = "0.2.191"
 
 [dev-dependencies]
 # A mock Tailscale API in tests.

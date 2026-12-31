@@ -3516,6 +3516,7 @@ dependencies = [
  "jsonc-parser",
  "k8s-openapi",
  "kube",
+ "libc",
  "maxminddb",
  "pyo-proto",
  "rcgen",
