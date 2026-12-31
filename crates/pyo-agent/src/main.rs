@@ -128,6 +128,8 @@ pub struct Agent {
     pub deploying: Deploying,
     /// The newest domains seen per service (gateway.rs).
     pub routes: gateway::RouteState,
+    /// Pyo's context as the traffic store last took it (traffic/link.rs).
+    pub traffic: traffic::link::Sent,
     /// The customer's switches, as last read (each heartbeat).
     pub policy: scope::SharedPolicy,
 }
@@ -235,6 +237,7 @@ async fn main() -> anyhow::Result<()> {
         cancels: Default::default(),
         deploying: Default::default(),
         routes: Default::default(),
+        traffic: Default::default(),
         policy: Arc::new(std::sync::RwLock::new(policy.clone())),
     };
     tracing::info!(version = AGENT_VERSION, api = %url, read_only = policy.read_only, "pyo agent starting");

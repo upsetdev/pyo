@@ -1708,6 +1708,8 @@ pub async fn apply_routes(
     if only_if_running && !workload_exists(&agent.kube, &spec.service).await? {
         return Ok(None);
     }
+    // Before anyone can reach them, so their first visitors are counted.
+    crate::traffic::link::before_routes(agent, &spec).await;
     let notes = apply_with(&agent.kube, &agent.api, &spec, progress).await?;
     Ok(Some((notes, spec.domains)))
 }
@@ -6835,6 +6837,7 @@ mod tests {
             cancels: Default::default(),
             deploying: Default::default(),
             routes: Default::default(),
+            traffic: Default::default(),
             policy: std::sync::Arc::new(std::sync::RwLock::new(Default::default())),
         };
 

@@ -238,6 +238,7 @@ mod tests {
             cancels: Default::default(),
             deploying: Default::default(),
             routes: Default::default(),
+            traffic: Default::default(),
             policy: std::sync::Arc::new(std::sync::RwLock::new(Default::default())),
         };
         let e = sync(&agent, FirewallSync { targets, waf: false })

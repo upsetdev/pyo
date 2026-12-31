@@ -259,8 +259,9 @@ impl AccessLine {
     /// A connection to a public TCP or UDP port (no HTTP request in it): its
     /// protocol and which port. TCP connections name their route
     /// (`tcproute/pyo-gateway/<route>/rule/<n>`); UDP sessions don't, but go
-    /// somewhere (`upstream_host`); a TCP connection the limit turned away
-    /// has neither.
+    /// somewhere (`upstream_host`). One the limit turned away has neither:
+    /// a UDP session is flagged `UO`, a TCP connection isn't (one flagged
+    /// `UO` names its route).
     pub fn port_key(&self) -> Option<(&'static str, PortKey<'_>)> {
         if !self.method.is_empty() || !self.host.is_empty() {
             return None;
@@ -279,10 +280,8 @@ impl AccessLine {
         if !self.upstream.is_empty() {
             return None;
         }
-        Some((
-            if self.upstream_host.is_empty() { "TCP" } else { "UDP" },
-            PortKey::Listen(port),
-        ))
+        let udp = !self.upstream_host.is_empty() || self.flags.split(',').any(|f| f == "UO");
+        Some((if udp { "UDP" } else { "TCP" }, PortKey::Listen(port)))
     }
 
     /// How a connection went: "ok", "blocked" (an IP rule), "limited" (the
@@ -949,6 +948,26 @@ mod tests {
         assert_eq!(outcome("UO", ""), "limited");
         assert_eq!(port_key_string("UDP", &PortKey::Listen(10053)), "UDP/10053");
         assert_eq!(port_key_string("TCP", &PortKey::Route("r")), "r");
+    }
+
+    /// One port number public on TCP and UDP, each with its limit reached:
+    /// lines from the Envoy Pyo ships, with Envoy Gateway's config for it.
+    #[test]
+    fn dropped_lines_say_tcp_or_udp() {
+        let read = |line: &str| {
+            let l = AccessLine::read(&serde_json::from_str(line).unwrap());
+            let (proto, key) = l.port_key().unwrap();
+            (port_key_string(proto, &key), l.outcome(), l.visitor_ip().to_owned())
+        };
+        let udp_dropped = r#"{"bytes":0,"bytes_in":0,"content_type":null,"details":null,"duration_ms":0,"flags":"UO","host":null,"local_port":5353,"method":null,"path":null,"peer":"203.0.113.11","referer":null,"remote":"203.0.113.11","start_time":"2026-12-31T20:23:29.076Z","status":0,"termination":null,"upstream":null,"upstream_host":null,"user_agent":null,"x_forwarded_for":null,"x_real_ip":null}"#;
+        let tcp_dropped = r#"{"bytes":0,"bytes_in":0,"content_type":null,"details":null,"duration_ms":0,"flags":"-","host":null,"local_port":5353,"method":null,"path":null,"peer":"203.0.113.12","referer":null,"remote":"203.0.113.12","start_time":"2026-12-31T20:23:31.080Z","status":0,"termination":null,"upstream":null,"upstream_host":null,"user_agent":null,"x_forwarded_for":null,"x_real_ip":null}"#;
+        let udp = r#"{"bytes":15,"bytes_in":15,"content_type":null,"details":null,"duration_ms":59999,"flags":"-","host":null,"local_port":5353,"method":null,"path":null,"peer":"203.0.113.9","referer":null,"remote":"203.0.113.9","start_time":"2026-12-31T20:23:29.076Z","status":0,"termination":null,"upstream":null,"upstream_host":"198.51.100.20:9053","user_agent":null,"x_forwarded_for":null,"x_real_ip":null}"#;
+        // A TCP connection past the service's own limit names its route.
+        let tcp_overflow = r#"{"flags":"UO","local_port":5353,"remote":"203.0.113.10","upstream":"tcproute/pyo-gateway/shop-dns-tcp-5353/rule/-1","upstream_host":null}"#;
+        assert_eq!(read(udp_dropped), ("UDP/5353".into(), "limited", "203.0.113.11".into()));
+        assert_eq!(read(tcp_dropped), ("TCP/5353".into(), "limited", "203.0.113.12".into()));
+        assert_eq!(read(udp), ("UDP/5353".into(), "ok", "203.0.113.9".into()));
+        assert_eq!(read(tcp_overflow), ("shop-dns-tcp-5353".into(), "limited", "203.0.113.10".into()));
     }
 
     #[test]
