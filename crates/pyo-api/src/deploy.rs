@@ -1821,6 +1821,14 @@ pub async fn apply_progress(
             .await?;
         }
     }
+    // Its routes are written at the end of "applying" (a static site's
+    // that becomes a service, at the end), with the firewall it was handed.
+    if (finished || status == "applying")
+        && crate::firewall::resend_if_changed(&mut tx, cluster_id, &service_id, deployment_id)
+            .await?
+    {
+        wake.push(cluster_id.to_owned());
+    }
     tx.commit().await?;
     for c in wake {
         state.wake(&c).await;

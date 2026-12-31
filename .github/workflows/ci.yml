@@ -184,12 +184,13 @@ jobs:
           cargo test --locked -p pyo-api --lib -- --ignored agent:: agent_auth:: builders:: terminal:: jobs::
       # Services: a Compose import, the WAF engine following its services,
       # deleting services, removing servers and clusters, domains and
-      # routes, folders uploaded for builds, and Pyo registry's door.
+      # routes, firewall changes during a deployment, folders uploaded for
+      # builds, and Pyo registry's door.
       - name: Services (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
-          cargo test --locked -p pyo-api --lib -- --ignored ops:: routes:: source_uploads:: registrydoor::
+          cargo test --locked -p pyo-api --lib -- --ignored ops:: routes:: firewall:: source_uploads:: registrydoor::
       # Databases deleted and cleaned up, and dumps uploaded in parts to a
       # fake store. A run of its own: the upload sets the store's address
       # for the whole process.
