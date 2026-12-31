@@ -380,7 +380,7 @@ pub async fn context(db: &sqlx::PgPool, cluster_id: &str, team_id: &str) -> ApiR
                 paths.entry(h).or_default().push((crate::paths::path_of(d).to_owned(), id.clone()));
             }
         }
-        for (key, port) in port_keys(&ns, &name, &ports) {
+        for (key, port, _) in port_keys(&ns, &name, &ports) {
             ctx.ports.insert(key, (id.clone(), port));
         }
         let f = crate::firewall::for_service(&mut tx, &id).await?;
@@ -415,15 +415,18 @@ pub async fn context(db: &sqlx::PgPool, cluster_id: &str, team_id: &str) -> ApiR
     Ok(ctx)
 }
 
+/// A proxied port's key on the cluster, its public port, and "TCP" or "UDP".
+pub type PortKey = (String, u16, &'static str);
+
 /// A service's proxied ports as the cluster names them: its route
 /// (`<namespace>-<service>-<protocol>-<port>`) and where the proxy listens
-/// (`<protocol>/<listen port>`), each with the public port.
-pub fn port_keys(ns: &str, name: &str, ports: &Value) -> Vec<(String, u16)> {
+/// (`<protocol>/<listen port>`), each with the public port and "TCP" or "UDP".
+pub fn port_keys(ns: &str, name: &str, ports: &Value) -> Vec<PortKey> {
     let mut out = vec![];
     for p in ports.as_array().into_iter().flatten().filter_map(crate::deploy::port_spec).filter(|p| p.proxied()) {
-        let public = p.public() as u16;
-        out.push((format!("{ns}-{name}-{}-{}", p.transport().to_lowercase(), p.public()), public));
-        out.push((format!("{}/{}", p.transport(), pyo_proto::proxy_listen_port(p.public())), public));
+        let (public, transport) = (p.public() as u16, p.transport());
+        out.push((format!("{ns}-{name}-{}-{}", transport.to_lowercase(), p.public()), public, transport));
+        out.push((format!("{transport}/{}", pyo_proto::proxy_listen_port(p.public())), public, transport));
     }
     out
 }
@@ -858,8 +861,9 @@ impl Observability {
 
     /// A service's connections to its public TCP and UDP ports through the
     /// gateway: per port, over time, by country and outcome. The latest
-    /// ones are the cluster's (`recent`, added by the caller).
-    pub async fn connections(&self, team_id: &str, service_id: &str, range: &str) -> ApiResult<Value> {
+    /// ones are the cluster's (`recent`, added by the caller). `port` and
+    /// `protocol` narrow all but the list of ports.
+    pub async fn connections(&self, team_id: &str, service_id: &str, range: &str, port: Option<u16>, protocol: Option<&str>) -> ApiResult<Value> {
         let ch = self.reader().await?;
         let (table, points, step, start, end) = bar_window(range);
         let p = || -> Vec<(&'static str, String)> {
@@ -869,16 +873,20 @@ impl Observability {
                 ("start", start.to_string()),
                 ("end", end.to_string()),
                 ("step", step.to_string()),
+                // 0 and "" are any.
+                ("port", port.unwrap_or(0).to_string()),
+                ("protocol", protocol.unwrap_or("").to_owned()),
             ]
         };
         let from = format!("pyo_observability.ports_{table}");
         const W: &str = "team_id = {team:String} AND service_id = {service:String} AND ts >= toDateTime({start:Int64}) AND ts < toDateTime({end:Int64})";
+        const ONLY: &str = "({port:UInt16} = 0 OR port = {port:UInt16}) AND ({protocol:String} = '' OR protocol = {protocol:String})";
         let clients = hll_sql("maxMap(visitors)");
         let (ports, series, countries, outcomes) = tokio::try_join!(
             ch.rows(format!("SELECT port, protocol, sum(connections) AS c, {clients} AS v, sum(bytes_in) AS bin, sum(bytes_out) AS bout, sumMap(duration) AS d, sumMap(outcomes) AS o FROM {from} WHERE {W} GROUP BY port, protocol ORDER BY port"), p()),
-            ch.rows(format!("SELECT toUnixTimestamp(toStartOfInterval(ts, toIntervalSecond({{step:Int64}}))) AS b, sum(connections) AS c, {clients} AS v, sum(bytes_in) + sum(bytes_out) AS bytes FROM {from} WHERE {W} GROUP BY b ORDER BY b"), p()),
-            ch.rows(format!("SELECT k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys(countries) AS k, mapValues(countries) AS v WHERE {W} GROUP BY k ORDER BY n DESC LIMIT 25"), p()),
-            ch.rows(format!("SELECT k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys(outcomes) AS k, mapValues(outcomes) AS v WHERE {W} GROUP BY k"), p()),
+            ch.rows(format!("SELECT toUnixTimestamp(toStartOfInterval(ts, toIntervalSecond({{step:Int64}}))) AS b, sum(connections) AS c, {clients} AS v, sum(bytes_in) + sum(bytes_out) AS bytes FROM {from} WHERE {W} AND {ONLY} GROUP BY b ORDER BY b"), p()),
+            ch.rows(format!("SELECT k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys(countries) AS k, mapValues(countries) AS v WHERE {W} AND {ONLY} GROUP BY k ORDER BY n DESC LIMIT 25"), p()),
+            ch.rows(format!("SELECT k, sum(v) AS n FROM {from} ARRAY JOIN mapKeys(outcomes) AS k, mapValues(outcomes) AS v WHERE {W} AND {ONLY} GROUP BY k"), p()),
         )?;
         let by_bucket: HashMap<i64, &Value> = series.iter().map(|r| (r["b"].as_i64().unwrap_or(0), r)).collect();
         let series: Vec<Value> = (0..points)
@@ -1213,7 +1221,7 @@ mod tests {
         let ports = json!([{ "name": "db", "containerPort": 5432, "protocol": "TCP", "exposure": "loadbalancer", "publicPort": 5432 },
                            { "name": "web", "containerPort": 80, "protocol": "TCP", "exposure": "public" }]);
         let keys = port_keys("shop", "db", &ports);
-        assert_eq!(keys, [("shop-db-tcp-5432".to_owned(), 5432), ("TCP/5432".to_owned(), 5432)]);
+        assert_eq!(keys, [("shop-db-tcp-5432".to_owned(), 5432, "TCP"), ("TCP/5432".to_owned(), 5432, "TCP")]);
     }
 
     /// Against a throwaway ClickHouse (`PYO_TEST_CLICKHOUSE_URL`, user
@@ -1335,10 +1343,16 @@ mod tests {
         assert!(w["rules"].as_array().unwrap().iter().any(|r| r["message"] == "SQL Injection"));
         assert_eq!(w["custom"][0]["rule"], 1000001);
         assert_eq!(w["countries"].as_array().unwrap().len(), 2);
-        let c = obs.connections("team_1", "svc_1", "1h").await.unwrap();
+        let c = obs.connections("team_1", "svc_1", "1h", None, None).await.unwrap();
         assert_eq!(c["ports"][0]["connections"], 4.0);
         assert_eq!(c["ports"][0]["blocked"], 1.0);
         assert_eq!(c["ports"][0]["clients"], 1.0);
+        // One port: the rest are left out, but still listed.
+        let sum = |c: &Value| c["series"].as_array().unwrap().iter().map(|p| p["connections"].as_f64().unwrap()).sum::<f64>();
+        let c = obs.connections("team_1", "svc_1", "1h", Some(5432), Some("TCP")).await.unwrap();
+        assert_eq!((sum(&c), c["outcomes"].as_array().unwrap().len()), (4.0, 2));
+        let c = obs.connections("team_1", "svc_1", "1h", Some(5432), Some("UDP")).await.unwrap();
+        assert_eq!((sum(&c), c["outcomes"].as_array().unwrap().len(), c["ports"].as_array().unwrap().len()), (0.0, 0, 1));
     }
 
 

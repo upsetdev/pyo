@@ -19,6 +19,7 @@ use crate::{
     error::{ApiError, ApiResult},
     observability::LogFilter,
     teamobs::Effective,
+    totals::PortKey,
 };
 
 /// How long a cluster gets to answer.
@@ -251,7 +252,7 @@ pub async fn blocked_recent(s: &AppState, service_id: &str, range: &str, out: &m
         asks.push((cluster.clone(), String::new(), TrafficQuery { rows: "requests".into(), hosts, services: vec![service_id.to_owned()], blocked: true, since_ms: since, limit: 500, ..Default::default() }));
     }
     if !ports.is_empty() {
-        asks.push((cluster.clone(), String::new(), TrafficQuery { rows: "connections".into(), ports, outcome: Some("blocked".into()), since_ms: since, limit: 500, ..Default::default() }));
+        asks.push((cluster.clone(), String::new(), TrafficQuery { rows: "connections".into(), ports: keys_of(ports, None, None), outcome: Some("blocked".into()), since_ms: since, limit: 500, ..Default::default() }));
     }
     let (rows, _, failed) = ask_all(s, asks, 500).await;
     let mut by_ip: BTreeMap<String, (String, f64)> = BTreeMap::new();
@@ -322,11 +323,22 @@ pub async fn waf_recent(s: &AppState, service_id: &str, range: &str, out: &mut V
     Ok(())
 }
 
-/// A service's latest connections to its proxied ports, from its cluster.
-pub async fn connections_recent(s: &AppState, service_id: &str, range: &str, out: &mut Value) -> ApiResult<()> {
+/// The keys of these ports, or of those with this public port and protocol.
+fn keys_of(ports: Vec<PortKey>, port: Option<u16>, protocol: Option<&str>) -> Vec<String> {
+    ports
+        .into_iter()
+        .filter(|(_, p, t)| port.is_none_or(|x| x == *p) && protocol.is_none_or(|x| x == *t))
+        .map(|(k, _, _)| k)
+        .collect()
+}
+
+/// A service's latest connections to its proxied ports, or to one of them,
+/// from its cluster.
+pub async fn connections_recent(s: &AppState, service_id: &str, range: &str, port: Option<u16>, protocol: Option<&str>, out: &mut Value) -> ApiResult<()> {
     let Some((team_id, cluster, _, ports)) = service_targets(s, service_id).await? else {
         return Ok(());
     };
+    let ports = keys_of(ports, port, protocol);
     let team = s.observability.team(&team_id).await;
     if ports.is_empty() || !team.on {
         return Ok(());
@@ -347,7 +359,7 @@ pub async fn connections_recent(s: &AppState, service_id: &str, range: &str, out
 }
 
 /// A service's team, cluster, website hosts and proxied ports' keys.
-async fn service_targets(s: &AppState, service_id: &str) -> ApiResult<Option<(String, String, Vec<String>, Vec<String>)>> {
+async fn service_targets(s: &AppState, service_id: &str) -> ApiResult<Option<(String, String, Vec<String>, Vec<PortKey>)>> {
     let row: Option<(String, String, String, String, Value, Value)> = sqlx::query_as(
         "SELECT a.team_id, a.cluster_id, p.namespace, a.name, a.spec->'domains', a.spec->'ports'
            FROM pyo.services a JOIN pyo.projects p ON p.id = a.project_id WHERE a.id = $1",
@@ -362,7 +374,7 @@ async fn service_targets(s: &AppState, service_id: &str) -> ApiResult<Option<(St
         .flatten()
         .filter_map(|d| d["hostname"].as_str().map(str::to_lowercase))
         .collect();
-    let ports = crate::totals::port_keys(&ns, &name, &ports).into_iter().map(|(k, _)| k).collect();
+    let ports = crate::totals::port_keys(&ns, &name, &ports);
     Ok(Some((team_id, cluster, hosts, ports)))
 }
 
@@ -371,6 +383,20 @@ mod tests {
     use super::*;
     use crate::observability::IpMode;
     use crate::teamobs::QueryStrings;
+
+    /// The same number on TCP and UDP is two ports, and a port the service
+    /// doesn't have is none, not every one.
+    #[test]
+    fn one_ports_keys() {
+        let ports = json!([{ "name": "dns", "containerPort": 5353, "protocol": "UDP", "exposure": "loadbalancer", "publicPort": 5353 },
+                           { "name": "dns-tcp", "containerPort": 5353, "protocol": "TCP", "exposure": "loadbalancer", "publicPort": 5353 }]);
+        let keys = |port, protocol| keys_of(crate::totals::port_keys("shop", "dns", &ports), port, protocol);
+        assert_eq!(keys(None, None).len(), 4);
+        assert_eq!(keys(Some(5353), None).len(), 4);
+        assert_eq!(keys(Some(5353), Some("UDP")), ["shop-dns-udp-5353", "UDP/5353"]);
+        assert_eq!(keys(None, Some("TCP")), ["shop-dns-tcp-5353", "TCP/5353"]);
+        assert!(keys(Some(5432), Some("TCP")).is_empty());
+    }
 
     /// Rows a cluster kept before the team's settings changed are shown as
     /// they say now.

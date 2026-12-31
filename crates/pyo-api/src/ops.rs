@@ -10574,6 +10574,23 @@ pub(crate) async fn domain_traffic(
 pub(crate) struct ConnectionsQuery {
     /// "1h", "24h", "7d" (the default) or "30d".
     range: Option<String>,
+    /// Only this public port.
+    port: Option<u16>,
+    /// Only "TCP" or "UDP".
+    protocol: Option<String>,
+}
+
+impl ConnectionsQuery {
+    /// The port and protocol asked for, each None for any.
+    fn only(&self) -> ApiResult<(Option<u16>, Option<&str>)> {
+        if self.port == Some(0) {
+            return Err(ApiError::bad_request("The port is between 1 and 65535."));
+        }
+        match self.protocol.as_deref() {
+            None | Some("TCP" | "UDP") => Ok((self.port, self.protocol.as_deref())),
+            Some(_) => Err(ApiError::bad_request("The protocol is \"TCP\" or \"UDP\".")),
+        }
+    }
 }
 
 /// Service connections
@@ -10583,7 +10600,8 @@ pub(crate) struct ConnectionsQuery {
 /// IP rule, "limited" by the connection limit, "unreachable" when the service
 /// didn't answer), and the latest 50. A connection is counted when it
 /// closes (a UDP exchange after a minute without packets). Ports that bypass
-/// the gateway aren't counted.
+/// the gateway aren't counted. `port` and `protocol` narrow everything but
+/// `ports`, which always lists every port.
 #[utoipa::path(get, path = "/services/{id}/connections", operation_id = "getServiceConnections", tag = "Observability",
     params(("id" = String, Path, description = "The service's id."), ConnectionsQuery),
     responses(
@@ -10598,6 +10616,7 @@ pub(crate) async fn connections(
     axum::extract::Path(id): axum::extract::Path<String>,
     crate::error::Query(q): crate::error::Query<ConnectionsQuery>,
 ) -> ApiResult<Json<Value>> {
+    let (port, protocol) = q.only()?;
     let mut tx = crate::rls::begin(&s.db, &user).await?;
     let team_id = team_of(&mut tx, "services", &id).await?;
     require_role(&mut tx, &user, &team_id, Role::Viewer).await?;
@@ -10606,8 +10625,11 @@ pub(crate) async fn connections(
         Some(r @ ("1h" | "24h" | "7d" | "30d")) => r.to_owned(),
         _ => "7d".to_owned(),
     };
-    let mut out = s.observability.connections(&team_id, &id, &range).await?;
-    crate::requests::connections_recent(&s, &id, &range, &mut out).await?;
+    let mut out = s
+        .observability
+        .connections(&team_id, &id, &range, port, protocol)
+        .await?;
+    crate::requests::connections_recent(&s, &id, &range, port, protocol, &mut out).await?;
     Ok(Json(out))
 }
 
@@ -11026,6 +11048,42 @@ mod filter_tests {
             assert_eq!(filter_value(v.map(str::to_owned)), None, "{v:?}");
         }
         assert_eq!(filter_value(Some("p1".into())).as_deref(), Some("p1"));
+    }
+}
+
+#[cfg(test)]
+mod connections_query_tests {
+    use super::*;
+
+    fn query(v: serde_json::Value) -> ConnectionsQuery {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn a_port_and_a_protocol_are_optional() {
+        assert_eq!(query(json!({})).only().unwrap(), (None, None));
+        assert_eq!(
+            query(json!({ "protocol": "TCP" })).only().unwrap(),
+            (None, Some("TCP"))
+        );
+        assert_eq!(
+            query(json!({ "port": 5353, "protocol": "UDP" }))
+                .only()
+                .unwrap(),
+            (Some(5353), Some("UDP"))
+        );
+    }
+
+    #[test]
+    fn others_are_refused() {
+        for v in [
+            json!({ "protocol": "udp" }),
+            json!({ "protocol": "HTTP" }),
+            json!({ "protocol": "" }),
+            json!({ "port": 0 }),
+        ] {
+            assert!(query(v.clone()).only().is_err(), "{v}");
+        }
     }
 }
 
