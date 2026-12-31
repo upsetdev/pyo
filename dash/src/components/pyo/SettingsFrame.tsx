@@ -12,7 +12,8 @@ import { useRouterState } from "@tanstack/react-router";
 import { projectPath, servicePath } from "~/lib/pyo/store";
 import { AppLink } from "~/components/ui/AppLink";
 import { useTeamPathname } from "~/lib/pyo/paths";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { SidebarOpen } from "~/components/shell/sidebarOpen";
 
 export type SettingsItem = { label: string; to: string; icon?: Icon; hint?: string };
 
@@ -20,20 +21,23 @@ export type SettingsItem = { label: string; to: string; icon?: Icon; hint?: stri
 const OPEN = "open=1";
 
 /**
- * Settings pages with a quiet menu on the left. On a phone the menu is a
+ * Settings pages. From `lg` up the open sidebar lists them (SectionNav), so
+ * the page is one column as wide as the item's other pages. Where it doesn't,
+ * they have a quiet menu on the left. On a phone the menu is a
  * list of rows instead: the first page's address shows the list, each row
  * opens its page, and a page leads back to the list.
  */
 export function SettingsFrame({ items, children }: { items: SettingsItem[]; children: ReactNode }) {
   const pathname = useTeamPathname();
+  const inSidebar = useContext(SidebarOpen);
   const search = useRouterState({ select: (r) => r.location.searchStr });
   const current = items.find((it) => it.to === pathname);
   // The list, on a phone: the settings tab itself, not a page opened from it.
   const list = pathname === items[0]?.to && !search.includes(OPEN);
   const href = (it: SettingsItem, i: number) => (i === 0 ? `${it.to}?${OPEN}` : it.to);
   return (
-    <div className="grid gap-8 md:grid-cols-[180px_minmax(0,1fr)]">
-      <nav aria-label="Settings" className="min-w-0 max-md:hidden">
+    <div className={`grid gap-8 md:grid-cols-[180px_minmax(0,1fr)] ${inSidebar ? "lg:grid-cols-1" : ""}`}>
+      <nav aria-label="Settings" className={`min-w-0 max-md:hidden ${inSidebar ? "lg:hidden" : ""}`}>
         <ul className="flex flex-col gap-1">
           {items.map((it) => {
             const active = pathname === it.to;
@@ -83,7 +87,7 @@ export function SettingsFrame({ items, children }: { items: SettingsItem[]; chil
           {current ? <h2 className="mt-3 text-[20px] font-semibold tracking-tight">{current.label}</h2> : null}
         </div>
       )}
-      <div className={`min-w-0 max-w-[680px] space-y-7 ${list ? "max-md:hidden" : ""}`}>{children}</div>
+      <div className={`min-w-0 max-w-[680px] space-y-7 ${inSidebar ? "lg:max-w-none" : ""} ${list ? "max-md:hidden" : ""}`}>{children}</div>
     </div>
   );
 }

@@ -71,7 +71,8 @@ import {
   roleIn,
 } from "~/lib/pyo/store";
 import { TeamSwitcher } from "./TeamSwitcher";
-import { SectionNav, SidebarOpen, sectionOf, type Section } from "./section";
+import { SectionNav, sectionOf, type Section } from "./section";
+import { SidebarOpen } from "./sidebarOpen";
 import { CrumbSwitcher, type Switcher } from "./CrumbSwitcher";
 import { CaretDownIcon } from "@phosphor-icons/react";
 import { NAV_GROUPS, NAV_ICON_WEIGHT, NAV_LABEL, currentHref, navChildClass, navIconClass, navItemClass, navLinks, type NavItem } from "./nav";

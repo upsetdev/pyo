@@ -16,7 +16,8 @@ import {
   SlidersHorizontalIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { createContext, useContext, useState } from "react";
+import { useContext, useState } from "react";
+import { projectSettingsNav, serviceSettingsNav, type SettingsItem } from "~/components/pyo/SettingsFrame";
 import { AppLink } from "~/components/ui/AppLink";
 import { RouteTabs, activeRouteTab } from "~/components/ui/Table";
 import { CLUSTER_TABS, useTeamPathname } from "~/lib/pyo/paths";
@@ -34,6 +35,7 @@ import {
 } from "~/lib/pyo/store";
 import { databaseTabs, routeTabs, serviceTabs } from "~/lib/pyo/tabs";
 import { NAV_ICON_WEIGHT, navIconClass, navItemClass } from "./nav";
+import { SidebarOpen } from "./sidebarOpen";
 
 // The pages of one project, service, database or cluster. They're a second
 // column in the sidebar, and tabs on the page where the sidebar isn't shown
@@ -44,8 +46,11 @@ export type Section = {
   label: string;
   /** The item's name. */
   name: string;
-  tabs: { label: string; to: string; exact?: boolean; count?: number; also?: string[] }[];
+  tabs: SectionTab[];
+  /** The pages behind its Settings tab: the menu lists them in the tab's place. */
+  settings?: SettingsItem[];
 };
+type SectionTab = { label: string; to: string; icon?: Icon; exact?: boolean; count?: number; also?: string[] };
 
 /** Pages under /clusters that aren't a cluster. */
 const CLUSTER_LISTS = ["new", "workloads", "networking", "storage"];
@@ -99,6 +104,7 @@ export function sectionOf(pathname: string, s: PyoState): Section | null {
       tabs: routeTabs(serviceTabs(app), base).map((t) =>
         t.to === `${base}/deployments` && deployments ? { ...t, count: deployments } : t,
       ),
+      settings: serviceSettingsNav(app.id),
     };
   }
   const base = projectPath(project.id, "", s);
@@ -110,11 +116,9 @@ export function sectionOf(pathname: string, s: PyoState): Section | null {
       { label: "Deployments", to: `${base}/deployments` },
       { label: "Settings", to: `${base}/settings`, also: [`${base}/networking`, `${base}/storage`] },
     ],
+    settings: projectSettingsNav(project.id),
   };
 }
-
-/** Whether the sidebar is open, so it lists the section's pages (from `lg` up). */
-export const SidebarOpen = createContext(false);
 
 /** The item's pages as tabs, where the sidebar doesn't list them. */
 export function SectionTabs() {
@@ -150,7 +154,32 @@ const ICONS: Record<string, Icon> = {
 export function SectionNav({ section, slideIn }: { section: Section; slideIn: boolean }) {
   // Only as it opens, not when a later render says otherwise.
   const [enter] = useState(slideIn ? "nav-from-right" : "");
-  const active = activeRouteTab(section.tabs, useTeamPathname());
+  // The settings pages join the list, the general ones last as Settings.
+  const [general, ...others] = section.settings ?? [];
+  const pages: SectionTab[] = general
+    ? [...section.tabs.filter((t) => t.label !== "Settings"), ...others, { label: "Settings", to: general.to }]
+    : section.tabs;
+  const active = activeRouteTab(pages, useTeamPathname());
+  const link = (t: SectionTab) => {
+    const Icon = t.icon ?? ICONS[t.label];
+    const on = t.to === active;
+    return (
+      <li key={t.to}>
+        <AppLink
+          href={t.to}
+          activeOptions={{ exact: true }}
+          aria-current={on ? "page" : undefined}
+          className={navItemClass(on)}
+        >
+          {Icon ? <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(on)} /> : null}
+          {t.label}
+          {t.count !== undefined ? (
+            <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">{t.count}</span>
+          ) : null}
+        </AppLink>
+      </li>
+    );
+  };
   return (
     <nav
       aria-label={section.label}
@@ -160,28 +189,7 @@ export function SectionNav({ section, slideIn }: { section: Section; slideIn: bo
         <p title={section.name} className="mb-2 truncate px-2.5 text-[13.5px] font-semibold leading-[34px]">
           {section.name}
         </p>
-        <ul className="flex flex-col gap-1">
-          {section.tabs.map((t) => {
-            const Icon = ICONS[t.label];
-            const on = t.to === active;
-            return (
-              <li key={t.to}>
-                <AppLink
-                  href={t.to}
-                  activeOptions={{ exact: true }}
-                  aria-current={on ? "page" : undefined}
-                  className={navItemClass(on)}
-                >
-                  {Icon ? <Icon size={16} weight={NAV_ICON_WEIGHT} aria-hidden className={navIconClass(on)} /> : null}
-                  {t.label}
-                  {t.count !== undefined ? (
-                    <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">{t.count}</span>
-                  ) : null}
-                </AppLink>
-              </li>
-            );
-          })}
-        </ul>
+        <ul className="flex flex-col gap-1">{pages.map(link)}</ul>
       </div>
     </nav>
   );
