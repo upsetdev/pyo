@@ -1775,6 +1775,13 @@ fn outbound_words(service: &Value, ip: impl Fn(&str) -> Option<String>) -> Strin
     line + &now
 }
 
+/// The IPv4 address outbound traffic leaves with: a server's "publicIp" may
+/// be its IPv6 one.
+fn ipv4(server: &Value) -> Option<String> {
+    let ips = ["publicIpv4", "publicIp"].map(|k| server[k].as_str().unwrap_or(""));
+    ips.into_iter().find(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok()).map(str::to_owned)
+}
+
 /// Show where the service's outbound traffic leaves from, or change it.
 pub async fn outbound(
     api: &Api,
@@ -1789,7 +1796,7 @@ pub async fn outbound(
     let ip = |name: &str| {
         let servers = t.state.0["servers"].as_array()?;
         let n = servers.iter().find(|n| n["name"] == json!(name) && n["clusterId"] == *cluster)?;
-        n["publicIp"].as_str().filter(|ip| !ip.is_empty()).map(str::to_owned)
+        ipv4(n)
     };
     if server.is_none() && !off {
         println!("{}", outbound_words(s, ip));
@@ -2064,6 +2071,11 @@ mod tests {
         assert_eq!(outbound_words(&s, ip), format!("{base}. It's stopped now, because server-1 and server-2 can't be reached"));
         s["outboundState"]["state"] = json!("starting");
         assert_eq!(outbound_words(&s, ip), format!("{base}. It's starting"));
+        // IPv4 only: IPv6 never leaves through it.
+        let of = |v: Value| ipv4(&v);
+        assert_eq!(of(json!({ "publicIp": "2001:db8::1", "publicIpv4": "203.0.113.1" })).as_deref(), Some("203.0.113.1"));
+        assert_eq!(of(json!({ "publicIp": "203.0.113.2" })).as_deref(), Some("203.0.113.2"));
+        assert_eq!(of(json!({ "publicIp": "2001:db8::1" })), None);
     }
 
     #[test]
