@@ -2,12 +2,17 @@
 // server of its cluster, or from the backup while that one can't be reached.
 import { publicIpsOf } from "~/components/pyo/Addresses";
 import type { Tone } from "~/components/ui/Badge";
-import type { Application, ClusterServer, Outbound, OutboundCapability, OutboundState } from "./types";
+import type { Application, Cluster, ClusterServer, Outbound, OutboundCapability, OutboundState } from "./types";
 
-/** Why the cluster can't do it, or null. */
-export function outboundBlock(c: OutboundCapability): string | null {
+/** Why the cluster can't do it, or null. "agent" is also an install that's updating or needs its refresh command. */
+export function outboundBlock(c: OutboundCapability, install?: Cluster["capabilities"]["agentInstall"]): string | null {
   if (c.available) return null;
-  if (c.reason === "agent") return "Update this cluster's agent first.";
+  if (c.reason === "agent") {
+    if (install?.state === "updating") return "This cluster is updating. Try again when its update finishes.";
+    if (install?.state === "outdated" || install?.state === "roles")
+      return "Run the command under Refresh this cluster in the cluster's settings first.";
+    return "Update this cluster's agent first.";
+  }
   if (c.reason === "network") return "Only works with k3s's default pod network.";
   if (c.reason === "servers") return "Needs 2 or more servers.";
   return "Not available on this cluster.";
@@ -35,6 +40,18 @@ export const OUTBOUND_STATE: Record<OutboundState["state"], { tone: Tone; label:
   backup: { tone: "warning", label: "Using the backup" },
   blocked: { tone: "danger", label: "Blocked" },
 };
+
+/** The state to show, or null while nothing runs: a stopped service, or a cron job between runs. */
+export function outboundShown(
+  app: Pick<Application, "status" | "workloadKind" | "outbound" | "outboundState">,
+): OutboundState["state"] | null {
+  const state = app.outbound && app.outboundState?.state;
+  if (!state || app.status === "stopped") return null;
+  // The API's word for no replica reporting too.
+  if (state === "starting" && (app.workloadKind === "CronJob" || !["running", "deploying", "degraded"].includes(app.status)))
+    return null;
+  return state;
+}
 
 /** What's wrong, for the states that need words. */
 export function outboundProblem(o: Outbound, state: OutboundState["state"]): string | null {
