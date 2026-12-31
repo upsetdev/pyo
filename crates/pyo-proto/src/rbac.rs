@@ -286,12 +286,13 @@ pub fn project_namespace_refusal(
 }
 
 /// Whether a namespace is the cluster's or Pyo's own, so never a project's:
-/// the kept ones, Pyo's static sites' and Pyo Storage's, and `kube-*` and
-/// `pyo-db-*`.
+/// the kept ones, Pyo's static sites', Pyo Storage's and the outbound
+/// servers', and `kube-*` and `pyo-db-*`.
 pub fn system_namespace(name: &str) -> bool {
     KEPT_NAMESPACES.contains(&name)
         || name == system::STATIC_NS
         || name == system::STORAGE_NS
+        || name == crate::outbound::NS
         || KEPT_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
@@ -654,6 +655,7 @@ pub fn admission_for(self_update: bool, waf_image: &str, geoip_image: &str) -> V
         waf_image,
         geoip_image,
         &system::static_image_from_env(),
+        &system::agent_image_from_env(),
         &system::db_images_from_env(),
     )
 }
@@ -720,16 +722,18 @@ fn own_roles_cel() -> String {
     )
 }
 
-/// [`admission_for`] with these images for Pyo Static and the databases
-/// too, rather than the installation's.
+/// [`admission_for`] with these images for Pyo Static, the outbound servers
+/// and the databases too, rather than the installation's.
 pub fn admission_with(
     self_update: bool,
     waf_image: &str,
     geoip_image: &str,
     static_image: &str,
+    agent_image: &str,
     db: &system::DbImages,
 ) -> Vec<Value> {
-    let bundles = bundles::policy_bundles_with(waf_image, geoip_image, static_image, db);
+    let bundles =
+        bundles::policy_bundles_with(waf_image, geoip_image, static_image, agent_image, db);
     // The pod spec of whatever the request makes pods from.
     let pod_spec = "object.kind == 'Pod' ? object.spec : object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec";
     let validations = json!([
@@ -839,12 +843,13 @@ pub fn admission_with(
             "message": "Pyo's agent doesn't run privileged containers or use the host's network, processes or files.",
         },
         // The rest of Pod Security's baseline, for every pod it makes (Pyo's
-        // own components too): capabilities only dropped, never added; no
+        // own components too): capabilities only dropped, never added
+        // (NET_ADMIN by the outbound servers' pods alone); no
         // unconfined seccomp or AppArmor; no host ports; the default /proc;
         // only safe sysctls.
         {
             "expression": "!variables.hasPods || (\
-                variables.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0) && \
+                variables.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0 || (variables.outboundPods && c.securityContext.capabilities.add == ['NET_ADMIN'])) && \
                     (!has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type != 'Unconfined') && \
                     (!has(c.securityContext.appArmorProfile) || c.securityContext.appArmorProfile.type != 'Unconfined') && \
                     (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default'))) && \
@@ -1152,10 +1157,14 @@ pub fn admission_with(
         // System bundles: one of a bundle's objects, as written; and their pods.
         { "name": "bundleAllowed", "expression": bundles::allowed_cel(&bundles) },
         { "name": "bundlePods", "expression": bundles::pods_cel(&bundles) },
+        // The outbound servers' pods (outbound.rs): the one DaemonSet, and
+        // exactly as its bundle has it.
+        { "name": "outboundPods", "expression": format!("variables.hasPods && object.kind == 'DaemonSet' && variables.ns == '{ns}' && variables.objName == '{name}' && variables.bundleAllowed", ns = crate::outbound::NS, name = crate::outbound::NAME) },
         // Pyo's own: BuildKit (privileged, its cache on the host), Vector
         // (the host's logs and figures, read only), the address check (the
-        // host's network) and the GPU device plugin (the kubelet's socket).
-        { "name": "systemException", "expression": "variables.hasPods && (\
+        // host's network), the GPU device plugin (the kubelet's socket) and
+        // the outbound servers' pods (the host's network).
+        { "name": "systemException", "expression": "variables.hasPods && (variables.outboundPods || \
             (variables.ns == 'pyo-system' && object.kind == 'Deployment' && variables.objName.startsWith('pyo-builder-') && (!has(variables.spec.volumes) || variables.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path.startsWith('/var/lib/pyo-builder-'))) && variables.containers.all(c, c.name == 'buildkitd' || !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && !has(variables.spec.hostNetwork) && !has(variables.spec.hostPID)) || \
             (variables.ns == 'pyo-system' && object.kind == 'DaemonSet' && variables.objName == 'pyo-vector' && (!has(variables.spec.volumes) || variables.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path in ['/var/lib/pyo-vector', '/var/log', '/proc', '/sys'])) && variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m, !(m.name in ['var-log', 'host-proc', 'host-sys']) || (has(m.readOnly) && m.readOnly))) && !has(variables.spec.hostNetwork)) || \
             (variables.ns == 'pyo-system' && object.kind == 'DaemonSet' && variables.objName == 'pyo-tailnet' && has(variables.spec.volumes) && variables.spec.volumes.all(v, !has(v.hostPath) || (v.name == 'tailscale' && v.hostPath.path == '/var/run/tailscale')) && variables.containers.all(c, (!has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(c.volumeMounts) || c.volumeMounts.all(m, m.name != 'tailscale' || (has(m.readOnly) && m.readOnly)))) && !has(variables.spec.hostNetwork) && !has(variables.spec.hostPID) && !has(variables.spec.hostIPC)) || \
@@ -1374,8 +1383,8 @@ fn access_admission() -> Vec<Value> {
         mysql_operator: "mysql-operator".into(),
         mysql_backup: "mysql-backup".into(),
     };
-    let mut out = admission_with(false, "waf", "geoip", "static", &db);
-    out.extend(admission_with(true, "waf", "geoip", "static", &db));
+    let mut out = admission_with(false, "waf", "geoip", "static", "agent", &db);
+    out.extend(admission_with(true, "waf", "geoip", "static", "agent", &db));
     out
 }
 
@@ -1641,6 +1650,47 @@ mod tests {
         );
     }
 
+    /// Added capabilities and the host's network: the outbound servers'
+    /// DaemonSet alone, and only while it's exactly its bundle's
+    /// (`bundleAllowed` pins every value it sets, bundles.rs).
+    #[test]
+    fn only_the_outbound_pods_add_net_admin() {
+        let all = admission(system::WAF_IMAGE_DEFAULT, system::GEOIP_IMAGE_DEFAULT);
+        let spec = &all[0]["spec"];
+        let var = |name: &str| {
+            let v = spec["variables"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["name"] == name)
+                .unwrap();
+            v["expression"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            var("outboundPods"),
+            "variables.hasPods && object.kind == 'DaemonSet' && variables.ns == 'pyo-outbound' && variables.objName == 'pyo-outbound' && variables.bundleAllowed"
+        );
+        assert!(
+            var("systemException").starts_with("variables.hasPods && (variables.outboundPods || ")
+        );
+        let validations = spec["validations"].to_string();
+        assert_eq!(validations.matches("NET_ADMIN").count(), 1);
+        assert!(validations.contains("size(c.securityContext.capabilities.add) == 0 || (variables.outboundPods && c.securityContext.capabilities.add == ['NET_ADMIN'])"));
+        assert_eq!(validations.matches("outboundPods").count(), 1);
+        // A variable is only there after the ones it names.
+        let at = |name: &str| {
+            spec["variables"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|v| v["name"] == name)
+                .unwrap()
+        };
+        assert!(
+            at("bundleAllowed") < at("outboundPods") && at("outboundPods") < at("systemException")
+        );
+    }
+
     #[test]
     fn cluster_dns_only_its_scale_and_budget() {
         let objects = objects(false);
@@ -1808,7 +1858,7 @@ mod tests {
                 "[dyn('kube-'), dyn('pyo-db-')].exists(p, variables.reqName.startsWith(p))"
             )
         );
-        assert!(policy.contains("(variables.reqName in [dyn('pyo-waf'), dyn('pyo-static'), dyn('pyo-databases'), dyn('pyo-storage')] && oldObject.metadata.labels[?'pyo.dev/bundle'].orValue('') != '')"));
+        assert!(policy.contains("(variables.reqName in [dyn('pyo-waf'), dyn('pyo-static'), dyn('pyo-databases'), dyn('pyo-storage'), dyn('pyo-outbound')] && oldObject.metadata.labels[?'pyo.dev/bundle'].orValue('') != '')"));
         assert!(policy.contains("oldObject.metadata.labels[?'pyo/project-id'].orValue('') != ''"));
     }
 
@@ -1867,7 +1917,7 @@ mod tests {
             None
         );
         // Never a project's: the cluster's and Pyo's own, Pyo's labels or not.
-        for ns in ["default", "kube-system", "pyo-system", "pyo-gateway", "pyo-static", "pyo-storage", "pyo-db-team1", "cert-manager"] {
+        for ns in ["default", "kube-system", "pyo-system", "pyo-gateway", "pyo-static", "pyo-storage", "pyo-outbound", "pyo-db-team1", "cert-manager"] {
             assert_eq!(
                 project_namespace_taken(ns, Some(&ours)),
                 Some(format!("{ns} is a system namespace. Use a project with another name.")),
@@ -2270,7 +2320,7 @@ mod tests {
             "object.spec.type == 'LoadBalancer' && object.spec.externalTrafficPolicy == 'Local'"
                 .to_owned(),
             selector,
-            "!(p.port in [80, 443, 10080, 10443, 22, 53, 2379, 2380, 6443, 10250".to_owned(),
+            "!(p.port in [80, 443, 10080, 10443, 22, 53, 2379, 2380, 6443, 8977, 10250".to_owned(),
             "p.targetPort == (p.port < 1024 ? p.port + 10000 : p.port)".to_owned(),
         ] {
             assert!(ports.contains(&part), "{part}\n{ports}");
@@ -2834,6 +2884,9 @@ mod tests {
     /// A retired certificate's requests: the agent may list and delete
     /// CertificateRequests in `pyo-gateway`. A cluster gets that the same
     /// way. Until then those requests stay where they are.
+    /// Outbound servers: a fifth bundle namespace, `pyo-outbound`, with a
+    /// cluster role of its own (it reads pods). A cluster gets it the same
+    /// way. Until then a service can't have an outbound server there.
     #[test]
     fn the_roles_are_as_0_52_1s() {
         assert_eq!(
@@ -2842,7 +2895,7 @@ mod tests {
                 objects(true),
                 self_update_objects()
             ])),
-            "4b6e75545b0fec4a"
+            "c05ee71d5debd3c8"
         );
     }
 
