@@ -315,10 +315,12 @@ pub async fn for_service(
     tx: &mut Transaction<'_, Postgres>,
     service_id: &str,
 ) -> ApiResult<pyo_proto::Waf> {
+    // Off for a service deleted meanwhile (a sync of many still goes out).
     let waf: Value = sqlx::query_scalar("SELECT waf FROM pyo.services WHERE id = $1")
         .bind(service_id)
-        .fetch_one(&mut **tx)
-        .await?;
+        .fetch_optional(&mut **tx)
+        .await?
+        .unwrap_or_default();
     let rules = rules(tx, service_id)
         .await?
         .into_iter()

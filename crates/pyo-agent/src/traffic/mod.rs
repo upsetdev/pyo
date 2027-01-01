@@ -48,6 +48,10 @@ pub const NAME: &str = pyo_proto::traffic::STORE;
 pub const PORT: u16 = pyo_proto::traffic::STORE_PORT;
 /// Where the store is, from inside the cluster.
 pub fn url() -> String {
+    #[cfg(test)]
+    if let Some(url) = link::tests::STORE.with_borrow(Clone::clone) {
+        return url;
+    }
     format!("http://{NAME}.{}.svc:{PORT}", pyo_proto::rbac::NS)
 }
 

@@ -2,7 +2,10 @@
 //! (pyo-proto's firewall.rs says how they're checked): sent to the agent
 //! with each deploy and, when they change, to every running service on the
 //! cluster at once (`SyncFirewall`), with the WAF's engine installed or
-//! removed first as the cluster's services need it (bundles.rs).
+//! removed first as the cluster's services need it (bundles.rs). A command
+//! gets them as they are when it's handed to the agent (routes.rs
+//! `refresh`). A deploy they changed under after that may have written the
+//! older ones, so its service gets them once more ([`resend_if_changed`]).
 
 use pyo_proto::{
     Command, DeploySpec, FirewallSync, FirewallTarget,
@@ -327,21 +330,42 @@ async fn waf_for(
     })
 }
 
-/// Send the firewall and WAF as they now stand to every running service on
-/// the cluster (their live deployments' routes and ports), with the WAF's
-/// engine installed first when a service there has its WAF on, or removed
-/// after the routes stop using it when none has.
-pub async fn sync(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<()> {
+/// A service's firewall and WAF as they are now (`waf_for`).
+pub async fn current(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    service_id: &str,
+) -> ApiResult<(Firewall, Option<pyo_proto::Waf>)> {
+    let engine = crate::waf::wanted(tx, cluster_id).await?;
+    Ok((
+        for_service(tx, service_id).await?,
+        waf_for(tx, engine, service_id).await?,
+    ))
+}
+
+/// What a firewall sync applies to each service on the cluster, or to
+/// `only` one: its live deployment's routes and ports, or, before one has
+/// succeeded, its newest's (a first rollout under way, or one that failed
+/// and left its objects). The agent skips those with nothing there yet.
+async fn targets(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    engine: bool,
+    only: Option<&str>,
+) -> ApiResult<Vec<FirewallTarget>> {
     let rows: Vec<(String, Value, bool, Value, i64, Value)> = sqlx::query_as(
         "SELECT a.id, d.spec, p.network_isolation, coalesce(a.spec->'domains', '[]'), a.routes_revision,
                 jsonb_build_object('requestTimeout', a.spec->'requestTimeout')
-           FROM pyo.services a JOIN pyo.deployments d ON d.id = a.current_deployment_id JOIN pyo.projects p ON p.id = a.project_id
-          WHERE a.cluster_id = $1 AND NOT a.deleting",
+           FROM pyo.services a JOIN pyo.projects p ON p.id = a.project_id
+           JOIN LATERAL (SELECT spec FROM pyo.deployments
+                          WHERE service_id = a.id AND (a.current_deployment_id IS NULL OR id = a.current_deployment_id)
+                          ORDER BY created_at DESC, id DESC LIMIT 1) d ON true
+          WHERE a.cluster_id = $1 AND NOT a.deleting AND ($2::text IS NULL OR a.id = $2)",
     )
     .bind(cluster_id)
+    .bind(only)
     .fetch_all(&mut **tx)
     .await?;
-    let engine = crate::waf::wanted(tx, cluster_id).await?;
     let mut targets = vec![];
     for (service_id, spec, isolation, domains, routes_revision, timeout) in rows {
         let firewall = for_service(tx, &service_id).await?;
@@ -366,6 +390,16 @@ pub async fn sync(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiRe
             site: serde_json::from_value(spec["site"].clone()).unwrap_or_default(),
         });
     }
+    Ok(targets)
+}
+
+/// Send the firewall and WAF as they now stand to every service on the
+/// cluster (`targets`), with the WAF's engine installed first when a
+/// service there has its WAF on, or removed after the routes stop using it
+/// when none has.
+pub async fn sync(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<()> {
+    let engine = crate::waf::wanted(tx, cluster_id).await?;
+    let targets = targets(tx, cluster_id, engine, None).await?;
     let status: Option<String> =
         sqlx::query_scalar("SELECT status FROM pyo.clusters WHERE id = $1")
             .bind(cluster_id)
@@ -396,6 +430,46 @@ pub async fn sync(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiRe
     Ok(())
 }
 
+/// A deployment has written its service's routes, or ended: when the
+/// service's firewall or WAF isn't what the deployment was handed out with
+/// (routes.rs `refresh`), it may have put the older one in place after the
+/// change's own sync, so the service gets it as it is now. Only that
+/// service: the agent leaves the others as they are. Whether it was queued.
+pub async fn resend_if_changed(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    service_id: &str,
+    deployment_id: &str,
+) -> ApiResult<bool> {
+    let (had, had_waf): (Value, Value) = sqlx::query_as(
+        "SELECT coalesce(spec->'firewall', 'null'), coalesce(spec->'waf', 'null') FROM pyo.deployments WHERE id = $1",
+    )
+    .bind(deployment_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let had: Option<Firewall> = serde_json::from_value(had).map_err(anyhow::Error::from)?;
+    let had_waf: Option<pyo_proto::Waf> =
+        serde_json::from_value(had_waf).map_err(anyhow::Error::from)?;
+    if (had.unwrap_or_default(), had_waf) == current(tx, cluster_id, service_id).await? {
+        return Ok(false);
+    }
+    let engine = crate::waf::wanted(tx, cluster_id).await?;
+    let targets = targets(tx, cluster_id, engine, Some(service_id)).await?;
+    if targets.is_empty() {
+        return Ok(false);
+    }
+    crate::deploy::enqueue(
+        tx,
+        cluster_id,
+        Command::SyncFirewall(Box::new(FirewallSync {
+            targets,
+            waf: engine,
+        })),
+    )
+    .await?;
+    Ok(true)
+}
+
 /// Fill in a deploy's firewall (none without rules) and WAF
 /// (`waf_for`).
 pub async fn fill(
@@ -404,10 +478,9 @@ pub async fn fill(
     service_id: &str,
     spec: &mut DeploySpec,
 ) -> ApiResult<()> {
-    let f = for_service(tx, service_id).await?;
+    let (f, waf) = current(tx, cluster_id, service_id).await?;
     spec.firewall = (!f.is_unrestricted()).then_some(f);
-    let engine = crate::waf::wanted(tx, cluster_id).await?;
-    spec.waf = waf_for(tx, engine, service_id).await?;
+    spec.waf = waf;
     Ok(())
 }
 
@@ -524,5 +597,227 @@ mod tests {
             ),
             "Allow if client IP is in 203.0.113.7, 2001:db8::/32"
         );
+    }
+}
+
+#[cfg(test)]
+mod rollout_tests {
+    use pyo_proto::DeploymentProgress;
+    use serde_json::json;
+
+    use super::*;
+    use crate::{AppState, auth::User, ids::new_id, ops::run_json};
+
+    /// A rule (or the WAF) changed while a deployment is under way is in
+    /// place after it, however the deployment ends.
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored firewall::
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn a_change_during_a_deployment_is_enforced() {
+        crate::teamsec_tests::run_big(run());
+    }
+
+    struct T {
+        s: AppState,
+        user: User,
+        cluster: String,
+        svc: String,
+    }
+
+    impl T {
+        async fn op(&self, op: Value) {
+            run_json(&self.s, &self.user, op)
+                .await
+                .map_err(|e| e.message)
+                .unwrap();
+        }
+        async fn deploy(&self) -> String {
+            let id = new_id("dpl");
+            self.op(json!({ "op": "deploy", "serviceId": self.svc, "deploymentId": id, "trigger": "manual" })).await;
+            id
+        }
+        async fn block(&self, id: &str, source: &str) {
+            self.op(json!({ "op": "addFirewallRule", "id": id, "serviceId": self.svc, "action": "block", "operator": "in", "sources": [source] })).await;
+        }
+        async fn unblock(&self, id: &str) {
+            self.op(json!({ "op": "removeFirewallRule", "id": id })).await;
+        }
+        /// The commands of a kind queued since the last look, as the agent
+        /// gets them.
+        async fn handed(&self, kind: &str) -> Vec<Value> {
+            let mut rows: Vec<(Value, i64)> = sqlx::query_as(
+                "UPDATE pyo.commands SET status = 'sent' WHERE cluster_id = $1 AND status = 'pending'
+                 RETURNING command, (extract(epoch FROM created_at) * 1000000)::bigint",
+            )
+            .bind(&self.cluster)
+            .fetch_all(&self.s.db)
+            .await
+            .unwrap();
+            rows.sort_by_key(|r| r.1);
+            let mut out = vec![];
+            for (mut c, _) in rows {
+                crate::routes::refresh(&self.s.db, &mut c).await.unwrap();
+                if c["kind"] == kind {
+                    out.push(c);
+                }
+            }
+            out
+        }
+        async fn report(&self, deployment: &str, status: &str, rolled_back: Option<bool>) {
+            let p = DeploymentProgress {
+                status: status.into(),
+                rolled_back,
+                ..Default::default()
+            };
+            crate::deploy::apply_progress(&self.s, &self.cluster, deployment, p)
+                .await
+                .map_err(|e| e.message)
+                .unwrap();
+        }
+        /// The one firewall sync queued since the last look is for this
+        /// service only: its sources blocked, and its WAF's mode.
+        async fn resent(&self) -> (Vec<String>, Option<String>) {
+            let syncs = self.handed("sync_firewall").await;
+            assert_eq!(syncs.len(), 1, "one sync");
+            let targets = syncs[0]["targets"].as_array().unwrap();
+            assert_eq!(targets.len(), 1, "only the service that was deployed");
+            assert_eq!(targets[0]["service"]["serviceId"], json!(self.svc));
+            assert_eq!(targets[0]["ports"][0]["publicPort"], 9100);
+            (blocked(&targets[0]), waf(&targets[0]))
+        }
+    }
+
+    fn blocked(t: &Value) -> Vec<String> {
+        t["firewall"]["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["sources"][0].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn waf(t: &Value) -> Option<String> {
+        t["waf"]["settings"]["mode"].as_str().map(str::to_owned)
+    }
+
+    async fn run() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+            .await
+            .unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(
+            db.clone(),
+            crate::vault::Provider::from_env(),
+        ));
+        let run = new_id("t");
+        let id = |kind: &str| format!("{kind}_{run}");
+        let (user, team, cluster, project) = (id("usr"), id("team"), id("cl"), id("prj"));
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@fw.test', 'ci', '')")
+            .bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+            .bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@fw.test', 'developer', 'active')")
+            .bind(id("mem")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at) VALUES ($1, $2, $1, $1, 'connected', now())")
+            .bind(&cluster).bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project).bind(&team).bind(project.replace('_', "-")).execute(&db).await.unwrap();
+        for (svc, name, port) in [(id("svc"), "db", 9100), (id("svc_o"), "other", 9200)] {
+            let spec = json!({
+                "name": name, "workloadKind": "Deployment", "replicas": 1,
+                "source": { "type": "image", "image": "ghcr.io/acme/db", "reference": "v1" },
+                "ports": [{ "name": "raw", "containerPort": 9000, "protocol": "TCP", "exposure": "loadbalancer", "publicPort": port, "proxy": {} }],
+                "domains": [], "env": [], "resources": {}, "healthCheck": { "type": "none" },
+            });
+            q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, $5, $6, 'stopped')")
+                .bind(&svc).bind(&team).bind(&project).bind(&cluster).bind(name).bind(&spec).execute(&db).await.unwrap();
+            // The other one runs already.
+            if name == "other" {
+                let live = id("dpl_o");
+                let made = crate::deploy::build_spec(&live, &svc, &project, &project.replace('_', "-"), &spec, &[])
+                    .map_err(|e| e.message)
+                    .unwrap();
+                q("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'succeeded', '{}', $6)")
+                    .bind(&live).bind(&team).bind(&project).bind(&svc).bind(&cluster).bind(serde_json::to_value(&made).unwrap()).execute(&db).await.unwrap();
+                q("UPDATE pyo.services SET current_deployment_id = $2, status = 'running' WHERE id = $1")
+                    .bind(&svc).bind(&live).execute(&db).await.unwrap();
+            }
+        }
+        let t = T {
+            s: crate::sandbox::e2e::test_state(db.clone()),
+            user: User {
+                id: user.clone(),
+                name: "ci".into(),
+                email: format!("{user}@fw.test"),
+                timezone: "UTC".into(),
+                is_admin: false,
+                must_set_up: false,
+                key: None,
+            },
+            cluster,
+            svc: id("svc"),
+        };
+        let (r1, r2, r3) = (id("fwr_1"), id("fwr_2"), id("fwr_3"));
+        let (a, b, c) = ("203.0.113.1/32", "203.0.113.2/32", "203.0.113.3/32");
+
+        // The first deployment, with the agent already: a rule added now
+        // goes to it at once, again once its routes are written, and when
+        // it's live.
+        let first = t.deploy().await;
+        let sent = t.handed("deploy").await;
+        assert!(blocked(&sent[0]).is_empty());
+        t.report(&first, "applying", None).await;
+        assert!(t.handed("sync_firewall").await.is_empty(), "no change yet");
+        t.block(&r1, a).await;
+        let own = t.handed("sync_firewall").await;
+        let of = |s: &str| {
+            let all = own[0]["targets"].as_array().unwrap();
+            all.iter().find(|x| x["service"]["serviceId"] == s).map(blocked)
+        };
+        assert_eq!(of(&t.svc), Some(vec![a.to_owned()]), "its first deployment");
+        assert_eq!(of(&id("svc_o")), Some(vec![]), "the one running");
+        t.report(&first, "starting", None).await;
+        assert_eq!(t.resent().await.0, [a]);
+        t.report(&first, "succeeded", None).await;
+        assert_eq!(t.resent().await.0, [a]);
+
+        // Nothing changed: nothing more is sent.
+        let second = t.deploy().await;
+        assert_eq!(blocked(&t.handed("deploy").await[0]), [a]);
+        for status in ["applying", "starting", "succeeded"] {
+            t.report(&second, status, None).await;
+        }
+        assert!(t.handed("sync_firewall").await.is_empty(), "no change");
+
+        // A rule added before the agent takes the deployment (a build, a
+        // wait for a database): it goes out with it, and with the version
+        // it falls back to.
+        let third = t.deploy().await;
+        t.block(&r2, b).await;
+        let sent = t.handed("deploy").await;
+        assert_eq!(blocked(&sent[0]), [a, b]);
+        assert_eq!(blocked(&sent[0]["fallback"]), [a, b], "the version before");
+        // One taken away after that, and the deployment fails: the version
+        // put back has the rule, the service doesn't.
+        t.unblock(&r2).await;
+        t.report(&third, "applying", None).await;
+        t.report(&third, "rolling_back", None).await;
+        t.handed("sync_firewall").await;
+        t.report(&third, "failed", Some(true)).await;
+        assert_eq!(t.resent().await.0, [a]);
+
+        // The WAF the same way, and a deployment that's cancelled.
+        let fourth = t.deploy().await;
+        t.handed("deploy").await;
+        t.op(json!({ "op": "setServiceWaf", "serviceId": t.svc, "mode": "block" })).await;
+        t.block(&r3, c).await;
+        t.handed("sync_firewall").await;
+        t.report(&fourth, "cancelled", Some(true)).await;
+        let (sources, mode) = t.resent().await;
+        assert_eq!((sources, mode.as_deref()), (vec![a.to_owned(), c.to_owned()], Some("block")));
+
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
     }
 }
