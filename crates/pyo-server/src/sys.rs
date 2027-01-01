@@ -72,6 +72,8 @@ pub struct Get<'a> {
     pub http: bool,
     /// curl's `--resolve`: `<name>:<port>:<address>`.
     pub resolve: Option<&'a str>,
+    /// curl's `--connect-to`: `<host>:<port>:<host>:<port>`.
+    pub connect_to: Option<&'a str>,
     /// The longest it may take. 0: no limit.
     pub seconds: u32,
     pub retries: u32,
@@ -85,6 +87,7 @@ impl<'a> Get<'a> {
             accept: None,
             http: false,
             resolve: None,
+            connect_to: None,
             seconds: 0,
             retries: 3,
         }
@@ -366,6 +369,9 @@ impl Transport for Curl {
         }
         if let Some(resolve) = get.resolve {
             args.extend(["--resolve", resolve]);
+        }
+        if let Some(to) = get.connect_to {
+            args.extend(["--connect-to", to]);
         }
         args.extend(["--config", "-"]);
         let mut child = Command::new("curl")

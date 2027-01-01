@@ -9,6 +9,8 @@ exec 9>/run/pyo-tailnet.lock
 flock -n 9 || exit 0
 key=$(cat /etc/pyo/bootstrap-key)
 failed=/etc/pyo/k3s-tailnet-failed
+# shellcheck source=/dev/null
+. /usr/local/lib/pyo/addresses.sh
 ip="" name=""
 look() {
   ip="" name=""
@@ -21,7 +23,7 @@ look() {
 report() {
   local i
   for i in $(seq 36); do
-    curl -fsS -m 30 --data-urlencode "key=$key" --data-urlencode "ip=$ip" --data-urlencode "name=${name%.}" \
+    pyo_curl -fsS -m 30 --data-urlencode "key=$key" --data-urlencode "ip=$ip" --data-urlencode "name=${name%.}" \
       --data-urlencode "k3s=${1:-}" --data-urlencode "error=${2:-}" \
       http://127.0.0.1:8000/install/this-machine/tailnet && return 0
     [ -n "${1:-}" ] || return 1
@@ -37,7 +39,7 @@ k3s_off_tailnet() {
 move() { # [auth key]
   local out rc=0
   report moving >/dev/null || true
-  out=$(curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | TS_AUTHKEY="${1:-}" bash -s -- --tailnet-only 2>&1) || rc=$?
+  out=$(pyo_curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | TS_AUTHKEY="${1:-}" bash -s -- --tailnet-only 2>&1) || rc=$?
   printf '%s\n' "$out"
   look
   if [ "$rc" = 0 ]; then
@@ -68,7 +70,7 @@ esac
 # The host setup of the Pyo running now, once per version: an update from
 # the dashboard brings new scripts and timers here too. Last, since it
 # rewrites this script.
-units=$(curl -fsS -m 30 http://127.0.0.1:8000/install/host-units.sh) || exit 0
+units=$(pyo_curl -fsS -m 30 http://127.0.0.1:8000/install/host-units.sh) || exit 0
 sum=$(sha256sum <<<"$units" | cut -d' ' -f1)
 if [ "$sum" != "$(cat /etc/pyo/host-units 2>/dev/null)" ]; then
   exec bash -c "$units"$'\n'"echo $sum > /etc/pyo/host-units"

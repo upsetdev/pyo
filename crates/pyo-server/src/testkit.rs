@@ -169,7 +169,7 @@ pub struct Web {
     pub pages: RefCell<HashMap<String, Result<Vec<u8>, String>>>,
     pub asked: RefCell<Vec<String>>,
     /// What each download was given: its token, Accept header and
-    /// --resolve.
+    /// --resolve, or its --connect-to.
     pub headers: RefCell<Vec<String>>,
 }
 
@@ -194,7 +194,7 @@ impl Transport for Web {
             "{} {} {}",
             get.bearer.unwrap_or("-"),
             get.accept.unwrap_or("-"),
-            get.resolve.unwrap_or("-")
+            get.resolve.or(get.connect_to).unwrap_or("-")
         ));
         let body = self
             .pages

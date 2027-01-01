@@ -312,6 +312,25 @@ AUTO_UPDATE_FILE=/etc/pyo/auto-update
 VERIFY_BIN=/usr/local/bin/pyo-verify
 VERIFY_UNITS=/etc/systemd/system
 OWN_SERVER=/usr/local/lib/pyo/connect-this-machine.sh
+# >>> pyo:own-pyo (the same in deploy/install.sh, scripts/pyo-up.sh, connect.sh and addresses.sh)
+# Pyo's own address in the cluster, from this machine. A service with public
+# port 8000 takes this machine's port 8000, 127.0.0.1 included, never this.
+pyo_ip() {
+  local ip args=(-n pyo-system get service pyo -o 'jsonpath={.spec.clusterIP}')
+  if [ "$(id -u)" = 0 ]; then ip=$(k3s kubectl "${args[@]}" 2>/dev/null); else ip=$(kubectl "${args[@]}" 2>/dev/null); fi || return 1
+  case "$ip" in "") return 1 ;; *:*) echo "[$ip]" ;; *) echo "$ip" ;; esac
+}
+# curl for http://127.0.0.1:8000: connects to that address, or not at all.
+pyo_curl() {
+  local ip
+  ip=$(pyo_ip) || return 7
+  curl --connect-to "127.0.0.1:8000:$ip:8000" "$@"
+}
+# <<< pyo:own-pyo
+# curl for what comes from Pyo's install address.
+install_curl() {
+  if [ -e "$OWN_SERVER" ] && [ "$INSTALL_URL" = http://127.0.0.1:8000 ]; then pyo_curl "$@"; else curl "$@"; fi
+}
 # AUTO_UPDATE for this run: the flag, kept for later runs, else the choice
 # of the last run.
 auto_update_choice() {
@@ -1567,7 +1586,7 @@ fi
 MANIFEST=$(mktemp) CRDS=$(mktemp) K3S_DIR=$(mktemp -d)
 trap 'rm -rf "$MANIFEST" "$CRDS" "$K3S_DIR"' EXIT
 # >>> pyo:agent-manifest (connect.sh only; join.rs tests it)
-code=$(curl -sS -o "$MANIFEST" -w '%{http_code}' --max-time 30 "$INSTALL_URL/install/agent.yaml?token=$TOKEN$WEB_QUERY" || true)
+code=$(install_curl -sS -o "$MANIFEST" -w '%{http_code}' --max-time 30 "$INSTALL_URL/install/agent.yaml?token=$TOKEN$WEB_QUERY" || true)
 case "$code" in
   200) ;;
   404) echo "Pyo at $INSTALL_URL doesn't know this token. Was the cluster removed, or the token rotated? Copy a fresh command from Pyo." >&2; exit 1 ;;
@@ -1938,7 +1957,7 @@ gateway_crds() {
   # Envoy Gateway already running without its CRDs: restart it once they're in.
   k3s kubectl get "$crd/backends.gateway.envoyproxy.io" >/dev/null 2>&1 || restart=1
   for i in 1 2 3 4; do
-    curl -fsS --max-time 60 -o "$CRDS" "$INSTALL_URL/install/gateway-crds.yaml$q" && break
+    install_curl -fsS --max-time 60 -o "$CRDS" "$INSTALL_URL/install/gateway-crds.yaml$q" && break
     [ "$i" = 4 ] && { echo "Couldn't get the gateway's CRDs from Pyo at $INSTALL_URL." >&2; exit 1; }
     sleep 2
   done

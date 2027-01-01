@@ -14,6 +14,9 @@ pub enum Kube {
     Kubectl,
 }
 
+/// Pyo on the machine it runs on, asked with [`Kube::pyo_here`].
+pub const PYO_HERE: &str = "http://127.0.0.1:8000";
+
 impl Kube {
     pub fn run(self, ctx: &Ctx, args: &[&str]) -> Out {
         let mut argv: Vec<&str> = match self {
@@ -22,6 +25,16 @@ impl Kube {
         };
         argv.extend_from_slice(args);
         ctx.run(&argv)
+    }
+
+    /// curl's `--connect-to` for [`PYO_HERE`]: Pyo's own address in the
+    /// cluster. A service with public port 8000 takes this machine's port
+    /// 8000, 127.0.0.1 included, never this. None when it isn't known: then
+    /// Pyo isn't asked at all.
+    pub fn pyo_here(self, ctx: &Ctx) -> Option<String> {
+        let out = self.run(ctx, &["-n", "pyo-system", "get", "service", "pyo", "-o", "jsonpath={.spec.clusterIP}"]);
+        let ip: std::net::IpAddr = out.text().trim().parse().ok().filter(|_| out.ok)?;
+        Some(format!("127.0.0.1:8000:{}", std::net::SocketAddr::new(ip, 8000)))
     }
 
     /// Whether `get <args>` finds it.

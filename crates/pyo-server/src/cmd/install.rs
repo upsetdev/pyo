@@ -23,7 +23,7 @@ use crate::{
     host::{
         apparmor,
         k3s::{self, Pin},
-        kube::Kube,
+        kube::{Kube, PYO_HERE},
         registries, tailscale,
     },
     release,
@@ -848,7 +848,10 @@ fn run_upgrader(ctx: &Ctx, rel: &Rel, fresh: bool, telemetry_off: bool) -> Resul
 
 /// Pyo's dashboard answers on this machine.
 pub fn dashboard_up(ctx: &Ctx) -> bool {
-    let mut get = Get::new("http://127.0.0.1:8000/api/v1/meta");
+    let Some(to) = Kube::K3s.pyo_here(ctx) else { return false };
+    let url = format!("{PYO_HERE}/api/v1/meta");
+    let mut get = Get::new(&url);
+    get.connect_to = Some(&to);
     get.http = true;
     get.seconds = 5;
     get.retries = 0;
@@ -919,8 +922,10 @@ fn addresses(ctx: &Ctx, wait: i64, done: &str, starting: bool) {
 /// Whether the first admin still has to sign in.
 fn first_sign_in_pending(ctx: &Ctx) -> Option<bool> {
     let key = ctx.read(BOOTSTRAP_KEY)?.trim().to_owned();
-    let url = format!("http://127.0.0.1:8000/install/first-sign-in?key={key}");
+    let to = Kube::K3s.pyo_here(ctx)?;
+    let url = format!("{PYO_HERE}/install/first-sign-in?key={key}");
     let mut get = Get::new(&url);
+    get.connect_to = Some(&to);
     get.http = true;
     get.seconds = 10;
     get.retries = 0;

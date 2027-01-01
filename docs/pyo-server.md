@@ -79,7 +79,7 @@ Which address a command names is decided in `join.rs`:
 - `scripts_url(reach)`: `PYO_SCRIPTS_URL` when set, else Pyo itself at `<url>/install` when another machine can reach it over HTTPS or a private address, else `published_scripts_url()`.
 - `scripts_url_before_tailnet()`: `PYO_SCRIPTS_URL` when set, else `published_scripts_url()`. Used by every command that carries a Tailscale key, because the machine is not on the tailnet yet.
 - `published_scripts_url()`: `https://pyo.dev/v/<version>`, or the GitHub release for a release candidate.
-- `local_scripts_url()`: `http://127.0.0.1:8000/install`, for "This machine".
+- `local_scripts_url()`: `http://127.0.0.1:8000/install`, for "This machine". A service with public port 8000 takes that address too, so everything on Pyo's own server connects to the ClusterIP of the Service `pyo` instead (curl's `--connect-to`, `pyo_curl` in the scripts and `Kube::pyo_here` in pyo-server), or not at all.
 - `pinned(base, args)` adds `--version <this Pyo's version>` when the base is a mirror.
 
 ### 2.2 Copied blocks
@@ -100,6 +100,7 @@ Marked `# >>> pyo:<name>` and `# <<< pyo:<name>`.
 | `tailnet-host` | | yes | yes | yes | | `tailnet_host`, `tailnet_hostport` |
 | `web-ports` | yes | yes | | | | `web_ports_busy` and its helpers |
 | `registries` | yes | yes | yes | | | `registries_yaml`, `registries_merge` |
+| `own-pyo` | yes | yes | | | `scripts/pyo-up.sh`, `addresses.sh` | `pyo_ip`, `pyo_curl` |
 | `upgrader-rbac` | yes | | | | `crates/pyo-agent/src/upgrade.rs` (as JSON, compared by a test) | The upgrader's ServiceAccount, Role and RoleBinding |
 | `connect-args`, `connect-lock`, `auto-update`, `install-url`, `tailnet-switch`, `foreign-operators`, `agent-manifest`, `agent-apply` | | yes | | | | Only in `connect.sh`. Marked so the tests in `join.rs` can cut them out and run them |
 

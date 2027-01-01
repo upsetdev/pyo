@@ -18,6 +18,8 @@ mode=${1:-}
 tried=/etc/pyo/refresh-tried
 failed=/etc/pyo/refresh-failed
 runs=/etc/pyo/refresh-runs
+# shellcheck source=/dev/null
+. /usr/local/lib/pyo/addresses.sh
 done_() { systemctl disable --now pyo-connect.timer >/dev/null 2>&1 || true; }
 # The policy and its binding are there, or Kubernetes is older than 1.30.
 policy_ok() {
@@ -30,7 +32,7 @@ policy_ok() {
 }
 # tell INSTALL STATUS: how the refresh goes, for the cluster's settings.
 tell() {
-  curl -fsS -m 20 -o /dev/null --data-urlencode "key=$key" --data-urlencode "install=$1" \
+  pyo_curl -fsS -m 20 -o /dev/null --data-urlencode "key=$key" --data-urlencode "install=$1" \
     --data-urlencode "status=$2" http://127.0.0.1:8000/install/this-machine/refresh 2>/dev/null || true
 }
 # Automatic runs in the last day.
@@ -66,7 +68,7 @@ refresh() {
   echo "$want" > "$failed"
   tell "$want" running
   echo "Refreshing this server for Pyo ${want%-*}."
-  curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash || rc=$?
+  pyo_curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash || rc=$?
   if [ "$rc" = 0 ]; then
     rm -f "$failed"
     tell "$want" done
@@ -84,7 +86,7 @@ refresh() {
 exec 9>/run/pyo-connect.lock
 if [ "$mode" = auto ]; then flock -n 9 || exit 0; else flock 9; fi
 key=$(cat /etc/pyo/bootstrap-key)
-r=$(curl -fsS -m 20 "http://127.0.0.1:8000/install/this-machine?key=$key") || exit 0
+r=$(pyo_curl -fsS -m 20 "http://127.0.0.1:8000/install/this-machine?key=$key") || exit 0
 # The install this Pyo brings, when it keeps this server current.
 install=$(sed -n 's/.*"install":"\([0-9A-Za-z._+-]*\)".*/\1/p' <<<"$r")
 case "$r" in
@@ -98,7 +100,7 @@ case "$r" in
     elif ! policy_ok; then
       # Without its policy (k3s didn't answer in time): connect.sh again,
       # which reads the agent's token from the cluster.
-      curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash
+      pyo_curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash
     fi
     if policy_ok; then done_; fi
     ;;

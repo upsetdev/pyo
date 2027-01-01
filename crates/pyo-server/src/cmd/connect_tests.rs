@@ -172,7 +172,14 @@ fn a_refresh_reads_the_agent_s_own_address_and_token() {
     k.tools.says("k3s kubectl get -n pyo-system deployment pyo-agent", true, "");
     k.web.page("http://127.0.0.1:8000/install/agent.yaml?token=c0ffee0123456789abcdef", "kind: List\n");
     k.web.page("http://127.0.0.1:8000/install/gateway-crds.yaml?gatewayApi=1", "kind: List\n");
+    // On Pyo's own server, from Pyo's address in the cluster: a service
+    // with public port 8000 takes 127.0.0.1:8000 there.
+    k.write(OWN_SERVER, "#!/bin/sh\n");
+    assert!(go(&k, setup::Connect::default(), None).unwrap_err().contains("Can't reach Pyo on this machine."));
+    assert_eq!(k.web.log(), "", "the token goes nowhere");
+    k.tools.says("k3s kubectl -n pyo-system get service pyo -o jsonpath={.spec.clusterIP}", true, "10.43.0.9");
     go(&k, setup::Connect::default(), None).unwrap();
+    assert_eq!(*k.web.headers.borrow(), ["- - 127.0.0.1:8000:10.43.0.9:8000"; 2]);
     assert!(k.said().contains("Updating this cluster's Pyo agent."));
     assert!(!k.tools.ran("sh "), "k3s isn't installed again");
     // A kept install address is used, on a hosted Pyo's servers.

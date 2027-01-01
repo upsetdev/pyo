@@ -15,7 +15,7 @@ use crate::{
     host::{
         apparmor, firewall, gpu,
         k3s::{self, pin},
-        kube::{self, Kube},
+        kube::{self, Kube, PYO_HERE},
         registries, tailscale,
     },
     release::{self, Build},
@@ -392,7 +392,7 @@ pub fn run(ctx: &Ctx, ask: Ask) -> Result<(), Problem> {
         if r.api.starts_with("http://")
             && (r.api.contains(".svc:") || r.api.contains(".svc.cluster.local:"))
         {
-            r.api = "http://127.0.0.1:8000".into();
+            r.api = PYO_HERE.into();
         }
         if r.install_url.is_empty() && !own_server {
             r.install_url = install_url_kept(ctx).unwrap_or_default();
@@ -605,6 +605,15 @@ impl Run<'_, '_> {
         }
     }
 
+    /// [`Kube::pyo_here`], on the machine Pyo runs on.
+    fn pyo_here(&self) -> Result<Option<String>, Problem> {
+        if !self.own_server || self.install_url != PYO_HERE {
+            return Ok(None);
+        }
+        let to = Kube::K3s.pyo_here(self.ctx);
+        to.map(Some).ok_or_else(|| Problem::new("Can't reach Pyo on this machine. Wait a minute, then run the same command again."))
+    }
+
     /// The agent's manifest: Pyo answers and knows this token, before
     /// anything is installed.
     fn fetch_manifest(&self, to: &Path, busy: bool) -> Result<(), Problem> {
@@ -617,6 +626,8 @@ impl Run<'_, '_> {
         );
         let mut get = Get::new(&url);
         get.http = self.install_url.starts_with("http://");
+        let here = self.pyo_here()?;
+        get.connect_to = here.as_deref();
         get.seconds = 30;
         get.retries = 0;
         let Err(why) = ctx.get(&get, Some(to)) else { return Ok(()) };
@@ -701,6 +712,8 @@ impl Run<'_, '_> {
         let url = format!("{}/install/gateway-crds.yaml{query}", self.install_url);
         let mut get = Get::new(&url);
         get.http = self.install_url.starts_with("http://");
+        let here = self.pyo_here()?;
+        get.connect_to = here.as_deref();
         get.seconds = 60;
         get.retries = 3;
         ctx.get(&get, Some(&file)).map_err(|why| {
