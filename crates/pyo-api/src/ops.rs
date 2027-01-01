@@ -6966,6 +6966,7 @@ async fn apply(
                     .bind(&id)
                     .fetch_one(&mut **tx)
                     .await?;
+            deploy::new_ports_ok(tx, &cluster_id, &port_list(&spec), &port_list(&old_spec)).await?;
             ports_unique(tx, &team_id, &id, &cluster_id, &spec).await?;
             let name = spec["name"].as_str().unwrap_or("").to_owned();
             let name = name.as_str();
@@ -10967,6 +10968,7 @@ pub(crate) async fn create_service(
     crate::certs::domains_ok(tx, &team_id, &spec).await?;
     domains_unique(tx, &team_id, &id, &cluster_id, &mut spec, &Value::Null).await?;
     crate::routes::rules_ok(tx, &cluster_id, &spec, &Value::Null).await?;
+    deploy::new_ports_ok(tx, &cluster_id, &port_list(&spec), &[]).await?;
     ports_unique(tx, &team_id, &id, &cluster_id, &spec).await?;
     crate::secretstores::imports_ok(tx, &team_id, &spec).await?;
     let name = spec["name"].as_str().unwrap_or("").to_owned();
@@ -12703,6 +12705,174 @@ mod port_list_tests {
         moved[1]["publicPort"] = json!(8082);
         assert_eq!(save(&moved, &old), Err("Port 80/TCP is defined twice.".into()));
         assert_eq!(save(&json!([ports[0]]), &old), Ok(()));
+    }
+
+    /// Ports refused only for new ones: a service that has one keeps it.
+    /// DATABASE_URL=… cargo test -p pyo-api -- --ignored ops::port_list_tests
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn ports_pyo_needs_are_refused_and_old_ones_arent_stuck() {
+        crate::teamsec_tests::run_big(ports_pyo_needs());
+    }
+
+    async fn ports_pyo_needs() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL")).await.unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        crate::vault::init(crate::vault::Vault::new(db.clone(), crate::vault::Provider::from_env()));
+        let s = crate::sandbox::e2e::test_state(db.clone());
+        let run = crate::ids::new_id("t");
+        let id = |kind: &str| format!("{kind}_{run}");
+        let (user, team, project) = (id("usr"), id("team"), id("prj"));
+        // Pyo runs on the first one.
+        let (here, away) = (id("cla"), id("clb"));
+        let q = |sql: &'static str| sqlx::query(sql);
+        q("INSERT INTO pyo.users (id, email, name, password_hash) VALUES ($1, $1 || '@need.test', 'ci', '')").bind(&user).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.members (id, team_id, user_id, email, role, status) VALUES ($1, $2, $3, $3 || '@need.test', 'admin', 'active')")
+            .bind(id("mem")).bind(&team).bind(&user).execute(&db).await.unwrap();
+        for (c, same) in [(&here, true), (&away, false)] {
+            q("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, last_seen_at, same_cluster, traffic, capabilities)
+               VALUES ($1, $2, $1, $1, 'connected', now(), $3, 'public', '{\"gatewaySettings\": true, \"agentInstall\": {\"state\": \"current\"}}')")
+                .bind(c).bind(&team).bind(same).execute(&db).await.unwrap();
+        }
+        q("INSERT INTO pyo.projects (id, team_id, name, namespace) VALUES ($1, $2, 'shop', $3)")
+            .bind(&project).bind(&team).bind(project.replace('_', "-")).execute(&db).await.unwrap();
+        let image = format!("sha256:{}", "1".repeat(64));
+        let service = |id: &str, cluster: &str, ports: Value| json!({
+            "id": id, "projectId": project, "clusterId": cluster, "name": id.replace('_', "-").to_lowercase(),
+            "source": { "type": "image", "image": "registry.example.com/app", "reference": image },
+            "replicas": 1, "env": [], "ports": ports, "domains": [], "resources": {}, "healthCheck": { "type": "none" },
+        });
+        let public = |n: u16, protocol: &str, gateway: bool| {
+            let mut p = port("p", 9000, protocol, Some(n));
+            p["proxy"] = json!(gateway);
+            json!([p])
+        };
+        let who = crate::auth::User {
+            id: user.clone(), name: "ci".into(), email: format!("{user}@need.test"), timezone: "UTC".into(),
+            is_admin: false, must_set_up: false, key: None,
+        };
+        let op = |body: Value| {
+            let (s, who) = (s.clone(), who.clone());
+            async move { crate::ops::run_json(&s, &who, body).await.map_err(|e| e.message) }
+        };
+        let create = |id: &str, cluster: &str, ports: Value| op(json!({ "op": "createService", "service": service(id, cluster, ports), "deploymentId": format!("dpl_{id}") }));
+        let save = |id: &str, cluster: &str, ports: Value| op(json!({ "op": "saveService", "service": service(id, cluster, ports) }));
+        let deploy = |svc: &str, dep: &str| op(json!({ "op": "deploy", "serviceId": svc, "deploymentId": dep, "trigger": "manual" }));
+        // As an older Pyo saved it, with a live deployment of the same ports.
+        let older = async |svc: &str, cluster: &str, ports: Value| {
+            let mut spec = service(svc, cluster, ports.clone());
+            let name = spec["name"].clone();
+            for k in ["id", "projectId", "clusterId"] {
+                spec.as_object_mut().unwrap().remove(k);
+            }
+            let dep = format!("dpl_{svc}");
+            let live = crate::deploy::build_spec(&dep, svc, &project, &project.replace('_', "-"), &spec, &[]).map_err(|e| e.message).unwrap();
+            q("INSERT INTO pyo.services (id, team_id, project_id, cluster_id, name, spec, status) VALUES ($1, $2, $3, $4, $5, $6, 'running')")
+                .bind(svc).bind(&team).bind(&project).bind(cluster).bind(name.as_str().unwrap()).bind(&spec).execute(&db).await.unwrap();
+            q("INSERT INTO pyo.deployments (id, team_id, project_id, service_id, cluster_id, status, data, spec) VALUES ($1, $2, $3, $4, $5, 'succeeded', '{}', $6)")
+                .bind(&dep).bind(&team).bind(&project).bind(svc).bind(cluster).bind(json!(live)).execute(&db).await.unwrap();
+            q("UPDATE pyo.services SET current_deployment_id = $2 WHERE id = $1").bind(svc).bind(&dep).execute(&db).await.unwrap();
+            dep
+        };
+        let done = async |svc: &str| {
+            q("UPDATE pyo.deployments SET status = 'succeeded' WHERE service_id = $1 AND status <> 'failed'").bind(svc).execute(&db).await.unwrap();
+        };
+        let need = "Pyo and Kubernetes need this port on the servers. Pick another public port.";
+
+        // The servers' own, on any cluster and either way out.
+        for (i, n) in pyo_proto::MORE_SERVER_TCP_PORTS.into_iter().enumerate() {
+            let e = create(&id(&format!("svc_s{i}")), &away, public(n as u16, "TCP", i % 2 == 0)).await.unwrap_err();
+            assert_eq!(e, format!("Port {n}/TCP: {need}"));
+        }
+        // One saved before: settings still save, a deploy names the port,
+        // and another port deploys with the old one in its rollback.
+        let old = id("svc_old");
+        let first = older(&old, &away, public(5005, "TCP", true)).await;
+        let mut more = service(&old, &away, public(5005, "TCP", true));
+        more["replicas"] = json!(2);
+        op(json!({ "op": "saveService", "service": more })).await.unwrap();
+        assert_eq!(deploy(&old, &id("dpl_o1")).await.unwrap_err(), format!("Port 5005/TCP: {need}"));
+        let (status, live): (String, Option<String>) = sqlx::query_as("SELECT status, current_deployment_id FROM pyo.services WHERE id = $1")
+            .bind(&old).fetch_one(&db).await.unwrap();
+        assert_eq!((status.as_str(), live.as_deref()), ("running", Some(first.as_str())));
+        save(&old, &away, public(5007, "TCP", true)).await.unwrap();
+        deploy(&old, &id("dpl_o2")).await.unwrap();
+        let sent: Value = sqlx::query_scalar("SELECT command FROM pyo.commands WHERE cluster_id = $1 AND command->>'deploymentId' = $2")
+            .bind(&away).bind(id("dpl_o2")).fetch_one(&db).await.unwrap();
+        assert_eq!(sent["ports"][0]["publicPort"], json!(5007));
+        assert_eq!(sent["fallback"]["ports"][0]["publicPort"], json!(5005), "its rollback has the old port");
+
+        // From Git, its deployment fails once it's built and says why, for a
+        // push too. What's live stays.
+        let (git, builder) = (id("svc_git"), id("bld"));
+        let was = older(&git, &away, public(6444, "TCP", true)).await;
+        q("UPDATE pyo.services SET spec = jsonb_set(spec, '{source}', '{\"type\": \"git\", \"repoUrl\": \"https://git.example.com/shop/app\", \"branch\": \"main\"}') WHERE id = $1")
+            .bind(&git).execute(&db).await.unwrap();
+        q("INSERT INTO pyo.builders (id, team_id, name, kind, cluster_id, server, token_hash, status) VALUES ($1, $2, $1, 'cluster', $3, 's', $1, 'ready')")
+            .bind(&builder).bind(&team).bind(&away).execute(&db).await.unwrap();
+        deploy(&git, &id("dpl_g1")).await.unwrap();
+        let job: String = sqlx::query_scalar("UPDATE pyo.build_jobs SET status = 'running', builder_id = $2 WHERE deployment_id = $1 RETURNING id")
+            .bind(id("dpl_g1")).bind(&builder).fetch_one(&db).await.unwrap();
+        let built = serde_json::from_value(json!({ "ok": true, "commit": "", "digest": format!("sha256:{}", "2".repeat(64)) })).unwrap();
+        assert_eq!(crate::deploy::finish_build(&s, &job, &builder, built).await.unwrap(), None, "nothing goes to the cluster");
+        let (status, why, live): (String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT d.status, d.data->'failure'->>'message', a.current_deployment_id FROM pyo.deployments d JOIN pyo.services a ON a.id = d.service_id WHERE d.id = $1")
+            .bind(id("dpl_g1")).fetch_one(&db).await.unwrap();
+        assert_eq!((status.as_str(), why), ("failed", Some(format!("Port 6444/TCP: {need}"))));
+        assert_eq!(live.as_deref(), Some(was.as_str()));
+
+        // Port 8000: not for a new one where Pyo runs, and fine elsewhere.
+        let pyo = "Port 8000/TCP: Pyo itself uses this port on this cluster. Pick another public port.";
+        for gateway in [true, false] {
+            assert_eq!(create(&id("svc_n"), &here, public(8000, "TCP", gateway)).await.unwrap_err(), pyo);
+        }
+        create(&id("svc_away"), &away, public(8000, "TCP", true)).await.unwrap();
+        let had = id("svc_had");
+        let before = older(&had, &here, public(8000, "TCP", true)).await;
+        save(&had, &here, public(8000, "TCP", false)).await.unwrap();
+        deploy(&had, &id("dpl_h1")).await.unwrap();
+        done(&had).await;
+        q("UPDATE pyo.services SET status = 'running' WHERE id = $1").bind(&had).execute(&db).await.unwrap();
+        // Once it's off 8000, a rollback can't bring it back.
+        save(&had, &here, public(8001, "TCP", true)).await.unwrap();
+        deploy(&had, &id("dpl_h2")).await.unwrap();
+        done(&had).await;
+        q("UPDATE pyo.services SET status = 'running', current_deployment_id = $2 WHERE id = $1").bind(&had).bind(id("dpl_h2")).execute(&db).await.unwrap();
+        assert_eq!(save(&had, &here, public(8000, "TCP", true)).await.unwrap_err(), pyo);
+        let back = op(json!({ "op": "deploy", "serviceId": had, "deploymentId": id("dpl_h3"), "trigger": "rollback", "rollbackOf": before })).await;
+        assert_eq!(back.unwrap_err(), pyo);
+
+        // UDP 443 and 10443 through the gateway.
+        for n in [443, 10443] {
+            let e = create(&id("svc_q"), &here, public(n, "UDP", true)).await.unwrap_err();
+            assert!(e.starts_with(&format!("Port {n}/UDP: HTTP/3 uses this port")), "{e}");
+        }
+        create(&id("svc_direct"), &here, public(443, "UDP", false)).await.unwrap();
+        assert!(save(&id("svc_direct"), &here, public(443, "UDP", true)).await.is_err(), "not onto the gateway either");
+        let quic = id("svc_quic");
+        older(&quic, &away, public(443, "UDP", true)).await;
+        save(&quic, &away, public(443, "UDP", true)).await.unwrap();
+        deploy(&quic, &id("dpl_q1")).await.unwrap();
+        // HTTP/3 stays off while it has the port, saved or live.
+        let http3 = || op(json!({ "op": "setClusterGateway", "clusterId": away, "http3": true }));
+        let e = http3().await.unwrap_err();
+        assert!(e.contains("uses UDP port 443 through the gateway"), "{e}");
+        save(&quic, &away, public(4433, "UDP", true)).await.unwrap();
+        assert!(http3().await.is_err(), "it's still live");
+        q("UPDATE pyo.services SET current_deployment_id = NULL WHERE id = $1").bind(&quic).execute(&db).await.unwrap();
+        http3().await.unwrap();
+
+        // A Compose plan for that cluster says so, and one for another doesn't.
+        let file = "services:\n  app:\n    image: redis:8\n    ports: [\"8000:6379\", \"5005:5432\"]\n";
+        for (pyo_here, public) in [(true, 0), (false, 1)] {
+            let plan = crate::compose::plan(&crate::compose::Input { file, name_hint: "shop", pyo_here, ..Default::default() }).unwrap();
+            assert_eq!(plan.services[0].ports.iter().filter(|p| p.public).count(), public, "{:?}", plan.services[0].ports);
+        }
+
+        q("DELETE FROM pyo.commands WHERE cluster_id = ANY($1)").bind(vec![here, away]).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
+        q("DELETE FROM pyo.users WHERE id = $1").bind(&user).execute(&db).await.unwrap();
     }
 
     /// A service saved with a repeated port before this was checked: its

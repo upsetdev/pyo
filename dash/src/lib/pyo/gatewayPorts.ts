@@ -9,6 +9,21 @@ export const gatewayPorts = (app: Pick<Application, "ports" | "workloadKind">) =
     ? []
     : app.ports.filter((p) => p.exposure === "loadbalancer" && p.proxy !== false);
 
+/** Why HTTP/3 can't go on: a service there has its UDP port in the gateway. */
+export function http3PortHeld(
+  services: Pick<Application, "name" | "clusterId" | "ports" | "workloadKind">[],
+  clusterId: string,
+): string | null {
+  for (const a of services.filter((a) => a.clusterId === clusterId)) {
+    const p = gatewayPorts(a).find(
+      (p) => p.protocol === "UDP" && [443, 10443].includes(p.publicPort ?? p.containerPort),
+    );
+    if (p)
+      return `${a.name} uses UDP port ${p.publicPort ?? p.containerPort} through the gateway. Give it another public port and deploy it first.`;
+  }
+  return null;
+}
+
 /** "5353/UDP" */
 export const portLabel = (port: number, protocol: string) =>
   `${port}/${protocol === "UDP" ? "UDP" : "TCP"}`;
