@@ -126,6 +126,17 @@ fn the_update_rules() {
 }
 
 #[test]
+fn the_dashboard_is_asked_at_pyo_s_own_address() {
+    let k = Kit::new();
+    k.web.page("http://127.0.0.1:8000/api/v1/meta", "{}");
+    assert!(!dashboard_up(&k.ctx()));
+    assert_eq!(k.web.log(), "");
+    k.tools.says("k3s kubectl -n pyo-system get service pyo -o jsonpath={.spec.clusterIP}", true, "10.43.0.9");
+    assert!(dashboard_up(&k.ctx()));
+    assert_eq!(*k.web.headers.borrow(), ["- - 127.0.0.1:8000:10.43.0.9:8000"]);
+}
+
+#[test]
 fn the_images_to_pull() {
     let k = Kit::new();
     k.tools.says("k3s kubectl get", false, "");

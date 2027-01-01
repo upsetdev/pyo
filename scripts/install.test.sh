@@ -29,6 +29,7 @@ kc() {
   return 0
 }
 host_key() { echo k3y; }
+pyo_ip() { echo 10.43.0.9; } # Pyo's address in the cluster, without one here
 curl() {
   case "$*" in *"/install/first-sign-in?key=k3y"*) [ -n "$answer" ] && echo "$answer" ;; *) return 7 ;; esac
 }
@@ -233,7 +234,7 @@ curl() {
   local url=${*: -1}
   echo "$*" >>"$asked"
   case "$url" in
-    http://127.0.0.1:8000/api/v1/meta) [ -n "$meta" ] && echo "$meta" ;;
+    http://127.0.0.1:8000/api/v1/meta) [[ $* == "--connect-to 127.0.0.1:8000:10.43.0.9:8000 "* ]] && [ -n "$meta" ] && echo "$meta" ;;
     http://100.*:8000/api/v1/meta) [ -n "$ts_answers" ] ;;
     http://169.254.169.254/latest/api/token) [ "$cloud" = aws ] && printf tok ;;
     http://169.254.169.254/latest/meta-data/public-ipv4) [ "$cloud" = aws ] && [[ $* == *"X-aws-ec2-metadata-token: tok"* ]] && printf '%s' "$cloud_ip" ;;
@@ -264,12 +265,14 @@ k3s() {
       echo deleted >>"$asked"
       cert="${cert%% *} False- DoesNotExist- 2026-11-17T09:30:00Z " ;;
     *"get node vm-1"*) echo "$agent_ip" ;;
+    *"get service pyo "*) echo 10.43.0.9 ;;
+    *"get services -A"*) echo "$public_ports" ;;
   esac
 }
 asked=$(mktemp) polls=$(mktemp)
 reset() {
   unset ADDR_IP_KNOWN ADDR_IP ADDR_CERT_STATE ADDR_CERT_HOST ADDR_WAITED STARTING
-  cards="" route="" ips="" ts_ip="" ts_answers="" cloud="" cloud_ip="" meta='{"version":"9.9.9"}' cert="" agent_ip="" fail_after="" failed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  cards="" route="" ips="" ts_ip="" ts_answers="" cloud="" cloud_ip="" meta='{"version":"9.9.9"}' cert="" agent_ip="" public_ports="" fail_after="" failed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   : >"$asked"
   : >"$polls"
 }
@@ -507,6 +510,18 @@ cert="pyo.43.156.1.2.nip.io True- Issued- 2026-11-17T09:00:00Z "
 unset ADDR_CERT_STATE
 out=$(addr_print /reset/abc)
 check "links: the issued one" "$out" "^  ➜  Public:   https://pyo\.43\.156\.1\.2\.nip\.io/reset/abc$" has
+
+# A service with public port 8000 has this machine's port 8000: a link
+# there would hand it the sign-in. Another port, or UDP, doesn't.
+public_ports=$'TCP443\nTCP8000'
+ts_ip=100.64.0.2 ts_answers=1
+out=$(addr_print /reset/abc)
+check "port 8000 taken: Pyo's own address" "$out" "^  ➜  Local:    http://10\.43\.0\.9:8000/reset/abc  \(a service has port 8000\)$" has
+check "port 8000 taken: the HTTPS one stays" "$out" "^  ➜  Public:   https://pyo\.43\.156\.1\.2\.nip\.io/reset/abc$" has
+check "port 8000 taken: no link to the service" "$out" "localhost|10\.3\.8\.13|100\.64" lacks
+public_ports=$'TCP18000\nUDP8000'
+out=$(addr_print /reset/abc)
+check "another port: the links as they were" "$out" "^  ➜  Local:    http://localhost:8000/reset/abc$" has
 
 # The steps' last line, before the addresses.
 reset

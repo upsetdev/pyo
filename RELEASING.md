@@ -548,7 +548,8 @@ self-hosted installations have only this cluster.
   (`PYO_AGENT_SELF_UPDATE` isn't off), the cluster's own self-update
   binding is there and the cluster isn't read only (`host_refreshes` in
   `crates/pyo-api/src/install.rs`).
-- The server then runs `connect.sh` from Pyo on `127.0.0.1:8000`, the same
+- The server then runs `connect.sh` from Pyo on `127.0.0.1:8000` (through
+  Pyo's address in the cluster, `pyo_curl`), the same
   command as under **Refresh this cluster**. It brings new role objects,
   charts and host settings, and may restart k3s once.
 - It runs once per Pyo version and install (`/etc/pyo/refresh-tried`). One

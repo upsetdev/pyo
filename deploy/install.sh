@@ -51,6 +51,22 @@ fail() {
 
 kc() { k3s kubectl "$@"; }
 
+# >>> pyo:own-pyo (the same in deploy/install.sh, scripts/pyo-up.sh, connect.sh and addresses.sh)
+# Pyo's own address in the cluster, from this machine. A service with public
+# port 8000 takes this machine's port 8000, 127.0.0.1 included, never this.
+pyo_ip() {
+  local ip args=(-n pyo-system get service pyo -o 'jsonpath={.spec.clusterIP}')
+  if [ "$(id -u)" = 0 ]; then ip=$(k3s kubectl "${args[@]}" 2>/dev/null); else ip=$(kubectl "${args[@]}" 2>/dev/null); fi || return 1
+  case "$ip" in "") return 1 ;; *:*) echo "[$ip]" ;; *) echo "$ip" ;; esac
+}
+# curl for http://127.0.0.1:8000: connects to that address, or not at all.
+pyo_curl() {
+  local ip
+  ip=$(pyo_ip) || return 7
+  curl --connect-to "127.0.0.1:8000:$ip:8000" "$@"
+}
+# <<< pyo:own-pyo
+
 # >>> pyo:progress (the same in deploy/install.sh, connect.sh, join.sh, scripts/pyo-up.sh and deploy/sandbox.sh)
 # Steps, as a checklist. On a terminal, the step that runs ticks on one
 # line ("→ Downloading k3s… 0:12"), then stays: done ("✓ Downloaded k3s
@@ -1355,6 +1371,8 @@ mode=${1:-}
 tried=/etc/pyo/refresh-tried
 failed=/etc/pyo/refresh-failed
 runs=/etc/pyo/refresh-runs
+# shellcheck source=/dev/null
+. /usr/local/lib/pyo/addresses.sh
 done_() { systemctl disable --now pyo-connect.timer >/dev/null 2>&1 || true; }
 # The policy and its binding are there, or Kubernetes is older than 1.30.
 policy_ok() {
@@ -1367,7 +1385,7 @@ policy_ok() {
 }
 # tell INSTALL STATUS: how the refresh goes, for the cluster's settings.
 tell() {
-  curl -fsS -m 20 -o /dev/null --data-urlencode "key=$key" --data-urlencode "install=$1" \
+  pyo_curl -fsS -m 20 -o /dev/null --data-urlencode "key=$key" --data-urlencode "install=$1" \
     --data-urlencode "status=$2" http://127.0.0.1:8000/install/this-machine/refresh 2>/dev/null || true
 }
 # Automatic runs in the last day.
@@ -1403,7 +1421,7 @@ refresh() {
   echo "$want" > "$failed"
   tell "$want" running
   echo "Refreshing this server for Pyo ${want%-*}."
-  curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash || rc=$?
+  pyo_curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash || rc=$?
   if [ "$rc" = 0 ]; then
     rm -f "$failed"
     tell "$want" done
@@ -1421,7 +1439,7 @@ refresh() {
 exec 9>/run/pyo-connect.lock
 if [ "$mode" = auto ]; then flock -n 9 || exit 0; else flock 9; fi
 key=$(cat /etc/pyo/bootstrap-key)
-r=$(curl -fsS -m 20 "http://127.0.0.1:8000/install/this-machine?key=$key") || exit 0
+r=$(pyo_curl -fsS -m 20 "http://127.0.0.1:8000/install/this-machine?key=$key") || exit 0
 # The install this Pyo brings, when it keeps this server current.
 install=$(sed -n 's/.*"install":"\([0-9A-Za-z._+-]*\)".*/\1/p' <<<"$r")
 case "$r" in
@@ -1435,7 +1453,7 @@ case "$r" in
     elif ! policy_ok; then
       # Without its policy (k3s didn't answer in time): connect.sh again,
       # which reads the agent's token from the cluster.
-      curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash
+      pyo_curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | bash
     fi
     if policy_ok; then done_; fi
     ;;
@@ -1460,6 +1478,8 @@ exec 9>/run/pyo-tailnet.lock
 flock -n 9 || exit 0
 key=$(cat /etc/pyo/bootstrap-key)
 failed=/etc/pyo/k3s-tailnet-failed
+# shellcheck source=/dev/null
+. /usr/local/lib/pyo/addresses.sh
 ip="" name=""
 look() {
   ip="" name=""
@@ -1472,7 +1492,7 @@ look() {
 report() {
   local i
   for i in $(seq 36); do
-    curl -fsS -m 30 --data-urlencode "key=$key" --data-urlencode "ip=$ip" --data-urlencode "name=${name%.}" \
+    pyo_curl -fsS -m 30 --data-urlencode "key=$key" --data-urlencode "ip=$ip" --data-urlencode "name=${name%.}" \
       --data-urlencode "k3s=${1:-}" --data-urlencode "error=${2:-}" \
       http://127.0.0.1:8000/install/this-machine/tailnet && return 0
     [ -n "${1:-}" ] || return 1
@@ -1488,7 +1508,7 @@ k3s_off_tailnet() {
 move() { # [auth key]
   local out rc=0
   report moving >/dev/null || true
-  out=$(curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | TS_AUTHKEY="${1:-}" bash -s -- --tailnet-only 2>&1) || rc=$?
+  out=$(pyo_curl -fsS -m 60 http://127.0.0.1:8000/install/connect.sh | TS_AUTHKEY="${1:-}" bash -s -- --tailnet-only 2>&1) || rc=$?
   printf '%s\n' "$out"
   look
   if [ "$rc" = 0 ]; then
@@ -1519,7 +1539,7 @@ esac
 # The host setup of the Pyo running now, once per version: an update from
 # the dashboard brings new scripts and timers here too. Last, since it
 # rewrites this script.
-units=$(curl -fsS -m 30 http://127.0.0.1:8000/install/host-units.sh) || exit 0
+units=$(pyo_curl -fsS -m 30 http://127.0.0.1:8000/install/host-units.sh) || exit 0
 sum=$(sha256sum <<<"$units" | cut -d' ' -f1)
 if [ "$sum" != "$(cat /etc/pyo/host-units 2>/dev/null)" ]; then
   exec bash -c "$units"$'\n'"echo $sum > /etc/pyo/host-units"
@@ -1645,6 +1665,30 @@ addr_kc() {
   if [ "$(id -u)" = 0 ]; then k3s kubectl "$@"; else kubectl "$@"; fi
 }
 
+# >>> pyo:own-pyo (the same in deploy/install.sh, scripts/pyo-up.sh, connect.sh and addresses.sh)
+# Pyo's own address in the cluster, from this machine. A service with public
+# port 8000 takes this machine's port 8000, 127.0.0.1 included, never this.
+pyo_ip() {
+  local ip args=(-n pyo-system get service pyo -o 'jsonpath={.spec.clusterIP}')
+  if [ "$(id -u)" = 0 ]; then ip=$(k3s kubectl "${args[@]}" 2>/dev/null); else ip=$(kubectl "${args[@]}" 2>/dev/null); fi || return 1
+  case "$ip" in "") return 1 ;; *:*) echo "[$ip]" ;; *) echo "$ip" ;; esac
+}
+# curl for http://127.0.0.1:8000: connects to that address, or not at all.
+pyo_curl() {
+  local ip
+  ip=$(pyo_ip) || return 7
+  curl --connect-to "127.0.0.1:8000:$ip:8000" "$@"
+}
+# <<< pyo:own-pyo
+
+# A service here has public port 8000: this machine's addresses on that
+# port open the service, so a sign-in link there would go to it.
+addr_8000_taken() {
+  local ports
+  ports=$(addr_kc get services -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{range .spec.ports[*]}{.protocol}{.port}{"\n"}{end}{end}' 2>/dev/null) || return 1
+  grep -qx TCP8000 <<<"$ports"
+}
+
 # The certificate of Pyo's HTTPS address on the public IP, as cert-manager
 # has it: ADDR_CERT_HOST ("pyo.<public IP>.nip.io", empty when Pyo asked
 # for none) and ADDR_CERT_STATE: ready, failed (Let's Encrypt couldn't
@@ -1701,7 +1745,7 @@ addr_wait_wanted() {
 # Pyo's HTTPS name on the tailnet ("https://pyo.<tailnet>.ts.net"), once it
 # has one.
 addr_pyo_tailnet() {
-  curl -fsS -m 5 http://127.0.0.1:8000/api/v1/meta 2>/dev/null |
+  pyo_curl -fsS -m 5 http://127.0.0.1:8000/api/v1/meta 2>/dev/null |
     sed -n 's/.*"publicUrl":"\(https:\/\/[^"]*\.ts\.net\)\/*".*/\1/p' | head -n1 || true
 }
 
@@ -1716,7 +1760,7 @@ addr_tailnet() {
   fi
   command -v tailscale >/dev/null 2>&1 || return 0
   ip=$(tailscale ip -4 2>/dev/null | head -n1 || true)
-  [ -n "$ip" ] || return 0
+  [ -n "$ip" ] && ! addr_8000_taken || return 0
   curl -fsS -m 3 -o /dev/null "http://$ip:8000/api/v1/meta" 2>/dev/null && echo "http://$ip:8000"
   return 0
 }
@@ -1769,6 +1813,10 @@ addr_print() {
     addr_line Tailnet "$url$path"
     ADDR_HTTPS=1
   fi
+  if addr_8000_taken; then
+    ! ip=$(pyo_ip) || addr_line Local "http://$ip:8000$path" "a service has port 8000"
+    return 0
+  fi
   net=$(addr_network_ip)
   [ -z "$net" ] || addr_line Network "http://$net:8000$path"
   addr_line Local "http://localhost:8000$path"
@@ -1792,7 +1840,9 @@ key=$(cat /etc/pyo/bootstrap-key 2>/dev/null) || {
   echo "Pyo isn't installed on this machine. Run this on the server Pyo runs on." >&2
   exit 1
 }
-out=$(curl -sS -m 30 -w '\n%{http_code}' --data-urlencode "key=$key" --data-urlencode "email=${1:-}" \
+# shellcheck source=/dev/null
+. /usr/local/lib/pyo/addresses.sh
+out=$(pyo_curl -sS -m 30 -w '\n%{http_code}' --data-urlencode "key=$key" --data-urlencode "email=${1:-}" \
   http://127.0.0.1:8000/install/reset-login 2>/dev/null) || out=""
 status=${out##*$'\n'} body=${out%$'\n'*}
 field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" <<<"$body" | head -n1; }
@@ -1808,8 +1858,6 @@ if [ "$status" != 200 ]; then
 fi
 path=$(field path) email=$(field email)
 minutes=$(sed -n 's/.*"minutes":\([0-9]*\).*/\1/p' <<<"$body")
-# shellcheck source=/dev/null
-. /usr/local/lib/pyo/addresses.sh
 echo "Open one of these links to choose a new password for $email:"
 addr_print "$path"
 echo "It works once, for ${minutes:-30} minutes."
@@ -2064,7 +2112,7 @@ update_local_agent() {
 }
 
 # Pyo's dashboard answers on this machine.
-dashboard_up() { curl -fsS -m 5 -o /dev/null http://127.0.0.1:8000/api/v1/meta 2>/dev/null; }
+dashboard_up() { pyo_curl -fsS -m 5 -o /dev/null http://127.0.0.1:8000/api/v1/meta 2>/dev/null; }
 
 # ── Where it is ─────────────────────────────────────────────────────────────
 
@@ -2076,7 +2124,7 @@ host_key() { cat /etc/pyo/bootstrap-key 2>/dev/null; }
 first_sign_in_pending() {
   local key r
   key=$(host_key) && [ -n "$key" ] || { echo unknown; return 0; }
-  r=$(curl -fsS -m 10 "http://127.0.0.1:8000/install/first-sign-in?key=$key" 2>/dev/null) || r=""
+  r=$(pyo_curl -fsS -m 10 "http://127.0.0.1:8000/install/first-sign-in?key=$key" 2>/dev/null) || r=""
   case "$r" in
     *'"pending":true'*) echo yes ;;
     *'"pending":false'*) echo no ;;

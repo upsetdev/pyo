@@ -114,6 +114,30 @@ addr_kc() {
   if [ "$(id -u)" = 0 ]; then k3s kubectl "$@"; else kubectl "$@"; fi
 }
 
+# >>> pyo:own-pyo (the same in deploy/install.sh, scripts/pyo-up.sh, connect.sh and addresses.sh)
+# Pyo's own address in the cluster, from this machine. A service with public
+# port 8000 takes this machine's port 8000, 127.0.0.1 included, never this.
+pyo_ip() {
+  local ip args=(-n pyo-system get service pyo -o 'jsonpath={.spec.clusterIP}')
+  if [ "$(id -u)" = 0 ]; then ip=$(k3s kubectl "${args[@]}" 2>/dev/null); else ip=$(kubectl "${args[@]}" 2>/dev/null); fi || return 1
+  case "$ip" in "") return 1 ;; *:*) echo "[$ip]" ;; *) echo "$ip" ;; esac
+}
+# curl for http://127.0.0.1:8000: connects to that address, or not at all.
+pyo_curl() {
+  local ip
+  ip=$(pyo_ip) || return 7
+  curl --connect-to "127.0.0.1:8000:$ip:8000" "$@"
+}
+# <<< pyo:own-pyo
+
+# A service here has public port 8000: this machine's addresses on that
+# port open the service, so a sign-in link there would go to it.
+addr_8000_taken() {
+  local ports
+  ports=$(addr_kc get services -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{range .spec.ports[*]}{.protocol}{.port}{"\n"}{end}{end}' 2>/dev/null) || return 1
+  grep -qx TCP8000 <<<"$ports"
+}
+
 # The certificate of Pyo's HTTPS address on the public IP, as cert-manager
 # has it: ADDR_CERT_HOST ("pyo.<public IP>.nip.io", empty when Pyo asked
 # for none) and ADDR_CERT_STATE: ready, failed (Let's Encrypt couldn't
@@ -170,7 +194,7 @@ addr_wait_wanted() {
 # Pyo's HTTPS name on the tailnet ("https://pyo.<tailnet>.ts.net"), once it
 # has one.
 addr_pyo_tailnet() {
-  curl -fsS -m 5 http://127.0.0.1:8000/api/v1/meta 2>/dev/null |
+  pyo_curl -fsS -m 5 http://127.0.0.1:8000/api/v1/meta 2>/dev/null |
     sed -n 's/.*"publicUrl":"\(https:\/\/[^"]*\.ts\.net\)\/*".*/\1/p' | head -n1 || true
 }
 
@@ -185,7 +209,7 @@ addr_tailnet() {
   fi
   command -v tailscale >/dev/null 2>&1 || return 0
   ip=$(tailscale ip -4 2>/dev/null | head -n1 || true)
-  [ -n "$ip" ] || return 0
+  [ -n "$ip" ] && ! addr_8000_taken || return 0
   curl -fsS -m 3 -o /dev/null "http://$ip:8000/api/v1/meta" 2>/dev/null && echo "http://$ip:8000"
   return 0
 }
@@ -237,6 +261,10 @@ addr_print() {
   if [ -n "$url" ]; then
     addr_line Tailnet "$url$path"
     ADDR_HTTPS=1
+  fi
+  if addr_8000_taken; then
+    ! ip=$(pyo_ip) || addr_line Local "http://$ip:8000$path" "a service has port 8000"
+    return 0
   fi
   net=$(addr_network_ip)
   [ -z "$net" ] || addr_line Network "http://$net:8000$path"

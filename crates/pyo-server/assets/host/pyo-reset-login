@@ -15,7 +15,9 @@ key=$(cat /etc/pyo/bootstrap-key 2>/dev/null) || {
   echo "Pyo isn't installed on this machine. Run this on the server Pyo runs on." >&2
   exit 1
 }
-out=$(curl -sS -m 30 -w '\n%{http_code}' --data-urlencode "key=$key" --data-urlencode "email=${1:-}" \
+# shellcheck source=/dev/null
+. /usr/local/lib/pyo/addresses.sh
+out=$(pyo_curl -sS -m 30 -w '\n%{http_code}' --data-urlencode "key=$key" --data-urlencode "email=${1:-}" \
   http://127.0.0.1:8000/install/reset-login 2>/dev/null) || out=""
 status=${out##*$'\n'} body=${out%$'\n'*}
 field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" <<<"$body" | head -n1; }
@@ -31,8 +33,6 @@ if [ "$status" != 200 ]; then
 fi
 path=$(field path) email=$(field email)
 minutes=$(sed -n 's/.*"minutes":\([0-9]*\).*/\1/p' <<<"$body")
-# shellcheck source=/dev/null
-. /usr/local/lib/pyo/addresses.sh
 echo "Open one of these links to choose a new password for $email:"
 addr_print "$path"
 echo "It works once, for ${minutes:-30} minutes."

@@ -578,7 +578,7 @@ pub fn local_api_url() -> String {
         .ok()
         .map(|u| u.trim().trim_end_matches('/').to_owned())
         .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:8000".into())
+        .unwrap_or_else(|| PYO_HERE.into())
 }
 
 /// connect.sh's flag that sets up the verifier on the cluster's first
@@ -682,6 +682,26 @@ pub fn connect_setup(
     }
 }
 
+/// Where Pyo answers on the machine it runs on.
+const PYO_HERE: &str = "http://127.0.0.1:8000";
+
+/// Fetches connect.sh from `base`.
+fn connect_script(base: &str) -> String {
+    connect_script_at(base, std::env::var("PYO_SERVICE_HOST").ok().as_deref())
+}
+
+/// From Pyo on this machine: from its Service's address (`service`, which
+/// Kubernetes puts in PYO_SERVICE_HOST). A service with public port 8000
+/// takes the machine's port 8000, 127.0.0.1 included.
+fn connect_script_at(base: &str, service: Option<&str>) -> String {
+    let to = service
+        .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+        .filter(|_| base.strip_suffix("/install") == Some(PYO_HERE))
+        .map(|ip| format!("--connect-to '127.0.0.1:8000:{}' ", std::net::SocketAddr::new(ip, 8000)))
+        .unwrap_or_default();
+    format!("curl -fsSL {to}{base}/connect.sh")
+}
+
 /// [`connect_command`] with this [`auto_update_flag`], in this form. The
 /// flag stays outside the token: what decides is the command the customer
 /// runs, never Pyo.
@@ -698,7 +718,8 @@ pub fn connect_command_with(
             let mut args = connect_script_args(c);
             args.extend(flag);
             format!(
-                "curl -fsSL {base}/connect.sh | bash -s -- {}",
+                "{} | bash -s -- {}",
+                connect_script(base),
                 quoted(&pinned(base, args))
             )
         }
@@ -769,8 +790,8 @@ pub fn refresh_command_with(
     args.extend(auto_update.map(|flag| (flag, None)));
     match form {
         Form::Script => match quoted(&pinned(base, args)) {
-            a if a.is_empty() => format!("curl -fsSL {base}/connect.sh | bash"),
-            a => format!("curl -fsSL {base}/connect.sh | bash -s -- {a}"),
+            a if a.is_empty() => format!("{} | bash", connect_script(base)),
+            a => format!("{} | bash -s -- {a}", connect_script(base)),
         },
         Form::Server(files) => server_command(base, files, "connect", None, args),
     }
@@ -3169,7 +3190,13 @@ if apply_agent; then echo "ok after $applies"; else echo "failed after $applies"
         /// code and output.
         fn run(&self, mode: &str, answer: &str, rc: i32) -> (i32, String) {
             let d = self.dir.display().to_string();
+            std::fs::write(
+                self.dir.join("addresses.sh"),
+                script_block("own-pyo", include_str!("../../../deploy/install.sh")),
+            )
+            .unwrap();
             let script = host_script("connect-this-machine.sh")
+                .replace("/usr/local/lib/pyo/addresses.sh", &format!("{d}/addresses.sh"))
                 .replace("/etc/pyo/", &format!("{d}/"))
                 .replace("/run/pyo-connect.lock", &format!("{d}/lock"));
             assert!(!script.contains("/etc/pyo") && !script.contains("/run/"), "{script}");
@@ -3178,6 +3205,7 @@ if apply_agent; then echo "ok after $applies"; else echo "failed after $applies"
 ANSWER='{answer}'
 curl() {{
   local a
+  [ "$1 $2" = "--connect-to 127.0.0.1:8000:10.43.0.9:8000" ] || {{ echo "not to Pyo's own address: curl $*" >&2; return 9; }}
   case "$*" in
     *"http://127.0.0.1:8000/install/this-machine?key=k3y") printf '%s' "$ANSWER" ;;
     *"http://127.0.0.1:8000/install/this-machine/refresh"*)
@@ -3187,7 +3215,11 @@ curl() {{
     *) echo "unexpected: curl $*" >&2; return 9 ;;
   esac
 }}
-k3s() {{ [ ! -e "$T/no-policy" ]; }}
+id() {{ echo 0; }}
+k3s() {{
+  case "$*" in *"get service pyo "*) [ -e "$T/no-pyo" ] || echo 10.43.0.9; return 0 ;; esac
+  [ ! -e "$T/no-policy" ]
+}}
 systemctl() {{ echo "$*" >> "$T/systemctl"; }}
 flock() {{ echo "$*" >> "$T/flock"; }}
 set -- {mode}
@@ -3382,6 +3414,66 @@ set -- {mode}
             assert_eq!(s.run("auto", answer, 0), (0, String::new()), "{answer}");
         }
         assert_eq!(s.ran(), 0);
+    }
+
+    /// Without Pyo's own address, the install key goes nowhere and nothing
+    /// runs: 127.0.0.1:8000 can be a service's.
+    #[test]
+    fn pyo_s_own_server_asks_only_pyo() {
+        let s = OwnServer::new("only-pyo");
+        std::fs::write(s.dir.join("no-pyo"), "").unwrap();
+        for mode in ["auto", "refresh", ""] {
+            assert_eq!(s.run(mode, ASKED, 0), (0, String::new()), "{mode}");
+        }
+        assert_eq!((s.ran(), s.told().len()), (0, 0));
+    }
+
+    /// A service with public port 8000 takes 127.0.0.1:8000 on its servers.
+    /// So what runs on Pyo's own asks Pyo at its address in the cluster.
+    #[test]
+    fn nothing_on_pyo_s_server_trusts_its_port_8000() {
+        let install = include_str!("../../../deploy/install.sh");
+        let pyo_up = include_str!("../../../scripts/pyo-up.sh");
+        let addresses = include_str!("../../pyo-server/assets/host/addresses.sh");
+        let block = script_block("own-pyo", install);
+        for (name, script) in [
+            ("connect.sh", CONNECT_SCRIPT),
+            ("scripts/pyo-up.sh", pyo_up),
+            ("addresses.sh", addresses),
+        ] {
+            assert_eq!(script_block("own-pyo", script), block, "{name}'s differs from install.sh's");
+        }
+        for (name, script) in [("deploy/install.sh", install), ("scripts/pyo-up.sh", pyo_up)] {
+            // A command's lines as one.
+            let script = script.replace("\\\n", " ");
+            let asks: Vec<&str> = script
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#') && l.contains("curl ") && l.contains("http://127.0.0.1:8000/"))
+                .collect();
+            assert!(asks.len() >= 9, "{name}: {asks:?}");
+            for l in asks {
+                assert!(l.contains("pyo_curl -"), "{name}: {l}");
+            }
+        }
+        // The commands to copy, which run what they fetch as root.
+        let at = |base: &str, ip| connect_script_at(base, ip);
+        assert_eq!(
+            at("http://127.0.0.1:8000/install", Some("10.43.0.9")),
+            "curl -fsSL --connect-to '127.0.0.1:8000:10.43.0.9:8000' http://127.0.0.1:8000/install/connect.sh"
+        );
+        assert_eq!(
+            at("http://127.0.0.1:8000/install", Some("fd00:43::9")),
+            "curl -fsSL --connect-to '127.0.0.1:8000:[fd00:43::9]:8000' http://127.0.0.1:8000/install/connect.sh"
+        );
+        // Outside Kubernetes, and for every other server: as they were.
+        for (base, ip) in [
+            ("http://127.0.0.1:8000/install", None),
+            ("http://127.0.0.1:8000/install", Some("x' ; y")),
+            ("https://pyo.example/install", Some("10.43.0.9")),
+            ("http://127.0.0.1:3000/install", Some("10.43.0.9")),
+        ] {
+            assert_eq!(at(base, ip), format!("curl -fsSL {base}/connect.sh"));
+        }
     }
 
     /// The tailnet timer's script (every minute, for good) brings this
@@ -4168,13 +4260,14 @@ k3s() {{
   case "$*" in
     "kubectl -n pyo-system get secret pyo-agent -o jsonpath={{.data.PYO_API_URL}}") printf %s "$AGENT_API" | base64 ;;
     "kubectl -n pyo-system get secret pyo-agent -o jsonpath={{.data.PYO_AGENT_TOKEN}}") printf %s ab12 | base64 ;;
+    "kubectl -n pyo-system get service pyo "*) echo 10.43.0.9 ;;
     *) return 1 ;;
   esac
 }}
 curl() {{
   local out="" url=""
   while [ $# -gt 0 ]; do
-    case "$1" in -o) out=$2; shift 2 ;; -w | --proto | --max-time | --max-filesize) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+    case "$1" in -o) out=$2; shift 2 ;; --connect-to) echo "connects to $2" >>"$T/log"; shift 2 ;; -w | --proto | --max-time | --max-filesize) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
   done
   echo "curl $url" >>"$T/log"
   case "$url" in
@@ -4220,7 +4313,7 @@ echo "agent at $API, installs from $INSTALL_URL"
         assert!(api < install && install < at("\n[ \"$(id -u)\" = 0 ] || "));
         // The gateway's CRDs too. Nothing else is fetched from Pyo.
         assert!(CONNECT_SCRIPT.contains(
-            "curl -fsS --max-time 60 -o \"$CRDS\" \"$INSTALL_URL/install/gateway-crds.yaml$q\" && break\n"
+            "    install_curl -fsS --max-time 60 -o \"$CRDS\" \"$INSTALL_URL/install/gateway-crds.yaml$q\" && break\n"
         ));
         let fetches: Vec<&str> = CONNECT_SCRIPT
             .lines()
@@ -4392,9 +4485,11 @@ echo "agent at $API, installs from $INSTALL_URL"
             out,
             "Updating this cluster's Pyo agent.\nagent at http://127.0.0.1:8000, installs from http://127.0.0.1:8000\n"
         );
-        assert_eq!(
-            h.log().last().map(String::as_str),
-            Some("curl http://127.0.0.1:8000/install/agent.yaml?token=ab12")
+        assert!(
+            h.log().ends_with(&[
+                "connects to 127.0.0.1:8000:10.43.0.9:8000".to_owned(),
+                "curl http://127.0.0.1:8000/install/agent.yaml?token=ab12".to_owned(),
+            ])
         );
         assert_eq!(h.read("etc/pyo/install-url"), "https://cloud.example\n");
     }
