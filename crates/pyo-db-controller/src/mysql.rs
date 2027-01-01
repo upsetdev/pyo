@@ -393,10 +393,17 @@ impl Kube<'_> {
             },
             "volumeClaimTemplates": [{ "metadata": { "name": "mysql-data" }, "spec": claim }],
         });
-        if s.separate_instances {
-            spec["podTemplate"]["spec"]["affinity"] = crate::controller::separate_hosts(self.db, COMPONENT);
+        // Left out when there's nothing to say: Kubernetes refuses a null
+        // here, and an empty one would restart the instances.
+        let mut affinity = if s.separate_instances {
+            crate::controller::separate_hosts(self.db, COMPONENT)
+        } else {
+            json!({})
+        };
+        s.place(&mut affinity, false);
+        if affinity != json!({}) {
+            spec["podTemplate"]["spec"]["affinity"] = affinity;
         }
-        s.place(&mut spec["podTemplate"]["spec"]["affinity"], false);
         // A restart asked for: a new pod template, which MOCO rolls out
         // replicas first, then switches the primary over.
         if !s.restart.is_empty() {

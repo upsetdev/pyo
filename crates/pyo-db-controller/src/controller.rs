@@ -849,6 +849,98 @@ mod tests {
         .unwrap()
     }
 
+    /// A context whose client never connects: for what the objects look like.
+    fn ctx() -> Ctx {
+        rustls::crypto::aws_lc_rs::default_provider().install_default().ok();
+        let client = Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
+        Ctx {
+            recorder: Recorder::new(client.clone(), OWNER.to_string().into()),
+            client,
+            announced: Default::default(),
+            started: String::new(),
+            pruned: Default::default(),
+            handed_over: Default::default(),
+            images: Images {
+                postgres_repo: "postgresql".into(),
+                postgres: Default::default(),
+                valkey_repo: "valkey".into(),
+                valkey_bundle: "valkey-bundle".into(),
+                pyo_kv: "pyo-kv".into(),
+                mysql_84: "mysql".into(),
+            },
+            default_postgres: "18".into(),
+            default_valkey: "8.1".into(),
+            domain: "cluster.local".into(),
+        }
+    }
+
+    /// The paths of the nulls in an object.
+    fn nulls(at: &str, v: &Value) -> Vec<String> {
+        match v {
+            Value::Null => vec![at.to_owned()],
+            Value::Array(l) => l.iter().enumerate().flat_map(|(i, v)| nulls(&format!("{at}[{i}]"), v)).collect(),
+            Value::Object(m) => m.iter().flat_map(|(k, v)| nulls(&format!("{at}.{k}"), v)).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Kubernetes refuses a null in the operators' objects, and then the
+    /// database isn't made and no change to it gets through.
+    #[tokio::test]
+    async fn no_part_of_a_database_has_a_null() {
+        let ctx = ctx();
+        let ext = crate::extensions::Plan { preload: vec![], parameters: Default::default(), database: None, status: vec![] };
+        for engine in ["postgres", "valkey", "mysql"] {
+            for n in 0..16 {
+                let on = |bit: i32| n & bit != 0;
+                let mut d = db(engine, if on(1) { 3 } else { 1 });
+                d.metadata.uid = Some("uid-1".into());
+                d.spec.separate_instances = on(2);
+                if on(4) {
+                    d.spec.servers = vec!["server-1".into()];
+                    d.spec.read_servers = vec!["server-2".into()];
+                }
+                if on(8) {
+                    d.spec.restart = "1".into();
+                    d.spec.read_replicas = Some(crd::ReadReplicasSpec { instances: 1 });
+                }
+                let k = Kube { db: &d, ctx: &ctx };
+                let parts = match engine {
+                    "postgres" => vec![k.postgres_cluster(&ext), k.postgres_pooler(), k.read_replicas_cluster(&ext), k.read_replicas_pooler()],
+                    "valkey" => vec![k.valkey_statefulset(1, &[]), k.read_statefulset(&[]), k.sentinel_statefulset(), k.kv_deployment(), k.kv_budget()],
+                    _ => vec![k.mysql_config(), k.mysql_cluster()],
+                };
+                for o in parts {
+                    let kind = o["kind"].as_str().unwrap();
+                    assert_eq!(nulls(kind, &o), Vec::<String>::new(), "{engine}, case {n}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn mysql_names_an_affinity_only_with_a_placement() {
+        let ctx = ctx();
+        let mut d = db("mysql", 3);
+        let affinity = |d: &Database| {
+            let o = Kube { db: d, ctx: &ctx }.mysql_cluster();
+            o["spec"]["podTemplate"]["spec"].as_object().unwrap().get("affinity").cloned()
+        };
+        // Nothing at all, as before placements: nothing restarts.
+        assert_eq!(affinity(&d), None);
+        d.spec.servers = vec!["server-1".into()];
+        let a = affinity(&d).unwrap();
+        assert!(a["nodeAffinity"].is_object() && a.get("podAntiAffinity").is_none());
+        d.spec.separate_instances = true;
+        let a = affinity(&d).unwrap();
+        assert!(a["nodeAffinity"].is_object() && a["podAntiAffinity"].is_object());
+        // The placement taken away again.
+        d.spec.servers.clear();
+        assert_eq!(affinity(&d), Some(separate_hosts(&d, crate::mysql::COMPONENT)));
+        d.spec.separate_instances = false;
+        assert_eq!(affinity(&d), None);
+    }
+
     #[test]
     fn placement_keeps_replica_spreading_and_isolates_the_read_group() {
         let mut d = db("postgres", 3);
