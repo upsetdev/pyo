@@ -3392,6 +3392,61 @@ mod tests {
         })
     }
 
+    /// Against a real Postgres (DATABASE_URL, a throwaway one): a failed
+    /// backup of a database's own is in the team's activity once, and its
+    /// alert leads to the database's Backups page.
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    fn a_failed_backup_is_in_the_activity_and_alerts() {
+        run_big(async {
+            let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+            crate::migrate::run(&pool).await.unwrap();
+            let run = crate::ids::new_id("t");
+            let (team, cluster, ns, channel) = (
+                format!("team_{run}"),
+                format!("cl_{run}"),
+                format!("pyo-db-{run}"),
+                format!("alc_{run}"),
+            );
+            sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+                .bind(&team)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash) VALUES ($1, $2, $1, $1)").bind(&cluster).bind(&team).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO pyo.alert_channels (id, team_id, kind, name, target_sealed, hint, muted) VALUES ($1, $2, 'telegram', 'x', '', '', '{}')").bind(&channel).bind(&team).execute(&pool).await.unwrap();
+            for engine in ["postgres", "mysql"] {
+                let id = format!("mdb_{engine}{run}");
+                sqlx::query("INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, namespace, password, state) VALUES ($1, $2, $3, $4, $4, '18', 'small', 5, 1, $5, '', 'active')")
+                    .bind(&id).bind(&team).bind(&cluster).bind(engine).bind(&ns)
+                    .execute(&pool).await.unwrap();
+                let failed = "2026-11-10T03:12:00Z";
+                for backup in [
+                    json!({ "lastSuccessfulBackup": "2026-11-09T03:00:00Z" }),
+                    json!({ "lastSuccessfulBackup": "2026-11-09T03:00:00Z", "lastFailedBackup": failed }),
+                    json!({ "lastSuccessfulBackup": "2026-11-09T03:00:00Z", "lastFailedBackup": failed, "message": "changed" }),
+                ] {
+                    let mut tx = pool.begin().await.unwrap();
+                    let r = DatabaseReport {
+                        namespace: ns.clone(),
+                        name: engine.into(),
+                        id: id.clone(),
+                        status: json!({ "phase": "Ready", "backup": backup }),
+                    };
+                    reported(&mut tx, &cluster, &[r], false).await.unwrap();
+                    tx.commit().await.unwrap();
+                }
+                let titles: Vec<String> = sqlx::query_scalar("SELECT data->>'title' FROM pyo.activity WHERE team_id = $1 AND data->>'type' = 'backup.failed' AND data->'target'->>'id' = $2").bind(&team).bind(&id).fetch_all(&pool).await.unwrap();
+                assert_eq!(titles, [format!("Backup of {engine} failed")]);
+                let paths: Vec<String> = sqlx::query_scalar("SELECT payload->'alert'->>'path' FROM pyo.jobs WHERE payload->>'channelId' = $1 AND payload->'alert'->>'title' = $2").bind(&channel).bind(format!("Backup failed: {engine}")).fetch_all(&pool).await.unwrap();
+                assert_eq!(paths, [format!("/{engine}/{id}/backups")]);
+            }
+            sqlx::query("DELETE FROM pyo.jobs WHERE payload->>'channelId' = $1").bind(&channel).execute(&pool).await.unwrap();
+        })
+    }
+
     #[test]
     fn a_restart_says_what_happens_to_connections() {
         assert!(restart_effect("postgres", 1, true).starts_with("Queries through the pooler wait"));

@@ -178,8 +178,9 @@ async fn pyo_events(s: &AppState, user: &User, team_id: &str, id: &str) -> ApiRe
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
+    // A failed backup is in the recorded ones already, with why.
     let changes: Vec<(i64, Value)> = sqlx::query_as(
-        "SELECT pyo.ms(at), data FROM pyo.activity WHERE team_id = $1 AND data->'target'->>'id' = $2 AND at > now() - interval '30 days' ORDER BY at DESC LIMIT 100",
+        "SELECT pyo.ms(at), data FROM pyo.activity WHERE team_id = $1 AND data->'target'->>'id' = $2 AND data->>'type' <> 'backup.failed' AND at > now() - interval '30 days' ORDER BY at DESC LIMIT 100",
     )
     .bind(team_id)
     .bind(id)
@@ -624,7 +625,18 @@ pub(crate) fn transitions(old: &Value, new: &Value) -> Vec<(&'static str, &'stat
     out
 }
 
-/// Before a reported status replaces the stored one: its changes, as events.
+/// Whether a scheduled backup failed between two reported statuses, and none
+/// finished since. Not on a database's first status, like [`transitions`].
+fn backup_failed(old: &Value, new: &Value) -> bool {
+    let at = |v: &Value, k: &str| v["backup"][k].as_str().unwrap_or("").to_owned();
+    let failed = at(new, "lastFailedBackup");
+    old.as_object().is_some_and(|o| !o.is_empty())
+        && failed > at(old, "lastFailedBackup")
+        && failed > at(new, "lastSuccessfulBackup")
+}
+
+/// Before a reported status replaces the stored one: its changes, as events,
+/// and a failed backup in the team's activity (and alerts) too.
 pub(crate) async fn record(
     tx: &mut Transaction<'_, Postgres>,
     id: &str,
@@ -639,6 +651,24 @@ pub(crate) async fn record(
             .bind(message)
             .execute(&mut **tx)
             .await?;
+    }
+    if backup_failed(old, new) {
+        let (team_id, name): (String, String) =
+            sqlx::query_as("SELECT team_id, name FROM pyo.databases WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut **tx)
+                .await?;
+        crate::ops::log_activity(
+            tx,
+            &team_id,
+            "pyo",
+            "backup.failed",
+            "failure",
+            &format!("Backup of {name} failed"),
+            json!({ "kind": "database", "id": id, "label": name }),
+            json!({ "backupOf": id }),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -825,5 +855,24 @@ mod tests {
             "the first status isn't a change"
         );
         assert!(transitions(&old, &old).is_empty());
+    }
+
+    #[test]
+    fn a_failed_backup_counts_once_and_only_while_its_the_latest() {
+        let st = |ok: &str, failed: &str| json!({ "phase": "Ready", "backup": { "lastSuccessfulBackup": ok, "lastFailedBackup": failed } });
+        let (mon, tue, wed) = (
+            "2026-11-09T03:00:00Z",
+            "2026-11-10T03:00:00Z",
+            "2026-11-11T03:00:00Z",
+        );
+        assert!(backup_failed(&st(mon, ""), &st(mon, tue)));
+        assert!(backup_failed(&st("", ""), &st("", mon)), "the first backup");
+        assert!(backup_failed(&json!({ "phase": "Ready" }), &st("", mon)));
+        assert!(backup_failed(&st(mon, tue), &st(mon, wed)), "the next one");
+        assert!(!backup_failed(&st(mon, tue), &st(mon, tue)), "said already");
+        assert!(!backup_failed(&st(mon, tue), &st(wed, tue)), "one finished");
+        assert!(!backup_failed(&st(mon, ""), &st(wed, tue)), "one finished since");
+        assert!(!backup_failed(&st(mon, wed), &st(mon, tue)), "an older one");
+        assert!(!backup_failed(&json!({}), &st("", mon)), "the first status");
     }
 }
