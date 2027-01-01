@@ -660,6 +660,7 @@ mod tests {
         let tunnel = Cluster {
             tunnel: true,
             tunnel_domain: Some("example.com".into()),
+            seen: vec![],
             ..Default::default()
         };
         assert_eq!(public_suffix(&tunnel, Some("preview.example.com")).unwrap(), "example.com");
