@@ -1,12 +1,13 @@
 //! The visitor's address on every address of a server: the Service that
 //! takes what arrives on the servers' own addresses straight to their
-//! gateway pods, past ServiceLB's (system.rs `VISITOR_SERVICE` says why).
+//! gateway pods, past ServiceLB's (system.rs says why), and that takes the
+//! cluster's own requests to the public IPs behind a cloud's NAT there.
 //!
-//! Only where k3s's ServiceLB publishes the gateway: a cloud's load
-//! balancer has its own addresses, and with public traffic off or in tunnel
-//! mode nothing is published. It names nothing ServiceLB doesn't already
-//! publish, so an address or a port that's missing here still answers, as
-//! it did before.
+//! The own addresses only where k3s's ServiceLB publishes the gateway: a
+//! cloud's load balancer has its own, and with public traffic off or in
+//! tunnel mode nothing is published. They name nothing ServiceLB doesn't
+//! already publish, so an address or a port that's missing here still
+//! answers, as it did before.
 
 use k8s_openapi::api::{
     apps::v1::DaemonSet,
@@ -18,7 +19,7 @@ use kube::{
 };
 use pyo_proto::{
     BUILDER_NODE_LABEL, OWN_IPV4_ANNOTATION,
-    system::{self, GATEWAY_NS, VISITOR_SERVICE},
+    system::{self, GATEWAY_NS, PUBLIC_NAT_SERVICE},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::atomic::Ordering};
@@ -36,9 +37,9 @@ const SERVICELB_NODE_LABEL: &str = "svccontroller.k3s.cattle.io/enablelb";
 static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// The cluster takes public traffic, as the API last said.
 static PUBLIC: Flag = Flag::new();
-/// The Service had addresses to name at the last look.
+/// The Service had the servers' own addresses at the last look.
 static IN_USE: Flag = Flag::new();
-/// The cluster's install refused the Service.
+/// The cluster's install refused the servers' own addresses.
 static REFUSED: Flag = Flag::new();
 
 /// Whether the servers' addresses are worth looking at often (locate.rs).
@@ -83,42 +84,51 @@ async fn update(client: &Client, heard: bool) -> anyhow::Result<()> {
     }
     let services: Api<Service> = Api::namespaced(client.clone(), GATEWAY_NS);
     // Any read that fails ends this here, with the Service as it was.
-    let want = if public { wanted(client).await? } else { None };
-    IN_USE.store(want.is_some(), Ordering::Relaxed);
-    let current = services.get_opt(VISITOR_SERVICE).await?;
-    let Some(want) = want else {
-        REFUSED.store(false, Ordering::Relaxed);
-        if current.is_some() {
-            match services.delete(VISITOR_SERVICE, &DeleteParams::default()).await {
-                Err(kube::Error::Api(e)) if e.code == 404 => {}
-                r => {
-                    r?;
-                    tracing::info!("the servers' own addresses are off the gateway");
+    let (own, nat) = if public { wanted(client).await? } else { (None, None) };
+    let current = services.get_opt(PUBLIC_NAT_SERVICE).await?;
+    IN_USE.store(false, Ordering::Relaxed);
+    if let Some(own) = &own {
+        match write(&services, current.as_ref(), own).await {
+            Ok(()) => {
+                IN_USE.store(true, Ordering::Relaxed);
+                REFUSED.store(false, Ordering::Relaxed);
+                return Ok(());
+            }
+            // An install older than this agent: as it was before, with
+            // ServiceLB alone on the servers' addresses. Said once, not
+            // each heartbeat.
+            Err(e) if crate::refused::is_refusal(&e) => {
+                if !REFUSED.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(error = %e, "the cluster's install is too old to keep visitors' addresses on every address of its servers (run the cluster's connect command)");
                 }
             }
+            Err(e) => return Err(e.into()),
         }
-        return Ok(());
-    };
-    if current.is_some_and(|s| same(&s, &want)) {
-        return Ok(());
+    } else {
+        REFUSED.store(false, Ordering::Relaxed);
     }
-    match services
-        .patch(VISITOR_SERVICE, &PatchParams::apply(MANAGER).force(), &Patch::Apply(&want))
-        .await
-    {
-        Ok(_) => {
-            REFUSED.store(false, Ordering::Relaxed);
-            tracing::info!(ips = %want["spec"]["externalIPs"], ports = want["spec"]["ports"].as_array().map_or(0, Vec::len), "visitors reach the gateway directly on the servers' own addresses");
-        }
-        // An install older than this agent: ServiceLB goes on as before.
-        // Said once, not each heartbeat.
-        Err(e) if crate::refused::is_refusal(&e) => {
-            if !REFUSED.swap(true, Ordering::Relaxed) {
-                tracing::warn!(error = %e, "the cluster's install is too old to keep visitors' addresses on every address of its servers (run the cluster's connect command)");
+    match (nat, current) {
+        (Some(nat), current) => write(&services, current.as_ref(), &nat).await?,
+        (None, None) => {}
+        (None, Some(_)) => match services.delete(PUBLIC_NAT_SERVICE, &DeleteParams::default()).await {
+            Err(kube::Error::Api(e)) if e.code == 404 => {}
+            r => {
+                r?;
+                tracing::info!("the servers' addresses are off the gateway's own Service");
             }
-        }
-        Err(e) => return Err(e.into()),
+        },
     }
+    Ok(())
+}
+
+async fn write(services: &Api<Service>, current: Option<&Service>, want: &Value) -> kube::Result<()> {
+    if current.is_some_and(|s| same(s, want)) {
+        return Ok(());
+    }
+    services
+        .patch(PUBLIC_NAT_SERVICE, &PatchParams::apply(MANAGER).force(), &Patch::Apply(want))
+        .await?;
+    tracing::info!(ips = %want["spec"]["externalIPs"], ports = want["spec"]["ports"].as_array().map_or(0, Vec::len), "these addresses lead straight to the gateway");
     Ok(())
 }
 
@@ -136,10 +146,14 @@ fn same(current: &Service, want: &Value) -> bool {
     spec["externalIPs"] == want["spec"]["externalIPs"] && ports(&spec) == ports(&want["spec"])
 }
 
-/// The Service this cluster should have. None where ServiceLB doesn't
-/// publish the gateway, or publishes it on no server.
-async fn wanted(client: &Client) -> anyhow::Result<Option<Value>> {
+/// The Service with the servers' own addresses (None where ServiceLB
+/// doesn't publish the gateway, or publishes it on no server), and the one
+/// with only the public IPs behind a cloud's NAT (None without any).
+async fn wanted(client: &Client) -> anyhow::Result<(Option<Value>, Option<Value>)> {
     let all = ListParams::default();
+    let nodes = Api::<Node>::all(client.clone()).list(&all).await?.items;
+    let nat = gateway::public_nat_ips(&nodes);
+    let only_nat = (!nat.is_empty()).then(|| system::public_nat_service(&nat));
     // ServiceLB has a DaemonSet per Service it publishes. Tunnel mode's own
     // (public TCP and UDP ports) isn't the gateway's.
     let published = Api::<DaemonSet>::namespaced(client.clone(), "kube-system")
@@ -153,20 +167,25 @@ async fn wanted(client: &Client) -> anyhow::Result<Option<Value>> {
                 .is_some_and(|name| name != system::PUBLIC_PORTS_SERVICE)
         });
     if !published {
-        return Ok(None);
+        return Ok((None, only_nat));
     }
-    let nodes = Api::<Node>::all(client.clone()).list(&all).await?.items;
     let proxies = Api::<Pod>::namespaced(client.clone(), GATEWAY_NS)
         .list(&all.clone().labels(PROXIES))
         .await?
         .items;
-    let ips = own_ips(&nodes, &proxies, &observe::ports_taken_on());
+    let mut ips = own_ips(&nodes, &proxies, &observe::ports_taken_on());
+    if ips.is_empty() {
+        return Ok((None, only_nat));
+    }
+    ips.extend(nat);
+    ips.sort();
+    ips.dedup();
     let mut ports = gateway::l4_ports(&gateway::api_of_kind(client, "Gateway").list(&all).await?.items);
     ports.extend([("TCP".to_owned(), 80), ("TCP".to_owned(), 443)]);
     if gateway::web_settings(client).await?.http3 {
         ports.push(("UDP".to_owned(), 443));
     }
-    Ok(system::visitor_service(&ips, &ports))
+    Ok((system::visitor_service(&ips, &ports), only_nat))
 }
 
 /// The addresses to name: the own ones of every server that takes public
@@ -252,7 +271,7 @@ mod tests {
     use super::*;
     use crate::fakekube::FakeKube;
 
-    const SERVICE: &str = "api/v1/namespaces/pyo-gateway/services/pyo-visitor-addresses";
+    const SERVICE: &str = "api/v1/namespaces/pyo-gateway/services/pyo-public-nat";
     const GATEWAYS: &str = "apis/gateway.networking.k8s.io/v1/namespaces/pyo-gateway/gateways";
 
     fn node(name: &str, labels: Value, own: &str, internal: &str) -> Value {
@@ -487,18 +506,51 @@ mod tests {
     async fn an_older_install_goes_on_as_before() {
         let (kube, client) = cluster().await;
         kube.admit(|w| {
-            (w.name == VISITOR_SERVICE).then(|| (422, "ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request".to_owned()))
+            (w.name == PUBLIC_NAT_SERVICE && w.body["spec"]["ports"].as_array().is_some_and(|p| p.len() > 2)).then(|| (422, "ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request".to_owned()))
         });
         set_public(&client, true).await;
         let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
         let notes = gateway::apply(&client, &pyo, &proxied("a", &[("TCP", 5353)])).await.unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         assert!(kube.get(SERVICE).is_none());
-        assert!(gateway::gateway_kept());
+        assert!(gateway::gateway_kept() && !in_use());
+        // A public IP behind a cloud's NAT stays as that install has it.
+        let mut cloud = node("b", json!({}), "", "10.0.0.2");
+        cloud["metadata"]["annotations"] = json!({ "pyo/cloud-public-ipv4": "3.120.1.2" });
+        kube.put("api/v1/nodes/b", cloud);
+        set_public(&client, true).await;
+        assert_eq!(kube.get(SERVICE).unwrap()["spec"], system::public_nat_service(&["3.120.1.2".to_owned()])["spec"]);
         kube.admit(|_| None);
         set_public(&client, true).await;
         assert!(ports(&kube).contains(&"TCP/5353>5353".to_owned()));
         assert!(!gateway::gateway_kept());
+    }
+
+    /// The public IPs behind a cloud's NAT: with the servers' own addresses
+    /// where ServiceLB publishes the gateway, alone elsewhere. An address
+    /// that's both is there once.
+    #[tokio::test]
+    async fn public_ips_behind_nat_keep_theirs() {
+        let (kube, client) = cluster().await;
+        let mut a = node("a", json!({}), "10.0.0.1", "10.0.0.1");
+        a["metadata"]["annotations"]["pyo/cloud-public-ipv4"] = json!("3.120.1.2");
+        let mut b = node("b", json!({}), "3.120.1.2", "10.0.0.2");
+        kube.put("api/v1/nodes/a", a);
+        kube.put("api/v1/nodes/b", b.clone());
+        kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-b", proxy("b", true));
+        set_public(&client, true).await;
+        assert_eq!(kube.get(SERVICE).unwrap()["spec"]["externalIPs"], json!(["10.0.0.1", "10.0.0.2", "3.120.1.2"]));
+
+        // No ServiceLB (a cloud's load balancer): only those, for websites.
+        let (kube, client) = FakeKube::start().await;
+        b["metadata"]["annotations"]["pyo/cloud-public-ipv4"] = json!("43.156.1.2");
+        kube.put("api/v1/nodes/b", b);
+        kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-b", proxy("b", true));
+        set_public(&client, true).await;
+        assert_eq!(kube.get(SERVICE).unwrap()["spec"], system::public_nat_service(&["43.156.1.2".to_owned()])["spec"]);
+        assert!(!in_use());
+        set_public(&client, false).await;
+        assert!(kube.get(SERVICE).is_none());
     }
 
     /// The servers' own ports are never named, and the limits are the

@@ -321,7 +321,6 @@ async fn heartbeat_loop(agent: Agent) {
                         gpu::apply_policies(&agent.kube, &reply.gpu_policies).await;
                         if let Some(on) = reply.public_traffic {
                             gateway::set_public_traffic(&agent.kube, on).await;
-                            gateway::set_public_nat(&agent.kube, on).await;
                             visitors::set_public(&agent.kube, on).await;
                             // TCP and UDP ports: with public traffic, or kept
                             // in tunnel mode (then the gateway's go through a

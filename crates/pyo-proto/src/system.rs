@@ -1656,11 +1656,11 @@ pub fn tailnet_web_service(ips: &[String]) -> Value {
 // within the cluster, as the internet reaches them from outside: kube-proxy
 // takes such a request to a proxy (externalIPs). Nothing from outside
 // carries these addresses (the NAT made them the private ones), so this
-// changes nothing for visitors. The admission policy pins it: this name,
-// the websites' ports, the proxies' pods, and public IPv4 addresses only.
+// changes nothing for visitors. The same Service has the servers' own
+// addresses where ServiceLB publishes the gateway (below).
 
-/// The agent's Service for the cluster's own requests to the public IPs
-/// behind the cloud's NAT.
+/// The agent's Service for the public IPs behind the cloud's NAT, and for
+/// the servers' own addresses ([`visitor_service`]).
 pub const PUBLIC_NAT_SERVICE: &str = "pyo-public-nat";
 /// An IPv4 address, as the admission policy checks it.
 pub const IPV4_RE: &str = r"^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$";
@@ -1690,18 +1690,23 @@ pub fn public_nat_service(ips: &[String]) -> Value {
 // other (a public one next to a Tailscale node address, a second or floating
 // one) the pod passes the connection on as its own, and the gateway sees the
 // pod's address where the visitor's should be: address rules, rate limits
-// and the access log then go by the wrong one. The agent's
-// `VISITOR_SERVICE` names the servers' own addresses, so kube-proxy takes
-// what arrives on them straight to the server's gateway pod, the visitor's
-// address kept. ServiceLB stays, and answers on what this doesn't name.
+// and the access log then go by the wrong one. So `PUBLIC_NAT_SERVICE` also
+// names the servers' own addresses, with every port the gateway publishes:
+// kube-proxy takes what arrives on them straight to the server's gateway
+// pod, the visitor's address kept. ServiceLB stays, and answers on what
+// this doesn't name.
+//
+// It's that Service and not one of its own because older agents keep that
+// one too: after a rollback they bring it back to what they know, or remove
+// it with public traffic off. One they don't know would stay, and keep the
+// gateway reachable. The admission policy pins its name, the proxies' pods,
+// the gateway's ports and addresses a visitor can arrive on.
 //
 // Kubernetes deprecated `externalIPs` in 1.36 and warns on each write. The
 // plan is off by default in kube-proxy from 1.40 (it can be turned back on)
 // and gone from 1.43, both at the earliest: something else has to do this
 // before Pyo runs on those.
 
-/// The agent's Service for the servers' own addresses.
-pub const VISITOR_SERVICE: &str = "pyo-visitor-addresses";
 /// The most addresses and ports it holds (the admission policy's limits).
 /// ServiceLB answers on the rest.
 pub const VISITOR_MAX_IPS: usize = 1024;
@@ -1720,15 +1725,15 @@ pub fn visitor_v4(ip: &str) -> bool {
     })
 }
 
-/// The Service, for these addresses and (protocol, public port)s. None
-/// without either.
+/// [`PUBLIC_NAT_SERVICE`] with these addresses and (protocol, public
+/// port)s. None without either.
 pub fn visitor_service(ips: &[String], ports: &[(String, i32)]) -> Option<Value> {
     if ips.is_empty() || ports.is_empty() {
         return None;
     }
     Some(json!({
         "apiVersion": "v1", "kind": "Service",
-        "metadata": { "name": VISITOR_SERVICE, "namespace": GATEWAY_NS, "labels": { "app.kubernetes.io/managed-by": "pyo" } },
+        "metadata": { "name": PUBLIC_NAT_SERVICE, "namespace": GATEWAY_NS, "labels": { "app.kubernetes.io/managed-by": "pyo" } },
         "spec": {
             "type": "ClusterIP",
             "externalIPs": ips.iter().take(VISITOR_MAX_IPS).collect::<Vec<_>>(),
