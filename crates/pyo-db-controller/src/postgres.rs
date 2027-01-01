@@ -243,7 +243,8 @@ pub fn backup_status(cnpg: &Value, last_archived: Option<String>) -> BackupStatu
     let mut message = String::new();
     for t in ["ContinuousArchiving", "LastBackupSucceeded"] {
         let c = cond(t);
-        if c["status"] == "False" {
+        // CloudNativePG has it at False while a backup runs, too.
+        if c["status"] == "False" && c["reason"] != "BackupStarted" {
             let what = if t == "ContinuousArchiving" {
                 "WAL archiving fails"
             } else {
@@ -1348,6 +1349,15 @@ mod tests {
         assert!(backup_status(&bad, None).message.starts_with(
             "WAL archiving fails: the storage refused it. Check the bucket and the access keys ("
         ));
+        let last = |reason: &str, message: &str| json!({ "conditions": [{ "type": "LastBackupSucceeded", "status": "False", "reason": reason, "message": message }] });
+        let running = last("BackupStarted", "New Backup starting up");
+        assert_eq!(backup_status(&running, None).message, "");
+        let failed = last("LastBackupFailed", "exit status 1");
+        assert!(
+            backup_status(&failed, None)
+                .message
+                .starts_with("the last base backup failed: ")
+        );
     }
 
     #[test]
