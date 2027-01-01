@@ -66,9 +66,14 @@ pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
     )
     .list(&ListParams::default())
     .await?;
-    // The websites' ports are always open.
-    let mut open: BTreeSet<(String, i32)> =
-        [("TCP".to_owned(), 10080), ("TCP".to_owned(), 10443)].into();
+    // The gateway's own ports are always open: the websites', and the
+    // tailnet listeners', which its Service never has. Those have their own
+    // SecurityPolicy (system.rs `tailnet_policy`).
+    let mut open: BTreeSet<(String, i32)> = [10080, 10443]
+        .into_iter()
+        .chain(pyo_proto::system::TAILNET_PORTS)
+        .map(|port| ("TCP".to_owned(), port))
+        .collect();
     let mut restricted: Vec<(i32, Blocks)> = vec![];
     for r in routes.items {
         let a = r.annotations();
@@ -102,8 +107,10 @@ pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
             open.insert((proto, pyo_proto::proxy_listen_port(port)));
         }
     }
-    // And whatever else its Service has. Of UDP only HTTP/3: any other port
-    // opens by its route, which says whether it has a rule.
+    // And whatever else its Service has. Of UDP only 10443, HTTP/3's: any
+    // other port opens by its route, which says whether it has a rule. A
+    // service's own UDP 443 or 10443 listens there too, so that one can open
+    // before its route is written.
     let services =
         Api::<Service>::namespaced(client.clone(), GATEWAY_NS)
             .list(&ListParams::default().labels(
@@ -315,6 +322,7 @@ mod tests {
 
     /// Envoy Gateway's Service doesn't have the new ports yet, and still has
     /// a removed one: new ports are open right away, unless they have a rule.
+    /// So are the tailnet listeners' ports, which it never has.
     #[tokio::test]
     async fn new_ports_open_before_the_gateways_service_has_them() {
         let (kube, client) = crate::fakekube::FakeKube::start().await;
@@ -337,7 +345,7 @@ mod tests {
         gateway::apply(&client, &pyo, &ports_spec("game", &[("UDP", 27015)], true)).await.unwrap();
         gateway::apply(&client, &pyo, &ports_spec("dns", &[("TCP", 5353), ("UDP", 5353), ("UDP", 123)], false)).await.unwrap();
         let want = (
-            ["TCP/5353", "TCP/8883", "TCP/10080", "TCP/10443", "UDP/5353", "UDP/10123", "UDP/10443"].map(str::to_owned).to_vec(),
+            ["TCP/5353", "TCP/7080", "TCP/7443", "TCP/8883", "TCP/10080", "TCP/10443", "UDP/5353", "UDP/10123", "UDP/10443"].map(str::to_owned).to_vec(),
             vec!["UDP/27015".to_owned()],
         );
         assert_eq!(policy_ports(&kube), want);
