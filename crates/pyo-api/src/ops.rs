@@ -12804,6 +12804,20 @@ mod port_list_tests {
         assert_eq!(sent["ports"][0]["publicPort"], json!(5007));
         assert_eq!(sent["fallback"]["ports"][0]["publicPort"], json!(5005), "its rollback has the old port");
 
+        // The outbound servers' port is no different: settings save, a deploy
+        // names it, and the way off it has it in its rollback.
+        let out = id("svc_out");
+        older(&out, &away, public(8977, "TCP", true)).await;
+        let mut more = service(&out, &away, public(8977, "TCP", true));
+        more["replicas"] = json!(2);
+        op(json!({ "op": "saveService", "service": more })).await.unwrap();
+        assert_eq!(deploy(&out, &id("dpl_u1")).await.unwrap_err(), format!("Port 8977/TCP: {need}"));
+        save(&out, &away, public(8978, "TCP", true)).await.unwrap();
+        deploy(&out, &id("dpl_u2")).await.unwrap();
+        let sent: Value = sqlx::query_scalar("SELECT command FROM pyo.commands WHERE cluster_id = $1 AND command->>'deploymentId' = $2")
+            .bind(&away).bind(id("dpl_u2")).fetch_one(&db).await.unwrap();
+        assert_eq!(sent["fallback"]["ports"][0]["publicPort"], json!(8977), "its rollback has the old port");
+
         // From Git, its deployment fails once it's built and says why, for a
         // push too. What's live stays.
         let (git, builder) = (id("svc_git"), id("bld"));
