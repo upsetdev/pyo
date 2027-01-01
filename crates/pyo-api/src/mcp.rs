@@ -175,6 +175,7 @@ fn curated() -> Vec<Value> {
             "server_tags": { "type": "array", "items": { "type": "string" }, "description": "Older form of placement.tags" },
         }), &["name", "image"]), "annotations": write }),
         json!({ "name": "set_service_placement", "title": "Set service placement", "description": "Choose where a service runs: any server of its cluster (servers and tags both empty), or only the servers named and every server with one of the tags, including servers tagged later (see list_servers). A service with a volume has to keep its volume's server, and one with a GPU needs a GPU server. It changes in place, without a redeploy: its replicas move over with the same image. Refused with the reason when no server picked can run it.", "inputSchema": schema(json!({ "service_id": service, "servers": { "type": "array", "items": { "type": "string" }, "description": "Server names" }, "tags": { "type": "array", "items": { "type": "string" }, "description": "Server tags" } }), &["service_id"]), "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true } }),
+        json!({ "name": "set_outbound", "title": "Set outbound server", "description": "Choose the server a service's outbound traffic leaves from, so what it calls sees that server's IP address (see list_servers). server null turns it off: each replica leaves from its own server again. It changes in place, without a redeploy: turning it on or off replaces the replicas one at a time, and another server cuts open outbound connections. While neither the server nor the backup can be reached, outbound traffic stops. Team owners and admins.", "inputSchema": schema(json!({ "service_id": service, "server": { "type": ["string", "null"], "description": "The server's name. null turns it off" }, "backup": { "type": ["string", "null"], "description": "The server that takes over while that one can't be reached. None when omitted" } }), &["service_id", "server"]), "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true } }),
         json!({ "name": "add_domain", "title": "Add domain", "description": "Serve a service on a hostname, or on a free nip.io domain (a tunnel domain in tunnel mode). It goes live in place, without a redeploy (a service never deployed gets it with its first deploy).", "inputSchema": schema(json!({ "service_id": service, "hostname": { "type": "string" }, "free_domain": { "type": "boolean" }, "cloudflare_dns": { "type": "boolean", "description": "Create its DNS record in the team's Cloudflare account when a connected zone covers the hostname (default true). Never overwrites a record." }, "proxied": { "type": "boolean", "description": "Proxied by Cloudflare, once its certificate is issued (default false)" }, "tunnel": { "type": "boolean", "description": "Through the cluster's Cloudflare Tunnel when a tunnel-ready zone covers the hostname (default: on in tunnel mode)." }, "path": { "type": "string", "description": "Only this path of the hostname, like /api. Other services of the team can serve its other paths. The longest path wins." }, "strip_prefix": { "type": "boolean", "description": "Send /api/x to the service as /x (with path)." }, "redirect_to": { "type": "string", "description": "Only redirect this hostname, like www.example.com to example.com: the hostname (and path) to send visitors to. The path and query are kept." }, "status": { "type": "integer", "enum": [301, 302], "description": "The redirect's status (default 301)" } }), &["service_id"]), "annotations": write }),
         json!({ "name": "set_domain_redirects", "title": "Set domain redirects", "description": "Replace a domain's redirects. Each sends requests under a path to another path or hostname, with 301 (default) or 302. keep_path (default true) keeps the rest of the path after the matched one. The query is always kept. A domain that routes to a port can't redirect \"/\" as a whole. They go live in place.", "inputSchema": schema(json!({ "service_id": service, "hostname": { "type": "string" }, "redirects": { "type": "array", "items": { "type": "object", "properties": { "path": { "type": "string", "description": "Path prefix, like /old (default /)" }, "to_host": { "type": "string" }, "to_path": { "type": "string", "description": "Path prefix to send to, like /new" }, "status": { "type": "integer", "enum": [301, 302] }, "keep_path": { "type": "boolean" } } } } }), &["service_id", "hostname", "redirects"]), "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true } }),
         json!({ "name": "set_domain_headers", "title": "Set domain headers", "description": "Replace a domain's header rules: headers to set or remove on its responses (like Strict-Transport-Security or X-Powered-By), and on requests to the service. Hop-by-hop headers, X-Forwarded-*, X-Pyo-* and Pyo Gateway's other own headers can't be changed. At most 16 per list. They go live in place.", "inputSchema": schema(json!({ "service_id": service, "hostname": { "type": "string" }, "response_set": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Header name to value" }, "response_remove": { "type": "array", "items": { "type": "string" } }, "request_set": { "type": "object", "additionalProperties": { "type": "string" } }, "request_remove": { "type": "array", "items": { "type": "string" } } }), &["service_id", "hostname"]), "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true } }),
@@ -209,6 +210,7 @@ const COVERED: &[(&str, &str)] = &[
     ("openSandboxPort", "open_port"),
     ("closeSandboxPort", "close_port"),
     ("deleteSandbox", "delete_sandbox"),
+    ("setServiceOutbound", "set_outbound"),
 ];
 
 /// Endpoints with no tool: the dashboard's own helpers. getMyAddress is the
@@ -291,6 +293,7 @@ const CURATED_RUNS: &[(&str, &str)] = &[
     ("set_static_serving", "saveService"),
     ("set_request_timeout", "saveService"),
     ("set_service_placement", "saveService"),
+    ("set_outbound", "setServiceOutbound"),
     ("create_sandbox", "createSandbox"),
     ("run_code", "createSandboxToken"),
     ("exec", "createSandboxToken"),
@@ -1661,6 +1664,15 @@ pub(crate) async fn run_tool(
                 "next": "Saved. Its replicas move over now, without a redeploy.",
             }))
         }
+        "set_outbound" => {
+            let id = service_id(args)?;
+            find_service(id)?;
+            let outbound = outbound_arg(args)?;
+            let mut out = op(json!({ "op": "setServiceOutbound", "serviceId": id, "outbound": outbound })).await?;
+            out["outbound"] = outbound;
+            out["next"] = json!("Saved. It applies now, without a redeploy. get_service shows how it goes (outboundState).");
+            Ok(out)
+        }
         "set_static_serving" => {
             let id = service_id(args)?;
             let mut a = find_service(id)?;
@@ -1752,6 +1764,24 @@ pub(crate) async fn run_tool(
             }))
         }
         other => Err(format!("Unknown tool {other}")),
+    }
+}
+
+/// What `set_outbound` sends: `server` null turns it off, and left out it's
+/// asked for, so nothing is turned off by mistake.
+fn outbound_arg(args: &Value) -> Result<Value, String> {
+    let backup = args["backup"].as_str().map(str::trim).filter(|b| !b.is_empty());
+    match args.get("server") {
+        Some(Value::Null) if backup.is_none() => Ok(Value::Null),
+        Some(Value::Null) => Err("A backup needs a server.".into()),
+        Some(Value::String(server)) if !server.trim().is_empty() => {
+            let mut o = json!({ "server": server.trim() });
+            if let Some(b) = backup {
+                o["backup"] = json!(b);
+            }
+            Ok(o)
+        }
+        _ => Err("server is a server's name, or null to turn it off.".into()),
     }
 }
 
@@ -1987,6 +2017,21 @@ mod tests {
             split_image("ghcr.io/o/a@sha256:ab"),
             ("ghcr.io/o/a".into(), "sha256:ab".into())
         );
+    }
+
+    #[test]
+    fn outbound_input() {
+        let o = |args: Value| outbound_arg(&args);
+        assert_eq!(o(json!({ "server": "server-1" })), Ok(json!({ "server": "server-1" })));
+        assert_eq!(
+            o(json!({ "server": "server-1", "backup": "server-2" })),
+            Ok(json!({ "server": "server-1", "backup": "server-2" }))
+        );
+        assert_eq!(o(json!({ "server": null })), Ok(Value::Null));
+        assert_eq!(o(json!({ "server": null, "backup": null })), Ok(Value::Null));
+        for bad in [json!({}), json!({ "server": "" }), json!({ "server": null, "backup": "server-2" }), json!({ "backup": "server-2" })] {
+            assert!(o(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

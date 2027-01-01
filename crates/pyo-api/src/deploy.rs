@@ -483,6 +483,7 @@ pub fn build_spec(
         // Servers and tags picked (placement.rs), set again by `create`.
         server_names: crate::placement::Placement::of(spec).servers,
         server_tags: crate::placement::Placement::of(spec).tags,
+        outbound: crate::outbound_server::of(spec),
         node_selector: {
             let mut m: std::collections::BTreeMap<String, String> = Default::default();
             if let Some((region, zone)) = pyo_proto::location_labels(str_at(spec, &["location"])) {
@@ -1018,6 +1019,12 @@ pub async fn create(
         deploy_spec
             .node_selector
             .retain(|k, _| !k.starts_with(pyo_proto::TAG_LABEL_PREFIX));
+    }
+    // The server its traffic leaves from too (outbound_server.rs). A static
+    // site sends none.
+    deploy_spec.outbound = crate::outbound_server::of(&spec).filter(|_| deploy_spec.site.is_none());
+    if deploy_spec.outbound.is_some() {
+        crate::outbound_server::deploying(tx, &cluster_id).await?;
     }
     // The cluster's traffic mode now, rollbacks included.
     deploy_spec.traffic_mode = sqlx::query_scalar::<_, Option<String>>(

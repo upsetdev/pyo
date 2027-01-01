@@ -77,6 +77,10 @@ pub enum Event {
     /// A cluster's Cloudflare Tunnel down for 5 minutes, and back.
     TunnelDown,
     TunnelUp,
+    /// A service's outbound traffic stopped (neither its outbound server nor
+    /// the backup can be reached), and back.
+    OutboundBlocked,
+    OutboundBack,
     /// The Send test button.
     Test,
 }
@@ -98,6 +102,8 @@ impl Event {
             Event::ServerOffline | Event::ServerOnline => "server_offline",
             // Websites unreachable, as a cluster is: the same setting.
             Event::TunnelDown | Event::TunnelUp => "server_offline",
+            // So is a service's way out: its servers can't be reached.
+            Event::OutboundBlocked | Event::OutboundBack => "server_offline",
             Event::ServerPressure | Event::ServerPressureEnded => "server_pressure",
             Event::BackupFailed => "backup_failed",
             Event::CertificateExpiring | Event::CertificateFailed => "certificate",
@@ -118,6 +124,8 @@ impl Event {
             Event::CertificateFailed => "certificate_failed",
             Event::TunnelDown => "tunnel_down",
             Event::TunnelUp => "tunnel_up",
+            Event::OutboundBlocked => "outbound_blocked",
+            Event::OutboundBack => "outbound_back",
             Event::Test => "test",
         }
     }
@@ -128,6 +136,7 @@ impl Event {
             Event::ServerOnline => Some(Event::ServerOffline),
             Event::ServerPressureEnded => Some(Event::ServerPressure),
             Event::TunnelUp => Some(Event::TunnelDown),
+            Event::OutboundBack => Some(Event::OutboundBlocked),
             _ => None,
         }
     }
@@ -138,7 +147,10 @@ impl Event {
     fn lasts(self) -> bool {
         matches!(
             self,
-            Event::ServerOffline | Event::ServerPressure | Event::TunnelDown
+            Event::ServerOffline
+                | Event::ServerPressure
+                | Event::TunnelDown
+                | Event::OutboundBlocked
         )
     }
 }
@@ -160,6 +172,8 @@ pub fn classify(kind: &str, target: &Value) -> Option<Event> {
         "domain.certificate_failed" => Event::CertificateFailed,
         "cluster.tunnel_down" => Event::TunnelDown,
         "cluster.tunnel_up" => Event::TunnelUp,
+        "service.outbound_blocked" => Event::OutboundBlocked,
+        "service.outbound_back" => Event::OutboundBack,
         _ => return None,
     })
 }
@@ -960,6 +974,35 @@ async fn build(
                 title,
                 vec![],
                 format!("/clusters/{name}/settings"),
+            )
+        }
+        Event::OutboundBlocked | Event::OutboundBack => {
+            let Some((service, spec, project, namespace)): Option<(String, Value, String, String)> = sqlx::query_as(
+                "SELECT s.name, jsonb_build_object('outbound', s.spec->'outbound'), p.name, p.namespace
+                   FROM pyo.services s JOIN pyo.projects p ON p.id = s.project_id WHERE s.id = $1",
+            )
+            .bind(&target_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            else {
+                return Ok(None);
+            };
+            let title = if event == Event::OutboundBlocked {
+                format!("Outbound traffic of {service} is stopped")
+            } else {
+                format!("Outbound traffic of {service} is back")
+            };
+            let mut facts = vec![("Project", project)];
+            if event == Event::OutboundBlocked
+                && let Some(o) = crate::outbound_server::of(&spec)
+            {
+                facts.push(("Why", crate::outbound_server::why(&o)));
+            }
+            alert(
+                format!("outbound:{target_id}"),
+                title,
+                facts,
+                format!("/{namespace}/{service}/networking"),
             )
         }
         Event::ServerOffline | Event::ServerOnline => {

@@ -451,7 +451,7 @@ const TOO_MANY_REPLICAS: &str =
     "That's more replicas than Kubernetes can count. The most is 2147483647.";
 
 /// `ok`, with `warning` when there is one.
-fn with_warning(mut ok: Value, warning: Option<String>) -> Value {
+pub(crate) fn with_warning(mut ok: Value, warning: Option<String>) -> Value {
     if let Some(w) = warning {
         ok["warning"] = json!(w);
     }
@@ -671,6 +671,7 @@ fn service_spec_from(service: &Value) -> Value {
             "waf",
             "wafState",
             "behindCdn",
+            "outboundState",
             "previewOf",
             "split",
             "createdAt",
@@ -1415,6 +1416,9 @@ async fn delete_cloud_server(
             return Err(ApiError::bad_request(format!(
                 "{name} runs the cluster. Remove the cluster first, then delete the server here."
             )));
+        }
+        if !cluster_gone {
+            crate::outbound_server::not_in_use(tx, cluster_id, &name).await?;
         }
         if let Some((server_id, report, None)) = joined
             && !cluster_gone
@@ -2544,6 +2548,11 @@ pub(crate) enum Op {
         /// "cloudflare", or null for none.
         cdn: Option<String>,
     },
+    /// Choose the server a service's outbound traffic leaves from, so what it calls sees that server's IP address. Null: each replica's own server. The servers are of the service's cluster and online. It changes in place, without a deploy: turning it on or off replaces the replicas one at a time, and another server cuts open outbound connections. While neither the server nor the backup can be reached, outbound traffic stops, and never leaves from another server. Its previews and cron jobs follow. Team owners and admins.
+    SetServiceOutbound {
+        service_id: String,
+        outbound: Option<crate::outbound_server::Choice>,
+    },
     /// Add a custom web application firewall rule to a service. Custom rules run in order before the OWASP rules, while the service's WAF is on. It goes last in the list.
     AddWafRule {
         /// A new id you choose: `wfr_` then 4 to 40 lowercase letters, digits, dashes or underscores.
@@ -2713,7 +2722,7 @@ pub(crate) enum Op {
         /// A Git `source` has `buildArgs` (`[{"key": …, "value": …}]`), used by its next build: Dockerfile build arguments, or Railpack settings such as `RAILPACK_BUILD_CMD`. They can end up in the image, so no secrets.
         /// Its `serveAs`, for a build Pyo detects as a static site: "static" (the default) serves the build's output as static files from the cluster's shared static server, "service" runs it as a service of its own. Takes effect with the next deploy.
         /// Its `domains`: `id`, `hostname`, `portName` (the HTTP port it routes to), `tlsMode`, `redirectHttps`, and its rules in Pyo Gateway. `redirects` (at most 15): `[{"path": "/old", "toHost": …, "toPath": "/new", "status": 301 or 302, "keepPath": true}]`, each sending requests under `path` to another hostname or path, query kept. A domain without a `portName` only redirects, with a redirect of "/" (like www.example.com to example.com). `headers`: `{"response": {"set": [{"name": …, "value": …}], "remove": [names]}, "request": {…}}`, at most 16 per list. Hop-by-hop headers, `Host`, `X-Forwarded-*`, `X-Real-Ip`, `X-Envoy-*`, `Cf-*` and `X-Pyo-*` can't be changed. `path` (like "/api") routes only that path of the hostname, and `stripPrefix` sends it to the service without the prefix: services of one team on one cluster can share a hostname by path, and the longest path wins. The first entry for a hostname holds it (its DNS record, certificate, tunnel, redirects and HTTPS settings). The others show `"primary": false` and follow it. Rules go live in place.
-        /// Its `placement`, where it runs: `{"servers": [...], "tags": [...]}` runs it only on the servers named and on every server with one of the tags, tagged now or later. Absent or null: any server of its cluster. A service with a volume keeps its volume's server, and one with a GPU needs a GPU server. A change goes live without a deploy. The older `serverTags` is read as its tags.
+        /// Its `placement`, where it runs: `{"servers": [...], "tags": [...]}` runs it only on the servers named and on every server with one of the tags, tagged now or later. Absent or null: any server of its cluster. A service with a volume keeps its volume's server, and one with a GPU needs a GPU server. A change goes live without a deploy. The older `serverTags` is read as its tags. Its `outbound`, `{"server": "...", "backup": "..."}`: the server its outbound traffic leaves from (`setServiceOutbound`), which owners and admins change.
         #[schema(value_type = Object)]
         service: Value,
         /// A new id you choose for its first deployment: `dpl_` then 4 to 40 lowercase letters, digits, dashes or underscores.
@@ -2743,7 +2752,7 @@ pub(crate) enum Op {
         /// A Git `source` has `buildArgs` (`[{"key": …, "value": …}]`), used by its next build: Dockerfile build arguments, or Railpack settings such as `RAILPACK_BUILD_CMD`. They can end up in the image, so no secrets.
         /// Its `serveAs`, for a build Pyo detects as a static site: "static" (the default) serves the build's output as static files from the cluster's shared static server, "service" runs it as a service of its own. Takes effect with the next deploy.
         /// Its `domains`: `id`, `hostname`, `portName` (the HTTP port it routes to), `tlsMode`, `redirectHttps`, and its rules in Pyo Gateway. `redirects` (at most 15): `[{"path": "/old", "toHost": …, "toPath": "/new", "status": 301 or 302, "keepPath": true}]`, each sending requests under `path` to another hostname or path, query kept. A domain without a `portName` only redirects, with a redirect of "/" (like www.example.com to example.com). `headers`: `{"response": {"set": [{"name": …, "value": …}], "remove": [names]}, "request": {…}}`, at most 16 per list. Hop-by-hop headers, `Host`, `X-Forwarded-*`, `X-Real-Ip`, `X-Envoy-*`, `Cf-*` and `X-Pyo-*` can't be changed. `path` (like "/api") routes only that path of the hostname, and `stripPrefix` sends it to the service without the prefix: services of one team on one cluster can share a hostname by path, and the longest path wins. The first entry for a hostname holds it (its DNS record, certificate, tunnel, redirects and HTTPS settings). The others show `"primary": false` and follow it. Rules go live in place.
-        /// Its `placement`, where it runs: `{"servers": [...], "tags": [...]}` runs it only on the servers named and on every server with one of the tags, tagged now or later. Absent or null: any server of its cluster. A service with a volume keeps its volume's server, and one with a GPU needs a GPU server. A change goes live without a deploy. The older `serverTags` is read as its tags.
+        /// Its `placement`, where it runs: `{"servers": [...], "tags": [...]}` runs it only on the servers named and on every server with one of the tags, tagged now or later. Absent or null: any server of its cluster. A service with a volume keeps its volume's server, and one with a GPU needs a GPU server. A change goes live without a deploy. The older `serverTags` is read as its tags. Its `outbound`, `{"server": "...", "backup": "..."}`: the server its outbound traffic leaves from (`setServiceOutbound`), which owners and admins change.
         #[schema(value_type = Object)]
         service: Value,
         deployment_id: Option<String>,
@@ -3830,6 +3839,7 @@ pub(crate) fn op_doc(op: &Op) -> (&'static str, &'static str) {
         | Op::StopService { .. }
         | Op::ScaleService { .. }
         | Op::SetAutoscale { .. }
+        | Op::SetServiceOutbound { .. }
         | Op::RevealSecret { .. } => ("Services", "svc"),
         Op::Deploy { .. } | Op::Cancel { .. } => ("Deployments", "dpl"),
         Op::DeletePreview { .. } | Op::RedeployPreview { .. } => ("Deployments", "pvw"),
@@ -5490,6 +5500,9 @@ async fn apply(
             }
             Ok(ok)
         }
+        Op::SetServiceOutbound { service_id, outbound } => {
+            crate::outbound_server::set(tx, user, &service_id, outbound, wake).await
+        }
         Op::SetServiceBehindCdn { service_id, cdn } => {
             let (team_id, cluster_id, name) = fw_access(tx, user, &service_id).await?;
             let cdn = crate::firewall::check_behind(cdn.as_deref())?;
@@ -6900,6 +6913,7 @@ async fn apply(
                 }
             }
             crate::placement::normalize(&mut spec)?;
+            crate::outbound_server::normalize(&mut spec, Some(&old_spec))?;
             validate_service_spec(&mut spec, &old_spec)?;
             crate::previews::check_settings(&mut spec)?;
             let placed = crate::placement::Placement::of(&spec);
@@ -6922,6 +6936,19 @@ async fn apply(
                     crate::placement::check(tx, &cluster_id, Some(&id), &spec, placement_changed)
                         .await?;
                 }
+            }
+            // Where its outbound traffic leaves from is up to admins, as in
+            // setServiceOutbound.
+            let outbound_changed =
+                crate::outbound_server::of(&spec) != crate::outbound_server::of(&old_spec);
+            if outbound_changed {
+                require_role(tx, user, &team_id, Role::Admin).await?;
+                let cluster_id: String =
+                    sqlx::query_scalar("SELECT cluster_id FROM pyo.services WHERE id = $1")
+                        .bind(&id)
+                        .fetch_one(&mut **tx)
+                        .await?;
+                crate::outbound_server::check(tx, &cluster_id, &spec, crate::outbound_server::of(&old_spec).as_ref()).await?;
             }
             github_source_ok(tx, &team_id, &spec).await?;
             crate::git::source_ok(tx, &team_id, &spec).await?;
@@ -6964,6 +6991,8 @@ async fn apply(
                     o.remove("placement");
                     o.remove("servers");
                     o.remove("serverTags");
+                    // So does where its traffic leaves (outbound_server.rs).
+                    o.remove("outbound");
                     if let Some(src) = o.get_mut("source").and_then(|x| x.as_object_mut()) {
                         src.remove("autoDeploy");
                         // An image's registry labels: deploys pick the login
@@ -7043,6 +7072,11 @@ async fn apply(
                     crate::previews::placement_changed(tx, &id, wake).await?;
                 }
             }
+            // And a new outbound server.
+            let mut outbound_warning = None;
+            if outbound_changed {
+                outbound_warning = crate::outbound_server::changed(tx, user, &id, &spec, deployment_id.is_none(), wake).await?;
+            }
             // Its previews follow the settings (and the repository).
             crate::previews::settings_saved(tx, &id, &old_spec, &spec).await?;
             // New domains go live now; with a deploy, they go out with it.
@@ -7084,7 +7118,8 @@ async fn apply(
                     deploy_warning(tx, &id, Some(set_replicas(&old_spec)), confirm)
                         .await?
                         .into_iter()
-                        .chain(said),
+                        .chain(said)
+                        .chain(outbound_warning),
                 ),
             ))
         }
@@ -9931,6 +9966,8 @@ async fn remove_node(
             "{name} is the cluster's only server. Delete the cluster instead."
         )));
     }
+    // No service may leave from it.
+    crate::outbound_server::not_in_use(tx, &cluster_id, &name).await?;
     let online = report["status"] == json!("ready");
     if !force {
         if !online {
@@ -10915,10 +10952,15 @@ pub(crate) async fn create_service(
     crate::registry::label_source(tx, &team_id, &mut spec).await?;
     crate::template_source::scrub_fields(&mut spec);
     crate::placement::normalize(&mut spec)?;
+    crate::outbound_server::normalize(&mut spec, None)?;
     validate_service_spec(&mut spec, &Value::Null)?;
     crate::previews::check_settings(&mut spec)?;
     gpu_ok(tx, &cluster_id, &spec).await?;
     crate::placement::check(tx, &cluster_id, None, &spec, true).await?;
+    if crate::outbound_server::of(&spec).is_some() {
+        require_role(tx, user, &team_id, Role::Admin).await?;
+        crate::outbound_server::check(tx, &cluster_id, &spec, None).await?;
+    }
     github_source_ok(tx, &team_id, &spec).await?;
     crate::git::source_ok(tx, &team_id, &spec).await?;
     crate::git::queue_sync_for(tx, &[&spec["source"]]).await?;

@@ -1466,18 +1466,33 @@ async fn apply_objects(
     }
 
     let selector = json!({ "matchLabels": { SERVICE_LABEL: spec.service.service_id } });
-    let template = pod_template(spec, &secret_name);
+    let mut template = pod_template(spec, &secret_name);
+    // Its replicas wait for their route to the outbound server first.
+    let wait_image = match spec.outbound {
+        Some(_) => Some(crate::tailnet::own_image(&client).await.ok_or_else(|| {
+            anyhow::anyhow!(
+                "Pyo couldn't set up the outbound server for this deploy. Deploy again."
+            )
+        })?),
+        None => None,
+    };
+    pyo_proto::outbound::set_wait(
+        &mut template,
+        &spec.service.service_id,
+        wait_image.as_deref(),
+    );
     let single_writer = spec
         .volumes
         .iter()
         .any(|v| v.access_mode == "ReadWriteOnce");
     if spec.service.workload_kind == "CronJob" {
-        apply(
-            &Api::<CronJob>::namespaced(client.clone(), ns),
-            name,
-            &cron_manifest(spec, &secret_name),
-        )
-        .await?;
+        let mut cron = cron_manifest(spec, &secret_name);
+        pyo_proto::outbound::set_wait(
+            &mut cron["spec"]["jobTemplate"]["spec"]["template"],
+            &spec.service.service_id,
+            wait_image.as_deref(),
+        );
+        apply(&Api::<CronJob>::namespaced(client.clone(), ns), name, &cron).await?;
     } else if spec.service.workload_kind == "StatefulSet" {
         apply(&Api::<StatefulSet>::namespaced(client.clone(), ns), name, &json!({
             "apiVersion": "apps/v1", "kind": "StatefulSet",

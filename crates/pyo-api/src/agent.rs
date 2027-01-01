@@ -374,6 +374,9 @@ async fn heartbeat(
         "agentScope": hb.scope,
         // Whether its install is this Pyo's (install.rs).
         "agentInstall": agent_install,
+        // Whether its network can take a service out through another server
+        // (outbound_server.rs).
+        "outboundNetwork": caps.outbound,
         // Each server's Tailscale (tailscale.rs).
         "tailnet": hb.tailnet,
     });
@@ -382,12 +385,21 @@ async fn heartbeat(
         w.message = w.message.as_deref().map(said);
     }
     let workloads = serde_json::to_value(&workloads).map_err(anyhow::Error::from)?;
-    let (was, routes_were): (String, Option<String>) = sqlx::query_as(
-        "SELECT status, capabilities->>'routesVersion' FROM pyo.clusters WHERE id = $1 FOR UPDATE",
+    let (was, routes_were, caps_were): (String, Option<String>, Value) = sqlx::query_as(
+        "SELECT status, capabilities->>'routesVersion', coalesce(capabilities, '{}') FROM pyo.clusters WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(&cluster.id)
     .fetch_one(&mut *tx)
     .await?;
+    // The services it's about to update, before anything else of the cluster
+    // and a copy after its service: the order a change takes them in. Any
+    // other order is a deadlock with one.
+    let ids: Vec<&str> = hb.services.iter().map(|a| a.service_id.as_str()).collect();
+    sqlx::query("SELECT 1 FROM pyo.services WHERE cluster_id = $1 AND id = ANY($2) ORDER BY preview_of NULLS FIRST, id FOR NO KEY UPDATE")
+        .bind(&cluster.id)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
     // How its agent writes routes, kept while an agent doesn't say
     // (routes.rs `resend_on_change`).
     capabilities["routesVersion"] = if hb.routes_version.is_empty() {
@@ -437,6 +449,8 @@ async fn heartbeat(
     crate::bundles::sync_databases(&mut tx, &cluster.id, false).await?;
     // Pyo Storage too, where it's installed (storage.rs).
     crate::storage::heartbeat(&mut tx, &cluster.id).await?;
+    // And the outbound servers' pods, with what they say.
+    crate::outbound_server::heartbeat(&mut tx, &cluster.team_id, &cluster.id, &caps_were, hb.outbound.as_ref()).await?;
     // The WAF's engine and Pyo Static too (where the cluster uses them),
     // once the install that pins their images is current again.
     let became_current =
@@ -788,7 +802,9 @@ async fn heartbeat(
         .bind(&cluster.id)
         .fetch_one(&s.db)
         .await?;
-    let reply = json!({ "ok": true, "clusterId": cluster.id, "serverLocations": server_locations, "serverTags": server_tags, "gpuPolicies": gpu_policies, "publicTraffic": public_traffic, "freeDomainAddress": free_domain_address, "projectTeams": project_teams, "observability": observability, "tailnet": tailnet, "publicDashboard": public_dashboard, "tunnel": tunnel, "publicPorts": public_ports, "tailnetWeb": tailnet_web });
+    // The services with an outbound server, and which.
+    let outbound = crate::outbound_server::wanted(&mut *s.db.acquire().await?, &cluster.id).await?;
+    let reply = json!({ "outbound": outbound, "ok": true, "clusterId": cluster.id, "serverLocations": server_locations, "serverTags": server_tags, "gpuPolicies": gpu_policies, "publicTraffic": public_traffic, "freeDomainAddress": free_domain_address, "projectTeams": project_teams, "observability": observability, "tailnet": tailnet, "publicDashboard": public_dashboard, "tunnel": tunnel, "publicPorts": public_ports, "tailnetWeb": tailnet_web });
     Ok(Json(signed_reply(&cluster.id, &headers, reply).await))
 }
 
@@ -2446,11 +2462,12 @@ mod routes_resend_tests {
                 .await
                 .unwrap();
 
-            let beat = |routes_version: &str| {
+            let beat_with = |routes_version: &str, services: Vec<pyo_proto::ServiceRuntime>| {
                 let hb = Heartbeat {
                     protocol: PROTOCOL_VERSION,
                     agent_version: "0.5.2".into(),
                     routes_version: routes_version.into(),
+                    services,
                     ..Default::default()
                 };
                 let (s, cluster, team) = (s.clone(), cluster.clone(), team.clone());
@@ -2468,6 +2485,7 @@ mod routes_resend_tests {
                     .unwrap();
                 }
             };
+            let beat = |routes_version: &str| beat_with(routes_version, vec![]);
             let syncs = || async {
                 sqlx::query_scalar::<_, Value>(
                     "SELECT command FROM pyo.commands WHERE cluster_id = $1 AND command->>'kind' = 'sync_firewall' ORDER BY created_at",
@@ -2527,6 +2545,25 @@ mod routes_resend_tests {
                 .unwrap();
             assert_eq!(caps["gatewaySettings"], json!(false));
             assert!(caps.get("gateway").is_some());
+
+            // A change holds the service while a heartbeat is under way, then
+            // sends its command and the outbound servers: neither waits for
+            // the other forever.
+            q("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state, objects) VALUES ($1, 'outbound', '1', 'applied', '[]')").bind(&cluster).execute(&db).await.unwrap();
+            let mut change = db.begin().await.unwrap();
+            q("SELECT 1 FROM pyo.services WHERE id = $1 FOR UPDATE").bind(&svc).execute(&mut *change).await.unwrap();
+            let runs: pyo_proto::ServiceRuntime = serde_json::from_value(json!({
+                "serviceId": svc, "desired": 1, "readyReplicas": 1, "restarts": 0, "cpuMillis": 0.0, "memoryMi": 0.0,
+            }))
+            .unwrap();
+            let beating = tokio::spawn(beat_with("2222222222222222", vec![runs]));
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            assert!(!beating.is_finished(), "the heartbeat waits for the service");
+            let command = pyo_proto::Command::SetOutbound { service: service.clone(), outbound: None, cron_jobs: vec![] };
+            crate::deploy::enqueue(&mut change, &cluster, command).await.unwrap();
+            q("SELECT 1 FROM pyo.cluster_bundles WHERE cluster_id = $1 FOR UPDATE").bind(&cluster).execute(&mut *change).await.unwrap();
+            change.commit().await.unwrap();
+            beating.await.unwrap();
 
             // A cluster without running services just notes it.
             q("UPDATE pyo.services SET current_deployment_id = NULL WHERE id = $1")

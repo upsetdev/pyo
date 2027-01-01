@@ -30,6 +30,14 @@ pub async fn run(agent: &Agent, command: Command) -> CommandResult {
             server_tags,
             cron_jobs,
         } => place(agent, &service, &server_names, &server_tags, &cron_jobs).await,
+        Command::SetOutbound {
+            service,
+            outbound,
+            cron_jobs,
+        } => {
+            crate::outbound::set_service(&agent.kube, &service, outbound.is_some(), &cron_jobs)
+                .await
+        }
         Command::SyncCronJobs { service, jobs } => crate::cron::sync(&agent.kube, &service, &jobs)
             .await
             .map(|n| format!("{n} cron job(s) in place")),

@@ -238,6 +238,14 @@ pub fn static_image_from_env() -> String {
     image_from_env("PYO_STATIC_IMAGE", STATIC_IMAGE_DEFAULT)
 }
 
+pub const AGENT_IMAGE_DEFAULT: &str = "127.0.0.1:5005/pyo/agent:dev";
+
+/// The agents' image, as this Pyo has it: `PYO_AGENT_IMAGE`, else the
+/// default. The outbound servers' pods run it too (outbound.rs).
+pub fn agent_image_from_env() -> String {
+    image_from_env("PYO_AGENT_IMAGE", AGENT_IMAGE_DEFAULT)
+}
+
 pub fn static_labels() -> Value {
     json!({ "app.kubernetes.io/name": STATIC_NAME, "app.kubernetes.io/managed-by": "pyo" })
 }

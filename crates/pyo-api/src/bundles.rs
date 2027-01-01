@@ -10,6 +10,9 @@
 //! - Pyo Static: the same, while the cluster has a static site
 //!   (`sync_static`, from sites.rs's `sync`). Its sites' files are in Pyo
 //!   Storage, or the old store in its own bundle (storage.rs).
+//! - Outbound servers: there while a service on the cluster has one
+//!   (`sync_outbound`), removed once none has and its servers are clean
+//!   again (`outbound_heartbeat`, from outbound_server.rs).
 //! - Databases: set up on a cluster when a team makes its first database
 //!   there, and updated with Pyo (`sync_databases`, every heartbeat). Never
 //!   removed.
@@ -22,7 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use pyo_proto::{
     Command,
     bundles::{
-        BundleReport, DATABASES_ID, ObjectRef, POLICY_REFUSED, ReadyCheck, STATIC_ID, STORAGE_ID,
+        BundleReport, DATABASES_ID, OUTBOUND_ID, ObjectRef, POLICY_REFUSED, ReadyCheck, STATIC_ID, STORAGE_ID,
         SystemBundle, WAF_ID, never_pruned,
     },
 };
@@ -48,6 +51,11 @@ fn static_bundle() -> SystemBundle {
 /// The databases system's bundle, with this installation's images.
 fn databases_bundle() -> SystemBundle {
     pyo_proto::bundles::databases_bundle(&pyo_proto::system::db_images_from_env())
+}
+
+/// The outbound servers' bundle, with this installation's agent image.
+fn outbound_bundle() -> SystemBundle {
+    pyo_proto::bundles::outbound_bundle(&pyo_proto::system::agent_image_from_env())
 }
 
 /// This Pyo's databases system: its version, and the images its databases
@@ -212,6 +220,7 @@ fn known(id: &str) -> Option<SystemBundle> {
         STATIC_ID => Some(static_bundle()),
         DATABASES_ID => Some(databases_bundle()),
         STORAGE_ID => Some(pyo_proto::bundles::storage_bundle()),
+        OUTBOUND_ID => Some(outbound_bundle()),
         _ => None,
     }
 }
@@ -448,6 +457,46 @@ pub async fn sync_static(
 ) -> ApiResult<()> {
     let kind = crate::storage::static_store_of(tx, cluster_id).await?;
     sync_on_demand(tx, cluster_id, crate::storage::static_bundle(kind), on).await
+}
+
+/// The outbound servers' bundle: sent while a service there has one. It's
+/// taken away by [`outbound_heartbeat`] only.
+pub async fn sync_outbound(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    on: bool,
+) -> ApiResult<()> {
+    sync_on_demand(tx, cluster_id, outbound_bundle(), on).await
+}
+
+/// The outbound servers' bundle as each heartbeat finds it: installed and
+/// current while a service has one (`wanted`), one that failed again after
+/// ten minutes, and removed once none has and every server says nothing of
+/// it is left (`idle`). Removed sooner, its rules would stay behind.
+pub async fn outbound_heartbeat(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    wanted: bool,
+    idle: bool,
+) -> ApiResult<()> {
+    let row = installed(tx, cluster_id, OUTBOUND_ID).await?;
+    let on = match row.as_ref().map(|(_, state, _, _, stale)| (state.as_str(), *stale)) {
+        None if wanted => install_current(tx, cluster_id).await?,
+        None => return Ok(()),
+        Some(("applied", _)) if !wanted => {
+            if idle {
+                sync_outbound(tx, cluster_id, false).await?;
+            }
+            return Ok(());
+        }
+        // Wanted or not: its pods have to run to clean up.
+        Some(("failed", stale)) => stale,
+        Some(_) => wanted,
+    };
+    if on {
+        sync_outbound(tx, cluster_id, true).await?;
+    }
+    Ok(())
 }
 
 /// Whether a static deploy can't go to the cluster until its connect

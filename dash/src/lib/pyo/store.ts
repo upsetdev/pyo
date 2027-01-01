@@ -39,6 +39,7 @@ import type {
   ClusterTraffic,
   GatewaySettings,
   ClusterPaths,
+  Outbound,
   PathDomain,
   TrafficPath,
   ClusterServer,
@@ -2218,6 +2219,17 @@ export const api = {
     });
     return saveService(id);
   },
+  /** The server its internet traffic leaves from (null: each replica's own). Live, without a redeploy. */
+  setServiceOutbound(serviceId: string, outbound: Outbound | null) {
+    update((s) => {
+      const a = findService(s, serviceId);
+      if (!outbound) a.outboundState = null;
+      else if (a.outbound?.server !== outbound.server)
+        a.outboundState = { state: "starting", server: null };
+      a.outbound = outbound;
+    });
+    return send<{ warning?: string }>("setServiceOutbound", { serviceId, outbound });
+  },
   setPorts(id: string, ports: PortMapping[]) {
     update((s) => {
       const a = findService(s, id);
@@ -2837,20 +2849,20 @@ export const api = {
     });
     void send("setServerMaintenance", { serverId, on });
   },
-  /** Drain a server and take it out of its cluster; `force` deletes one that's gone. */
+  /** Drain a server and take it out of its cluster; `force` deletes one that's gone. Why not, or null. */
   async removeServer(serverId: string, force: boolean) {
-    const r = await send("removeServer", { serverId, force });
-    if (r)
-      update((s) => {
-        const n = s.servers.find((x) => x.id === serverId);
-        if (n)
-          n.removal = {
-            state: force ? "removing" : "draining",
-            force,
-            startedAt: Date.now(),
-          };
-      });
-    return r;
+    const r = await attempt("removeServer", { serverId, force });
+    if ("error" in r) return r.error;
+    update((s) => {
+      const n = s.servers.find((x) => x.id === serverId);
+      if (n)
+        n.removal = {
+          state: force ? "removing" : "draining",
+          force,
+          startedAt: Date.now(),
+        };
+    });
+    return null;
   },
   async cancelServerRemoval(serverId: string) {
     const r = await send("cancelServerRemoval", { serverId });

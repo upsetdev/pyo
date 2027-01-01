@@ -928,6 +928,8 @@ pub async fn heartbeat(client: &Client) -> anyhow::Result<Heartbeat> {
         routes_version: crate::gateway::routes_version().into(),
         // Filled in by the heartbeat loop (tunnel.rs).
         tunnel: None,
+        // And this, where a service has an outbound server (outbound/).
+        outbound: None,
     })
 }
 
@@ -1052,6 +1054,7 @@ async fn capabilities(
             udp443_taken(client).await,
         )),
         storage: Some(crate::storage::report()),
+        outbound: Some(crate::outbound::supported(nodes)),
     }
 }
 

@@ -16,6 +16,7 @@ pub mod dbimport;
 pub mod firewall;
 pub mod flows;
 pub mod memory;
+pub mod outbound;
 pub mod rbac;
 pub mod rules;
 pub mod registry_door;
@@ -154,6 +155,10 @@ pub struct Heartbeat {
     /// agent knows tunnels: then it says it has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<TunnelReport>,
+    /// Where services with an outbound server leave from now (outbound.rs).
+    /// None while the cluster has no outbound pods, and from older agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<outbound::Report>,
 }
 
 /// The cluster's Cloudflare Tunnel connector, as the agent sees it.
@@ -617,6 +622,11 @@ pub struct Capabilities {
     /// sees it. None from agents older than it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<StorageReport>,
+    /// A service's outbound traffic can leave from another server
+    /// (outbound.rs): the pod network is one the agent can route through.
+    /// None from older agents, which can't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<bool>,
 }
 
 /// What this agent does with Pyo Storage: 1 sets it up, moves static sites'
@@ -1222,6 +1232,19 @@ pub enum Command {
         server_names: Vec<String>,
         #[serde(default)]
         server_tags: Vec<String>,
+        #[serde(default)]
+        cron_jobs: Vec<CronTask>,
+    },
+    /// Turn a service's outbound server on or off, in place: its replicas
+    /// are replaced one at a time with the same image, ones that wait for
+    /// their route before they start, or plain ones. Its cron jobs follow.
+    /// Which server it is comes with each heartbeat's reply
+    /// ([`HeartbeatReply::outbound`]), so a change of servers replaces
+    /// nothing.
+    SetOutbound {
+        service: ServiceRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outbound: Option<outbound::Outbound>,
         #[serde(default)]
         cron_jobs: Vec<CronTask>,
     },
@@ -2283,6 +2306,10 @@ pub struct DeploySpec {
     /// Tags picked: every server that has one of them, now or later.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server_tags: Vec<String>,
+    /// The server its internet traffic leaves from (outbound.rs). None: each
+    /// replica's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<outbound::Outbound>,
     /// The team's login for the image's registry, when it has one: the
     /// agent fetches it (never stored here) and pulls with it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -2706,7 +2733,7 @@ pub fn public_service_name(name: &str) -> String {
 /// server, connections from the server itself included, so one of these
 /// would cut off SSH, the server's own DNS lookups, Kubernetes or the
 /// network between servers.
-pub const SERVER_TCP_PORTS: [i32; 6] = [22, 53, 2379, 2380, 6443, 10250];
+pub const SERVER_TCP_PORTS: [i32; 7] = [22, 53, 2379, 2380, 6443, outbound::PORT as i32, 10250];
 pub const SERVER_UDP_PORTS: [i32; 4] = [53, 8472, 51820, 51821];
 
 /// Public ports a service can't take: the servers' own (above), and the
@@ -3292,6 +3319,10 @@ pub struct HeartbeatReply {
     /// tailnet names stay. None (a reply without it): on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailnet_web: Option<bool>,
+    /// The outbound server of each service on the cluster that has one, by
+    /// service id. None (a reply without it): left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<std::collections::BTreeMap<String, outbound::Outbound>>,
 }
 
 /// Whether the websites go on the servers' Tailscale addresses

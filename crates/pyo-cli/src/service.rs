@@ -752,6 +752,17 @@ pub fn apply(service: &mut Value, f: &ServiceFile) -> Result<Vec<String>> {
             what,
         );
     }
+    if let Some(o) = &d.outbound {
+        let new = o.as_ref().map_or(Value::Null, |o| outbound_json(&o.server, o.backup.as_deref()));
+        let what = match o {
+            Some(o) if o.backup.is_some() => {
+                format!("outbound server {}, backup {}", o.server, o.backup.as_deref().unwrap_or(""))
+            }
+            Some(o) => format!("outbound server {}", o.server),
+            None => "no outbound server".to_owned(),
+        };
+        set(&mut changes, &mut service["outbound"], new, what);
+    }
     if let Some(on) = d.auto_rollback {
         set(
             &mut changes,
@@ -1726,6 +1737,88 @@ pub async fn place(
     Ok(())
 }
 
+// ── outbound ────────────────────────────────────────────────────────────
+
+fn outbound_json(server: &str, backup: Option<&str>) -> Value {
+    let mut o = json!({ "server": server });
+    if let Some(b) = backup {
+        o["backup"] = json!(b);
+    }
+    o
+}
+
+/// Where a service's outbound traffic leaves from, and how it goes, in
+/// words. `ip`: a server's public IP address, when it has one.
+fn outbound_words(service: &Value, ip: impl Fn(&str) -> Option<String>) -> String {
+    let name = service["name"].as_str().unwrap_or("");
+    let with_ip = |s: &str| match ip(s) {
+        Some(ip) => format!("{s} ({ip})"),
+        None => s.to_owned(),
+    };
+    let Some(server) = service["outbound"]["server"].as_str() else {
+        return format!("{name}'s outbound traffic leaves from the servers it runs on");
+    };
+    let backup = service["outbound"]["backup"].as_str();
+    let mut line = format!("{name}'s outbound traffic leaves from {}", with_ip(server));
+    if let Some(b) = backup {
+        line.push_str(&format!(", with {} as the backup", with_ip(b)));
+    }
+    let now = match service["outboundState"]["state"].as_str() {
+        Some("active") => String::new(),
+        Some("backup") => format!(". It uses the backup now, because {server} can't be reached"),
+        Some("blocked") => match backup {
+            Some(b) => format!(". It's stopped now, because {server} and {b} can't be reached"),
+            None => format!(". It's stopped now, because {server} can't be reached"),
+        },
+        _ => ". It's starting".to_owned(),
+    };
+    line + &now
+}
+
+/// The IPv4 address outbound traffic leaves with: a server's "publicIp" may
+/// be its IPv6 one.
+fn ipv4(server: &Value) -> Option<String> {
+    let ips = ["publicIpv4", "publicIp"].map(|k| server[k].as_str().unwrap_or(""));
+    ips.into_iter().find(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok()).map(str::to_owned)
+}
+
+/// Show where the service's outbound traffic leaves from, or change it.
+pub async fn outbound(
+    api: &Api,
+    service: Option<&str>,
+    server: Option<String>,
+    backup: Option<String>,
+    off: bool,
+) -> Result<()> {
+    let t = target(api, service).await?;
+    let s = t.service();
+    let cluster = &s["clusterId"];
+    let ip = |name: &str| {
+        let servers = t.state.0["servers"].as_array()?;
+        let n = servers.iter().find(|n| n["name"] == json!(name) && n["clusterId"] == *cluster)?;
+        ipv4(n)
+    };
+    if server.is_none() && !off {
+        println!("{}", outbound_words(s, ip));
+        return Ok(());
+    }
+    let name = s["name"].as_str().unwrap_or("");
+    let new = server.map_or(Value::Null, |server| outbound_json(&server, backup.as_deref()));
+    let done = api.op("setServiceOutbound", json!({ "serviceId": t.id, "outbound": new })).await?;
+    let now = json!({ "name": name, "outbound": new, "outboundState": { "state": "active" } });
+    ui::ok(&outbound_words(&now, ip));
+    if let Some(w) = done["warning"].as_str() {
+        println!("{w}");
+    }
+    if let Some((_, f)) = &t.file
+        && let Some(o) = &f.deploy.outbound
+        && o.as_ref().map_or(Value::Null, |o| outbound_json(&o.server, o.backup.as_deref())) != new
+    {
+        println!("pyo.jsonc has another outbound server. Change deploy.outbound there too, or the next pyo deploy puts it back.");
+    }
+    Ok(())
+}
+
 // ── scale ──────────────────────────────────────────────────────────────
 
 /// "1 replica", "3 replicas".
@@ -1961,6 +2054,47 @@ mod tests {
             placement_words(&json!({ "placement": { "servers": ["a", "b"], "tags": [] } })),
             "a and b"
         );
+    }
+
+    #[test]
+    fn outbound_in_words() {
+        let ip = |s: &str| (s == "server-1").then(|| "203.0.113.1".to_owned());
+        let mut s = json!({ "name": "api", "outbound": null, "outboundState": null });
+        assert_eq!(outbound_words(&s, ip), "api's outbound traffic leaves from the servers it runs on");
+        s["outbound"] = json!({ "server": "server-1", "backup": "server-2" });
+        s["outboundState"] = json!({ "state": "active", "server": "server-1" });
+        let base = "api's outbound traffic leaves from server-1 (203.0.113.1), with server-2 as the backup";
+        assert_eq!(outbound_words(&s, ip), base);
+        s["outboundState"]["state"] = json!("backup");
+        assert_eq!(outbound_words(&s, ip), format!("{base}. It uses the backup now, because server-1 can't be reached"));
+        s["outboundState"]["state"] = json!("blocked");
+        assert_eq!(outbound_words(&s, ip), format!("{base}. It's stopped now, because server-1 and server-2 can't be reached"));
+        s["outboundState"]["state"] = json!("starting");
+        assert_eq!(outbound_words(&s, ip), format!("{base}. It's starting"));
+        // IPv4 only: IPv6 never leaves through it.
+        let of = |v: Value| ipv4(&v);
+        assert_eq!(of(json!({ "publicIp": "2001:db8::1", "publicIpv4": "203.0.113.1" })).as_deref(), Some("203.0.113.1"));
+        assert_eq!(of(json!({ "publicIp": "203.0.113.2" })).as_deref(), Some("203.0.113.2"));
+        assert_eq!(of(json!({ "publicIp": "2001:db8::1" })), None);
+    }
+
+    #[test]
+    fn the_file_sets_the_outbound_server() {
+        let mut s = service();
+        let f = file(r#"{ "deploy": { "outbound": { "server": "server-1" } } }"#);
+        let changes = apply(&mut s, &f).unwrap();
+        assert_eq!(changes, ["outbound server server-1"]);
+        assert_eq!(s["outbound"], json!({ "server": "server-1" }));
+        // As it is already: no change, so no admin needed.
+        assert!(apply(&mut s, &f).unwrap().is_empty());
+        // Null turns it off.
+        let mut off = s.clone();
+        let null = file(r#"{ "deploy": { "outbound": null } }"#);
+        assert_eq!(apply(&mut off, &null).unwrap(), ["no outbound server"]);
+        assert!(off["outbound"].is_null());
+        // Not in the file: as it was.
+        assert!(apply(&mut s, &file("{}")).unwrap().is_empty());
+        assert_eq!(s["outbound"], json!({ "server": "server-1" }));
     }
 
     #[test]

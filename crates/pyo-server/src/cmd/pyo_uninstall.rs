@@ -46,7 +46,7 @@ pub fn foreign(ctx: &Ctx) -> Option<(Vec<String>, Vec<String>)> {
     let k3s_ns = ["default", "kube-system", "kube-public", "kube-node-lease"];
     let k3s_charts = ["traefik", "traefik-crd", "gateway-api-crd"];
     let k3s_deploys = ["coredns", "local-path-provisioner", "metrics-server", "traefik"];
-    let mut pyo_ns: BTreeSet<String> = ["pyo-system", "pyo-gateway", "pyo-waf", "pyo-databases"].map(str::to_owned).into();
+    let mut pyo_ns: BTreeSet<String> = ["pyo-system", "pyo-gateway", "pyo-waf", "pyo-databases", "pyo-outbound"].map(str::to_owned).into();
     let mut pyo_charts = BTreeSet::new();
     let mut found = Vec::new();
     let list = |args: &[&str]| -> Option<Vec<Value>> { k.json(ctx, args).map(|v| v["items"].as_array().cloned().unwrap_or_default()) };

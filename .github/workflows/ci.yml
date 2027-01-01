@@ -173,7 +173,7 @@ jobs:
       - name: Volumes and updates (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored volumes::tests updates::hosted_tests registry::tests
+        run: cargo test --locked -p pyo-api --lib -- --ignored volumes::tests updates::hosted_tests registry::tests outbound_server::tests
       # Agents and builders: commands sent again to a restarted agent,
       # servers' names, what an ended team's clusters get, the keys agents
       # sign with, builds and their logs, and the terminal across replicas.

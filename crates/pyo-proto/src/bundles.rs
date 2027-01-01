@@ -1,10 +1,12 @@
 //! System bundles: Pyo's own parts that run per cluster, installed by the
-//! agent from a bundle. There are four, built in: the WAF ([`waf_bundle`],
+//! agent from a bundle. There are five, built in: the WAF ([`waf_bundle`],
 //! there while a service on the cluster has its WAF on), Pyo Static
 //! ([`static_bundle`], there while the cluster has a static site), the
 //! databases system ([`databases_bundle`], set up with a cluster's first
-//! database and updated with Pyo) and Pyo Storage ([`storage_bundle`],
-//! installed the first time a cluster needs it and kept).
+//! database and updated with Pyo), Pyo Storage ([`storage_bundle`],
+//! installed the first time a cluster needs it and kept) and outbound
+//! servers ([`outbound_bundle`], there while a service on the cluster has
+//! one).
 //!
 //! A bundle is its namespace, its Kubernetes objects (CRDs, cluster roles
 //! and bindings, webhooks, its namespace's workloads and services), the
@@ -68,6 +70,8 @@ pub const WAF_ID: &str = "waf";
 pub const STATIC_ID: &str = "static";
 /// What Pyo Storage's bundle is called ([`storage_bundle`]).
 pub const STORAGE_ID: &str = "storage";
+/// What the outbound servers' bundle is called ([`outbound_bundle`]).
+pub const OUTBOUND_ID: &str = "outbound";
 /// Workload kinds whose pods the admission policy holds to the bundle.
 pub const WORKLOAD_KINDS: [&str; 3] = ["Deployment", "StatefulSet", "DaemonSet"];
 /// Namespaced kinds a bundle may have in its namespace (the write role's).
@@ -445,21 +449,25 @@ pub fn bindings_in(
 
 /// Every bundle the agent's roles and admission policy allow: the WAF with
 /// its images, Pyo Static and the databases system with the installation's
-/// (`PYO_STATIC_IMAGE`, `PYO_DB_CONTROLLER_IMAGE`, `PYO_KV_IMAGE`).
+/// (`PYO_STATIC_IMAGE`, `PYO_DB_CONTROLLER_IMAGE`, `PYO_KV_IMAGE`), and the
+/// outbound servers' with its agent's (`PYO_AGENT_IMAGE`).
 pub fn policy_bundles(waf_image: &str, geoip_image: &str) -> Vec<SystemBundle> {
     policy_bundles_with(
         waf_image,
         geoip_image,
         &crate::system::static_image_from_env(),
+        &crate::system::agent_image_from_env(),
         &crate::system::db_images_from_env(),
     )
 }
 
-/// [`policy_bundles`] with these images for Pyo Static and the databases.
+/// [`policy_bundles`] with these images for Pyo Static, the outbound
+/// servers and the databases.
 pub fn policy_bundles_with(
     waf_image: &str,
     geoip_image: &str,
     static_image: &str,
+    agent_image: &str,
     db: &crate::system::DbImages,
 ) -> Vec<SystemBundle> {
     vec![
@@ -469,7 +477,41 @@ pub fn policy_bundles_with(
         static_bundle(static_image, true),
         databases_bundle(db),
         storage_bundle(),
+        outbound_bundle(agent_image),
     ]
+}
+
+/// Outbound servers: `pyo-agent outbound` on every server (outbound.rs),
+/// which sends a service's internet traffic out through the server chosen
+/// for it. Installed with the first service on the cluster that has one,
+/// removed once none has and the servers are clean again (pyo-api's
+/// outbound_server.rs). It runs the installation's agent image; its version
+/// follows that and its objects.
+pub fn outbound_bundle(agent_image: &str) -> SystemBundle {
+    use crate::outbound;
+    let objects = outbound::objects(agent_image);
+    let hash = Value::Array(objects.clone())
+        .to_string()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        });
+    SystemBundle {
+        id: OUTBOUND_ID.into(),
+        version: format!("{:08x}", hash >> 32),
+        name: "Outbound servers".into(),
+        description: "Sends a service's outbound traffic through one server.".into(),
+        namespace: outbound::NS.into(),
+        images: vec![agent_image.to_owned()],
+        ready: vec![ReadyCheck {
+            kind: "DaemonSet".into(),
+            name: outbound::NAME.into(),
+            namespace: None,
+        }],
+        in_use: vec![],
+        managed_namespace_bindings: vec![],
+        objects,
+    }
 }
 
 /// Pyo Static: `pyo-static`, which serves every static site of the cluster
@@ -979,8 +1021,12 @@ pub fn write_rules(bundles: &[SystemBundle]) -> Vec<Value> {
     if !roles.is_empty() {
         rules.push(json!({ "apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"], "verbs": ["escalate", "bind"], "resourceNames": roles }));
     }
-    // Pyo Static's output: each request a line, read as a site's logs.
-    if bundles.iter().any(|b| b.id == STATIC_ID) {
+    // Pyo Static's output: each request a line, read as a site's logs. And
+    // the outbound servers', whose pods say there how each service leaves.
+    if bundles
+        .iter()
+        .any(|b| b.id == STATIC_ID || b.id == OUTBOUND_ID)
+    {
         rules.push(json!({ "apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"] }));
     }
     // The databases system's operators: started and stopped (their replica
@@ -1251,6 +1297,7 @@ pub fn foreign_message(bundle: &SystemBundle, objects: &[ObjectRef]) -> Option<S
             let what = match bundle.id.as_str() {
                 WAF_ID => "the web application firewall",
                 STATIC_ID => "Pyo Static",
+                OUTBOUND_ID => "the outbound server",
                 _ => bundle.name.as_str(),
             };
             add(format!("Something Pyo didn't install is in the way of {what} on this cluster. Pyo won't change it. Remove it, or use a cluster without it."));
@@ -1861,7 +1908,7 @@ mod tests {
             .into_iter()
             .map(|b| b.id)
             .collect();
-        assert_eq!(ids, ["waf", "static", "databases", "storage"]);
+        assert_eq!(ids, ["waf", "static", "databases", "storage", "outbound"]);
         let apply = serde_json::to_value(crate::Command::ApplyBundle {
             bundle: Box::new(waf()),
             prune: vec![],
@@ -2020,6 +2067,62 @@ mod tests {
             at("RoleBinding") < at("DaemonSet")
                 && at("Role") < at("DaemonSet")
                 && at("ServiceAccount") < at("DaemonSet")
+        );
+    }
+
+    /// Outbound servers' pod is the bundle's and nothing else: its image,
+    /// arguments, and the one capability it adds.
+    #[test]
+    fn outbound_servers_are_a_bundle_of_their_own() {
+        let b = outbound_bundle("registry.example.com/pyo/agent:1");
+        assert!(b.check().is_ok(), "{:?}", b.check());
+        assert_eq!(b.namespace, "pyo-outbound");
+        assert_eq!(
+            b.version,
+            outbound_bundle("registry.example.com/pyo/agent:1").version
+        );
+        assert_ne!(
+            b.version,
+            outbound_bundle("registry.example.com/pyo/agent:2").version
+        );
+        let allowed = allowed_cel(std::slice::from_ref(&b));
+        for pin in [
+            "variables.spec.hostNetwork == true",
+            "variables.spec.containers[0].image == 'registry.example.com/pyo/agent:1'",
+            "size(variables.spec.containers) == 1",
+            "!has(variables.spec.initContainers)",
+            "size(variables.spec.containers[0].args) == 1 && variables.spec.containers[0].args[0] == 'outbound'",
+            "size(variables.spec.containers[0].securityContext.capabilities.add) == 1",
+            "variables.spec.containers[0].securityContext.capabilities.add[0] == 'NET_ADMIN'",
+            "variables.spec.containers[0].securityContext.privileged == false",
+            "variables.spec.serviceAccountName == 'pyo-outbound'",
+        ] {
+            assert!(allowed.contains(pin), "{pin}\n{allowed}");
+        }
+        // No volumes, host processes or anything else the bundle doesn't
+        // set: only its own fields and the ones the cluster fills in.
+        let keys = allowed
+            .split("variables.spec.all(k, k in [")
+            .nth(1)
+            .unwrap()
+            .split(']')
+            .next()
+            .unwrap();
+        for k in [
+            "volumes",
+            "hostPID",
+            "hostIPC",
+            "nodeName",
+            "ephemeralContainers",
+        ] {
+            assert!(!keys.contains(&format!("'{k}'")), "{k}: {keys}");
+        }
+        // Its cluster role reads pods, pinned to that.
+        assert!(allowed.contains("request.resource.resource == 'clusterroles' && variables.ns == '' && variables.objName == 'pyo-outbound'"));
+        assert!(
+            write_rules(&[b])
+                .iter()
+                .any(|r| r["resources"] == json!(["pods/log"]) && r["verbs"] == json!(["get"]))
         );
     }
 

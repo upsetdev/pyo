@@ -185,6 +185,26 @@ pub struct Deploy {
     /// How many seconds a request may take before the gateway answers 504. 300 by default, 0 for no limit. WebSockets aren't cut by it.
     #[cfg_attr(test, schemars(range(min = 0, max = 3600)))]
     pub timeout: Option<i64>,
+    /// The server the service's outbound traffic leaves from, so what it calls sees that server's IP address. null turns it off. Team owners and admins change it.
+    #[serde(default, deserialize_with = "or_null")]
+    pub outbound: Option<Option<Outbound>>,
+}
+
+/// A setting that null turns off, and that stays as it is when left out.
+fn or_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Outbound {
+    /// The server's name.
+    #[cfg_attr(test, schemars(extend("examples" = ["server-1"])))]
+    pub server: String,
+    /// The server that takes over while that one can't be reached. Without one, outbound traffic stops until it's back.
+    #[cfg_attr(test, schemars(extend("examples" = ["server-2"])))]
+    pub backup: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -413,7 +433,7 @@ mod tests {
     "dockerfilePath": "Dockerfile",
     "args": { "RAILPACK_BUILD_CMD": "npm run build", },
   },
-  "deploy": { "replicas": 2, "port": 8080, "health": "/healthz", "autoRollback": false, "serveAs": "service", "timeout": 60 },
+  "deploy": { "replicas": 2, "port": 8080, "health": "/healthz", "autoRollback": false, "serveAs": "service", "timeout": 60, "outbound": { "server": "server-1", "backup": "server-2" } },
   "resources": { "cpu": "500m", "memory": "1Gi" },
   "env": { "LOG_LEVEL": "info", "WORKERS": 4 },
 }
@@ -428,8 +448,13 @@ mod tests {
         assert_eq!(f.deploy.auto_rollback, Some(false));
         assert_eq!(f.deploy.serve_as.as_deref(), Some("service"));
         assert_eq!(f.deploy.timeout, Some(60));
+        let o = f.deploy.outbound.unwrap().unwrap();
+        assert_eq!((o.server.as_str(), o.backup.as_deref()), ("server-1", Some("server-2")));
         assert_eq!(f.env.len(), 2);
         assert_eq!(f.build.args["RAILPACK_BUILD_CMD"], "npm run build");
+        // Null is a setting, left out isn't.
+        assert!(matches!(parse(r#"{ "deploy": { "outbound": null } }"#).unwrap().deploy.outbound, Some(None)));
+        assert!(parse(r#"{ "deploy": {} }"#).unwrap().deploy.outbound.is_none());
         // An empty file is no settings.
         assert!(parse("").unwrap().service.is_none());
         assert!(parse("{}").unwrap().service.is_none());

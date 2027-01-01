@@ -685,7 +685,7 @@ const CIDR =
 
 /** Ports the servers need themselves, and the gateway's own (as the API refuses them). */
 const SERVER_PORTS: Record<"TCP" | "UDP", number[]> = {
-  TCP: [22, 53, 2379, 2380, 6443, 10250],
+  TCP: [22, 53, 2379, 2380, 6443, 8977, 10250],
   UDP: [53, 8472, 51820, 51821],
 };
 

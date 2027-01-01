@@ -8,6 +8,7 @@ export const SUITES: Record<string, string[]> = {
   full: [
     "smoke",
     "gateway/routes",
+    "network/outbound",
     "install/join",
     "gateway/cdn-gate",
     "gateway/tunnel-gate",
