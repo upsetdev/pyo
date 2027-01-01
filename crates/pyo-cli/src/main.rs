@@ -241,8 +241,8 @@ enum Command {
         any: bool,
     },
     /// Show or choose the server a service's outbound traffic leaves from,
-    /// so what it calls sees that server's IP address. It applies right
-    /// away, without a redeploy. While neither that server nor the backup
+    /// so what it calls sees that server's IP address. A change takes a few
+    /// seconds, without a redeploy. While neither that server nor the backup
     /// can be reached, outbound traffic stops, and never leaves from
     /// another server. Without options, shows how it leaves now.
     Outbound {
