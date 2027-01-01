@@ -1,11 +1,11 @@
 {
-  "version": "0.58.0",
+  "version": "0.59.0-rc.1",
   "minFrom": null,
   "manualOnly": true,
   "beforeYouUpdate": [
-    "The WAF restarts once on each server, for a security fix in its Go modules.",
-    "KV databases with a placement restart their Sentinels and pyo-kv once, one at a time, to move them onto the placement's servers. Clients may have to reconnect once.",
-    "On clusters that don't update their agent's roles by themselves, run the connect command under Refresh this cluster once. Traffic splitting needs it. Their databases restart once when it runs. Other clusters need nothing.",
-    "On each sandbox server, run sudo pyo-server update --version 0.58.0 for a kernel where k3s network policies work. New sandboxes get it. Running sandboxes stay up."
+    "If a service on the cluster Pyo runs on has or had public TCP port 8000, don't update from the dashboard. Run install.sh on the server Pyo runs on, then replace its install key and agent token. Steps: https://pyo.dev/docs/securing-pyo#replacing-the-install-key-and-agent-token",
+    "TCP ports 5005, 5006, 6444, 8977, 10248, 10249, 10256, 10257 and 10259 can't be public anymore. A service with one keeps running, but needs another public port before its next deployment.",
+    "If you run your own reverse proxy in front of Pyo, have it send X-Forwarded-For. Pyo then refuses its install key on requests that come through the proxy.",
+    "On clusters that are read only or don't update their agent's roles by themselves, run the connect command under Refresh this cluster once. Outbound servers and visitors' real addresses need it. Their databases restart once when it runs. Other clusters need nothing."
   ]
 }
