@@ -189,8 +189,9 @@ async fn wanted(client: &Client) -> anyhow::Result<(Option<Value>, Option<Value>
 }
 
 /// The addresses to name: the own ones of every server that takes public
-/// traffic and has a gateway pod ready. kube-proxy refuses what arrives
-/// where there's none, while ServiceLB would pass it to another server's.
+/// traffic and has a gateway pod ready. What arrives where there's none is
+/// ServiceLB's, which passes it to another server's. (kube-proxy leaves it
+/// to ServiceLB there too, so nobody is refused before this catches up.)
 /// With none ready anywhere nothing could answer, so those that have one
 /// stay: the first to be back answers with visitors' addresses at once.
 /// Sorted, once each.
@@ -313,8 +314,8 @@ mod tests {
         );
     }
 
-    /// kube-proxy refuses what arrives on a listed address of a server with
-    /// no gateway pod, where ServiceLB passes it on to another server's.
+    /// A server without a gateway pod is left to ServiceLB, which passes its
+    /// visitors on to another server's.
     #[test]
     fn only_servers_whose_gateway_pod_answers() {
         let nodes = [
@@ -535,15 +536,18 @@ mod tests {
         let mut a = node("a", json!({}), "10.0.0.1", "10.0.0.1");
         a["metadata"]["annotations"]["pyo/cloud-public-ipv4"] = json!("3.120.1.2");
         let mut b = node("b", json!({}), "3.120.1.2", "10.0.0.2");
+        b["metadata"]["annotations"]["pyo/cloud-public-ipv4"] = json!("43.156.1.2");
         kube.put("api/v1/nodes/a", a);
         kube.put("api/v1/nodes/b", b.clone());
         kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-b", proxy("b", true));
         set_public(&client, true).await;
-        assert_eq!(kube.get(SERVICE).unwrap()["spec"]["externalIPs"], json!(["10.0.0.1", "10.0.0.2", "3.120.1.2"]));
+        assert_eq!(
+            kube.get(SERVICE).unwrap()["spec"]["externalIPs"],
+            json!(["10.0.0.1", "10.0.0.2", "3.120.1.2", "43.156.1.2"])
+        );
 
         // No ServiceLB (a cloud's load balancer): only those, for websites.
         let (kube, client) = FakeKube::start().await;
-        b["metadata"]["annotations"]["pyo/cloud-public-ipv4"] = json!("43.156.1.2");
         kube.put("api/v1/nodes/b", b);
         kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-b", proxy("b", true));
         set_public(&client, true).await;
