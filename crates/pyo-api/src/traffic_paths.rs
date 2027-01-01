@@ -335,7 +335,7 @@ pub async fn set(
                 t.state AS tunnel_state, t.account_id AS tunnel_account, t.default_domain,
                 t.remove_when_back IS NOT NULL AS removing_when_back
            FROM pyo.clusters c LEFT JOIN pyo.cluster_tunnels t ON t.cluster_id = c.id
-          WHERE c.id = $1 FOR UPDATE OF c",
+          WHERE c.id = $1 FOR NO KEY UPDATE OF c",
     )
     .bind(cluster_id)
     .fetch_one(&mut **tx)
@@ -458,6 +458,23 @@ pub async fn set(
             said.push("takes websites through Cloudflare Tunnel".into());
         }
     }
+
+    // The services it changes, a copy after its service, as
+    // gateway_settings.rs does.
+    let changing: Vec<&str> = listed
+        .iter()
+        .filter(|l| l.outcome == "moves")
+        .map(|l| l.service_id.as_str())
+        .chain(
+            all.iter()
+                .filter(|d| want.tailnet != now.tailnet && d.path == Path::Tailnet)
+                .map(|d| d.service_id.as_str()),
+        )
+        .collect();
+    sqlx::query("SELECT 1 FROM pyo.services WHERE id = ANY($1) ORDER BY preview_of NULLS FIRST, id FOR NO KEY UPDATE")
+        .bind(&changing)
+        .execute(&mut **tx)
+        .await?;
 
     // Public ports off: the listed domains that can move go to the tunnel
     // first, and the ports close once they're all on it.

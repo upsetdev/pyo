@@ -2293,6 +2293,7 @@ mod gate_tests {
                 db.clone(),
                 crate::vault::Provider::from_env(),
             ));
+            let _turn = crate::gate::test_plans::RESUMING.lock().await;
             crate::gate::test_plans::install();
             let run = crate::ids::random_string(8).to_lowercase();
             let s = crate::rls::tests::state(db.clone());

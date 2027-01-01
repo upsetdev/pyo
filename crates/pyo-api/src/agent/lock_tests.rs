@@ -244,3 +244,99 @@ fn a_command_goes_in_while_the_gateway_settings_change() {
         t.done().await;
     });
 }
+
+/// Tailnet goes off for a cluster as the service's outbound server changes:
+/// that takes the service, then its previews (`api`, first by name), and
+/// sends a command.
+#[test]
+#[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+fn traffic_paths_change_a_service_before_its_previews() {
+    run_big(async {
+        let t = T::new().await;
+        sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,hostname}', to_jsonb(name || '.tail1234.ts.net')), preview_of = CASE WHEN id = $2 THEN $1 END WHERE id IN ($1, $2)")
+            .bind(&t.web).bind(&t.api).execute(&t.s.db).await.unwrap();
+        let mut change = t.hold(&t.web).await;
+        let (s, user, op) = (t.s.clone(), t.user.clone(), json!({ "op": "setClusterPaths", "clusterId": t.cluster, "tailnet": false, "confirm": true }));
+        let saving = tokio::spawn(async move { crate::ops::run_json(&s, &user, op).await });
+        a_moment().await;
+        assert!(!saving.is_finished(), "it waits for the service");
+        sqlx::query("SELECT 1 FROM pyo.services WHERE preview_of = $1 FOR UPDATE").bind(&t.web).execute(&mut *change).await.unwrap();
+        no_error(deploy::enqueue(&mut change, &t.cluster, pyo_proto::Command::MoveSiteFiles {}).await);
+        change.commit().await.unwrap();
+        no_error(saving.await.unwrap());
+        t.done().await;
+    });
+}
+
+impl T {
+    /// Its team's commands were held back, and its plan allows them again.
+    /// The WAF's bundle is there and not needed, so sending its syncs
+    /// again takes that row. What it gives back is held to the end.
+    async fn held_back(&self) -> tokio::sync::MutexGuard<'static, ()> {
+        let turn = crate::gate::test_plans::RESUMING.lock().await;
+        crate::gate::test_plans::install();
+        sqlx::query("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state, objects) VALUES ($1, $2, '1', 'applied', '[]')")
+            .bind(&self.cluster).bind(pyo_proto::bundles::WAF_ID).execute(&self.s.db).await.unwrap();
+        sqlx::query("UPDATE pyo.clusters SET tailscale = '{\"sent\": \"x\"}' WHERE id = $1").bind(&self.cluster).execute(&self.s.db).await.unwrap();
+        sqlx::query("UPDATE pyo.teams SET commands_held_at = now() WHERE id = $1").bind(&self.team).execute(&self.s.db).await.unwrap();
+        turn
+    }
+
+    fn resume(&self) -> tokio::task::JoinHandle<ApiResult<()>> {
+        let s = self.s.clone();
+        tokio::spawn(async move { crate::gate::resume(&s).await })
+    }
+
+    async fn bundles(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
+        sqlx::query("SELECT 1 FROM pyo.cluster_bundles WHERE cluster_id = $1 FOR UPDATE").bind(&self.cluster).execute(&mut **tx).await.unwrap();
+    }
+
+    async fn firewall_syncs(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM pyo.commands WHERE cluster_id = $1 AND command->>'kind' = 'sync_firewall'").bind(&self.cluster).fetch_one(&self.s.db).await.unwrap()
+    }
+}
+
+/// A report has the cluster's bundles and then says what happened in the
+/// team's activity, as the team's commands are sent again. Another worker
+/// doesn't send them too.
+#[test]
+#[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+fn a_team_gets_activity_while_its_commands_are_sent_again_once() {
+    run_big(async {
+        let t = T::new().await;
+        let _turn = t.held_back().await;
+        let mut report = t.s.db.begin().await.unwrap();
+        t.bundles(&mut report).await;
+        let first = t.resume();
+        a_moment().await;
+        assert!(!first.is_finished(), "it waits for the bundles");
+        no_error(t.resume().await.unwrap());
+        no_error(log_activity(&mut report, &t.team, "pyo", "deployment.succeeded", "success", "Deployed web", json!({}), json!({})).await);
+        report.commit().await.unwrap();
+        no_error(first.await.unwrap());
+        no_error(t.resume().await.unwrap());
+        assert_eq!(t.firewall_syncs().await, 1);
+        t.done().await;
+    });
+}
+
+/// A heartbeat has the cluster and then takes its bundles, as the team's
+/// commands are sent again.
+#[test]
+#[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+fn commands_sent_again_take_the_cluster_first() {
+    run_big(async {
+        let t = T::new().await;
+        let _turn = t.held_back().await;
+        let mut beat = t.s.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM pyo.clusters WHERE id = $1 FOR NO KEY UPDATE").bind(&t.cluster).execute(&mut *beat).await.unwrap();
+        let resumed = t.resume();
+        a_moment().await;
+        assert!(!resumed.is_finished(), "it waits for the cluster");
+        t.bundles(&mut beat).await;
+        beat.commit().await.unwrap();
+        no_error(resumed.await.unwrap());
+        assert_eq!(t.firewall_syncs().await, 1);
+        t.done().await;
+    });
+}
