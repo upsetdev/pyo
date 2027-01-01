@@ -880,9 +880,12 @@ fn decide_gpu_policies(rows: &[(String, Value, Option<bool>)]) -> Vec<pyo_proto:
 
 /// Commands sent to an earlier process of the agent ($2 is the polling
 /// one's instance) that it can't have finished, back to pending: a
-/// rollout still under way, and the cluster's latest install refresh (it
+/// rollout still under way, the cluster's latest install refresh (it
 /// changes nothing that's done already; an older one would put back an
-/// older install).
+/// older install), and its latest update. That one only to this Pyo's own
+/// agent image ($3), and not once its run ended or gave up on the agent
+/// (updates.rs `AGENT_TIMEOUT_MS`): a lost one stays "sent", and would
+/// put back an older agent later.
 const REQUEUE_ORPHANED: &str = "UPDATE pyo.commands c SET status = 'pending', sent_to = NULL
   WHERE c.cluster_id = $1 AND c.status = 'sent' AND c.sent_to IS DISTINCT FROM $2
     AND ((c.command->>'kind' = 'deploy'
@@ -891,7 +894,15 @@ const REQUEUE_ORPHANED: &str = "UPDATE pyo.commands c SET status = 'pending', se
       OR (c.command->>'kind' = 'refresh_install'
           AND NOT EXISTS (SELECT 1 FROM pyo.commands n
                            WHERE n.cluster_id = c.cluster_id AND n.command->>'kind' = 'refresh_install'
-                             AND n.created_at > c.created_at)))";
+                             AND n.created_at > c.created_at))
+      OR (c.command->>'kind' = 'update_agent' AND c.command->>'image' = $3
+          AND c.created_at > now() - interval '10 minutes'
+          AND NOT EXISTS (SELECT 1 FROM pyo.commands n
+                           WHERE n.cluster_id = c.cluster_id AND n.command->>'kind' = 'update_agent'
+                             AND n.created_at > c.created_at)
+          AND NOT EXISTS (SELECT 1 FROM pyo.updates u
+                           WHERE u.finished_at IS NOT NULL
+                             AND u.agents @> jsonb_build_array(jsonb_build_object('commandId', c.id)))))";
 
 #[derive(Deserialize)]
 struct PollQuery {
@@ -919,6 +930,7 @@ async fn poll(
         sqlx::query(REQUEUE_ORPHANED)
             .bind(&cluster.id)
             .bind(&instance)
+            .bind(&s.config.agent_image)
             .execute(&s.db)
             .await?;
     }
@@ -1803,6 +1815,7 @@ mod name_tests {
             sqlx::query(super::REQUEUE_ORPHANED)
                 .bind(&cluster)
                 .bind("me")
+                .bind("b")
                 .execute(&pool)
         };
         // The newest refresh is this process's: none of the old one's goes again.
@@ -1828,6 +1841,101 @@ mod name_tests {
             .unwrap();
         requeue().await.unwrap();
         assert_eq!(statuses().await.unwrap(), ["sent"; 4]);
+        sqlx::query("DELETE FROM pyo.teams WHERE id = $1")
+            .bind(&team)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    /// Against a real Postgres (DATABASE_URL, a throwaway one): an update
+    /// the agent's old process got and didn't answer is handed out again,
+    /// but never one that's answered, old, to another image, or whose run
+    /// ended, nor one before a newer.
+    #[tokio::test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    async fn an_update_lost_with_a_restarted_agent_is_sent_again() {
+        let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        crate::migrate::run(&pool).await.unwrap();
+        let run = crate::ids::new_id("t");
+        let team = format!("team_{run}");
+        sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)")
+            .bind(&team)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Each on a cluster of its own: its updates (image, status, who got
+        // it, minutes ago), its run's status, and how they are afterwards.
+        type Update = (&'static str, &'static str, &'static str, i32);
+        let cases: [(&str, &[Update], &str, &[&str]); 9] = [
+            ("lost", &[("new", "sent", "gone", 1)], "agents", &["pending"]),
+            ("lost, hosted", &[("new", "sent", "gone", 1)], "", &["pending"]),
+            ("this process has it", &[("new", "sent", "me", 1)], "agents", &["sent"]),
+            ("updated", &[("new", "done", "gone", 1)], "agents", &["done"]),
+            ("couldn't start", &[("new", "failed", "gone", 1)], "agents", &["failed"]),
+            ("given up on", &[("new", "sent", "gone", 11)], "agents", &["sent"]),
+            ("run ended", &[("new", "sent", "gone", 1)], "partial", &["sent"]),
+            ("another Pyo's", &[("old", "sent", "gone", 1)], "agents", &["sent"]),
+            (
+                "a newer one",
+                &[("new", "sent", "gone", 2), ("other", "done", "gone", 1)],
+                "agents",
+                &["sent", "done"],
+            ),
+        ];
+        for (i, (case, updates, status, want)) in cases.into_iter().enumerate() {
+            let cluster = format!("cl_{run}_{i}");
+            sqlx::query("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash) VALUES ($1, $2, $1, $1)")
+                .bind(&cluster)
+                .bind(&team)
+                .execute(&pool)
+                .await
+                .unwrap();
+            for (n, (image, status, sent_to, age)) in updates.iter().enumerate() {
+                sqlx::query("INSERT INTO pyo.commands (id, cluster_id, command, status, sent_at, sent_to, created_at) VALUES ($1, $2, $3, $4, now(), $5, now() - make_interval(mins => $6))")
+                    .bind(format!("cmd_{run}_{i}_{n}"))
+                    .bind(&cluster)
+                    .bind(json!({ "kind": "update_agent", "image": image }))
+                    .bind(status)
+                    .bind(sent_to)
+                    .bind(age)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let id = format!("upd_{run}_{i}");
+            if !status.is_empty() {
+                sqlx::query("INSERT INTO pyo.updates (id, from_version, version, status, release, agents, trigger, finished_at) VALUES ($1, '1', '2', $2, '{}', $3, 'manual', CASE WHEN $2 = 'agents' THEN NULL ELSE now() END)")
+                    .bind(&id)
+                    .bind(status)
+                    .bind(json!([{ "clusterId": cluster, "commandId": format!("cmd_{run}_{i}_0"), "state": "sent" }]))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            sqlx::query(super::REQUEUE_ORPHANED)
+                .bind(&cluster)
+                .bind("me")
+                .bind("new")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let got: Vec<String> = sqlx::query_scalar(
+                "SELECT status FROM pyo.commands WHERE cluster_id = $1 ORDER BY created_at",
+            )
+            .bind(&cluster)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(got, want, "{case}");
+            sqlx::query("DELETE FROM pyo.updates WHERE id = $1")
+                .bind(&id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
         sqlx::query("DELETE FROM pyo.teams WHERE id = $1")
             .bind(&team)
             .execute(&pool)
