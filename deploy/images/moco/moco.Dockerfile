@@ -27,9 +27,11 @@ RUN git clone --depth 1 --branch "$MOCO_TAG" https://github.com/cybozu-go/moco.g
   || { echo "moco $MOCO_TAG isn't commit $MOCO_COMMIT" >&2; exit 1; }
 COPY patches/ /patches/
 RUN git apply --verbose /patches/*.patch
+# The backup's unit tests (TestBackupRestore needs a Kubernetes API server).
 RUN --mount=type=cache,target=/root/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags="-w -s" -o moco-controller ./cmd/moco-controller \
+    go test ./backup -skip '^TestBackupRestore$' \
+  && GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags="-w -s" -o moco-controller ./cmd/moco-controller \
   && GOARCH=${TARGETARCH} go build -ldflags="-w -s" -o moco-backup ./cmd/moco-backup
 
 FROM --platform=$TARGETPLATFORM scratch AS operator

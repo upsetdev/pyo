@@ -17,7 +17,8 @@ upstream's image, pinned in `crates/pyo-proto/system/databases/moco.yaml`.
   `MOCO_COMMIT` in `moco.Dockerfile`; the build fails if the tag doesn't
   point at that commit).
 - `moco.Dockerfile` clones upstream at the tag, checks the commit, applies
-  `patches/*.patch` in order and builds with upstream's own stages.
+  `patches/*.patch` in order, runs the backup's unit tests and builds with
+  upstream's own stages.
 - Built with Pyo's other images: `scripts/pyo-up.sh` (local, into
   `127.0.0.1:5005/pyo/mysql-operator` and `mysql-backup`),
   `.github/workflows/release.yml` and `scripts/release-manifest.ts`
@@ -73,6 +74,12 @@ and the docs). None has been sent yet.
 5. **`0005` golang.org/x/net 0.62.0.** A dependency update for
    CVE-2026-78661 (`go get golang.org/x/net@v0.62.0`, `go mod tidy`): only
    `go.mod` and `go.sum` change. Dropped once upstream's tag has it.
+6. **`0006` Wait for mysqld before a backup.** A bug fix: k3s refuses a new
+   pod's connections until its network policy knows the pod's address. The
+   backup Job connected once, right away, so its backups failed on some
+   servers, each retry too. It now waits until MySQL answers, up to 15
+   tries 2 seconds apart, as `wait_script` in `crates/pyo-agent/src/backup.rs`
+   does for the team's Backups.
 
 ## Moving to a new upstream tag
 
