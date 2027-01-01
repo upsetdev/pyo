@@ -47,11 +47,17 @@ pub fn anywhere() -> Vec<Value> {
     ]
 }
 
+/// One rebuild of the proxy pods' policy at a time, from its first read to
+/// its write: of two at once, the one that read first could write last and
+/// drop the other's port or its rule.
+static REBUILD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Rebuild the proxy pods' policy from every UDP route's firewall: those
 /// ports only from their ranges, everything else the proxy listens on from
 /// anywhere, and the cluster's own pods to any port. No restricted UDP
 /// port: no policy (everything gets in).
 pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
+    let _one = REBUILD.lock().await;
     let api: Api<NetworkPolicy> = Api::namespaced(client.clone(), GATEWAY_NS);
     let routes = Api::<kube::api::DynamicObject>::namespaced_with(
         client.clone(),
@@ -60,15 +66,27 @@ pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
     )
     .list(&ListParams::default())
     .await?;
+    // The gateway's own ports are always open: the websites', and the
+    // tailnet listeners', which its Service never has. Those have their own
+    // SecurityPolicy (system.rs `tailnet_policy`).
+    let mut open: BTreeSet<(String, i32)> = [10080, 10443]
+        .into_iter()
+        .chain(pyo_proto::system::TAILNET_PORTS)
+        .map(|port| ("TCP".to_owned(), port))
+        .collect();
     let mut restricted: Vec<(i32, Blocks)> = vec![];
     for r in routes.items {
         let a = r.annotations();
         let (Some(fw), Some(port)) = (
-            a.get(FIREWALL_ANNOTATION).filter(|f| !f.is_empty()),
+            a.get(FIREWALL_ANNOTATION),
             a.get(LISTEN_ANNOTATION).and_then(|p| p.parse::<i32>().ok()),
         ) else {
             continue;
         };
+        if fw.is_empty() {
+            open.insert(("UDP".to_owned(), port));
+            continue;
+        }
         let blocks: Blocks = serde_json::from_str(fw).unwrap_or_default();
         restricted.push((port, blocks));
     }
@@ -79,10 +97,20 @@ pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
             _ => Ok(()),
         };
     }
-    // Everything else the proxy listens on: its Service's ports, and the
-    // websites' always.
-    let mut open: BTreeSet<(String, i32)> =
-        [("TCP".to_owned(), 10080), ("TCP".to_owned(), 10443)].into();
+    // TCP ports from the services' listeners: Envoy Gateway adds a new one
+    // to its Service only a moment later.
+    let gateways = gateway::api_of_kind(client, "Gateway")
+        .list(&ListParams::default())
+        .await?;
+    for (proto, port) in gateway::l4_ports(&gateways.items) {
+        if proto == "TCP" {
+            open.insert((proto, pyo_proto::proxy_listen_port(port)));
+        }
+    }
+    // And whatever else its Service has. Of UDP only 10443, HTTP/3's: any
+    // other port opens by its route, which says whether it has a rule. A
+    // service's own UDP 443 or 10443 listens there too, so that one can open
+    // before its route is written.
     let services =
         Api::<Service>::namespaced(client.clone(), GATEWAY_NS)
             .list(&ListParams::default().labels(
@@ -99,7 +127,10 @@ pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
             Some(k8s_openapi::apimachinery::pkg::util::intstr::IntOrString::Int(n)) => *n,
             _ => p.port,
         };
-        open.insert((p.protocol.clone().unwrap_or_else(|| "TCP".into()), target));
+        let proto = p.protocol.clone().unwrap_or_else(|| "TCP".into());
+        if proto != "UDP" || target == 10443 {
+            open.insert((proto, target));
+        }
     }
     for (port, _) in &restricted {
         open.remove(&("UDP".to_owned(), *port));
@@ -256,5 +287,117 @@ mod tests {
         assert!(route("a").is_none());
         assert!(route("b").is_some(), "the service after it");
         assert!(route("c").is_some(), "and the last one");
+    }
+
+    /// A service's public ports as (protocol, port), with a rule on its
+    /// UDP ports that keeps 203.0.113.0/24 out, or none.
+    fn ports_spec(name: &str, ports: &[(&str, i32)], rule: bool) -> pyo_proto::DeploySpec {
+        let ports: Vec<Value> = ports
+            .iter()
+            .map(|(proto, port)| json!({ "name": format!("p{port}"), "containerPort": port, "protocol": proto, "exposure": "loadbalancer", "publicPort": port, "proxy": {} }))
+            .collect();
+        let rules = if rule { json!([{ "id": "fw_1", "action": "block", "sources": ["203.0.113.0/24"] }]) } else { json!([]) };
+        let target: pyo_proto::FirewallTarget = serde_json::from_value(json!({
+            "service": { "serviceId": format!("svc_{name}"), "name": name, "namespace": "ns", "workloadKind": "Deployment" },
+            "projectId": "prj_1", "routesRevision": 1, "firewall": { "rules": rules }, "ports": ports, "domains": [],
+        }))
+        .unwrap();
+        gateway::target_spec(&target, false).unwrap()
+    }
+
+    /// The policy's ports open to anyone, and those only some ranges reach.
+    fn policy_ports(kube: &crate::fakekube::FakeKube) -> (Vec<String>, Vec<String>) {
+        let policy = kube
+            .get(&format!("apis/networking.k8s.io/v1/namespaces/{GATEWAY_NS}/networkpolicies/{PROXY_POLICY}"))
+            .expect("a policy");
+        let (mut open, mut some) = (vec![], vec![]);
+        for rule in policy["spec"]["ingress"].as_array().unwrap() {
+            let to = if rule["from"] == json!(anywhere()) { &mut open } else { &mut some };
+            for p in rule["ports"].as_array().into_iter().flatten() {
+                to.push(format!("{}/{}", p["protocol"].as_str().unwrap(), p["port"]));
+            }
+        }
+        (open, some)
+    }
+
+    /// Envoy Gateway's Service doesn't have the new ports yet, and still has
+    /// a removed one: new ports are open right away, unless they have a rule.
+    /// So are the tailnet listeners' ports, which it never has.
+    #[tokio::test]
+    async fn new_ports_open_before_the_gateways_service_has_them() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let service = |ports: Value| {
+            kube.put(
+                &format!("api/v1/namespaces/{GATEWAY_NS}/services/envoy-pyo"),
+                json!({ "apiVersion": "v1", "kind": "Service",
+                    "metadata": { "labels": { "app.kubernetes.io/component": "proxy", "app.kubernetes.io/managed-by": "envoy-gateway" } },
+                    "spec": { "ports": ports } }),
+            );
+        };
+        let before = json!([
+            { "name": "http", "port": 80, "targetPort": 10080, "protocol": "TCP" },
+            { "name": "http3", "port": 443, "targetPort": 10443, "protocol": "UDP" },
+            { "name": "other", "port": 8883, "targetPort": 8883, "protocol": "TCP" },
+            { "name": "removed", "port": 7000, "targetPort": 7000, "protocol": "UDP" },
+        ]);
+        service(before.clone());
+        let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        gateway::apply(&client, &pyo, &ports_spec("game", &[("UDP", 27015)], true)).await.unwrap();
+        gateway::apply(&client, &pyo, &ports_spec("dns", &[("TCP", 5353), ("UDP", 5353), ("UDP", 123)], false)).await.unwrap();
+        let want = (
+            ["TCP/5353", "TCP/7080", "TCP/7443", "TCP/8883", "TCP/10080", "TCP/10443", "UDP/5353", "UDP/10123", "UDP/10443"].map(str::to_owned).to_vec(),
+            vec!["UDP/27015".to_owned()],
+        );
+        assert_eq!(policy_ports(&kube), want);
+
+        // With the Service caught up, the port with a rule stays with it. A
+        // route that doesn't say its rule opens nothing, nor does a listener
+        // whose route isn't written yet.
+        let mut after = before;
+        for port in [27015, 6000] {
+            after.as_array_mut().unwrap().push(json!({ "name": format!("udp-{port}"), "port": port, "targetPort": port, "protocol": "UDP" }));
+        }
+        service(after);
+        let api = format!("apis/gateway.networking.k8s.io/v1/namespaces/{GATEWAY_NS}");
+        kube.put(
+            &format!("{api}/udproutes/ns-old-udp-6000"),
+            json!({ "apiVersion": "gateway.networking.k8s.io/v1", "kind": "UDPRoute", "metadata": { "annotations": { LISTEN_ANNOTATION: "6000" } } }),
+        );
+        kube.put(
+            &format!("{api}/gateways/ns-new-ports"),
+            json!({ "apiVersion": "gateway.networking.k8s.io/v1", "kind": "Gateway",
+                "metadata": { "labels": { pyo_proto::system::GATEWAY_LABEL: pyo_proto::system::L4_GATEWAY } },
+                "spec": { "listeners": [{ "name": "udp-6001", "port": 6001, "protocol": "UDP" }] } }),
+        );
+        proxy_policy(&client).await.unwrap();
+        assert_eq!(policy_ports(&kube), want);
+    }
+
+    /// Two services at once: the second rebuild reads only once the first
+    /// has written, so the last one written has both rules.
+    #[tokio::test]
+    async fn policy_rebuilds_take_turns() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        gateway::apply(&client, &pyo, &ports_spec("a", &[("UDP", 27015)], true)).await.unwrap();
+        let first = REBUILD.lock().await;
+        let second = tokio::spawn({
+            let client = client.clone();
+            async move { proxy_policy(&client).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        // The first one's service gets its route meanwhile.
+        for o in gateway::route_objects(&ports_spec("b", &[("UDP", 27016)], true)).objects {
+            if o["kind"] == "UDPRoute" {
+                let name = o["metadata"]["name"].as_str().unwrap().to_owned();
+                gateway::api_of_kind(&client, "UDPRoute")
+                    .patch(&name, &PatchParams::apply(MANAGER).force(), &Patch::Apply(&o))
+                    .await
+                    .unwrap();
+            }
+        }
+        drop(first);
+        second.await.unwrap().unwrap();
+        assert_eq!(policy_ports(&kube).1, ["UDP/27015", "UDP/27016"]);
     }
 }
