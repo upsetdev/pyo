@@ -29,6 +29,7 @@ kc() {
   return 0
 }
 host_key() { echo k3y; }
+pyo_ip() { echo 10.43.0.9; } # Pyo's address in the cluster, without one here
 curl() {
   case "$*" in *"/install/first-sign-in?key=k3y"*) [ -n "$answer" ] && echo "$answer" ;; *) return 7 ;; esac
 }
