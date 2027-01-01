@@ -146,7 +146,7 @@ COPY --from=rust /out/pyo-builder /usr/local/bin/pyo-builder
 ENTRYPOINT ["/usr/local/bin/pyo-builder"]
 
 # The dashboard.
-FROM oven/bun:1.4.2 AS web
+FROM oven/bun:1.4.4 AS web
 WORKDIR /src
 COPY package.json bun.lock ./
 COPY dash/package.json ./dash/
