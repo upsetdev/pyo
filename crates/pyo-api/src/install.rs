@@ -9,7 +9,11 @@
 //! again, unchanged: the refresh command reads it from the agent there.
 
 use crate::error::Query;
-use axum::{extract::State, http::header, response::IntoResponse};
+use axum::{
+    extract::State,
+    http::{HeaderMap, header},
+    response::IntoResponse,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -1172,11 +1176,12 @@ pub struct ThisMachineRefresh {
 /// the host's refresh of the install `install` goes ("running", "done",
 /// "failed" or "held"), from its timer, with the bootstrap key as for
 /// [`this_machine`]. Only what the cluster's settings show follows from it.
-pub async fn this_machine_refresh(
+async fn this_machine_refresh(
     State(s): State<AppState>,
+    headers: HeaderMap,
     axum::Form(f): axum::Form<ThisMachineRefresh>,
 ) -> ApiResult<crate::error::Json<serde_json::Value>> {
-    bootstrap_key(&f.key)?;
+    bootstrap_key(&headers, &f.key)?;
     if !stamp_like(&f.install) || !matches!(f.status.as_str(), "running" | "done" | "failed" | "held") {
         return Err(ApiError::bad_request("Not a refresh's status."));
     }
@@ -2071,12 +2076,13 @@ pub struct ThisMachineQuery {
 /// from the bootstrap key and the cluster (`this_machine_token`), and asks
 /// take turns (an advisory lock), so the host's setup and its timer can't
 /// make two clusters or leave the agent with a token Pyo no longer knows.
-pub async fn this_machine(
+async fn this_machine(
     State(s): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<ThisMachineQuery>,
 ) -> ApiResult<crate::error::Json<serde_json::Value>> {
     use serde_json::json;
-    let key = bootstrap_key(&q.key)?;
+    let key = bootstrap_key(&headers, &q.key)?;
     Ok(crate::error::Json(match hand_over(&s.db, &key).await? {
         Handover::Connected => {
             // What its cluster's last heartbeat asked of the host, and
@@ -2111,10 +2117,27 @@ pub async fn this_machine(
     }))
 }
 
-/// The installation's bootstrap key, when `given` is it.
-fn bootstrap_key(given: &str) -> ApiResult<String> {
+/// The paths that take the bootstrap key, for the host's own scripts.
+pub fn host_routes() -> axum::Router<AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/install/this-machine", get(this_machine))
+        .route("/install/first-sign-in", get(first_sign_in))
+        .route("/install/reset-login", post(reset_login))
+        .route("/install/this-machine/tailnet", post(this_machine_tailnet))
+        .route("/install/this-machine/refresh", post(this_machine_refresh))
+}
+
+/// The installation's bootstrap key, when `given` is it: the only place
+/// that checks it. The host's scripts reach Pyo past the gateway, which
+/// puts X-Forwarded-For on every request, so one with that header is
+/// answered as if its key was wrong.
+fn bootstrap_key(headers: &HeaderMap, given: &str) -> ApiResult<String> {
     let key = std::env::var("PYO_BOOTSTRAP_KEY").unwrap_or_default();
-    if key.len() < 32 || !crate::util::constant_time_eq(key.as_bytes(), given.as_bytes()) {
+    if headers.contains_key("x-forwarded-for")
+        || key.len() < 32
+        || !crate::util::constant_time_eq(key.as_bytes(), given.as_bytes())
+    {
         return Err(ApiError::not_found("Install key"));
     }
     Ok(key)
@@ -2125,11 +2148,12 @@ fn bootstrap_key(given: &str) -> ApiResult<String> {
 /// password yet, for the installer, which then prints that login again
 /// when it runs again. `key` as for this_machine. Answers
 /// `{"pending": true|false}`.
-pub async fn first_sign_in(
+async fn first_sign_in(
     State(s): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<ThisMachineQuery>,
 ) -> ApiResult<crate::error::Json<serde_json::Value>> {
-    bootstrap_key(&q.key)?;
+    bootstrap_key(&headers, &q.key)?;
     let pending = first_admin_pending(&s.db).await?;
     Ok(crate::error::Json(
         serde_json::json!({ "pending": pending }),
@@ -2150,11 +2174,12 @@ pub struct ResetLogin {
 /// for the installation's admin, or a list of admins to pick from. Answers
 /// `{"email", "path", "minutes"}`. The link replaces the password, so the
 /// only admin who lost theirs gets back in.
-pub async fn reset_login(
+async fn reset_login(
     State(s): State<AppState>,
+    headers: HeaderMap,
     axum::Form(f): axum::Form<ResetLogin>,
 ) -> ApiResult<crate::error::Json<serde_json::Value>> {
-    bootstrap_key(&f.key)?;
+    bootstrap_key(&headers, &f.key)?;
     let email = f.email.trim().to_lowercase();
     let mut conn = s.db.acquire().await?;
     let users: Vec<(String, String)> = if email.is_empty() {
@@ -2224,14 +2249,12 @@ pub struct ThisMachineTailnet {
 /// POST /install/this-machine/tailnet (form: key, ip, name, k3s, error): this machine's
 /// Tailscale, from its timer, with the bootstrap key as for
 /// [`this_machine`]. Answers what it does next (tailscale.rs `host_report`).
-pub async fn this_machine_tailnet(
+async fn this_machine_tailnet(
     State(s): State<AppState>,
+    headers: HeaderMap,
     axum::Form(f): axum::Form<ThisMachineTailnet>,
 ) -> ApiResult<crate::error::Json<serde_json::Value>> {
-    let key = std::env::var("PYO_BOOTSTRAP_KEY").unwrap_or_default();
-    if key.len() < 32 || !crate::util::constant_time_eq(key.as_bytes(), f.key.as_bytes()) {
-        return Err(ApiError::not_found("Install key"));
-    }
+    bootstrap_key(&headers, &f.key)?;
     Ok(crate::error::Json(
         crate::tailscale::host_report(&s, &f.ip, &f.name, &f.k3s, &f.error).await?,
     ))
@@ -2487,6 +2510,57 @@ mod this_machine_tests {
             .unwrap();
         assert!(!first_admin_pending(&mut *tx).await.unwrap());
         tx.rollback().await.unwrap();
+    }
+
+    /// The bootstrap key through the gateway is a wrong key, on every path
+    /// that takes it, and the answer doesn't say it was the right one. The
+    /// host's own calls, without the gateway's header, go on.
+    #[tokio::test]
+    #[ignore]
+    async fn the_gateway_never_passes_the_bootstrap_key() {
+        use tower::ServiceExt;
+        let _serial = SERIAL.lock().await;
+        let db = db().await;
+        // SAFETY: no other test reads it.
+        unsafe { std::env::set_var("PYO_BOOTSTRAP_KEY", KEY) };
+        let app = host_routes().with_state(crate::rls::tests::state(db.clone()));
+        let ask = |method: &'static str, path: &'static str, key: &'static str, forwarded: Option<&'static str>| {
+            let app = app.clone();
+            async move {
+                let form = format!("key={key}");
+                let mut r = axum::http::Request::builder().method(method);
+                if let Some(f) = forwarded {
+                    r = r.header("x-forwarded-for", f);
+                }
+                let r = if method == "GET" {
+                    r.uri(format!("{path}?{form}")).body(axum::body::Body::empty())
+                } else {
+                    r.uri(path)
+                        .header("content-type", "application/x-www-form-urlencoded")
+                        .body(form.into())
+                };
+                let r = app.oneshot(r.unwrap()).await.unwrap();
+                let (head, body) = r.into_parts();
+                let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+                (head.status, head.headers, body)
+            }
+        };
+        for (method, path) in [
+            ("GET", "/install/this-machine"),
+            ("GET", "/install/first-sign-in"),
+            ("POST", "/install/reset-login"),
+            ("POST", "/install/this-machine/tailnet"),
+            ("POST", "/install/this-machine/refresh"),
+        ] {
+            let wrong = ask(method, path, "wrong", None).await;
+            assert_eq!(wrong.0, axum::http::StatusCode::NOT_FOUND, "{path}");
+            // Empty too: the header being there is what counts.
+            for forwarded in ["203.0.113.7", "127.0.0.1", "198.51.100.9, 10.42.0.7", ""] {
+                assert_eq!(ask(method, path, KEY, Some(forwarded)).await, wrong, "{path} {forwarded:?}");
+            }
+            assert_ne!(ask(method, path, KEY, None).await.0, wrong.0, "{path}: the host's own call");
+        }
+        reset(&db).await;
     }
 
     /// Two replicas asked at once (the host's setup and its timer): one

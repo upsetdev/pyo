@@ -769,20 +769,7 @@ pub async fn run(ext: Extensions) -> anyhow::Result<()> {
             .route("/install/agent.yaml", get(install::manifest))
             .route("/install/gateway-crds.yaml", get(install::gateway_crds))
             .route("/install/version", get(install::version))
-            .route("/install/this-machine", get(install::this_machine))
-            .route("/install/first-sign-in", get(install::first_sign_in))
-            .route(
-                "/install/reset-login",
-                axum::routing::post(install::reset_login),
-            )
-            .route(
-                "/install/this-machine/tailnet",
-                axum::routing::post(install::this_machine_tailnet),
-            )
-            .route(
-                "/install/this-machine/refresh",
-                axum::routing::post(install::this_machine_refresh),
-            )
+            .merge(install::host_routes())
             .route("/install/join.sh", get(join::serve))
             .route("/install/connect.sh", get(join::serve_connect))
             .route("/install/sandbox.sh", get(join::serve_sandbox))
