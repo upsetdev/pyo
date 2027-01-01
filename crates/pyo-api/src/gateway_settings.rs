@@ -194,7 +194,7 @@ pub async fn set(
     require_role(tx, user, &team_id, Role::Admin).await?;
     let row: Row = sqlx::query_as(
         "SELECT name, status, traffic, coalesce(capabilities, '{}') AS capabilities, http3, compression, tls_min, request_timeout, idle_timeout
-           FROM pyo.clusters WHERE id = $1 FOR UPDATE",
+           FROM pyo.clusters WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(cluster_id)
     .fetch_one(&mut **tx)
@@ -249,6 +249,11 @@ pub async fn set(
     // Every running service's routes again, with the new defaults (put in
     // when the sync is handed out, routes.rs `current`): routes only.
     if now.routes_change(&want) {
+        // A split's new version after its service, as splits.rs `lock`.
+        sqlx::query("SELECT 1 FROM pyo.services WHERE cluster_id = $1 AND NOT deleting ORDER BY preview_of NULLS FIRST, id FOR NO KEY UPDATE")
+            .bind(cluster_id)
+            .execute(&mut **tx)
+            .await?;
         sqlx::query("UPDATE pyo.services SET routes_revision = routes_revision + 1 WHERE cluster_id = $1 AND NOT deleting")
             .bind(cluster_id)
             .execute(&mut **tx)

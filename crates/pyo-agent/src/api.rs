@@ -376,14 +376,18 @@ impl PyoApi {
         Ok(serde_json::from_value(v)?)
     }
 
-    /// Retries briefly: a lost stage report leaves the dashboard stale.
+    /// Retries briefly: a lost stage report leaves the dashboard stale. How
+    /// the deployment ended is sent until Pyo takes it: without it, Pyo
+    /// fails the deployment later, also one that's live.
     pub async fn progress(
         &self,
         deployment_id: &str,
         p: &DeploymentProgress,
     ) -> anyhow::Result<()> {
-        let mut last = None;
-        for attempt in 0..4 {
+        let ended = matches!(p.status.as_str(), "succeeded" | "failed" | "cancelled");
+        let started = tokio::time::Instant::now();
+        let mut attempt = 0;
+        loop {
             let sent = self
                 .send(
                     reqwest::Method::POST,
@@ -392,18 +396,26 @@ impl PyoApi {
                     Duration::from_secs(20),
                 )
                 .await;
-            match sent {
+            let gone = matches!(&sent, Ok(res) if res.status() == reqwest::StatusCode::NOT_FOUND);
+            let e = match sent {
                 Ok(res) => match Self::check(res).await {
                     Ok(_) => return Ok(()),
-                    Err(e) => last = Some(e),
+                    Err(e) => e,
                 },
-                Err(e) => last = Some(e.into()),
+                Err(e) => e.into(),
+            };
+            attempt += 1;
+            if gone || (attempt >= 4 && !(ended && started.elapsed() < PYO_GIVES_UP)) {
+                return Err(e);
             }
-            tokio::time::sleep(Duration::from_millis(500 * (attempt + 1))).await;
+            tokio::time::sleep(Duration::from_millis(500 * attempt.min(10))).await;
         }
-        Err(last.unwrap_or_else(|| anyhow::anyhow!("progress not sent")))
     }
 }
+
+/// How long Pyo waits for a rollout's end before it fails the deployment
+/// itself (pyo-api's `sweep`).
+const PYO_GIVES_UP: Duration = Duration::from_secs(420);
 
 /// Commands are read one at a time: an API newer than this agent may send
 /// kinds it doesn't know, and those mustn't take the rest of the batch with
@@ -424,6 +436,13 @@ fn read_commands(items: Vec<serde_json::Value>) -> (Vec<CommandEnvelope>, Vec<(S
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use pyo_proto::DeploymentProgress;
+    use reqwest::StatusCode;
     use serde_json::json;
 
     #[test]
@@ -440,5 +459,35 @@ mod tests {
         );
         assert_eq!(bad.len(), 1);
         assert_eq!(bad[0].0, "c2");
+    }
+
+    /// Pyo answers the first `fails` reports with `status`. Gives how many
+    /// it got, and whether the report was taken.
+    async fn reported(fails: usize, status: u16, p: &DeploymentProgress) -> (usize, bool) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let got = Arc::new(AtomicUsize::new(0));
+        let seen = got.clone();
+        let pyo = axum::Router::new().fallback(move || {
+            let n = seen.fetch_add(1, Ordering::SeqCst);
+            async move { StatusCode::from_u16(if n < fails { status } else { 200 }).unwrap() }
+        });
+        tokio::spawn(async move { axum::serve(listener, pyo).await.unwrap() });
+        let taken = super::PyoApi::new(&url, "t").unwrap().progress("dpl_1", p).await.is_ok();
+        (got.load(Ordering::SeqCst), taken)
+    }
+
+    #[tokio::test]
+    async fn how_a_deployment_ended_is_sent_until_pyo_takes_it() {
+        let report = |status: &str| DeploymentProgress { status: status.into(), ..Default::default() };
+        let (ended, stage) = (report("succeeded"), report("starting"));
+        let (late, short, gone) = tokio::join!(
+            reported(5, 500, &ended),
+            reported(5, 500, &stage),
+            reported(5, 404, &ended),
+        );
+        assert_eq!(late, (6, true));
+        assert_eq!(short, (4, false), "a stage is sent again with the next poll");
+        assert_eq!(gone, (1, false), "the deployment was deleted");
     }
 }

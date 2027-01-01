@@ -140,7 +140,7 @@ pub async fn resume(s: &crate::AppState) -> ApiResult<()> {
         let mut tx = s.db.begin().await?;
         // Once: whoever takes the mark sends them.
         let marked: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM pyo.teams WHERE id = $1 AND commands_held_at IS NOT NULL FOR UPDATE SKIP LOCKED",
+            "SELECT id FROM pyo.teams WHERE id = $1 AND commands_held_at IS NOT NULL FOR NO KEY UPDATE SKIP LOCKED",
         )
         .bind(&team)
         .fetch_optional(&mut *tx)
@@ -171,8 +171,9 @@ async fn resend(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     team_id: &str,
 ) -> ApiResult<Vec<String>> {
+    // Each cluster before its bundles, as a heartbeat takes them.
     let clusters: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM pyo.clusters WHERE team_id = $1 ORDER BY created_at")
+        sqlx::query_scalar("SELECT id FROM pyo.clusters WHERE team_id = $1 ORDER BY created_at FOR NO KEY UPDATE")
             .bind(team_id)
             .fetch_all(&mut **tx)
             .await?;
@@ -210,6 +211,9 @@ pub(crate) mod test_plans {
     pub static PAUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     /// Teams with no seat for another server.
     pub static NO_SEATS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    /// Held by a test that calls `resume`: that sends every marked team's
+    /// commands, another test's too.
+    pub static RESUMING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     /// What a team with no seat is told.
     pub const NO_SEAT: &str = "Your plan has no seat for another server.";
 

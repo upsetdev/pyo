@@ -1706,6 +1706,17 @@ pub async fn apply_progress(
     p: DeploymentProgress,
 ) -> ApiResult<()> {
     let mut tx = state.db.begin().await?;
+    // Its end changes the service too: that first, as every change to one does.
+    if is_final(&p.status) {
+        let service: Option<String> = sqlx::query_scalar("SELECT service_id FROM pyo.deployments WHERE id = $1 AND cluster_id = $2")
+            .bind(deployment_id)
+            .bind(cluster_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(service) = service {
+            crate::splits::lock(&mut tx, &service).await?;
+        }
+    }
     let row: Option<(String, String, String, Value)> = sqlx::query_as("SELECT service_id, team_id, status, data FROM pyo.deployments WHERE id = $1 AND cluster_id = $2 FOR UPDATE")
         .bind(deployment_id)
         .bind(cluster_id)
