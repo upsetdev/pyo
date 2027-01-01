@@ -1057,11 +1057,24 @@ async fn build(
         }
         Event::BackupFailed => {
             let of = s(&context["backupOf"]);
+            // One of a database's own backups, not of the team's Backups.
+            let mut path = "/backups".to_owned();
+            if target["kind"] == "database" {
+                let engine: Option<String> =
+                    sqlx::query_scalar("SELECT engine FROM pyo.databases WHERE id = $1")
+                        .bind(&target_id)
+                        .fetch_optional(&mut **tx)
+                        .await?;
+                let Some(engine) = engine else {
+                    return Ok(None);
+                };
+                path = format!("/{engine}/{target_id}/backups");
+            }
             alert(
                 format!("backup:{}", if of.is_empty() { &label } else { &of }),
                 format!("Backup failed: {label}"),
                 vec![],
-                "/backups".into(),
+                path,
             )
         }
         Event::CertificateExpiring => {
