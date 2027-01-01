@@ -56,6 +56,20 @@ impl Split {
 
 const COLS: &str = "id, preview_of AS service_id, split, current_deployment_id AS live";
 
+/// Holds a service for a change that also touches its split's other version:
+/// the service first, then its new version, whichever of them it's given. In
+/// any other order two changes can wait for each other.
+pub async fn lock(tx: &mut PgConnection, service_id: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "SELECT 1 FROM pyo.services WHERE id = $1 OR id = (SELECT preview_of FROM pyo.services WHERE id = $1 AND split IS NOT NULL)
+          ORDER BY preview_of NULLS FIRST FOR NO KEY UPDATE",
+    )
+    .bind(service_id)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// A service's split.
 pub async fn of(tx: &mut PgConnection, service_id: &str) -> sqlx::Result<Option<Split>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -384,6 +398,7 @@ pub async fn start(
 async fn owned(tx: &mut Transaction<'_, Postgres>, user: &User, service_id: &str) -> ApiResult<Split> {
     let team_id = team_of(tx, "services", service_id).await?;
     require_role(tx, user, &team_id, Role::Developer).await?;
+    lock(tx, service_id).await?;
     of(tx, service_id)
         .await?
         .ok_or_else(|| ApiError::conflict("This service's traffic isn't split."))

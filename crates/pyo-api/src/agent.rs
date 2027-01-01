@@ -391,15 +391,6 @@ async fn heartbeat(
     .bind(&cluster.id)
     .fetch_one(&mut *tx)
     .await?;
-    // The services it's about to update, before anything else of the cluster
-    // and a copy after its service: the order a change takes them in. Any
-    // other order is a deadlock with one.
-    let ids: Vec<&str> = hb.services.iter().map(|a| a.service_id.as_str()).collect();
-    sqlx::query("SELECT 1 FROM pyo.services WHERE cluster_id = $1 AND id = ANY($2) ORDER BY preview_of NULLS FIRST, id FOR NO KEY UPDATE")
-        .bind(&cluster.id)
-        .bind(&ids)
-        .execute(&mut *tx)
-        .await?;
     // How its agent writes routes, kept while an agent doesn't say
     // (routes.rs `resend_on_change`).
     capabilities["routesVersion"] = if hb.routes_version.is_empty() {
@@ -594,8 +585,28 @@ async fn heartbeat(
         }
     }
 
+    // Volumes: their state, deletions confirmed, claims Pyo has no volume for.
+    crate::volumes::reported(&mut tx, &cluster.id, &hb.volumes).await?;
+    // Let's Encrypt's word on Pyo's dashboard on the public IP: issued
+    // there, the IP behind the cloud's NAT is reached from outside, and its
+    // free domains may go there (freedomain.rs).
+    if same_cluster {
+        crate::publicdash::reported(&mut tx, hb.public_dashboard.as_ref()).await?;
+    }
+    tx.commit().await?;
+
+    // The services on their own: with the rest, each change to one would wait
+    // for the whole heartbeat, and the two could wait for each other. One
+    // that's being changed now gets its numbers with the next heartbeat.
+    let mut tx = s.db.begin().await?;
+    let free: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM pyo.services WHERE cluster_id = $1 AND NOT deleting FOR NO KEY UPDATE SKIP LOCKED",
+    )
+    .bind(&cluster.id)
+    .fetch_all(&mut *tx)
+    .await?;
     // Services: runtime numbers always; status only when no rollout owns it.
-    for a in &hb.services {
+    for a in hb.services.iter().filter(|a| free.contains(&a.service_id)) {
         crate::cronruns::record(&mut tx, &cluster.id, &a.service_id, &a.runs).await?;
         let runtime = json!({
             "cronJobs": a.cron_jobs, "lastRun": a.last_run, "desired": a.desired, "readyReplicas": a.ready_replicas, "cpuMillis": a.cpu_millis, "memoryMi": a.memory_mi,
@@ -626,7 +637,7 @@ async fn heartbeat(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    for c in &hb.certificates {
+    for c in hb.certificates.iter().filter(|c| free.contains(&c.service_id)) {
         let error = if c.ready {
             None
         } else {
@@ -675,7 +686,7 @@ async fn heartbeat(
                                               THEN (d - 'tlsError') || jsonb_strip_nulls(jsonb_build_object('tls', $4::text, 'tlsError', $5::text))
                                               ELSE d END), '[]')
                  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(spec->'domains') = 'array' THEN spec->'domains' ELSE '[]' END) d))
-              WHERE cluster_id = $2 AND NOT deleting
+              WHERE cluster_id = $2 AND id = ANY($6)
                 -- Its paths on the team's other services show it too (paths.rs).
                 AND (id = $1 OR team_id = (SELECT team_id FROM pyo.services WHERE id = $1))
                 AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(spec->'domains') = 'array' THEN spec->'domains' ELSE '[]' END) d
@@ -686,6 +697,7 @@ async fn heartbeat(
         .bind(&c.hostname)
         .bind(tls)
         .bind(&error)
+        .bind(&free)
         .execute(&mut *tx)
         .await?;
         if let Some((domain_id, project_id)) = lost {
@@ -706,14 +718,9 @@ async fn heartbeat(
             .await?;
         }
     }
-    // Volumes: their state, deletions confirmed, claims Pyo has no volume for.
-    crate::volumes::reported(&mut tx, &cluster.id, &hb.volumes).await?;
-    // Let's Encrypt's word on Pyo's dashboard on the public IP: issued
-    // there, the IP behind the cloud's NAT is reached from outside, and its
-    // free domains may go there (freedomain.rs).
-    if same_cluster {
-        crate::publicdash::reported(&mut tx, hb.public_dashboard.as_ref()).await?;
-    }
+    tx.commit().await?;
+
+    let mut tx = s.db.begin().await?;
     // Free domains on another of its addresses (a private one, one it no
     // longer has, the other mode's) follow its free-domain address, live.
     let rehomed = crate::freedomain::rehome(&mut tx, &cluster.id).await?;
@@ -2404,6 +2411,9 @@ mod gate_tests {
 }
 
 #[cfg(test)]
+mod lock_tests;
+
+#[cfg(test)]
 mod routes_resend_tests {
     use super::*;
     use crate::teamsec_tests::run_big;
@@ -2462,12 +2472,11 @@ mod routes_resend_tests {
                 .await
                 .unwrap();
 
-            let beat_with = |routes_version: &str, services: Vec<pyo_proto::ServiceRuntime>| {
+            let beat = |routes_version: &str| {
                 let hb = Heartbeat {
                     protocol: PROTOCOL_VERSION,
                     agent_version: "0.5.2".into(),
                     routes_version: routes_version.into(),
-                    services,
                     ..Default::default()
                 };
                 let (s, cluster, team) = (s.clone(), cluster.clone(), team.clone());
@@ -2485,7 +2494,6 @@ mod routes_resend_tests {
                     .unwrap();
                 }
             };
-            let beat = |routes_version: &str| beat_with(routes_version, vec![]);
             let syncs = || async {
                 sqlx::query_scalar::<_, Value>(
                     "SELECT command FROM pyo.commands WHERE cluster_id = $1 AND command->>'kind' = 'sync_firewall' ORDER BY created_at",
@@ -2545,25 +2553,6 @@ mod routes_resend_tests {
                 .unwrap();
             assert_eq!(caps["gatewaySettings"], json!(false));
             assert!(caps.get("gateway").is_some());
-
-            // A change holds the service while a heartbeat is under way, then
-            // sends its command and the outbound servers: neither waits for
-            // the other forever.
-            q("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state, objects) VALUES ($1, 'outbound', '1', 'applied', '[]')").bind(&cluster).execute(&db).await.unwrap();
-            let mut change = db.begin().await.unwrap();
-            q("SELECT 1 FROM pyo.services WHERE id = $1 FOR UPDATE").bind(&svc).execute(&mut *change).await.unwrap();
-            let runs: pyo_proto::ServiceRuntime = serde_json::from_value(json!({
-                "serviceId": svc, "desired": 1, "readyReplicas": 1, "restarts": 0, "cpuMillis": 0.0, "memoryMi": 0.0,
-            }))
-            .unwrap();
-            let beating = tokio::spawn(beat_with("2222222222222222", vec![runs]));
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            assert!(!beating.is_finished(), "the heartbeat waits for the service");
-            let command = pyo_proto::Command::SetOutbound { service: service.clone(), outbound: None, cron_jobs: vec![] };
-            crate::deploy::enqueue(&mut change, &cluster, command).await.unwrap();
-            q("SELECT 1 FROM pyo.cluster_bundles WHERE cluster_id = $1 FOR UPDATE").bind(&cluster).execute(&mut *change).await.unwrap();
-            change.commit().await.unwrap();
-            beating.await.unwrap();
 
             // A cluster without running services just notes it.
             q("UPDATE pyo.services SET current_deployment_id = NULL WHERE id = $1")

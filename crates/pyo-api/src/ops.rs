@@ -7133,6 +7133,7 @@ async fn apply(
             } else {
                 sqlx::query_scalar("SELECT data->>'name' FROM pyo.volumes WHERE service_id = $1 ORDER BY data->>'name'").bind(&id).fetch_all(&mut **tx).await?
             };
+            crate::splits::lock(tx, &id).await?;
             let (cluster_id, name, project_id): (String, String, String) = sqlx::query_as(
                 "SELECT cluster_id, name, project_id FROM pyo.services WHERE id = $1",
             )
