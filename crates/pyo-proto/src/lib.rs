@@ -2759,6 +2759,34 @@ pub fn reserved_public_port(protocol: &str, port: i32) -> Option<&'static str> {
     }
 }
 
+/// More TCP ports the servers need: Pyo's registry (5005), its door on the
+/// tailnet (5006), and k3s's own. Apart from [`SERVER_TCP_PORTS`] because
+/// services may already have one. The API refuses them (`refused_server_port`),
+/// and the agent's admission policy doesn't: a deploy that moves a service
+/// off one and then fails has to bring its old port back.
+pub const MORE_SERVER_TCP_PORTS: [i32; 8] = [5005, 5006, 6444, 10248, 10249, 10256, 10257, 10259];
+
+/// Why no service can be deployed with this public port, for those one may
+/// have been saved with before.
+pub fn refused_server_port(protocol: &str, port: i32) -> Option<&'static str> {
+    (protocol != "UDP" && MORE_SERVER_TCP_PORTS.contains(&port))
+        .then_some("Pyo and Kubernetes need this port on the servers. Pick another public port.")
+}
+
+/// Why a service can't get this public port, while one that has it keeps
+/// it. `gateway`: it goes through the gateway. `pyo_here`: on the cluster
+/// Pyo runs on, where the servers reach Pyo on port 8000.
+pub fn refused_new_port(protocol: &str, port: i32, gateway: bool, pyo_here: bool) -> Option<&'static str> {
+    match (protocol, port) {
+        ("UDP", 443 | 10443) if gateway => Some(
+            "HTTP/3 uses this port in the gateway. Pick another public port, or turn off \"Through the gateway\".",
+        ),
+        ("UDP", _) => None,
+        (_, 8000) if pyo_here => Some("Pyo itself uses this port on this cluster. Pick another public port."),
+        _ => refused_server_port(protocol, port),
+    }
+}
+
 /// Where the gateway listens for a public port inside its pods: as
 /// Envoy Gateway does, ports below 1024 move up by 10000 (no privileges
 /// needed). Two proxied ports with the same one would clash.
@@ -3427,6 +3455,26 @@ mod location_tests {
         }))
         .unwrap();
         assert!(caps.gateway_ports_taken.is_empty());
+    }
+
+    /// Ports a service may have from before: refused by the API, and not in
+    /// what the admission policy lists.
+    #[test]
+    fn ports_the_servers_and_pyo_need() {
+        for p in MORE_SERVER_TCP_PORTS {
+            assert!(refused_server_port("TCP", p).is_some(), "{p}");
+            assert!(refused_new_port("TCP", p, true, false).is_some(), "{p}");
+            assert_eq!(refused_server_port("UDP", p), None, "{p}");
+            assert_eq!(reserved_public_port("TCP", p), None, "{p}: a rollback may bring it back");
+        }
+        assert!(refused_new_port("TCP", 8000, false, true).is_some());
+        assert_eq!(refused_new_port("TCP", 8000, true, false), None);
+        assert_eq!(refused_new_port("UDP", 8000, true, true), None);
+        for p in [443, 10443] {
+            assert!(refused_new_port("UDP", p, true, false).is_some());
+            assert_eq!(refused_new_port("UDP", p, false, true), None);
+        }
+        assert_eq!(refused_new_port("TCP", 5432, true, true), None);
     }
 
     #[test]

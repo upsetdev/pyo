@@ -634,7 +634,8 @@ function check(step: Section, d: DeployDraft, ctx: ValidationContext): Issues {
       )
         e[`port.${p.id}`] =
           `${c.name} can't give services a public address. Use “Port on every server” instead.`;
-      else if (publicPortError(p)) e[`port.${p.id}`] = publicPortError(p)!;
+      else if (publicPortError(p, { pyoHere: c?.sameCluster }))
+        e[`port.${p.id}`] = publicPortError(p, { pyoHere: c?.sameCluster })!;
       else if (p.publicPort && publicPorts.has(`${p.publicPort}/${p.protocol}`))
         e[`port.${p.id}`] = `Public port ${p.publicPort} is used twice.`;
       keys.add(k);
@@ -689,8 +690,16 @@ const SERVER_PORTS: Record<"TCP" | "UDP", number[]> = {
   UDP: [53, 8472, 51820, 51821],
 };
 
-/** What's wrong with a public TCP or UDP port's number and proxy options. */
-export function publicPortError(p: DraftPort): string | undefined {
+/** More ports the servers need, which a service may have from before. */
+const MORE_SERVER_PORTS = [5005, 5006, 6444, 10248, 10249, 10256, 10257, 10259];
+
+/** What's wrong with a public TCP or UDP port's number and proxy options.
+ * `saved`: the service's ports now, which keep their numbers. `pyoHere`: on
+ * the cluster Pyo runs on. */
+export function publicPortError(
+  p: DraftPort,
+  { saved = [], pyoHere = false }: { saved?: DraftPort[]; pyoHere?: boolean } = {},
+): string | undefined {
   if (p.exposure !== "loadbalancer") return undefined;
   const proto = p.protocol === "UDP" ? "UDP" : "TCP";
   const n = p.publicPort ?? p.containerPort;
@@ -700,6 +709,23 @@ export function publicPortError(p: DraftPort): string | undefined {
     return "The gateway uses this port itself.";
   if (SERVER_PORTS[proto].includes(n))
     return "The servers need this port themselves, so it can't be public.";
+  const udp = proto === "UDP";
+  const had = saved.some(
+    (o) =>
+      o.exposure === "loadbalancer" &&
+      (o.publicPort ?? o.containerPort) === n &&
+      (o.protocol === "UDP") === udp &&
+      // A UDP port that only now goes through the gateway is new there.
+      (!udp || o.proxy !== false || p.proxy === false),
+  );
+  if (!had) {
+    if (!udp && MORE_SERVER_PORTS.includes(n))
+      return "Pyo and Kubernetes need this port on the servers. Pick another public port.";
+    if (!udp && n === 8000 && pyoHere)
+      return "Pyo itself uses this port on this cluster. Pick another public port.";
+    if (udp && (n === 443 || n === 10443) && p.proxy !== false)
+      return 'HTTP/3 uses this port in the gateway. Pick another public port, or turn off "Through the gateway".';
+  }
   if (p.proxy === false || proto === "UDP") return undefined;
   if (p.ipFilter) {
     if (!p.ipFilter.cidrs.length)

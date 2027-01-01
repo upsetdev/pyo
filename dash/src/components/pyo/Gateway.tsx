@@ -17,6 +17,7 @@ import {
   formOf,
   type GatewayForm,
 } from "~/lib/pyo/gateway";
+import { http3PortHeld } from "~/lib/pyo/gatewayPorts";
 import type { Cluster, GatewayServerPart, GatewaySettings } from "~/lib/pyo/types";
 
 // The Gateway section (docs/traffic-and-gateway-design.md §12): the
@@ -72,7 +73,7 @@ export function ClusterGateway({ cluster: c }: { cluster: Cluster }) {
   const lines = next ? dropLines(c.name, saved, next) : [];
   const block = agentBlock(c);
   const publicOn = clusterPaths(c).public;
-  const udpTaken = status?.udp443Taken ? `UDP port 443 is in use on the servers by ${status.udp443Taken}. Free it first.` : null;
+  const udpTaken = status?.udp443Taken ? `UDP port 443 is in use on the servers by ${status.udp443Taken}. Free it first.` : http3PortHeld(s.services, c.id);
   // Only the request timeout default works with any agent.
   const locked = !admin || !!block;
 

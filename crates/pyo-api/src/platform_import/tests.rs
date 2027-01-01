@@ -72,6 +72,25 @@ fn a_port_published_twice_is_listed_once() {
     assert!(has(&web.warnings, "Port 5354/tcp leads to port 53"));
 }
 
+/// Ports Pyo or HTTP/3 needs are left out with a warning, and port 8000 is
+/// kept internal only where Pyo runs.
+#[test]
+fn ports_pyo_needs_arent_published() {
+    let mut web = Web::default();
+    web.published(5005, 5000, "tcp");
+    web.published(443, 4433, "udp");
+    web.published(8000, 8000, "tcp");
+    let public = |w: &Web| w.ports.iter().filter(|p| p.public).filter_map(|p| p.public_port).collect::<Vec<_>>();
+    assert_eq!(public(&web), [8000]);
+    assert!(has(&web.warnings, "Port 5005/tcp can't be public"));
+    assert!(has(&web.warnings, "Port 443/udp can't be public"));
+    assert_eq!(crate::compose::keep_internal(&mut web.ports, false), "");
+    assert_eq!(public(&web), [8000]);
+    let said = crate::compose::keep_internal(&mut web.ports, true);
+    assert!(said.starts_with("Port 8000/TCP is kept internal: Pyo itself"), "{said}");
+    assert!(public(&web).is_empty());
+}
+
 // ── Variables that point at the import's databases ───────────────────────────
 
 /// Coolify sends `real_value` with `{{environment.X}}` resolved: read by

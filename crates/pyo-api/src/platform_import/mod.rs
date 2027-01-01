@@ -473,7 +473,8 @@ impl Web {
             "TCP"
         };
         let port = json!({ "name": "p", "containerPort": target, "protocol": protocol, "exposure": "loadbalancer", "publicPort": published, "proxy": true });
-        if crate::ops::validate_public_port(&port).is_err() {
+        let refused = pyo_proto::refused_new_port(protocol, i32::from(published), true, false).is_some();
+        if refused || crate::ops::validate_public_port(&port).is_err() {
             self.warnings.push(format!(
                 "Port {published}/{} can't be public in Pyo, so it's left out.",
                 protocol.to_lowercase()
@@ -1665,6 +1666,7 @@ async fn create(
     if crate::ops::team_of(&mut tx, "clusters", &cluster_id).await? != team_id {
         return Err(ApiError::not_found("Cluster"));
     }
+    let pyo_here = crate::deploy::pyo_here(&mut *tx, &cluster_id).await?;
     // GitHub repositories the team's GitHub App reaches, by owner.
     let installations: Vec<(i64, String)> = sqlx::query_as(
         "SELECT id, lower(account) FROM pyo.github_installations WHERE team_id = $1",
@@ -1747,6 +1749,7 @@ async fn create(
                 };
                 let mut service = svc.service.clone();
                 github_app(&mut service, &installations);
+                let kept = crate::compose::keep_internal(&mut service.ports, pyo_here);
                 let id = new_id("svc");
                 let mut spec = crate::compose::service_spec(
                     &service,
@@ -1779,14 +1782,14 @@ async fn create(
                     None,
                 )
                 .await?;
-                Ok::<_, ApiError>((pid, id))
+                Ok::<_, ApiError>((pid, id, kept))
             }
             .await;
             match made {
-                Ok((pid, id)) => {
+                Ok((pid, id, kept)) => {
                     sp.commit().await?;
                     project_id = Some(pid.clone());
-                    let mut r = result(&svc.key, &svc.service.name, "created", "");
+                    let mut r = result(&svc.key, &svc.service.name, "created", kept);
                     r.id = Some(id);
                     r.project_id = Some(pid);
                     if !svc.connects.is_empty() || !svc.holds.is_empty() {
@@ -1830,7 +1833,11 @@ async fn create(
             let made = async {
                 let pid =
                     make_project(&mut sp, user, team_id, &st.plan.project.name, label).await?;
+                let mut kept = vec![];
                 for cs in &st.plan.services {
+                    let mut cs = cs.clone();
+                    kept.push(crate::compose::keep_internal(&mut cs.ports, pyo_here));
+                    let cs = &cs;
                     let id = new_id("svc");
                     let mut spec = crate::compose::service_spec(
                         cs,
@@ -1869,13 +1876,14 @@ async fn create(
                     )
                     .await?;
                 }
-                Ok::<_, ApiError>(pid)
+                kept.retain(|k| !k.is_empty());
+                Ok::<_, ApiError>((pid, kept.join(" ")))
             }
             .await;
             match made {
-                Ok(pid) => {
+                Ok((pid, kept)) => {
                     sp.commit().await?;
-                    let mut r = result(&st.key, &st.plan.project.name, "created", "");
+                    let mut r = result(&st.key, &st.plan.project.name, "created", kept);
                     r.project_id = Some(pid);
                     results.push(r);
                 }

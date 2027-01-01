@@ -44,6 +44,7 @@ function Networking({ app }: { app: Application }) {
   const errors: Record<string, string> = {};
   const conflicts: Record<string, string> = {};
   const seen = new Set<string>();
+  const known = { saved: app.ports, pyoHere: cluster?.sameCluster };
   for (const p of rows) {
     const key = `${p.containerPort}/${p.protocol === "UDP" ? "UDP" : "TCP"}`;
     if (!DNS_LABEL.test(p.name))
@@ -69,8 +70,8 @@ function Networking({ app }: { app: Application }) {
     )
       errors[`port.${p.id}`] =
         `${cluster.name} can't give services a public address.`;
-    else if (publicPortError(p))
-      errors[`port.${p.id}`] = publicPortError(p)!;
+    else if (publicPortError(p, known))
+      errors[`port.${p.id}`] = publicPortError(p, known)!;
     seen.add(key);
     if (p.publicPort) {
       const other = s.services.find(

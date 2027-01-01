@@ -331,6 +331,69 @@ pub fn check_ports_once(ports: &[PortSpec]) -> ApiResult<()> {
     Ok(())
 }
 
+/// No public port the servers need themselves. A service saved with one
+/// before this was checked keeps running, and deploys with another.
+pub fn check_server_ports(ports: &[PortSpec]) -> ApiResult<()> {
+    for p in ports.iter().filter(|p| p.exposure == "loadbalancer") {
+        if let Some(why) = pyo_proto::refused_server_port(p.transport(), p.public()) {
+            return Err(port_refused(p, why));
+        }
+    }
+    Ok(())
+}
+
+fn port_refused(p: &PortSpec, why: &str) -> ApiError {
+    ApiError::bad_request(format!("Port {}/{}: {why}", p.public(), p.transport()))
+}
+
+/// The public ports in `ports` that `had` doesn't have are ones a service
+/// can still get on its cluster (`refused_new_port`).
+pub async fn new_ports_ok(
+    tx: &mut Transaction<'_, Postgres>,
+    cluster_id: &str,
+    ports: &[PortSpec],
+    had: &[PortSpec],
+) -> ApiResult<()> {
+    let public = |p: &&PortSpec| p.exposure == "loadbalancer";
+    let new: Vec<&PortSpec> = ports
+        .iter()
+        .filter(public)
+        .filter(|p| {
+            !had.iter().filter(public).any(|h| {
+                h.transport() == p.transport()
+                    && h.public() == p.public()
+                    // A UDP port that only now goes through the gateway is new there.
+                    && (p.transport() != "UDP" || h.proxied() || !p.proxied())
+            })
+        })
+        .collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    let here = pyo_here(&mut **tx, cluster_id).await?;
+    for p in new {
+        if let Some(why) = pyo_proto::refused_new_port(p.transport(), p.public(), p.proxied(), here) {
+            return Err(port_refused(p, why));
+        }
+    }
+    Ok(())
+}
+
+/// The ports a deployment's spec has, as [`port_spec`] made them.
+pub fn deployed_ports(ports: Option<Value>) -> Vec<PortSpec> {
+    ports.and_then(|p| serde_json::from_value(p).ok()).unwrap_or_default()
+}
+
+/// Whether Pyo itself runs on this cluster (also while the host's setup is
+/// connecting it).
+pub async fn pyo_here(db: impl sqlx::PgExecutor<'_>, cluster_id: &str) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar("SELECT same_cluster OR from_host_setup FROM pyo.clusters WHERE id = $1")
+        .bind(cluster_id)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(false))
+}
+
 /// An address or range as a range ("203.0.113.7" is "203.0.113.7/32"),
 /// with the host bits cleared; none when it's neither.
 pub fn normalize_cidr(s: &str) -> Option<String> {
@@ -1006,6 +1069,23 @@ pub async fn create(
     // (`finish_build`).
     if deploy_spec.site.is_none() && !deploy_spec.image.is_empty() {
         check_ports_once(&deploy_spec.ports)?;
+    }
+    // One that's built first fails once it is (`finish_build`), so a push
+    // shows why on its deployment.
+    if !deploy_spec.image.is_empty() {
+        check_server_ports(&deploy_spec.ports)?;
+    }
+    // An earlier deployment brings its own ports: only those the service
+    // still has, or that are live.
+    if earlier.is_some() {
+        let live: Option<Value> = sqlx::query_scalar("SELECT spec->'ports' FROM pyo.deployments WHERE id = $1")
+            .bind(&live_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+        let mut had = deployed_ports(live);
+        had.extend(spec["ports"].as_array().into_iter().flatten().filter_map(port_spec));
+        new_ports_ok(tx, &cluster_id, &deploy_spec.ports, &had).await?;
     }
     // Its volumes as they are now, rollbacks included: a volume detached
     // (or attached) since isn't mounted (or is) by an older version.
@@ -2582,6 +2662,13 @@ pub async fn finish_build(
             {
                 tx.commit().await?;
                 let p = not_sent("PortRepeated", e.message);
+                apply_progress(state, &cluster_id, &deployment_id, p).await?;
+                return Ok(None);
+            }
+            // Nor take a port the servers need, static or not.
+            if let Err(e) = check_server_ports(&deploy.ports) {
+                tx.commit().await?;
+                let p = not_sent("PortTaken", e.message);
                 apply_progress(state, &cluster_id, &deployment_id, p).await?;
                 return Ok(None);
             }

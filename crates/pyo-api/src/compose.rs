@@ -55,6 +55,24 @@ pub struct Input<'a> {
     pub name_hint: &'a str,
     /// Suggested domains go under this ("1.2.3.4.nip.io"); none without it.
     pub domain_base: Option<String>,
+    /// It goes on the cluster Pyo runs on.
+    pub pyo_here: bool,
+}
+
+/// Keeps internal the ports a new service can't have public on the cluster
+/// Pyo runs on, for a plan made before its cluster was picked. What to say
+/// about them, empty for none.
+pub fn keep_internal(ports: &mut [PlanPort], pyo_here: bool) -> String {
+    let mut said = vec![];
+    for p in ports.iter_mut().filter(|p| p.public && p.protocol != "HTTP") {
+        let n = p.public_port.unwrap_or(p.container_port);
+        if let Some(why) = pyo_proto::refused_new_port(&p.protocol, i32::from(n), true, pyo_here) {
+            p.public = false;
+            p.public_port = None;
+            said.push(format!("Port {n}/{} is kept internal: {why}", p.protocol));
+        }
+    }
+    said.join(" ")
 }
 
 /// A whole import: what will be created, and what was left out.
@@ -1234,9 +1252,10 @@ pub fn plan(input: &Input) -> Result<ComposePlan, String> {
                             format!("{}.{b}", label.trim_end_matches('-'))
                         });
                     }
-                } else if let Some(why) =
-                    published.and_then(|pp| pyo_proto::reserved_public_port(proto, pp as i32))
-                {
+                } else if let Some(why) = published.and_then(|pp| {
+                    pyo_proto::reserved_public_port(proto, pp as i32)
+                        .or_else(|| pyo_proto::refused_new_port(proto, pp as i32, true, input.pyo_here))
+                }) {
                     p.public = false;
                     w.add(
                         sn,
@@ -2101,6 +2120,10 @@ pub(crate) async fn read_plan(
         }
         None => None,
     };
+    let pyo_here = match &b.cluster_id {
+        Some(id) => crate::deploy::pyo_here(&mut *tx, id).await?,
+        None => false,
+    };
     tx.commit().await?;
 
     let mut files = BTreeMap::new();
@@ -2193,6 +2216,7 @@ pub(crate) async fn read_plan(
         repo,
         name_hint: &name,
         domain_base,
+        pyo_here,
     })
     .map_err(ApiError::bad_request)?;
     if let Some(f) = b

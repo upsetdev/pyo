@@ -407,6 +407,7 @@ fn stack(
         repo: None,
         name_hint: &name,
         domain_base: None,
+        pyo_here: false,
     }) {
         Ok(mut plan) => {
             plan.project.name = name;

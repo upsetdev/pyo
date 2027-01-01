@@ -196,6 +196,7 @@ function ClusterSettings({ c }: { c: Cluster }) {
                 <AgentInstall
                   token={newToken.token}
                   command={newToken.command}
+                  thisMachine={c.sameCluster}
                 />
               ) : null}
             </Row>
@@ -338,7 +339,8 @@ function ClusterSettings({ c }: { c: Cluster }) {
         description="Run the new command to reconnect."
         confirmLabel="Rotate token"
         onConfirm={() => {
-          void api.rotateAgentToken(c.id).then((t) => t && setNewToken(t));
+          // Where Pyo runs, the command reaches Pyo on this machine.
+          void api.rotateAgentToken(c.id, c.sameCluster).then((t) => t && setNewToken(t));
         }}
       />
       <ConfirmDialog

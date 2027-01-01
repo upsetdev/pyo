@@ -165,6 +165,26 @@ pub fn udp443_taken(capabilities: &Value) -> Option<String> {
         .map(|by| format!("UDP port 443 is in use on the servers by {by}. Free it first."))
 }
 
+/// Why HTTP/3 can't go on: a service here has UDP port 443 or 10443 through
+/// the gateway, saved or live, where HTTP/3 would listen.
+async fn http3_port_held(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> ApiResult<Option<String>> {
+    let services: Vec<(String, Option<Value>, Option<Value>)> = sqlx::query_as(
+        "SELECT a.name, a.spec->'ports', d.spec->'ports' FROM pyo.services a LEFT JOIN pyo.deployments d ON d.id = a.current_deployment_id
+          WHERE a.cluster_id = $1 AND NOT a.deleting ORDER BY a.created_at",
+    )
+    .bind(cluster_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(services.into_iter().find_map(|(name, saved, live)| {
+        let saved = saved.as_ref().and_then(Value::as_array).into_iter().flatten();
+        let held = saved
+            .filter_map(crate::deploy::port_spec)
+            .chain(crate::deploy::deployed_ports(live))
+            .find(|p| p.proxied() && p.transport() == "UDP" && matches!(p.public(), 443 | 10443))?;
+        Some(format!("{name} uses UDP port {} through the gateway. Give it another public port and deploy it first.", held.public()))
+    }))
+}
+
 #[derive(sqlx::FromRow)]
 struct Row {
     name: String,
@@ -221,6 +241,9 @@ pub async fn set(
             return Err(bad(PUBLIC_FIRST));
         }
         if let Some(why) = udp443_taken(&row.capabilities) {
+            return Err(ApiError::conflict(why));
+        }
+        if let Some(why) = http3_port_held(tx, cluster_id).await? {
             return Err(ApiError::conflict(why));
         }
     }
