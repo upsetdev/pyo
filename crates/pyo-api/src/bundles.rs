@@ -143,19 +143,34 @@ pub async fn databases_restart(
         .bind(&ids)
         .fetch_all(&mut *db)
         .await?;
-    Ok(behind
-        .into_iter()
-        .filter(|(c, images)| {
-            let here: Vec<Runs> = dbs.iter().filter(|d| &d.cluster_id == c).cloned().collect();
-            !restarting(&here, applied_images(images.clone()).as_ref(), new).is_empty()
-        })
-        .map(|(c, _)| c)
-        .collect())
+    let mut out = HashSet::new();
+    for (c, images) in behind {
+        let here: Vec<Runs> = dbs.iter().filter(|d| d.cluster_id == c).cloned().collect();
+        if !restarting(&here, applied_images(images).await.as_ref(), new).is_empty() {
+            out.insert(c);
+        }
+    }
+    Ok(out)
 }
 
 /// A row's `images` as kept.
-fn applied_images(images: Option<Value>) -> Option<BTreeMap<String, String>> {
-    images.and_then(|v| serde_json::from_value(v).ok())
+async fn applied_images(images: Option<Value>) -> Option<BTreeMap<String, String>> {
+    Some(opened(serde_json::from_value(images?).ok()?).await)
+}
+
+/// Images to compare: a queued command's are sealed like every env value
+/// (never twice the same), and rows kept them that way before 0.59. One
+/// that doesn't open is left out, so it isn't known to change.
+async fn opened(images: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (k, v) in images {
+        if !crate::vault::Vault::is_sealed(&v) {
+            out.insert(k, v);
+        } else if let Ok(v) = crate::vault::get().open(&v).await {
+            out.insert(k, v);
+        }
+    }
+    out
 }
 
 /// A database's restart for new images, in its team's activity.
@@ -176,7 +191,7 @@ async fn databases_applied(
     let Ok(b) = serde_json::from_value::<SystemBundle>(command["bundle"].clone()) else {
         return Ok(());
     };
-    let new = pyo_proto::bundles::database_images(&b);
+    let new = opened(pyo_proto::bundles::database_images(&b)).await;
     if !first_setup {
         let applied: Option<Option<Value>> = sqlx::query_scalar(
             "SELECT images FROM pyo.cluster_bundles WHERE cluster_id = $1 AND bundle = $2",
@@ -185,7 +200,7 @@ async fn databases_applied(
         .bind(DATABASES_ID)
         .fetch_optional(&mut **tx)
         .await?;
-        let applied = applied_images(applied.flatten());
+        let applied = applied_images(applied.flatten()).await;
         let dbs: Vec<Runs> =
             sqlx::query_as(runs!(" AND cluster_id = $1 ORDER BY created_at"))
                 .bind(cluster_id)
@@ -938,8 +953,63 @@ mod tests {
 
         assert_eq!(restart_title(&dbs[0]), "Restarting the database pg18 for an update");
         assert_eq!(restart_title(&dbs[3]), "Restarting the KV database cache for an update");
-        assert_eq!(applied_images(None), None);
-        assert_eq!(applied_images(Some(json!({ "kv": "k" }))).unwrap()["kv"], "k");
+    }
+
+    /// Against a real Postgres (DATABASE_URL, a throwaway one), with a secret
+    /// key: an update says a database restarts only when its image changed.
+    /// The commands hold the images sealed, and so do rows from before 0.59.
+    #[test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres) and PYO_SECRET_KEY"]
+    fn an_update_names_only_the_databases_that_restart() {
+        crate::teamsec_tests::run_big(async {
+            let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+            crate::migrate::run(&pool).await.unwrap();
+            crate::vault::init(crate::vault::Vault::new(
+                pool.clone(),
+                crate::vault::Provider::from_env(),
+            ));
+            let run = crate::ids::random_string(8).to_lowercase();
+            let (team, cluster) = (format!("team_{run}"), format!("cl_{run}"));
+            sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash) VALUES ($1, $2, $1, $1)").bind(&cluster).bind(&team).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO pyo.cluster_bundles (cluster_id, bundle, version, state) VALUES ($1, 'databases', 'v1', 'installing')").bind(&cluster).execute(&pool).await.unwrap();
+            for (name, engine, version) in [("main", "postgres", "18"), ("shop", "mysql", "8.4"), ("cache", "valkey", "8.1")] {
+                sqlx::query("INSERT INTO pyo.databases (id, team_id, cluster_id, name, engine, version, size, storage_gi, instances, namespace, password, status) VALUES ($1, $2, $3, $4, $5, $6, 'medium', 5, 1, $7, '', '{}')")
+                    .bind(format!("mdb_{run}{name}")).bind(&team).bind(&cluster).bind(name).bind(engine).bind(version).bind(&team)
+                    .execute(&pool).await.unwrap();
+            }
+            let mut images = pyo_proto::system::db_images_from_env();
+            // Set up, then an update with the same images, one with a new
+            // Postgres 18 over a row as 0.58 left it, and one with a new pyo-kv.
+            for (step, expected) in [("setup", vec![]), ("same", vec![]), ("postgres", vec!["main"]), ("kv", vec!["cache"])] {
+                if step == "postgres" {
+                    images.postgres[2] = "pyo/postgres:18-9@sha256:1".into();
+                    let kept: Value = sqlx::query_scalar("SELECT images FROM pyo.cluster_bundles WHERE cluster_id = $1").bind(&cluster).fetch_one(&pool).await.unwrap();
+                    let mut sealed = serde_json::Map::new();
+                    for (k, v) in kept.as_object().unwrap() {
+                        sealed.insert(k.clone(), json!(crate::vault::get().seal(&team, v.as_str().unwrap()).await.unwrap()));
+                    }
+                    sqlx::query("UPDATE pyo.cluster_bundles SET images = $2 WHERE cluster_id = $1").bind(&cluster).bind(Value::Object(sealed)).execute(&pool).await.unwrap();
+                }
+                if step == "kv" {
+                    images.kv = "pyo/kv:9@sha256:1".into();
+                }
+                let mut tx = pool.begin().await.unwrap();
+                let bundle = pyo_proto::bundles::databases_bundle(&images);
+                let id = crate::deploy::enqueue(&mut tx, &cluster, Command::ApplyBundle { bundle: Box::new(bundle), prune: vec![] }).await.unwrap();
+                sqlx::query("UPDATE pyo.cluster_bundles SET command_id = $2 WHERE cluster_id = $1").bind(&cluster).bind(&id).execute(&mut *tx).await.unwrap();
+                let command: Value = sqlx::query_scalar("SELECT command FROM pyo.commands WHERE id = $1").bind(&id).fetch_one(&mut *tx).await.unwrap();
+                assert!(command.to_string().contains("pyo1:"), "the test needs PYO_SECRET_KEY: without it nothing is sealed");
+                sqlx::query("DELETE FROM pyo.activity WHERE team_id = $1").bind(&team).execute(&mut *tx).await.unwrap();
+                crate::bundles::finished(&mut tx, &cluster, &id, &command, true, None).await.unwrap();
+                let said: Vec<String> = sqlx::query_scalar("SELECT data->'target'->>'label' FROM pyo.activity WHERE team_id = $1 AND data->>'type' = 'database.restarted'").bind(&team).fetch_all(&mut *tx).await.unwrap();
+                assert_eq!(said, expected, "{step}");
+                sqlx::query("UPDATE pyo.cluster_bundles SET reported_version = 'v1' WHERE cluster_id = $1").bind(&cluster).execute(&mut *tx).await.unwrap();
+                tx.commit().await.unwrap();
+            }
+        });
     }
 
     /// What an applied databases system leaves in its row: the images its
