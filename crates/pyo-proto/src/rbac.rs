@@ -972,8 +972,11 @@ pub fn admission_with(
                     ((p.protocol == 'UDP' && !(p.port in {udp_reserved})) || (p.protocol == 'TCP' && !(p.port in {tcp_reserved}) && !(p.port >= 19000 && p.port <= 19003))) && \
                     p.targetPort == (p.port < 1024 ? p.port + 10000 : p.port))))) || \
             (request.resource.resource == 'services' && variables.objName == '{nat_svc}' && variables.sub == '' && (request.operation == 'DELETE' || (object.spec.all(k, k in {tw_keys}) && \
-                object.spec.type == 'ClusterIP' && object.spec.externalTrafficPolicy == 'Local' && object.spec.selector == {tw_selector} && object.spec.ports == {tw_ports} && \
-                size(object.spec.externalIPs) >= 1 && size(object.spec.externalIPs) <= 64 && object.spec.externalIPs.all(ip, ip.matches({nat_v4}) && !ip.matches({nat_private}))))) || \
+                object.spec.type == 'ClusterIP' && object.spec.externalTrafficPolicy == 'Local' && object.spec.selector == {tw_selector} && size(object.spec.ports) >= 1 && size(object.spec.ports) <= {visitor_ports} && \
+                object.spec.ports.all(p, p.all(k, k in ['name', 'port', 'targetPort', 'protocol']) && \
+                    ((p.protocol == 'UDP' && !(p.port in {udp_reserved})) || (p.protocol == 'TCP' && (p.port in [80, 443] || (!(p.port in {tcp_reserved}) && !(p.port >= 19000 && p.port <= 19003))))) && \
+                    p.targetPort == (p.port < 1024 ? p.port + 10000 : p.port)) && \
+                size(object.spec.externalIPs) >= 1 && size(object.spec.externalIPs) <= {visitor_ips} && object.spec.externalIPs.all(ip, ip.matches({nat_v4}) && !ip.matches({not_visitor}))))) || \
             (request.resource.resource == 'configmaps' && variables.objName == '{tn_wanted}' && (request.operation == 'DELETE' || (has(object.data) && object.data.all(k, k == '{tn_wanted_key}')))) || \
             (request.resource.resource == 'gateways' && variables.objName != '{tailnet_gw}' && (request.operation == 'DELETE' ? variables.objName != '{http_gw}' : (variables.objName == '{http_gw}' ? object.spec == {http_spec} : \
                 (object.metadata.labels[?'{label}'].orValue('') == 'https' && object.spec.gatewayClassName == 'pyo' && object.spec.listeners.all(l, l.port == 443 && l.protocol == 'HTTPS' && has(l.hostname) && !l.hostname.lowerAscii().endsWith('{tn_suffix}') && l.tls.mode == 'Terminate' && l.tls.certificateRefs.all(c, c.name.startsWith('{tls}') && (!has(c.namespace) || c.namespace == '{gw}') && c.kind == 'Secret') && has(l.allowedRoutes) && l.allowedRoutes.namespaces.from == 'Same')) || \
@@ -1038,10 +1041,15 @@ pub fn admission_with(
             tw_ports = cel_literal(&system::tailnet_web_ports()),
             tw_v4 = cel_literal(&json!(system::TAILNET_IPV4_RE)),
             tw_v6 = cel_literal(&json!(system::TAILNET_IPV6_RE)),
-            // The cluster's own requests to the public IPs behind the cloud's
-            // NAT (system.rs): this Service only, onto the proxies, the
-            // websites' ports, and public IPv4 addresses alone.
+            // The public IPs behind the cloud's NAT and the servers' own
+            // addresses (system.rs): this Service only, onto the proxies,
+            // the websites' ports and public TCP and UDP ports, never the
+            // servers' own. Private addresses too: a server behind a router
+            // or a cloud's NAT has no other.
             nat_svc = system::PUBLIC_NAT_SERVICE,
+            visitor_ips = system::VISITOR_MAX_IPS,
+            visitor_ports = system::VISITOR_MAX_PORTS,
+            not_visitor = cel_literal(&json!(system::NOT_VISITOR_IPV4_RE)),
             // Cloudflare Tunnel (system.rs): the connector's way in, onto the
             // proxies' HTTPS only, and public TCP and UDP ports in tunnel
             // mode, onto the proxies, never the websites' or the servers'
@@ -1053,7 +1061,6 @@ pub fn admission_with(
             pp_keys = cel_literal(&json!(["type", "externalTrafficPolicy", "selector", "ports"].iter().chain(system::TAILNET_WEB_DEFAULTED.iter()).chain(system::LOAD_BALANCER_DEFAULTED.iter()).collect::<Vec<_>>())),
             tunnel_cdn = system::TUNNEL_CDN,
             nat_v4 = cel_literal(&json!(system::IPV4_RE)),
-            nat_private = cel_literal(&json!(system::NOT_PUBLIC_IPV4_RE)),
             label = system::GATEWAY_LABEL,
             tls = system::TLS_SECRET_PREFIX,
             pull = system::ORIGIN_PULL_SECRET,
@@ -2592,6 +2599,9 @@ mod tests {
         assert!(roles.contains("poddisruptionbudgets"));
     }
 
+    /// The public IPs behind NAT and the servers' own addresses: this name,
+    /// the proxies' pods, the gateway's ports and addresses a visitor can
+    /// arrive on, private ones among them.
     #[test]
     fn the_public_nat_service_is_pinned() {
         let policy = admission("w", "g");
@@ -2608,52 +2618,46 @@ mod tests {
             .expect("the NAT Service's clause");
         let clause = &all[start..start + all[start..].find(")))) || ").unwrap()];
         for part in [
-            "object.spec.type == 'ClusterIP' && object.spec.externalTrafficPolicy == 'Local'"
-                .to_owned(),
-            format!(
-                "object.spec.selector == {}",
-                cel_literal(&system::proxy_pods()["matchLabels"])
-            ),
-            format!(
-                "object.spec.ports == {}",
-                cel_literal(&system::tailnet_web_ports())
-            ),
-            "size(object.spec.externalIPs) <= 64".to_owned(),
-            format!(
-                "ip.matches({}) && !ip.matches({})",
-                cel_literal(&json!(system::IPV4_RE)),
-                cel_literal(&json!(system::NOT_PUBLIC_IPV4_RE))
-            ),
+            "variables.sub == ''".to_owned(),
+            "object.spec.all(k, k in [dyn('type'), dyn('externalIPs'),".to_owned(),
+            "object.spec.type == 'ClusterIP' && object.spec.externalTrafficPolicy == 'Local'".to_owned(),
+            format!("object.spec.selector == {}", cel_literal(&system::proxy_pods()["matchLabels"])),
+            "p.all(k, k in ['name', 'port', 'targetPort', 'protocol'])".to_owned(),
+            "p.targetPort == (p.port < 1024 ? p.port + 10000 : p.port)".to_owned(),
+            "size(object.spec.ports) <= 256".to_owned(),
+            "size(object.spec.externalIPs) <= 1024".to_owned(),
+            format!("ip.matches({}) && !ip.matches({})", cel_literal(&json!(system::IPV4_RE)), cel_literal(&json!(system::NOT_VISITOR_IPV4_RE))),
         ] {
             assert!(clause.contains(&part), "{part}\n{clause}");
         }
-        // The regexes as the policy's RE2 reads them.
+        for port in crate::SERVER_TCP_PORTS {
+            assert!(clause.contains(&format!(" {port},")) || clause.contains(&format!("[{port},")), "{port}\n{clause}");
+        }
         let v4 = regex::Regex::new(system::IPV4_RE).unwrap();
-        let private = regex::Regex::new(system::NOT_PUBLIC_IPV4_RE).unwrap();
-        for ip in [
-            "43.156.1.2",
-            "3.120.1.2",
-            "203.0.113.7",
-            "100.128.0.1",
-            "172.32.0.1",
+        let not = regex::Regex::new(system::NOT_VISITOR_IPV4_RE).unwrap();
+        for (ip, allowed) in [
+            ("203.0.113.7", true),
+            ("10.3.8.13", true),
+            ("172.17.0.1", true),
+            ("192.168.1.5", true),
+            ("0.1.2.3", false),
+            ("127.0.0.1", false),
+            ("169.254.169.254", false),
+            ("100.64.0.2", false),
+            ("224.0.0.1", false),
+            ("255.255.255.255", false),
         ] {
-            assert!(v4.is_match(ip) && !private.is_match(ip), "{ip}");
+            assert_eq!(v4.is_match(ip) && !not.is_match(ip), allowed, "{ip}");
         }
-        for ip in [
-            "10.3.8.13",
-            "172.17.0.1",
-            "192.168.1.5",
-            "100.64.0.2",
-            "127.0.0.1",
-            "169.254.169.254",
-            "0.1.2.3",
-            "224.0.0.1",
-            "255.255.255.255",
-        ] {
-            assert!(!v4.is_match(ip) || private.is_match(ip), "{ip}");
+        // What the agent names is what the policy lets it.
+        for a in 0..=255u8 {
+            for b in [0, 63, 64, 99, 100, 127, 128, 168, 254] {
+                let ip = format!("{a}.{b}.0.1");
+                assert_eq!(system::visitor_v4(&ip), v4.is_match(&ip) && !not.is_match(&ip), "{ip}");
+            }
         }
-        for ip in ["999.1.2.3", "1.2.3", "1.2.3.4.5", "fd7a:115c:a1e0::1"] {
-            assert!(!v4.is_match(ip), "{ip}");
+        for not_v4 in ["fd7a:115c:a1e0::1", "203.0.113.7/24", "203.0.113"] {
+            assert!(!v4.is_match(not_v4), "{not_v4}");
         }
     }
 

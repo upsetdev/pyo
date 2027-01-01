@@ -1469,6 +1469,8 @@ pub async fn apply_with(
         }
         wanted.insert((kind, name), ());
     }
+    // Its ports on every address of the servers, as its listeners now are.
+    crate::visitors::follow(client).await;
     // Secrets the Gateway used before and no longer does.
     let before: Vec<String> = api_of(client, "Gateway")
         .get_opt(&base_name(spec))
@@ -1859,6 +1861,7 @@ pub async fn release_ports(client: &Client, spec: &DeploySpec) -> anyhow::Result
         });
         api.patch(&gw, &pp(), &Patch::Apply(&obj)).await?;
     }
+    crate::visitors::follow(client).await;
     Ok(vec![format!(
         "Port(s) {} no longer go through the gateway",
         gone.join(", ")
@@ -2305,6 +2308,7 @@ async fn collect_older_than(
     }
     if !gone.is_empty() {
         let _ = crate::firewall::proxy_policy(client).await;
+        crate::visitors::follow(client).await;
     }
     Ok(gone)
 }
@@ -2336,6 +2340,7 @@ pub async fn remove(client: &Client, service_id: &str) {
     if installed(client).await {
         remove_stale(client, service_id, &BTreeMap::new(), &[]).await;
         let _ = crate::firewall::proxy_policy(client).await;
+        crate::visitors::follow(client).await;
     }
 }
 
@@ -2500,12 +2505,15 @@ pub const GATEWAY_KEPT: &str = "This cluster's install is older than Pyo's, so P
 
 /// Whether the agent last wrote the proxies' settings, or a client
 /// policy, as the release before did because the install refused this
-/// release's. Sent with each heartbeat (`AgentScope::gateway_kept`).
+/// release's, or couldn't write the servers' own addresses (visitors.rs).
+/// Sent with each heartbeat (`AgentScope::gateway_kept`).
 static PROXY_KEPT: crate::flag::Flag = crate::flag::Flag::new();
 static POLICY_KEPT: crate::flag::Flag = crate::flag::Flag::new();
 
 pub fn gateway_kept() -> bool {
-    PROXY_KEPT.load(Ordering::Relaxed) || POLICY_KEPT.load(Ordering::Relaxed)
+    PROXY_KEPT.load(Ordering::Relaxed)
+        || POLICY_KEPT.load(Ordering::Relaxed)
+        || crate::visitors::refused()
 }
 
 /// Write the proxies' settings, published or not. When the cluster's
@@ -2705,10 +2713,6 @@ pub fn public_nat_ips(nodes: &[k8s_openapi::api::core::v1::Node]) -> Vec<String>
     ips
 }
 
-/// The NAT Service was refused (said once).
-static PUBLIC_NAT_REFUSED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 /// The gateway's public TCP and UDP ports (its `-ports` Gateways'
 /// listeners) as (protocol, port).
 pub fn l4_ports(gateways: &[DynamicObject]) -> Vec<(String, i32)> {
@@ -2823,75 +2827,6 @@ pub async fn set_public_ports_service(client: &Client, on: bool) {
                 Err(e) => tracing::warn!(error = %e, "couldn't write the public ports Service"),
             }
         }
-    }
-}
-
-/// The cluster's own requests to the public IPs behind the cloud's NAT go
-/// to the proxies (system.rs `PUBLIC_NAT_SERVICE`), while it takes public
-/// traffic (from each heartbeat's reply): the Service written or removed
-/// when that differs.
-pub async fn set_public_nat(client: &Client, on: bool) {
-    let services: Api<k8s_openapi::api::core::v1::Service> =
-        Api::namespaced(client.clone(), GATEWAY_NS);
-    let wanted = if on {
-        match Api::<k8s_openapi::api::core::v1::Node>::all(client.clone())
-            .list(&ListParams::default())
-            .await
-        {
-            Ok(l) => public_nat_ips(&l.items),
-            Err(e) => {
-                tracing::warn!(error = %e, "couldn't list servers for the public IPs behind NAT");
-                return;
-            }
-        }
-    } else {
-        vec![]
-    };
-    let current = match services.get_opt(system::PUBLIC_NAT_SERVICE).await {
-        Ok(s) => s.map(|s| {
-            let spec = s.spec.unwrap_or_default();
-            let mut ips = spec.external_ips.unwrap_or_default();
-            ips.sort();
-            let ports = serde_json::to_value(spec.ports.unwrap_or_default()).unwrap_or_default();
-            (ips, ports)
-        }),
-        Err(e) => {
-            tracing::warn!(error = %e, "couldn't read the public NAT Service");
-            return;
-        }
-    };
-    // The same rule as the tailnet websites' Service: on, with addresses.
-    match tailnet_web_change(on, wanted, current) {
-        None => {}
-        Some(None) => match services
-            .delete(system::PUBLIC_NAT_SERVICE, &DeleteParams::default())
-            .await
-        {
-            Ok(_) => tracing::info!("no public IPs behind NAT"),
-            Err(e) => tracing::warn!(error = %e, "couldn't remove the public NAT Service"),
-        },
-        Some(Some(ips)) => match services
-            .patch(
-                system::PUBLIC_NAT_SERVICE,
-                &pp(),
-                &Patch::Apply(system::public_nat_service(&ips)),
-            )
-            .await
-        {
-            Ok(_) => {
-                PUBLIC_NAT_REFUSED.store(false, Ordering::Relaxed);
-                tracing::info!(
-                    ?ips,
-                    "public IPs behind NAT reach the proxies from within the cluster"
-                )
-            }
-            Err(kube::Error::Api(e)) if e.code == 403 => {
-                if !PUBLIC_NAT_REFUSED.swap(true, Ordering::Relaxed) {
-                    tracing::warn!(error = %e, "couldn't write the public NAT Service (run the cluster's connect command)");
-                }
-            }
-            Err(e) => tracing::warn!(error = %e, "couldn't write the public NAT Service"),
-        },
     }
 }
 

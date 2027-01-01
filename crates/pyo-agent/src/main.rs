@@ -54,6 +54,7 @@ mod tunnel;
 mod traffic;
 mod trust;
 mod upgrade;
+mod visitors;
 mod volumes;
 mod waf;
 mod webhook;
@@ -258,6 +259,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(locate::run(agent.kube.clone()));
         tokio::spawn(gpu::run(agent.kube.clone()));
         tokio::spawn(gateway::collect_loop(agent.clone()));
+        tokio::spawn(visitors::run(agent.clone()));
         tokio::spawn(operators::run(agent.kube.clone()));
         // pyo-static's key, when the one it has was revoked (trust.rs).
         tokio::spawn(sites::renew_login(agent.clone()));
@@ -319,7 +321,7 @@ async fn heartbeat_loop(agent: Agent) {
                         gpu::apply_policies(&agent.kube, &reply.gpu_policies).await;
                         if let Some(on) = reply.public_traffic {
                             gateway::set_public_traffic(&agent.kube, on).await;
-                            gateway::set_public_nat(&agent.kube, on).await;
+                            visitors::set_public(&agent.kube, on).await;
                             // TCP and UDP ports: with public traffic, or kept
                             // in tunnel mode (then the gateway's go through a
                             // Service of their own).
