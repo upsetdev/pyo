@@ -2327,7 +2327,7 @@ mod tests {
             "object.spec.type == 'LoadBalancer' && object.spec.externalTrafficPolicy == 'Local'"
                 .to_owned(),
             selector,
-            "!(p.port in [80, 443, 10080, 10443, 22, 53, 2379, 2380, 6443, 8977, 10250".to_owned(),
+            "!(p.port in [80, 443, 10080, 10443, 22, 53, 2379, 2380, 6443, 10250".to_owned(),
             "p.targetPort == (p.port < 1024 ? p.port + 10000 : p.port)".to_owned(),
         ] {
             assert!(ports.contains(&part), "{part}\n{ports}");
@@ -2632,6 +2632,11 @@ mod tests {
         }
         for port in crate::SERVER_TCP_PORTS {
             assert!(clause.contains(&format!(" {port},")) || clause.contains(&format!("[{port},")), "{port}\n{clause}");
+        }
+        // One of these would keep the whole Service as it was, the servers'
+        // addresses too, while a service still has it.
+        for port in crate::MORE_SERVER_TCP_PORTS {
+            assert!(!all.contains(&format!(" {port},")), "{port}");
         }
         let v4 = regex::Regex::new(system::IPV4_RE).unwrap();
         let not = regex::Regex::new(system::NOT_VISITOR_IPV4_RE).unwrap();

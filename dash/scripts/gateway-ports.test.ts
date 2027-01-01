@@ -40,7 +40,7 @@ const pub = (publicPort: number, protocol = "TCP", more = {}) =>
   ({ id: "p", name: "p", containerPort: 9000, protocol, exposure: "loadbalancer", publicPort, ...more }) as DraftPort;
 
 test("ports the servers and Pyo need", () => {
-  for (const n of [5005, 5006, 6444, 10248, 10249, 10256, 10257, 10259]) {
+  for (const n of [5005, 5006, 6444, 8977, 10248, 10249, 10256, 10257, 10259]) {
     expect(publicPortError(pub(n))).toContain("Pyo and Kubernetes need this port");
     expect(publicPortError(pub(n, "UDP"))).toBeUndefined();
     expect(publicPortError(pub(n), { saved: [pub(n)] })).toBeUndefined();

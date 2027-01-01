@@ -2736,7 +2736,7 @@ pub fn public_service_name(name: &str) -> String {
 /// server, connections from the server itself included, so one of these
 /// would cut off SSH, the server's own DNS lookups, Kubernetes or the
 /// network between servers.
-pub const SERVER_TCP_PORTS: [i32; 7] = [22, 53, 2379, 2380, 6443, outbound::PORT as i32, 10250];
+pub const SERVER_TCP_PORTS: [i32; 6] = [22, 53, 2379, 2380, 6443, 10250];
 pub const SERVER_UDP_PORTS: [i32; 4] = [53, 8472, 51820, 51821];
 
 /// Public ports a service can't take: the servers' own (above), and the
@@ -2763,11 +2763,12 @@ pub fn reserved_public_port(protocol: &str, port: i32) -> Option<&'static str> {
 }
 
 /// More TCP ports the servers need: Pyo's registry (5005), its door on the
-/// tailnet (5006), and k3s's own. Apart from [`SERVER_TCP_PORTS`] because
+/// tailnet (5006), the outbound servers' ([`outbound::PORT`]), and k3s's
+/// own. Apart from [`SERVER_TCP_PORTS`] because
 /// services may already have one. The API refuses them (`refused_server_port`),
 /// and the agent's admission policy doesn't: a deploy that moves a service
 /// off one and then fails has to bring its old port back.
-pub const MORE_SERVER_TCP_PORTS: [i32; 8] = [5005, 5006, 6444, 10248, 10249, 10256, 10257, 10259];
+pub const MORE_SERVER_TCP_PORTS: [i32; 9] = [5005, 5006, 6444, outbound::PORT as i32, 10248, 10249, 10256, 10257, 10259];
 
 /// Why no service can be deployed with this public port, for those one may
 /// have been saved with before.
@@ -3464,6 +3465,7 @@ mod location_tests {
     /// what the admission policy lists.
     #[test]
     fn ports_the_servers_and_pyo_need() {
+        assert!(MORE_SERVER_TCP_PORTS.contains(&i32::from(outbound::PORT)));
         for p in MORE_SERVER_TCP_PORTS {
             assert!(refused_server_port("TCP", p).is_some(), "{p}");
             assert!(refused_new_port("TCP", p, true, false).is_some(), "{p}");

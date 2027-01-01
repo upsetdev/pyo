@@ -686,12 +686,12 @@ const CIDR =
 
 /** Ports the servers need themselves, and the gateway's own (as the API refuses them). */
 const SERVER_PORTS: Record<"TCP" | "UDP", number[]> = {
-  TCP: [22, 53, 2379, 2380, 6443, 8977, 10250],
+  TCP: [22, 53, 2379, 2380, 6443, 10250],
   UDP: [53, 8472, 51820, 51821],
 };
 
 /** More ports the servers need, which a service may have from before. */
-const MORE_SERVER_PORTS = [5005, 5006, 6444, 10248, 10249, 10256, 10257, 10259];
+const MORE_SERVER_PORTS = [5005, 5006, 6444, 8977, 10248, 10249, 10256, 10257, 10259];
 
 /** What's wrong with a public TCP or UDP port's number and proxy options.
  * `saved`: the service's ports now, which keep their numbers. `pyoHere`: on
