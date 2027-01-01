@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pyo <pyo@localhost>
+Date: Fri, 1 Jan 2027 23:54:26 +0700
+Subject: [PATCH 6/6] fix: wait for mysqld before taking a backup
+
+Where a NetworkPolicy lets only known Pods reach mysqld, a new Pod's
+address can get there a moment after the Pod started.  Its connections
+are refused until then.  A backup Job connects right away and gives up,
+and each retry is a new Pod, so a backup can fail every time.
+
+Wait until the mysqld of each ready Pod answers, for up to 15 tries 2
+seconds apart.  It comes before the server_uuid of each instance is read:
+an instance that can't be reached there is left out, and the backup then
+skips the binary logs.  Any answer will do, a refused login too, so a
+wrong password still fails at once.
+
+A restore Job keeps pinging mysqld already.
+---
+ backup/backup.go    |  39 +++++++++++++++++
+ backup/bkop.go      |   9 +++-
+ backup/wait_test.go | 103 ++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 150 insertions(+), 1 deletion(-)
+ create mode 100644 backup/wait_test.go
+
+diff --git a/backup/backup.go b/backup/backup.go
+index 9dc15fd..6b30c1e 100644
+--- a/backup/backup.go
++++ b/backup/backup.go
+@@ -21,6 +21,7 @@ import (
+ 	"github.com/cybozu-go/moco/pkg/constants"
+ 	"github.com/cybozu-go/moco/pkg/event"
+ 	"github.com/go-logr/logr"
++	"github.com/go-sql-driver/mysql"
+ 	corev1 "k8s.io/api/core/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/runtime"
+@@ -127,6 +128,10 @@ func (bm *BackupManager) Backup(ctx context.Context) error {
+ 		orderedPods[index] = &pods.Items[i]
+ 	}
+ 
++	if err := bm.waitForMySQL(ctx, orderedPods); err != nil {
++		return fmt.Errorf("failed to wait for mysqld: %w", err)
++	}
++
+ 	uuidSet, err := bm.GetUUIDSet(ctx, orderedPods)
+ 	if err != nil {
+ 		return fmt.Errorf("failed to get server_uuid set: %w", err)
+@@ -210,6 +215,40 @@ func (bm *BackupManager) Backup(ctx context.Context) error {
+ 	return nil
+ }
+ 
++// waitForMySQL waits until the mysqld of each ready Pod answers, for up to
++// 15 tries.  A NetworkPolicy can learn the address of this Job's Pod a few
++// seconds late, and its connections are refused until then.  Any answer will
++// do, a refused login too.  Past that, what comes next runs anyway and says
++// why it can't connect.
++func (bm *BackupManager) waitForMySQL(ctx context.Context, pods []*corev1.Pod) error {
++	for i := range pods {
++		if !podIsReady(pods[i]) {
++			continue
++		}
++		op, err := newOperator(bm.cluster.PodHostname(i),
++			constants.MySQLPort, constants.BackupUser, bm.mysqlPassword, bm.threads)
++		if err != nil {
++			return fmt.Errorf("failed to create operator: %w", err)
++		}
++		defer op.Close()
++
++		for range 15 {
++			err := op.Ping()
++			var answer *mysql.MySQLError
++			if err == nil || errors.As(err, &answer) {
++				break
++			}
++			bm.log.Info("waiting for mysqld to answer", "index", i, "error", err.Error())
++			select {
++			case <-time.After(waitInterval):
++			case <-ctx.Done():
++				return ctx.Err()
++			}
++		}
++	}
++	return nil
++}
++
+ func (bm *BackupManager) GetUUIDSet(ctx context.Context, pods []*corev1.Pod) (map[string]string, error) {
+ 	cluster := bm.cluster
+ 	uuids := make(map[string]string, len(pods))
+diff --git a/backup/bkop.go b/backup/bkop.go
+index 2e6b86d..2c8f757 100644
+--- a/backup/bkop.go
++++ b/backup/bkop.go
+@@ -1,6 +1,13 @@
+ package backup
+ 
+-import "github.com/cybozu-go/moco/pkg/bkop"
++import (
++	"time"
++
++	"github.com/cybozu-go/moco/pkg/bkop"
++)
+ 
+ // to mock in test
+ var newOperator = bkop.NewOperator
++
++// time between two tries of waitForMySQL, shorter in test
++var waitInterval = 2 * time.Second
+diff --git a/backup/wait_test.go b/backup/wait_test.go
+new file mode 100644
+index 0000000..836ca30
+--- /dev/null
++++ b/backup/wait_test.go
+@@ -0,0 +1,103 @@
++package backup
++
++import (
++	"context"
++	"errors"
++	"strings"
++	"testing"
++	"time"
++
++	mocov1beta2 "github.com/cybozu-go/moco/api/v1beta2"
++	"github.com/cybozu-go/moco/pkg/bkop"
++	"github.com/cybozu-go/moco/pkg/constants"
++	"github.com/go-logr/logr"
++	"github.com/go-sql-driver/mysql"
++	"k8s.io/apimachinery/pkg/runtime"
++	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
++	"sigs.k8s.io/controller-runtime/pkg/client/fake"
++)
++
++// lateOp is a mysqld whose first `refused` connections fail with `err`.
++type lateOp struct {
++	mockOperator
++	refused int
++	err     error
++	tries   int
++}
++
++func (o *lateOp) connect() error {
++	o.tries++
++	if o.tries <= o.refused {
++		return o.err
++	}
++	return nil
++}
++
++func (o *lateOp) Ping() error { return o.connect() }
++
++func (o *lateOp) GetServerStatus(ctx context.Context, st *bkop.ServerStatus) error {
++	if err := o.connect(); err != nil {
++		return err
++	}
++	return o.mockOperator.GetServerStatus(ctx, st)
++}
++
++func (o *lateOp) DumpFull(context.Context, string) error { return errors.New("dumping") }
++
++// A backup whose first connections are refused, as a new Pod's are until a
++// NetworkPolicy knows its address.
++func TestBackupWaitsForMySQL(t *testing.T) {
++	waitInterval = time.Millisecond
++	defer func() { newOperator, waitInterval = bkop.NewOperator, 2*time.Second }()
++
++	refused := errors.New("connect: connection refused")
++	denied := &mysql.MySQLError{Number: 1045, Message: "Access denied"}
++	testCases := []struct {
++		name    string
++		ready   bool
++		refused int
++		err     error
++		want    string
++		tries   int
++	}{
++		{"refused at first", true, 3, refused, "dumping", 6},
++		{"always refused", true, 1000, refused, "connection refused", 17},
++		{"wrong password", true, 1000, denied, "Access denied", 3},
++		{"not running", false, 1000, refused, "no ready pod exists", 0},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			cluster := &mocov1beta2.MySQLCluster{}
++			cluster.Namespace, cluster.Name = "test", "single"
++			cluster.Spec.Replicas = 1
++			pod := makePod(tc.ready)
++			pod.Namespace, pod.Name = "test", "single-0"
++			pod.Labels = map[string]string{
++				constants.LabelAppName:      constants.AppNameMySQL,
++				constants.LabelAppInstance:  "single",
++				constants.LabelAppCreatedBy: constants.AppCreator,
++			}
++			scheme := runtime.NewScheme()
++			if err := clientgoscheme.AddToScheme(scheme); err != nil {
++				t.Fatal(err)
++			}
++			op := &lateOp{mockOperator: mockOperator{binlogs: []string{"binlog.000001"}}, refused: tc.refused, err: tc.err}
++			newOperator = func(string, int, string, string, int) (bkop.Operator, error) { return op, nil }
++
++			bm := &BackupManager{
++				log:     logr.Discard(),
++				client:  fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build(),
++				cluster: cluster,
++				workDir: t.TempDir(),
++			}
++			err := bm.Backup(context.Background())
++			if err == nil || !strings.Contains(err.Error(), tc.want) {
++				t.Errorf("expected an error with %q, got %v", tc.want, err)
++			}
++			if op.tries != tc.tries {
++				t.Errorf("expected %d connections, got %d", tc.tries, op.tries)
++			}
++		})
++	}
++}
