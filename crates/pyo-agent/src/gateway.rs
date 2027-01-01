@@ -1469,6 +1469,8 @@ pub async fn apply_with(
         }
         wanted.insert((kind, name), ());
     }
+    // Its ports on every address of the servers, as its listeners now are.
+    crate::visitors::follow(client).await;
     // Secrets the Gateway used before and no longer does.
     let before: Vec<String> = api_of(client, "Gateway")
         .get_opt(&base_name(spec))
@@ -1859,6 +1861,7 @@ pub async fn release_ports(client: &Client, spec: &DeploySpec) -> anyhow::Result
         });
         api.patch(&gw, &pp(), &Patch::Apply(&obj)).await?;
     }
+    crate::visitors::follow(client).await;
     Ok(vec![format!(
         "Port(s) {} no longer go through the gateway",
         gone.join(", ")
@@ -2305,6 +2308,7 @@ async fn collect_older_than(
     }
     if !gone.is_empty() {
         let _ = crate::firewall::proxy_policy(client).await;
+        crate::visitors::follow(client).await;
     }
     Ok(gone)
 }
@@ -2336,6 +2340,7 @@ pub async fn remove(client: &Client, service_id: &str) {
     if installed(client).await {
         remove_stale(client, service_id, &BTreeMap::new(), &[]).await;
         let _ = crate::firewall::proxy_policy(client).await;
+        crate::visitors::follow(client).await;
     }
 }
 
@@ -2500,12 +2505,15 @@ pub const GATEWAY_KEPT: &str = "This cluster's install is older than Pyo's, so P
 
 /// Whether the agent last wrote the proxies' settings, or a client
 /// policy, as the release before did because the install refused this
-/// release's. Sent with each heartbeat (`AgentScope::gateway_kept`).
+/// release's, or couldn't write the servers' own addresses (visitors.rs).
+/// Sent with each heartbeat (`AgentScope::gateway_kept`).
 static PROXY_KEPT: crate::flag::Flag = crate::flag::Flag::new();
 static POLICY_KEPT: crate::flag::Flag = crate::flag::Flag::new();
 
 pub fn gateway_kept() -> bool {
-    PROXY_KEPT.load(Ordering::Relaxed) || POLICY_KEPT.load(Ordering::Relaxed)
+    PROXY_KEPT.load(Ordering::Relaxed)
+        || POLICY_KEPT.load(Ordering::Relaxed)
+        || crate::visitors::refused()
 }
 
 /// Write the proxies' settings, published or not. When the cluster's
@@ -2681,7 +2689,8 @@ pub async fn set_tailnet_web(client: &Client, on: bool) {
 
 /// The public IPs behind the cloud's NAT: every server's that runs a proxy
 /// (all but build-only ones) and has one its cloud maps to it (locate.rs),
-/// unless it's on its own network card too. Sorted, once each.
+/// unless it's on a server's own network card too (visitors.rs has those).
+/// Sorted, once each.
 pub fn public_nat_ips(nodes: &[k8s_openapi::api::core::v1::Node]) -> Vec<String> {
     let mut ips: Vec<String> = nodes
         .iter()
@@ -2694,9 +2703,12 @@ pub fn public_nat_ips(nodes: &[k8s_openapi::api::core::v1::Node]) -> Vec<String>
         .filter_map(|n| {
             let a = n.annotations();
             let ip = a.get(pyo_proto::CLOUD_PUBLIC_IPV4_ANNOTATION)?;
-            let on_card = a
-                .get(pyo_proto::NIC_PUBLIC_IPV4_ANNOTATION)
-                .is_some_and(|v| v.split(',').any(|c| c.trim() == ip));
+            let on_card = nodes.iter().any(|n| {
+                [pyo_proto::NIC_PUBLIC_IPV4_ANNOTATION, pyo_proto::OWN_IPV4_ANNOTATION]
+                    .iter()
+                    .filter_map(|k| n.annotations().get(*k))
+                    .any(|v| v.split(',').any(|c| c.trim() == ip))
+            });
             (crate::locate::public_v4(ip) && !on_card).then(|| ip.clone())
         })
         .collect();
@@ -3607,6 +3619,11 @@ mod tests {
             ),
         ];
         assert_eq!(public_nat_ips(&nodes), ["3.120.1.2", "43.156.1.2"]);
+        // One that's on any server's own card now has the other Service
+        // (visitors.rs): never both.
+        let mut moved = nodes.to_vec();
+        moved.push(node("i", json!({}), json!({ "pyo/own-ipv4": "10.0.0.2,3.120.1.2" })));
+        assert_eq!(public_nat_ips(&moved), ["43.156.1.2"]);
         let svc = system::public_nat_service(&public_nat_ips(&nodes));
         assert_eq!(svc["spec"]["ports"], system::tailnet_web_ports());
         assert_eq!(svc["spec"]["externalTrafficPolicy"], "Local");

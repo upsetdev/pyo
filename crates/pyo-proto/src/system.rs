@@ -1683,6 +1683,62 @@ pub fn public_nat_service(ips: &[String]) -> Value {
     })
 }
 
+// ── The visitor's address on every address of a server ─────────────────────
+//
+// k3s's ServiceLB publishes the gateway with a pod on each server. Only what
+// arrives on the address Kubernetes knows a server by skips that pod. On any
+// other (a public one next to a Tailscale node address, a second or floating
+// one) the pod passes the connection on as its own, and the gateway sees the
+// pod's address where the visitor's should be: address rules, rate limits
+// and the access log then go by the wrong one. The agent's
+// `VISITOR_SERVICE` names the servers' own addresses, so kube-proxy takes
+// what arrives on them straight to the server's gateway pod, the visitor's
+// address kept. ServiceLB stays, and answers on what this doesn't name.
+//
+// Kubernetes deprecated `externalIPs` in 1.36 and warns on each write. The
+// plan is off by default in kube-proxy from 1.40 (it can be turned back on)
+// and gone from 1.43, both at the earliest: something else has to do this
+// before Pyo runs on those.
+
+/// The agent's Service for the servers' own addresses.
+pub const VISITOR_SERVICE: &str = "pyo-visitor-addresses";
+/// The most addresses and ports it holds (the admission policy's limits).
+/// ServiceLB answers on the rest.
+pub const VISITOR_MAX_IPS: usize = 1024;
+pub const VISITOR_MAX_PORTS: usize = 256;
+/// An IPv4 address no visitor arrives on, or that isn't this Service's:
+/// this network, loopback, link-local, multicast, reserved, and Tailscale's
+/// (those have `TAILNET_WEB_SERVICE` and `TAILNET_VIP_SERVICE`).
+pub const NOT_VISITOR_IPV4_RE: &str = r"^(0|127|22[4-9]|2[3-5][0-9])\.|^169\.254\.|^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.";
+
+/// An IPv4 address a visitor can arrive on, public or private: what the
+/// admission policy lets the Service name ([`NOT_VISITOR_IPV4_RE`]).
+pub fn visitor_v4(ip: &str) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().is_ok_and(|a| {
+        let [x, y, ..] = a.octets();
+        !(x == 0 || a.is_loopback() || a.is_link_local() || x >= 224 || (x == 100 && (64..=127).contains(&y)))
+    })
+}
+
+/// The Service, for these addresses and (protocol, public port)s. None
+/// without either.
+pub fn visitor_service(ips: &[String], ports: &[(String, i32)]) -> Option<Value> {
+    if ips.is_empty() || ports.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "apiVersion": "v1", "kind": "Service",
+        "metadata": { "name": VISITOR_SERVICE, "namespace": GATEWAY_NS, "labels": { "app.kubernetes.io/managed-by": "pyo" } },
+        "spec": {
+            "type": "ClusterIP",
+            "externalIPs": ips.iter().take(VISITOR_MAX_IPS).collect::<Vec<_>>(),
+            "externalTrafficPolicy": "Local",
+            "selector": proxy_pods()["matchLabels"],
+            "ports": gateway_ports(ports).into_iter().take(VISITOR_MAX_PORTS).collect::<Vec<_>>(),
+        },
+    }))
+}
+
 /// Spec fields the API server may fill in on it, besides those it sets.
 pub const TAILNET_WEB_DEFAULTED: [&str; 6] = [
     "clusterIP",
@@ -2551,20 +2607,25 @@ pub fn public_ports_service(ports: &[(String, i32)]) -> Option<Value> {
     if ports.is_empty() {
         return None;
     }
+    Some(json!({
+        "apiVersion": "v1", "kind": "Service",
+        "metadata": { "name": PUBLIC_PORTS_SERVICE, "namespace": GATEWAY_NS, "labels": { "app.kubernetes.io/managed-by": "pyo" } },
+        "spec": { "type": "LoadBalancer", "externalTrafficPolicy": "Local", "selector": proxy_pods()["matchLabels"], "ports": gateway_ports(ports) },
+    }))
+}
+
+/// (protocol, public port)s as a Service onto the proxies has them: in
+/// order, once each.
+fn gateway_ports(ports: &[(String, i32)]) -> Vec<Value> {
     let mut ports: Vec<(String, i32)> = ports.to_vec();
     ports.sort();
     ports.dedup();
-    let list: Vec<Value> = ports
+    ports
         .iter()
         .map(|(proto, port)| {
             json!({ "name": format!("{}-{port}", proto.to_lowercase()), "port": port, "targetPort": crate::proxy_listen_port(*port), "protocol": proto })
         })
-        .collect();
-    Some(json!({
-        "apiVersion": "v1", "kind": "Service",
-        "metadata": { "name": PUBLIC_PORTS_SERVICE, "namespace": GATEWAY_NS, "labels": { "app.kubernetes.io/managed-by": "pyo" } },
-        "spec": { "type": "LoadBalancer", "externalTrafficPolicy": "Local", "selector": proxy_pods()["matchLabels"], "ports": list },
-    }))
+        .collect()
 }
 
 /// X-Forwarded-For as a service gets it on its tunnel routes: the visitor

@@ -13,6 +13,10 @@
 //! (GeoIP) for the city, and points the cluster's free domains at the
 //! public or the Tailscale address.
 //!
+//! Where the gateway takes visitors on those own addresses (visitors.rs), a
+//! shorter pod lists them alone every ten minutes: a floating address can
+//! come or go at any time.
+//!
 //! A cloud server often has only a private address on its network card:
 //! AWS, Google Cloud, Azure, Alibaba Cloud and Tencent Cloud map its public
 //! IP to it (1:1 NAT). Their metadata says which IP that is, so Pyo tries
@@ -37,7 +41,7 @@ use kube::{
 };
 use pyo_proto::{
     CLOUD_PUBLIC_IPV4_ANNOTATION, LOCATED_AT_ANNOTATION, LOCATED_BOOT_ANNOTATION,
-    NIC_PUBLIC_IPV4_ANNOTATION, PUBLIC_COUNTRY_ANNOTATION, PUBLIC_IP_ANNOTATION,
+    NIC_PUBLIC_IPV4_ANNOTATION, OWN_IPV4_ANNOTATION, PUBLIC_COUNTRY_ANNOTATION, PUBLIC_IP_ANNOTATION,
     PUBLIC_IPV4_ANNOTATION, PUBLIC_IPV6_ANNOTATION, TAILNET_IPV4_ANNOTATION, now_ms,
 };
 use serde_json::json;
@@ -77,6 +81,10 @@ c http://169.254.0.23/latest/meta-data/public-ipv4 &
 wait
 [ -z "$1" ] || for f in 4 6; do curl -$f -s -m 8 "$1" | sed "s/^/v$f /"; done
 exit 0"#;
+
+/// What the pod that only lists the server's own addresses runs: the same
+/// first line.
+const OWN_SCRIPT: &str = r#"ip -4 -o addr show 2>/dev/null | sed "s/^/a /""#;
 
 /// The lookup URL, or None when it's off.
 fn lookup_url(env: Option<&str>) -> Option<String> {
@@ -125,11 +133,12 @@ async fn locate_all(client: &Client, url: Option<&str>) -> anyhow::Result<()> {
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(0);
         // Never looked for its Tailscale address, its network cards' public
-        // ones or its cloud's: now (an agent that didn't yet).
+        // ones, its cloud's or its own: now (an agent that didn't yet).
         let all_known = [
             TAILNET_IPV4_ANNOTATION,
             NIC_PUBLIC_IPV4_ANNOTATION,
             CLOUD_PUBLIC_IPV4_ANNOTATION,
+            OWN_IPV4_ANNOTATION,
         ]
         .iter()
         .all(|a| n.annotations().contains_key(*a));
@@ -141,11 +150,36 @@ async fn locate_all(client: &Client, url: Option<&str>) -> anyhow::Result<()> {
             .map(|i| i.boot_id.clone())
             .unwrap_or_default();
         let same_boot = n.annotations().get(LOCATED_BOOT_ANNOTATION) == Some(&boot);
-        if !ready || (all_known && same_boot && now_ms() - checked < EVERY.as_millis() as i64) {
+        let fresh = all_known && same_boot && now_ms() - checked < EVERY.as_millis() as i64;
+        if !ready || (fresh && !crate::visitors::in_use()) {
             continue;
         }
         let name = n.name_any();
-        match locate(client, &name, url).await {
+        let script = if fresh { OWN_SCRIPT } else { SCRIPT };
+        let out = match look(client, &name, script, url).await {
+            Ok(out) => out,
+            Err(e) => {
+                tracing::warn!(node = %name, error = %e, "couldn't locate server");
+                continue;
+            }
+        };
+        // No address at all, loopback neither, is a look that failed: the
+        // last ones stay.
+        let own = own_of(&out).join(",");
+        if own_addresses(&out).next().is_some() && n.annotations().get(OWN_IPV4_ANNOTATION) != Some(&own) {
+            let patch = json!({ "metadata": { "annotations": { OWN_IPV4_ANNOTATION: own } } });
+            nodes
+                .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+                .await?;
+            tracing::info!(node = %name, %own, "the server's own addresses");
+            crate::visitors::follow(client).await;
+        }
+        if fresh {
+            continue;
+        }
+        match parse_trace(&out).ok_or_else(|| {
+            anyhow::anyhow!("no public or Tailscale address found. Check that this server can reach the internet")
+        }) {
             Ok(found) => {
                 // The one address for location: IPv4 when there is one (GeoIP knows it better).
                 let ip = found
@@ -195,8 +229,8 @@ struct Found {
     cloud: Option<String>,
 }
 
-/// Public IPs, country code and Tailscale address of one server.
-async fn locate(client: &Client, node: &str, url: Option<&str>) -> anyhow::Result<Found> {
+/// What `script` prints on one server.
+async fn look(client: &Client, node: &str, script: &str, url: Option<&str>) -> anyhow::Result<String> {
     let pods: Api<Pod> = Api::namespaced(client.clone(), NS);
     let name = format!(
         "pyo-locate-{}",
@@ -216,7 +250,7 @@ async fn locate(client: &Client, node: &str, url: Option<&str>) -> anyhow::Resul
             "tolerations": [{ "operator": "Exists" }],
             "containers": [{
                 "name": "locate", "image": IMAGE,
-                "command": ["sh", "-c", SCRIPT, "locate", url.unwrap_or("")],
+                "command": ["sh", "-c", script, "locate", url.unwrap_or("")],
                 "resources": { "limits": { "cpu": "100m", "memory": "32Mi" } },
                 "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "runAsGroup": 65534, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": { "drop": ["ALL"] } },
             }],
@@ -252,10 +286,7 @@ async fn locate(client: &Client, node: &str, url: Option<&str>) -> anyhow::Resul
             let phase = status.phase.unwrap_or_default();
             match phase.as_str() {
                 "Succeeded" => {
-                    let out = pods.logs(&name, &LogParams::default()).await?;
-                    return parse_trace(&out).ok_or_else(|| {
-                        anyhow::anyhow!("no public or Tailscale address found. Check that this server can reach the internet")
-                    });
+                    return Ok(pods.logs(&name, &LogParams::default()).await?);
                 }
                 "Failed" => {
                     anyhow::bail!("the lookup failed. Check that this server can reach the internet")
@@ -376,6 +407,31 @@ fn nic_public_of(out: &str) -> Vec<String> {
     ips
 }
 
+/// Networks a server makes for its own containers: Kubernetes' (whichever
+/// plugin runs it), Docker's, Podman's and libvirt's.
+fn container_network(interface: &str) -> bool {
+    let docker_bridge = |rest: &str| rest.len() == 12 && rest.chars().all(|c| c.is_ascii_hexdigit());
+    interface.strip_prefix("br-").is_some_and(docker_bridge)
+        || [
+            "veth", "cni", "flannel", "kube-", "nodelocaldns", "cali", "vxlan.calico", "tunl", "cilium", "lxc",
+            "weave", "docker", "podman", "virbr",
+        ]
+        .iter()
+        .any(|p| interface.starts_with(p))
+}
+
+/// The server's own addresses a visitor can arrive on. Sorted, once each.
+fn own_of(out: &str) -> Vec<String> {
+    let mut ips: Vec<String> = own_addresses(out)
+        .filter(|(line, _)| !line.split_whitespace().nth(1).is_some_and(container_network))
+        .map(|(_, ip)| ip)
+        .filter(|ip| pyo_proto::system::visitor_v4(ip))
+        .collect();
+    ips.sort();
+    ips.dedup();
+    ips
+}
+
 /// The Tailscale address among the server's own: on its tailscale
 /// interface first, else any in Tailscale's range.
 fn tailnet_of(out: &str) -> Option<String> {
@@ -392,6 +448,28 @@ fn tailnet_of(out: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server's own addresses: every one a visitor can arrive on,
+    /// whichever card it's on, and none of its containers' networks.
+    #[test]
+    fn own_addresses_of_a_server() {
+        let out = "a 1: lo    inet 127.0.0.1/8 scope host lo\na 1: lo    inet 198.51.100.9/32 scope global lo\n\
+            a 2: eth0    inet 203.0.113.7/24 brd 203.0.113.255 scope global eth0\n\
+            a 2: eth0    inet 198.51.100.7/32 scope global eth0\n\
+            a 3: br-ex    inet 192.168.1.5/24 scope global br-ex\na 4: eth1    inet 10.0.0.2/16 scope global eth1\n\
+            a 4: eth1    inet 169.254.9.9/16 scope link eth1\na 5: tailscale0    inet 100.64.0.2/32 scope global tailscale0\n\
+            a 6: cni0    inet 10.42.0.1/24 scope global cni0\na 7: flannel.1    inet 10.42.0.0/32 scope global flannel.1\n\
+            a 8: docker0    inet 172.17.0.1/16 scope global docker0\na 9: br-0123456789ab    inet 172.18.0.1/16 scope global br-0123456789ab\n\
+            a 10: kube-ipvs0    inet 10.43.0.1/32 scope global kube-ipvs0\na 11: wg0    inet 10.9.0.1/24 scope global wg0\n\
+            a 2: eth0    inet 203.0.113.7/24 scope global eth0\nv4 ip=203.0.113.99\nc 203.0.113.98\n";
+        assert_eq!(
+            own_of(out),
+            ["10.0.0.2", "10.9.0.1", "192.168.1.5", "198.51.100.7", "198.51.100.9", "203.0.113.7"]
+        );
+        assert!(own_of("v4 ip=203.0.113.99\n").is_empty());
+        // The short look prints what the full one starts with.
+        assert!(SCRIPT.starts_with(&format!("{OWN_SCRIPT}\n")));
+    }
 
     #[test]
     fn trace() {

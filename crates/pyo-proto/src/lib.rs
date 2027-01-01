@@ -925,6 +925,9 @@ pub const LOCATED_AT_ANNOTATION: &str = "pyo/located-at";
 pub const TAILNET_IPV4_ANNOTATION: &str = "pyo/tailnet-ipv4";
 /// Public IPv4 addresses on its own network cards, comma-separated ("" for none).
 pub const NIC_PUBLIC_IPV4_ANNOTATION: &str = "pyo/nic-public-ipv4";
+/// Its own IPv4 addresses a visitor can arrive on, comma-separated: public,
+/// private and floating ones, never Tailscale's or its containers' networks'.
+pub const OWN_IPV4_ANNOTATION: &str = "pyo/own-ipv4";
 /// The public IPv4 address its cloud maps to it (1:1 NAT), from the cloud's
 /// metadata ("" for none: not on a cloud, or no public IP there).
 pub const CLOUD_PUBLIC_IPV4_ANNOTATION: &str = "pyo/cloud-public-ipv4";

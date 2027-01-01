@@ -1203,8 +1203,8 @@ pub fn gateway_report(
 
 /// k3s ServiceLB's labels on the pods that publish a LoadBalancer Service
 /// on the servers' host ports: the Service's namespace and name.
-const SVCLB_NS_LABEL: &str = "svccontroller.k3s.cattle.io/svcnamespace";
-const SVCLB_NAME_LABEL: &str = "svccontroller.k3s.cattle.io/svcname";
+pub const SVCLB_NS_LABEL: &str = "svccontroller.k3s.cattle.io/svcnamespace";
+pub const SVCLB_NAME_LABEL: &str = "svccontroller.k3s.cattle.io/svcname";
 
 /// Where the gateway can't get its ports: its ServiceLB pods that wait
 /// because another pod on their server has those host ports (k3s's
@@ -1234,6 +1234,12 @@ async fn gateway_ports_taken(client: &Client, live: &[Pod]) -> Vec<pyo_proto::Ga
 /// What the last heartbeat found of [`gateway_ports_taken`].
 static PORTS_TAKEN: std::sync::Mutex<Vec<pyo_proto::GatewayPortsTaken>> =
     std::sync::Mutex::new(Vec::new());
+
+/// The servers among them: ServiceLB doesn't publish the gateway there.
+pub fn ports_taken_on() -> Vec<String> {
+    let taken = PORTS_TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    taken.iter().map(|t| t.server.clone()).collect()
+}
 
 /// The gateway's ServiceLB pods that `waiting` holds, unscheduled for lack of
 /// free ports: each one's server (the one its DaemonSet aims it at) and the
