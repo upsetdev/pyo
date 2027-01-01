@@ -45,7 +45,7 @@ jobs:
           fetch-tags: true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.4
       - run: bun test ./scripts
       # install.sh's functions, with kubectl stubbed.
       - run: bash scripts/install.test.sh
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test ./dash/scripts
@@ -95,7 +95,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.4
       - name: Build pyo-templates
         working-directory: .pyo-templates
         run: bun install --frozen-lockfile && bun run build
@@ -278,7 +278,7 @@ jobs:
       # IMAGES.md is made from deploy/pyo-images.json and deploy/mirrors.txt.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.4
       - name: IMAGES.md is up to date
         run: bun run scripts/images-md.ts --check
       - uses: ./.github/actions/crane
