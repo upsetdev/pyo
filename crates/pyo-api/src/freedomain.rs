@@ -31,9 +31,11 @@
 //! Free domains Pyo made on another of the cluster's addresses (a private
 //! one, the other mode's, one a server no longer has) or in the older
 //! dashed form ("203-0-113-7.nip.io") follow it: [`rehome`] moves them in
-//! place, with a routes sync (no redeploy). One on the public IP stays
-//! there while the cluster has one, whatever the mode: the dashboard adds
-//! free domains on the public IP ([`Cluster::home`]).
+//! place, with a routes sync (no redeploy). One on a public IP stays there
+//! while that address is the cluster's, whatever the mode and whichever
+//! public IP new ones get ([`Cluster::home`]): k3s's list of the addresses
+//! that answer misses some, or all, for a moment whenever a public port
+//! changes.
 
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -113,6 +115,8 @@ pub struct Cluster {
     pub tunnel: bool,
     /// Its tunnel's default domain, when it has one.
     pub tunnel_domain: Option<String>,
+    /// Public addresses its servers have or had ([`seen`]).
+    pub seen: Vec<String>,
 }
 
 /// Servers that take public traffic, ready ones first.
@@ -136,6 +140,11 @@ fn cloud_v4(r: &Value) -> Option<Ipv4Addr> {
 /// A public IPv4 address the server has itself: its ExternalIP, a node
 /// address, or one on a network card (what the agent found, locate.rs).
 fn direct_v4(r: &Value) -> Option<Ipv4Addr> {
+    direct_v4s(r).next()
+}
+
+/// All of them, as [`direct_v4`] takes them.
+fn direct_v4s(r: &Value) -> impl Iterator<Item = Ipv4Addr> + '_ {
     ["externalIP", "internalIP"]
         .iter()
         .filter_map(|k| r[*k].as_str())
@@ -145,7 +154,7 @@ fn direct_v4(r: &Value) -> Option<Ipv4Addr> {
                 .flat_map(|k| r[*k].as_array().into_iter().flatten())
                 .filter_map(Value::as_str),
         )
-        .find_map(public_v4)
+        .filter_map(public_v4)
 }
 
 /// A server's Tailscale IPv4 address: what the agent found on it, else a
@@ -165,10 +174,50 @@ impl Cluster {
         if !self.public_traffic {
             return None;
         }
-        self.lb_ips.iter().find_map(|i| public_v4(i)).or_else(|| {
+        // While ServiceLB lists none, the one it lists otherwise: a server's
+        // own, which the internet may see another address for.
+        let listed = || {
             entry(&self.servers)
-                .find_map(|r| crate::traffic::public_families(r).0)
-                .and_then(|ip| ip.parse().ok())
+                .filter(|_| self.lb_ips.is_empty())
+                .find_map(|r| {
+                    ["externalIP", "internalIP"]
+                        .iter()
+                        .find_map(|k| r[*k].as_str().and_then(public_v4))
+                })
+        };
+        self.lb_ips
+            .iter()
+            .find_map(|i| public_v4(i))
+            .or_else(listed)
+            .or_else(|| {
+                entry(&self.servers)
+                    .find_map(|r| crate::traffic::public_families(r).0)
+                    .and_then(|ip| ip.parse().ok())
+            })
+    }
+
+    /// Whether a public address is one websites answer on here: a load
+    /// balancer's, or with k3s's ServiceLB one of a server that takes
+    /// public traffic, listed at the moment or not.
+    fn answers(&self, ip: Ipv4Addr) -> bool {
+        if !self.public_traffic || !public(&IpAddr::V4(ip)) {
+            return false;
+        }
+        let listed: Vec<Ipv4Addr> = self.lb_ips.iter().filter_map(|i| public_v4(i)).collect();
+        if listed.contains(&ip) {
+            return true;
+        }
+        // Behind a load balancer of its own (MetalLB, a cloud's), the
+        // servers' addresses don't answer.
+        let servers: Vec<IpAddr> = self.servers.iter().flat_map(addresses).collect();
+        if listed.iter().any(|i| !servers.contains(&IpAddr::V4(*i))) {
+            return false;
+        }
+        entry(&self.servers).any(|r| {
+            direct_v4s(r).chain(cloud_v4(r)).any(|a| a == ip)
+                // What the internet sees of its requests, unless its own
+                // address is known to answer: that one may be a router's.
+                || (addresses(r).any(|a| a == IpAddr::V4(ip)) && !direct_v4s(r).any(|a| listed.contains(&a)))
         })
     }
 
@@ -208,7 +257,11 @@ impl Cluster {
         }
         match (self.mode(), self.set.as_deref()) {
             (Mode::Tunnel, _) => None,
-            (Mode::Public, _) => self.public_ip(),
+            // Where its certificate is, while that answers.
+            (Mode::Public, _) => self
+                .reached
+                .filter(|ip| self.answers(*ip))
+                .or_else(|| self.public_ip()),
             (Mode::Tailscale, None) => self.cloud_ip(),
             (Mode::Tailscale, Some(_)) => None,
         }
@@ -267,12 +320,18 @@ impl Cluster {
 
 
     /// Where a free domain on `ip` belongs now. One on a public address
-    /// stays on the public IP (chosen when it was added: the dashboard's
-    /// "Free domain"), while the cluster has one. Any other (Tailscale,
-    /// private) follows the free-domain address.
+    /// stays there while it answers, and else goes to the public IP (chosen
+    /// when it was added: the dashboard's "Free domain"), while the cluster
+    /// has one. Any other (Tailscale, private) follows the free-domain
+    /// address.
     pub fn home(&self, ip: Ipv4Addr) -> Option<Ipv4Addr> {
-        if public(&IpAddr::V4(ip)) {
-            self.public_ip().or_else(|| self.address())
+        if self.answers(ip) {
+            Some(ip)
+        } else if public(&IpAddr::V4(ip)) {
+            // One no server has anymore waits for the next public IP: a
+            // server that's replaced, or a lookup that failed once.
+            self.public_ip()
+                .or_else(|| self.known().contains(&IpAddr::V4(ip)).then(|| self.address())?)
         } else {
             self.address()
         }
@@ -396,6 +455,26 @@ pub fn ips(caps: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The public addresses a cluster's servers have or had, kept in its
+/// capabilities (`seenPublicIps`): a free domain on one that's gone still
+/// moves, whenever its server went. The newest 64.
+pub fn seen(were: &Value, servers: &[Value]) -> Vec<String> {
+    let now: Vec<String> = servers
+        .iter()
+        .flat_map(addresses)
+        .filter(|ip| ip.is_ipv4() && public(ip))
+        .map(|ip| ip.to_string())
+        .collect();
+    let mut all = ips(were, "seenPublicIps");
+    all.retain(|ip| !now.contains(ip));
+    for ip in now {
+        if !all.contains(&ip) {
+            all.push(ip);
+        }
+    }
+    all.split_off(all.len().saturating_sub(64))
+}
+
 /// A cluster's row as [`load`] reads it: team, public traffic, the
 /// free-domain address set, capabilities, same cluster, tunnel mode, and
 /// the tunnel's default domain.
@@ -438,6 +517,7 @@ pub async fn load(
             },
             tunnel,
             tunnel_domain,
+            seen: ips(&caps, "seenPublicIps"),
         },
     )))
 }
@@ -457,7 +537,8 @@ pub async fn rehome(tx: &mut Transaction<'_, Postgres>, cluster_id: &str) -> Api
     let Some((team_id, c)) = load(tx, cluster_id).await? else {
         return Ok(false);
     };
-    let known = c.known();
+    let mut known = c.known();
+    known.extend(c.seen.iter().filter_map(|ip| ip.parse::<IpAddr>().ok()));
     let services: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT id, name, spec->'domains' FROM pyo.services
           WHERE cluster_id = $1 AND NOT deleting AND (spec->'domains')::text LIKE '%.nip.io%'",
@@ -932,6 +1013,112 @@ mod tests {
             m("app.10.3.8.13.nip.io").as_deref(),
             Some("app.100.64.0.2.nip.io")
         );
+    }
+
+    /// Where a free domain on each address goes, as [`rehome`] moves it.
+    fn homes(c: &Cluster, ips: &[&str]) -> Vec<String> {
+        let mut known = c.known();
+        known.extend(c.seen.iter().map(|ip| ip.parse::<IpAddr>().unwrap()));
+        ips.iter()
+            .map(|ip| {
+                let host = format!("app.{ip}.nip.io");
+                let to = moved(&host, &known, |ip| c.home(ip)).unwrap_or(host);
+                to.trim_start_matches("app.").trim_end_matches(".nip.io").to_owned()
+            })
+            .collect()
+    }
+
+    /// A server whose own address isn't the one its requests leave from.
+    fn two_addresses(name: &str, own: &str, outgoing: &str) -> Value {
+        json!({ "name": name, "status": "ready", "internalIP": own, "addresses": [own], "nicPublicIps": [own],
+                "publicIp": outgoing, "publicIpv4": outgoing })
+    }
+
+    /// ServiceLB lists no address while it replaces its pods (a public port
+    /// changed): nothing moves, and new free domains and the dashboard get
+    /// the same address as before.
+    #[test]
+    fn a_free_domain_stays_while_no_address_is_listed() {
+        let (own, outgoing) = ("198.51.100.10", "203.0.113.99");
+        let mut c = cluster(true, None, vec![two_addresses("a", own, outgoing)]);
+        for listed in [vec![own.to_owned()], vec![], vec![own.to_owned()]] {
+            c.lb_ips = listed;
+            assert_eq!(homes(&c, &[own]), [own], "{:?}", c.lb_ips);
+            assert_eq!((c.address(), c.dashboard_ip()), (Some(v4(own)), Some(v4(own))), "{:?}", c.lb_ips);
+        }
+        // One that had moved to the outgoing address comes back.
+        assert_eq!(homes(&c, &[outgoing]), [own]);
+    }
+
+    /// With several servers, one missing from the list (or offline, or one
+    /// that's added before it) moves nothing. Its removal does.
+    #[test]
+    fn a_free_domain_stays_until_its_server_is_gone() {
+        let (a, b) = ("198.51.100.10", "198.51.100.20");
+        let servers = || vec![two_addresses("a", a, a), two_addresses("b", b, b)];
+        let mut c = cluster(true, None, servers());
+        c.reached = Some(v4(a));
+        for listed in [vec![a, b], vec![b], vec![], vec![b, a]] {
+            c.lb_ips = listed.iter().map(|ip| ip.to_string()).collect();
+            assert_eq!(homes(&c, &[a, b]), [a, b], "{listed:?}");
+            assert_eq!(c.dashboard_ip(), Some(v4(a)), "{listed:?}");
+        }
+        c.lb_ips = vec![b.into()];
+        c.servers[0]["status"] = json!("not_ready");
+        assert_eq!(homes(&c, &[a, b]), [a, b], "offline");
+        c.servers[0]["builder"] = json!(true);
+        assert_eq!(homes(&c, &[a, b]), [b, b], "a build-only server answers nothing");
+        // Removed: gone from the servers, still remembered.
+        c.seen = seen(&json!({}), &servers());
+        c.servers.remove(0);
+        assert_eq!(homes(&c, &[a, b]), [b, b]);
+        assert_eq!(c.dashboard_ip(), Some(v4(b)));
+        // The only server, replaced: it waits for the new one, and doesn't
+        // go to Tailscale meanwhile.
+        let gone = json!({ "name": "c", "status": "ready", "internalIP": "10.0.0.9", "tailnetIp": "100.64.0.9" });
+        c.servers = vec![gone];
+        c.lb_ips = vec![];
+        assert_eq!(homes(&c, &[a]), [a]);
+        // Someone else's address never moves.
+        assert_eq!(homes(&c, &["192.0.2.1"]), ["192.0.2.1"]);
+    }
+
+    /// What an update must leave alone: each kind of cluster's free domains
+    /// where the release before this put them, and an admin's choice.
+    #[test]
+    fn existing_free_domains_stay_where_they_are() {
+        let floating = json!({ "name": "a", "status": "ready", "internalIP": "10.0.0.5", "nicPublicIps": ["198.51.100.10"], "publicIpv4": "203.0.113.7" });
+        // On its card one public address, its requests leave from another.
+        assert_eq!(homes(&cluster(true, None, vec![floating]), &["203.0.113.7", "198.51.100.10"]), ["203.0.113.7", "198.51.100.10"]);
+        // Behind NAT, public chosen, and not.
+        for set in [Some("public"), None] {
+            assert_eq!(homes(&cluster(true, set, vec![nat_server()]), &["203.0.113.31"]), ["203.0.113.31"]);
+        }
+        // A public node address no load balancer lists, or a private one's.
+        for listed in [vec![], vec!["10.3.8.13".to_owned()]] {
+            let mut c = cluster(true, None, vec![two_addresses("a", "198.51.100.10", "203.0.113.99")]);
+            c.lb_ips = listed;
+            assert_eq!(homes(&c, &["203.0.113.99"]), ["203.0.113.99"]);
+        }
+        // Behind a load balancer of its own, only its address answers.
+        let mut c = cluster(true, None, vec![two_addresses("a", "198.51.100.10", "198.51.100.10")]);
+        c.lb_ips = vec!["203.0.113.50".into()];
+        assert_eq!(homes(&c, &["203.0.113.50", "198.51.100.10"]), ["203.0.113.50", "203.0.113.50"]);
+        // Chosen: Tailscale's go public, and stay on Tailscale.
+        let c = |set| cluster(true, Some(set), vec![direct_server()]);
+        assert_eq!(homes(&c("public"), &["100.64.0.9", "203.0.113.7"]), ["203.0.113.7", "203.0.113.7"]);
+        assert_eq!(homes(&c("tailscale"), &["100.64.0.9", "203.0.113.7"]), ["100.64.0.9", "203.0.113.7"]);
+    }
+
+    #[test]
+    fn remembers_the_servers_public_addresses() {
+        let first = seen(&json!({}), &[two_addresses("a", "198.51.100.10", "203.0.113.99"), nat_server()]);
+        assert_eq!(first, ["198.51.100.10", "203.0.113.99", "203.0.113.31"]);
+        let then = seen(&json!({ "seenPublicIps": first }), &[direct_server(), nat_server()]);
+        assert_eq!(then, ["198.51.100.10", "203.0.113.99", "203.0.113.7", "203.0.113.31"]);
+        let many: Vec<String> = (0..70).map(|i| format!("198.51.100.{i}")).collect();
+        let kept = seen(&json!({ "seenPublicIps": many }), &[direct_server()]);
+        assert_eq!((kept.len(), kept[0].as_str(), kept[63].as_str()), (64, "198.51.100.7", "203.0.113.7"));
     }
 
     #[test]

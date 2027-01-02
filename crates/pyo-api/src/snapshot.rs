@@ -298,6 +298,7 @@ pub async fn build(db: &PgPool, user: &User, agent_api_url: &str) -> ApiResult<V
                 .as_str()
                 .filter(|_| c["tunnel"]["state"] != json!("removing"))
                 .map(str::to_owned),
+            seen: vec![],
         };
         if let (Some(o), Value::Object(shown)) = (c.as_object_mut(), f.shown()) {
             o.extend(shown);

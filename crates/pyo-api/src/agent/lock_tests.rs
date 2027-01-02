@@ -3,7 +3,7 @@
 //! the two, an internal error).
 //! DATABASE_URL=… cargo test -p pyo-api -- --ignored agent::lock_tests
 
-use pyo_proto::DeploymentProgress;
+use pyo_proto::{DeploymentProgress, ServerReport};
 use sqlx::PgPool;
 
 use super::*;
@@ -337,6 +337,48 @@ fn commands_sent_again_take_the_cluster_first() {
         beat.commit().await.unwrap();
         no_error(resumed.await.unwrap());
         assert_eq!(t.firewall_syncs().await, 1);
+        t.done().await;
+    });
+}
+
+/// A report while ServiceLB lists no address (a public port changed) leaves
+/// a free domain where it is, and so does its server being offline. It moves
+/// once its server is gone.
+#[test]
+#[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+fn a_free_domain_moves_only_when_its_server_is_gone() {
+    run_big(async {
+        let t = T::new().await;
+        let server = |name: &str, status: &str, own: &str| -> ServerReport {
+            serde_json::from_value(json!({
+                "name": name, "roles": [], "status": status, "schedulable": true, "maintenance": false, "kubeletVersion": "", "osImage": "",
+                "arch": "", "containerRuntime": "", "internalIP": own, "externalIP": null, "addresses": [own], "nicPublicIps": [own],
+                "publicIp": "203.0.113.99", "publicIpv4": "203.0.113.99", "capacity": { "cpu": 2.0, "memoryGi": 4.0, "pods": 110 },
+                "usage": { "cpu": 0.0, "memoryGi": 0.0 }, "podCount": 0, "conditions": [], "createdAt": 0,
+            }))
+            .unwrap()
+        };
+        let (a, b) = ("198.51.100.10", "198.51.100.20");
+        let label = new_id("web").replace('_', "-");
+        let host = |ip: &str| format!("{label}.{ip}.nip.io");
+        sqlx::query("UPDATE pyo.services SET spec = jsonb_set(spec, '{domains,0,hostname}', to_jsonb($2::text)) WHERE id = $1")
+            .bind(&t.web).bind(host(a)).execute(&t.s.db).await.unwrap();
+        let both = |status: &str| vec![server("a", status, a), server("b", "ready", b)];
+        for (what, servers, listed, want) in [
+            ("as usual", both("ready"), vec![a, b], a),
+            ("none listed", both("ready"), vec![], a),
+            ("one listed", both("ready"), vec![b], a),
+            ("offline", both("not_ready"), vec![b], a),
+            ("gone", vec![server("b", "ready", b)], vec![b], b),
+            ("none listed after that", vec![server("b", "ready", b)], vec![], b),
+        ] {
+            let mut hb = Heartbeat { protocol: PROTOCOL_VERSION, agent_version: "0.59.0".into(), servers, ..Default::default() };
+            hb.capabilities.load_balancer_ips = listed.into_iter().map(str::to_owned).collect();
+            let cluster = AgentCluster { id: t.cluster.clone(), team_id: t.team.clone() };
+            no_error(super::heartbeat(State(t.s.clone()), cluster, axum::http::HeaderMap::new(), Json(hb)).await.map(|_| ()));
+            let now: String = sqlx::query_scalar("SELECT spec->'domains'->0->>'hostname' FROM pyo.services WHERE id = $1").bind(&t.web).fetch_one(&t.s.db).await.unwrap();
+            assert_eq!(now, host(want), "{what}");
+        }
         t.done().await;
     });
 }
