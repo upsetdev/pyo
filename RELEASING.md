@@ -926,8 +926,10 @@ today, so they don't count toward its anonymous limit.
 ## Development images
 
 CI publishes images and sandbox server files for each commit on `dev`
-that passes. They're at `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, with
-`:dev` on the newest. The commit's files are in the OCI artifact
+that passes. It builds them while the tests run (`dev-build.yml`), and
+pushes and signs them once every test passed (`dev-images.yml`). They're
+at `ghcr.io/upsetdev/pyo-dev/<image>:<commit>`, with `:dev` on the
+newest. The commit's files are in the OCI artifact
 `ghcr.io/upsetdev/pyo-dev/release:<commit>`. They aren't releases:
 
 - They're signed as `dev-images.yml` on `dev`, never as `release.yml` at
