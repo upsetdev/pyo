@@ -93,6 +93,32 @@ fn newer(a: &str, b: &str) -> bool {
     pyo_proto::version_newer(a, b)
 }
 
+/// Whether an agent is known to be on `version` or a newer one.
+fn reached(agent: Option<&str>, version: &str) -> bool {
+    agent.is_some_and(|a| a == version || newer(a, version))
+}
+
+/// Whether what an update to `version` left undone is done since (with
+/// install.sh, or by a later update): Pyo (`pyo`) and each agent the
+/// update was for report that version or a newer one, and no other agent
+/// an older one. A cluster that's gone doesn't count.
+fn completed_since(pyo: &str, version: &str, agents: &Value, clusters: &[ClusterRow]) -> bool {
+    let was_for = |id: &str| {
+        agents
+            .as_array()
+            .is_some_and(|all| all.iter().any(|a| a["clusterId"].as_str() == Some(id)))
+    };
+    reached(Some(pyo), version)
+        && clusters.iter().all(|c| {
+            let agent = c.agent_version.as_deref();
+            reached(agent, version) || !(was_for(&c.id) || newer(version, agent.unwrap_or("")))
+        })
+}
+
+fn completed_message(version: &str) -> String {
+    format!("Completed later. Pyo and its agents are on {version} or newer.")
+}
+
 /// Said before an update whose agent has other roles than this Pyo's, on
 /// an installation whose clusters don't have the self-update role: their
 /// agents can't change their own roles, so each cluster's connect command
@@ -724,7 +750,7 @@ pub async fn snapshot(db: &PgPool) -> ApiResult<Value> {
     let s = settings(db).await?;
     let c = checked(db).await?;
     let all = clusters(db).await?;
-    let history: Vec<Value> = sqlx::query_scalar(
+    let mut history: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id', u.id, 'version', u.version, 'fromVersion', u.from_version, 'trigger', u.trigger, 'status', u.status,
                                   'startedBy', usr.name, 'agents', u.agents, 'message', u.message,
                                   'createdAt', pyo.ms(u.created_at), 'updatedAt', pyo.ms(u.updated_at), 'finishedAt', pyo.ms(u.finished_at))
@@ -732,6 +758,17 @@ pub async fn snapshot(db: &PgPool) -> ApiResult<Value> {
     )
     .fetch_all(db)
     .await?;
+    // Worked out each time, so it's unfinished again if an agent goes back.
+    for u in history
+        .iter_mut()
+        .filter(|u| matches!(u["status"].as_str(), Some("partial" | "failed")))
+    {
+        let version = u["version"].as_str().unwrap_or("").to_owned();
+        if completed_since(current(), &version, &u["agents"], &all) {
+            u["status"] = json!("succeeded");
+            u["message"] = json!(completed_message(&version));
+        }
+    }
     let active = history
         .first()
         .filter(|u| matches!(u["status"].as_str(), Some("pyo" | "agents")))
@@ -1152,6 +1189,12 @@ async fn advance(s: &AppState) -> ApiResult<()> {
     .fetch_optional(&s.db)
     .await?;
     let Some(u) = row else { return Ok(()) };
+    // Pyo moved past it another way, and the agents with it.
+    if newer(current(), &u.version)
+        && completed_since(current(), &u.version, &u.agents, &clusters(&s.db).await?)
+    {
+        return set(s, &u.id, "succeeded", &completed_message(&u.version)).await;
+    }
     match u.status.as_str() {
         "pyo" => advance_pyo(s, &u).await,
         _ => advance_agents(s, &u).await,
@@ -1362,7 +1405,7 @@ async fn advance_agents(s: &AppState, u: &UpdateRow) -> ApiResult<()> {
             a["message"] = json!("The cluster was removed.");
             continue;
         };
-        let on_new = c.agent_version.as_deref() == Some(u.version.as_str());
+        let on_new = reached(c.agent_version.as_deref(), &u.version);
         // The admission policy first: the new agent applies what the new
         // policy allows (the gateway's pinned objects), not the old one.
         let refreshing = a["state"] == json!("waiting")
@@ -1559,6 +1602,36 @@ mod tests {
         for v in [None, Some(""), Some("0123456"), Some("0123456789ABCDEF0123456789ABCDEF01234567"), Some("dev")] {
             assert_eq!(dev_commit_of(v), None, "{v:?}");
         }
+    }
+
+    /// An update that didn't finish counts as completed only when Pyo and
+    /// every agent it was for are known to be on its version or a newer one.
+    #[test]
+    fn an_unfinished_update_is_completed_by_a_later_one() {
+        let on = |id: &str, agent: Option<&str>| ClusterRow {
+            id: id.into(),
+            agent_version: agent.map(str::to_owned),
+            ..cluster(false, 1, true)
+        };
+        let agents = json!([{ "clusterId": "a", "state": "done" }, { "clusterId": "b", "state": "failed" }]);
+        let done = |pyo: &str, a: Option<&str>, b: Option<&str>| {
+            completed_since(pyo, "0.2.0", &agents, &[on("a", a), on("b", b)])
+        };
+        assert!(done("0.2.0", Some("0.2.0"), Some("0.2.0")));
+        assert!(done("0.2.1", Some("0.2.1"), Some("0.2.0")));
+        // Still behind, gone back, or not known.
+        assert!(!done("0.2.1", Some("0.2.1"), Some("0.1.0")));
+        assert!(!done("0.2.1", Some("0.1.0"), Some("0.2.1")));
+        assert!(!done("0.2.1", Some("0.2.1"), Some("")));
+        assert!(!done("0.2.1", Some("0.2.1"), None));
+        // Pyo itself isn't on it.
+        assert!(!done("0.1.0", Some("0.2.0"), Some("0.2.0")));
+        // A cluster it wasn't for: only a known older agent counts.
+        let with = |agent| completed_since("0.2.0", "0.2.0", &json!([]), &[on("c", agent)]);
+        assert!(!with(Some("0.1.0")));
+        assert!(with(None));
+        // Its cluster was removed.
+        assert!(completed_since("0.2.0", "0.2.0", &agents, &[on("a", Some("0.2.0"))]));
     }
 
     /// An agent that never answered isn't said to have restarted.
@@ -2149,5 +2222,63 @@ mod hosted_tests {
         let all = clusters(&db).await.unwrap();
         assert!(!all.iter().find(|c| c.id == never).unwrap().online);
         snapshot(&db).await.unwrap();
+    }
+
+    /// Against a throwaway Postgres: an update Pyo moved past another way
+    /// (install.sh) ends at once instead of running into its timeouts, and
+    /// one that had ended unfinished reads as completed, until an agent is
+    /// behind again. 0.0.1, as no other test has an older agent.
+    #[tokio::test]
+    #[ignore = "needs DATABASE_URL (a throwaway Postgres)"]
+    async fn an_update_completed_another_way_ends() {
+        let db = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap()).await.unwrap();
+        crate::migrate::run(&db).await.unwrap();
+        let s = crate::rls::tests::state(db.clone());
+        let run = crate::ids::random_string(8);
+        let (team, ours, theirs) = (format!("team_d{run}"), format!("cl_d{run}"), format!("cl_e{run}"));
+        sqlx::query("INSERT INTO pyo.teams (id, name, slug) VALUES ($1, $1, $1)").bind(&team).execute(&db).await.unwrap();
+        let add = async |id: &str, version: &str| {
+            sqlx::query("INSERT INTO pyo.clusters (id, team_id, name, agent_token_hash, status, agent_version, last_seen_at, capabilities)
+                         VALUES ($1, $2, $1, $1, 'connected', $3, now(), '{\"updates\": 1}')")
+                .bind(id).bind(&team).bind(version).execute(&db).await.unwrap();
+        };
+        let release = json!(Release { version: "0.0.1".into(), ..Default::default() });
+        let start = async |id: &str, status: &str, agents: Value| {
+            sqlx::query("INSERT INTO pyo.updates (id, version, from_version, trigger, status, release, agents, message, finished_at)
+                         VALUES ($1, '0.0.1', '0.0.0', 'manual', $2, $3, $4, 'Not every agent is.', CASE WHEN $2 = 'partial' THEN now() END)")
+                .bind(id).bind(status).bind(&release).bind(agents).execute(&db).await.unwrap();
+        };
+        let ended = async |id: &str| -> (String, Value) {
+            sqlx::query_as("SELECT status, agents FROM pyo.updates WHERE id = $1").bind(id).fetch_one(&db).await.unwrap()
+        };
+        let shown = async |id: &str| {
+            let all = snapshot(&db).await.unwrap();
+            let u = all["history"].as_array().unwrap().iter().find(|u| u["id"] == json!(id)).unwrap().clone();
+            (u["status"].as_str().unwrap().to_owned(), u["message"].as_str().unwrap_or("").to_owned())
+        };
+        let sent = |id: &str| json!({ "clusterId": id, "name": id, "state": "sent", "commandId": "gone", "at": pyo_proto::now_ms() });
+
+        add(&ours, current()).await;
+        for (n, status) in ["pyo", "agents"].into_iter().enumerate() {
+            let id = format!("upd_{n}{run}");
+            start(&id, status, if status == "pyo" { json!([]) } else { json!([sent(&ours)]) }).await;
+            advance(&s).await.unwrap();
+            assert_eq!(ended(&id).await.0, "succeeded", "{status}");
+        }
+        let partial = format!("upd_p{run}");
+        start(&partial, "partial", json!([{ "clusterId": ours, "name": "x", "state": "failed" }])).await;
+        assert_eq!(shown(&partial).await, ("succeeded".into(), completed_message("0.0.1")));
+
+        // Another agent is still older: it's waited for, the newer one isn't.
+        add(&theirs, "0.0.0").await;
+        assert_eq!(shown(&partial).await, ("partial".into(), "Not every agent is.".into()));
+        let mixed = format!("upd_m{run}");
+        start(&mixed, "agents", json!([sent(&ours), sent(&theirs)])).await;
+        advance(&s).await.unwrap();
+        let (status, agents) = ended(&mixed).await;
+        assert_eq!((status.as_str(), &agents[0]["state"], &agents[1]["state"]), ("agents", &json!("done"), &json!("sent")));
+
+        sqlx::query("DELETE FROM pyo.updates WHERE id LIKE '%' || $1").bind(&run).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM pyo.teams WHERE id = $1").bind(&team).execute(&db).await.unwrap();
     }
 }
