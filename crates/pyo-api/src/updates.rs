@@ -1326,6 +1326,18 @@ fn waits_for_install(refreshing: bool, waited_ms: i64) -> bool {
     refreshing && waited_ms < INSTALL_FIRST_MS
 }
 
+/// Why an agent isn't on `version` after [`AGENT_TIMEOUT_MS`]: it took the
+/// update (its command is "done") and didn't come back, or never answered.
+fn timed_out(command: Option<&str>, version: &str) -> String {
+    if command == Some("done") {
+        format!(
+            "Didn't come back on {version} within 10 minutes. On that cluster: kubectl -n pyo-system rollout status deployment/pyo-agent (and rollout undo to go back)."
+        )
+    } else {
+        "The agent didn't answer within 10 minutes and gave no reason. Check that its server is online, then update again.".into()
+    }
+}
+
 async fn advance_agents(s: &AppState, u: &UpdateRow) -> ApiResult<()> {
     let release: Release =
         serde_json::from_value(u.release.clone()).map_err(anyhow::Error::from)?;
@@ -1428,10 +1440,7 @@ async fn advance_agents(s: &AppState, u: &UpdateRow) -> ApiResult<()> {
                     );
                 } else if now - a["at"].as_i64().unwrap_or(now) > AGENT_TIMEOUT_MS {
                     a["state"] = json!("failed");
-                    a["message"] = json!(format!(
-                        "Didn't come back on {} within 10 minutes. On that cluster: kubectl -n pyo-system rollout status deployment/pyo-agent (and rollout undo to go back).",
-                        u.version
-                    ));
+                    a["message"] = json!(timed_out(cmd.as_ref().map(|(st, _)| st.as_str()), &u.version));
                 } else if matches!(cmd.as_ref().map(|(st, _)| st.as_str()), Some("done")) {
                     a["message"] = json!("Restarting on the new version.");
                 }
@@ -1550,6 +1559,15 @@ mod tests {
         for v in [None, Some(""), Some("0123456"), Some("0123456789ABCDEF0123456789ABCDEF01234567"), Some("dev")] {
             assert_eq!(dev_commit_of(v), None, "{v:?}");
         }
+    }
+
+    /// An agent that never answered isn't said to have restarted.
+    #[test]
+    fn an_agent_without_an_answer_gave_no_reason() {
+        for lost in [Some("sent"), Some("pending"), None] {
+            assert!(timed_out(lost, "0.2.0").contains("gave no reason"), "{lost:?}");
+        }
+        assert!(timed_out(Some("done"), "0.2.0").starts_with("Didn't come back on 0.2.0"));
     }
 
     #[test]

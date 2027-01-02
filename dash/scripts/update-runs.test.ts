@@ -1,7 +1,7 @@
-// The update dialog in Settings › Updates.
+// The update dialog and past updates in Settings › Updates.
 // bun test dash/scripts/update-runs.test.ts
 import { expect, test } from "bun:test";
-import { dialogView } from "../src/lib/pyo/updateRuns";
+import { dialogView, notUpdated } from "../src/lib/pyo/updateRuns";
 import type { UpdateRun, Updates } from "../src/lib/pyo/types";
 
 const run = (r: Partial<UpdateRun> = {}): UpdateRun => ({
@@ -37,4 +37,17 @@ test("an update that didn't finish can be started again, when something can be u
 
 test("opened for a new update, it says nothing of an earlier one", () => {
   expect(dialogView(updates([run()], true), null)).toEqual({ ended: undefined, form: true });
+});
+
+test("each agent left behind comes with its reason", () => {
+  const agents: UpdateRun["agents"] = [
+    { clusterId: "c1", name: "one", state: "done" },
+    { clusterId: "c2", name: "two", state: "skipped", message: "Not reachable." },
+    { clusterId: "c3", name: "three", state: "failed" },
+  ];
+  expect(notUpdated(run({ status: "partial", agents })).map((a) => [a.name, a.why])).toEqual([
+    ["two", "Not reachable."],
+    ["three", "The agent gave no reason. Check that its server is online, then update again."],
+  ]);
+  expect(notUpdated(run({ agents }))).toEqual([]);
 });

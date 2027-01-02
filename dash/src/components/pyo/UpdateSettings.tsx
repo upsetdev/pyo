@@ -33,7 +33,7 @@ import { dateTime, timeAgo } from "~/lib/pyo/format";
 import { Markdown, withoutBeforeYouUpdate } from "~/lib/pyo/markdown";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
-import { dialogView } from "~/lib/pyo/updateRuns";
+import { dialogView, notUpdated } from "~/lib/pyo/updateRuns";
 import type {
   UpdateRun,
   UpdateSettings,
@@ -262,7 +262,23 @@ function Ended({ run, held, action }: { run: UpdateRun; held?: string; action?: 
     >
       {run.message}
       {held ? ` ${held}` : ""}
+      <Reasons run={run} />
     </StatusNote>
+  );
+}
+
+/** Why each agent a run left behind didn't move. */
+function Reasons({ run }: { run: UpdateRun }) {
+  const left = notUpdated(run);
+  if (!left.length) return null;
+  return (
+    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[12px] text-muted-foreground">
+      {left.map((a) => (
+        <li key={a.clusterId} className="break-words">
+          <span className="font-medium text-foreground/85">{a.name}</span>: {a.why}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -461,6 +477,7 @@ function History({ runs }: { runs: UpdateRun[] }) {
             {r.message ? (
               <p className="break-words text-[12px] text-muted-foreground">{r.message}</p>
             ) : null}
+            <Reasons run={r} />
           </Row>
         ))}
       </Group>
