@@ -33,6 +33,7 @@ import { dateTime, timeAgo } from "~/lib/pyo/format";
 import { Markdown, withoutBeforeYouUpdate } from "~/lib/pyo/markdown";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
+import { dialogView } from "~/lib/pyo/updateRuns";
 import type {
   UpdateRun,
   UpdateSettings,
@@ -197,23 +198,15 @@ function Status({ u, onOpen }: { u: Updates; onOpen: () => void }) {
     (last.status === "failed" || last.status === "partial");
   if (u.available && u.latest && lastFailed && last.version === u.latest.version)
     return (
-      <StatusNote
-        tone={last.status === "failed" ? "danger" : "warning"}
-        icon={<WarningCircleIcon size={15} />}
-        title={
-          last.status === "failed"
-            ? `Updating to ${last.version} failed`
-            : `Updating to ${last.version} didn't finish everywhere`
-        }
+      <Ended
+        run={last}
+        held={u.autoHeld && u.settings.mode === "auto" ? u.autoHeld : undefined}
         action={
           <Button size="sm" onClick={onOpen}>
             {last.status === "failed" ? "Try again" : "Update now"}
           </Button>
         }
-      >
-        {last.message}
-        {u.autoHeld && u.settings.mode === "auto" ? ` ${u.autoHeld}` : ""}
-      </StatusNote>
+      />
     );
   if (u.available && u.latest)
     return (
@@ -239,16 +232,7 @@ function Status({ u, onOpen }: { u: Updates; onOpen: () => void }) {
         {u.plan?.databasesRestart ? ` ${DATABASES_RESTART}.` : ""}
       </StatusNote>
     );
-  if (lastFailed)
-    return (
-      <StatusNote
-        tone={last.status === "failed" ? "danger" : "warning"}
-        icon={<WarningCircleIcon size={15} />}
-        title={`Updating to ${last.version} ${last.status === "failed" ? "failed" : "didn't finish everywhere"}`}
-      >
-        {last.message}
-      </StatusNote>
-    );
+  if (lastFailed) return <Ended run={last} />;
   if (u.latest)
     return (
       <StatusNote
@@ -260,6 +244,26 @@ function Status({ u, onOpen }: { u: Updates; onOpen: () => void }) {
       </StatusNote>
     );
   return null;
+}
+
+/** How a run ended. */
+function Ended({ run, held, action }: { run: UpdateRun; held?: string; action?: ReactNode }) {
+  const done = run.status === "succeeded";
+  return (
+    <StatusNote
+      tone={done ? "success" : run.status === "failed" ? "danger" : "warning"}
+      icon={done ? <CheckCircleIcon size={15} /> : <WarningCircleIcon size={15} />}
+      title={
+        done
+          ? `Updated to ${run.version}`
+          : `Updating to ${run.version} ${run.status === "failed" ? "failed" : "didn't finish everywhere"}`
+      }
+      action={action}
+    >
+      {run.message}
+      {held ? ` ${held}` : ""}
+    </StatusNote>
+  );
 }
 
 function windowText(s: UpdateSettings) {
@@ -475,6 +479,11 @@ export function UpdateDialog({
   onClose: () => void;
 }) {
   const [starting, setStarting] = useState(false);
+  // The run it's open for, to say how it ended.
+  const [watched, setWatched] = useState<string | null>(null);
+  if (open && u.active && u.active.id !== watched) setWatched(u.active.id);
+  if (!open && watched) setWatched(null);
+  const { ended, form } = dialogView(u, watched);
   const latest = u.latest;
   const plan = u.plan;
   const start = async () => {
@@ -489,6 +498,8 @@ export function UpdateDialog({
       });
   };
   const active = u.active;
+  // Once it's over, they're only in the release notes below.
+  const notices = (active || form) && latest ? latest.beforeYouUpdate : [];
   return (
     <Dialog
       open={open}
@@ -498,9 +509,11 @@ export function UpdateDialog({
       title={
         active
           ? `Updating to ${active.version}`
-          : latest
-            ? `Update to Pyo ${latest.version}`
-            : "Updates"
+          : ended && !form
+            ? `Pyo ${ended.version}`
+            : latest
+              ? `Update to Pyo ${latest.version}`
+              : "Updates"
       }
       description={
         latest?.publishedAt
@@ -508,7 +521,7 @@ export function UpdateDialog({
           : undefined
       }
       footer={
-        active ? (
+        !form ? (
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
@@ -528,7 +541,8 @@ export function UpdateDialog({
       }
     >
       {active ? <Progress run={active} /> : null}
-      {latest?.beforeYouUpdate.length ? (
+      {ended ? <Ended run={ended} /> : null}
+      {notices.length ? (
         <section
           aria-label="Before you update"
           className="rounded-lg border border-warning/30 bg-warning/[0.07] px-3 py-2.5 text-[13px] leading-5"
@@ -538,13 +552,13 @@ export function UpdateDialog({
             Before you update
           </p>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-foreground/90">
-            {latest.beforeYouUpdate.map((n) => (
+            {notices.map((n) => (
               <li key={n}>{n}</li>
             ))}
           </ul>
         </section>
       ) : null}
-      {!active && u.blockers.length ? (
+      {form && u.blockers.length ? (
         <StatusNote
           tone="danger"
           icon={<WarningCircleIcon size={15} />}
@@ -557,7 +571,7 @@ export function UpdateDialog({
           </ul>
         </StatusNote>
       ) : null}
-      {!active && plan ? (
+      {form && plan ? (
         <Section label="What changes">
           <Group>
             <ul className={ROWS}>
@@ -635,7 +649,7 @@ export function UpdateDialog({
           />
         </Section>
       ) : null}
-      {!active ? <BackupHint u={u} /> : null}
+      {form ? <BackupHint u={u} /> : null}
       {latest?.notes ? (
         <Section
           label="Release notes"
@@ -652,7 +666,7 @@ export function UpdateDialog({
         >
           <Markdown
             // The notices are in their own box above, so not twice.
-            source={latest.beforeYouUpdate.length ? withoutBeforeYouUpdate(latest.notes) : latest.notes}
+            source={notices.length ? withoutBeforeYouUpdate(latest.notes) : latest.notes}
             className="max-h-64 overflow-y-auto break-words rounded-xl border border-frame-border bg-muted px-3.5 py-2.5 text-[12.5px] leading-5"
           />
         </Section>
