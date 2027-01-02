@@ -47,6 +47,56 @@ pub fn anywhere() -> Vec<Value> {
     ]
 }
 
+/// Lets nobody in: a port whose rules block everyone. Not an empty list, as
+/// Kubernetes takes that for anyone.
+fn nobody() -> Vec<Value> {
+    vec![json!({ "ipBlock": { "cidr": "0.0.0.0/32" } })]
+}
+
+/// Whose a rule of the proxy pods' policy is: a UDP port's with a firewall,
+/// the open ports' (-1, always several), the cluster's own pods' (0, no
+/// port), or nobody's (None, a place left free).
+fn whose(rule: &Value) -> Option<i64> {
+    match rule["ports"].as_array().map(Vec::as_slice) {
+        None | Some([]) => Some(0),
+        Some([p]) if p["protocol"] == "UDP" => p["port"].as_i64(),
+        Some([_]) => None,
+        Some(_) => Some(-1),
+    }
+}
+
+/// The rules to write, each in the place it has in `now`, the policy as it
+/// is. k3s names a rule's address list by the rule's place, and changes the
+/// lists before the rules: a port whose rule moved would have another
+/// port's list for a moment, and let in whom it blocks. A rule that goes
+/// leaves its place free for the next new one.
+fn in_place(now: &[Value], wanted: Vec<Value>) -> Vec<Value> {
+    // Lets nobody in, so a port that leaves its place isn't open meanwhile.
+    let free = json!({ "from": nobody(), "ports": [{ "protocol": "TCP", "port": 10080 }] });
+    let mut places: Vec<Option<i64>> = now.iter().map(whose).collect();
+    let mut rules = vec![free.clone(); now.len()];
+    let mut new = vec![];
+    for rule in wanted {
+        match places.iter().position(|p| p.is_some() && *p == whose(&rule)) {
+            Some(i) => {
+                places[i] = None;
+                rules[i] = rule;
+            }
+            None => new.push(rule),
+        }
+    }
+    for rule in new {
+        match rules.iter().position(|r| *r == free) {
+            Some(i) => rules[i] = rule,
+            None => rules.push(rule),
+        }
+    }
+    while rules.last() == Some(&free) {
+        rules.pop();
+    }
+    rules
+}
+
 /// One rebuild of the proxy pods' policy at a time, from its first read to
 /// its write: of two at once, the one that read first could write last and
 /// drop the other's port or its rule.
@@ -135,13 +185,25 @@ pub async fn proxy_policy(client: &Client) -> anyhow::Result<()> {
     for (port, _) in &restricted {
         open.remove(&("UDP".to_owned(), *port));
     }
-    let mut ingress: Vec<Value> = restricted
+    let mut wanted: Vec<Value> = restricted
         .iter()
-        .filter(|(_, blocks)| !blocks.is_empty())
-        .map(|(port, blocks)| json!({ "from": from_blocks(blocks), "ports": [{ "protocol": "UDP", "port": port }] }))
+        .map(|(port, blocks)| {
+            let from = if blocks.is_empty() { nobody() } else { from_blocks(blocks) };
+            json!({ "from": from, "ports": [{ "protocol": "UDP", "port": port }] })
+        })
         .collect();
-    ingress.push(json!({ "from": anywhere(), "ports": open.iter().map(|(proto, port)| json!({ "protocol": proto, "port": port })).collect::<Vec<_>>() }));
-    ingress.push(json!({ "from": [{ "namespaceSelector": {} }] }));
+    wanted.push(json!({ "from": anywhere(), "ports": open.iter().map(|(proto, port)| json!({ "protocol": proto, "port": port })).collect::<Vec<_>>() }));
+    wanted.push(json!({ "from": [{ "namespaceSelector": {} }] }));
+    let now: Vec<Value> = api
+        .get_opt(PROXY_POLICY)
+        .await?
+        .and_then(|p| p.spec)
+        .and_then(|s| s.ingress)
+        .into_iter()
+        .flatten()
+        .map(|rule| json!(rule))
+        .collect();
+    let ingress = in_place(&now, wanted);
     let obj = json!({
         "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
         "metadata": { "name": PROXY_POLICY, "namespace": GATEWAY_NS, "labels": { "app.kubernetes.io/managed-by": MANAGER } },
@@ -371,6 +433,60 @@ mod tests {
         );
         proxy_policy(&client).await.unwrap();
         assert_eq!(policy_ports(&kube), want);
+    }
+
+    /// k3s changes the address lists, named by each rule's place, before the
+    /// rules: whatever changes for one service, every other port's rule
+    /// keeps its place, and so its own list.
+    #[tokio::test]
+    async fn a_change_to_one_service_moves_no_other_rule() {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
+        let path = format!("apis/networking.k8s.io/v1/namespaces/{GATEWAY_NS}/networkpolicies/{PROXY_POLICY}");
+        let rules = || kube.get(&path).expect("a policy")["spec"]["ingress"].as_array().unwrap().clone();
+        let everyone = |name: &str, port: i32| {
+            let mut spec = ports_spec(name, &[("UDP", port)], true);
+            spec.firewall = serde_json::from_value(json!({ "rules": [{ "id": "fw_1", "action": "block", "sources": ["0.0.0.0/0", "::/0"] }] })).unwrap();
+            spec
+        };
+        // As an agent before this one wrote it: by name, the open ports last.
+        gateway::apply(&client, &pyo, &ports_spec("m", &[("UDP", 27015)], true)).await.unwrap();
+        gateway::apply(&client, &pyo, &everyone("n", 27016)).await.unwrap();
+        let steps = [
+            ("a rule on a service before them", ports_spec("a", &[("UDP", 6000)], true)),
+            ("one after them", ports_spec("z", &[("UDP", 6001)], true)),
+            ("the first one's rule goes", ports_spec("a", &[("UDP", 6000)], false)),
+            ("another takes its place", ports_spec("b", &[("UDP", 6002)], true)),
+            ("and comes back", ports_spec("a", &[("UDP", 6000)], true)),
+            ("a new open port", ports_spec("c", &[("UDP", 6003), ("TCP", 6003)], false)),
+            ("the last one's rule goes", ports_spec("z", &[("UDP", 6001)], false)),
+        ];
+        for (what, spec) in steps {
+            let before = rules();
+            gateway::apply(&client, &pyo, &spec).await.unwrap();
+            let after = rules();
+            let changed = i64::from(spec.ports[0].public());
+            for (i, rule) in before.iter().enumerate() {
+                let Some(port) = whose(rule).filter(|p| *p != changed) else { continue };
+                assert_eq!(whose(&after[i]), Some(port), "{what}: place {i}");
+                if port > 0 {
+                    assert_eq!(after[i], *rule, "{what}: place {i}");
+                }
+            }
+        }
+        let rule = |port: i64| rules().into_iter().find(|r| whose(r) == Some(port));
+        assert_eq!(rule(27016).unwrap()["from"], json!(nobody()), "blocks everyone");
+        assert_eq!((rule(6000).is_some(), rule(6001), rule(6002).is_some()), (true, None, true));
+        let (open, some) = policy_ports(&kube);
+        for port in ["UDP/6001", "UDP/6003", "TCP/6003"] {
+            assert!(open.contains(&port.to_owned()), "{port}: {open:?}");
+        }
+        assert_eq!(some.iter().filter(|p| p.starts_with("UDP/")).count(), 4, "{some:?}");
+        // A service deleted: its port opens for nobody else.
+        gateway::remove(&client, "svc_a").await;
+        assert_eq!(rule(6000), None);
+        assert!(!policy_ports(&kube).0.contains(&"UDP/6000".to_owned()));
+        assert_eq!(rule(27015).unwrap()["ports"][0]["port"], 27015);
     }
 
     /// Two services at once: the second rebuild reads only once the first
