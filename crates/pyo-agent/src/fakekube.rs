@@ -326,6 +326,18 @@ impl FakeKube {
             .cloned()
     }
 
+    /// Every object of a resource ("networkpolicies").
+    pub fn all(&self, plural: &str) -> Vec<Value> {
+        let inner = self.0.lock().unwrap();
+        inner.objects.iter().filter(|((_, r, ..), _)| r == plural).map(|(_, o)| o.clone()).collect()
+    }
+
+    /// Takes the object at a path away.
+    pub fn remove(&self, path: &str) {
+        let (prefix, ns, plural, name) = parse(path).expect("a resource path");
+        self.0.lock().unwrap().objects.remove(&(prefix, plural, ns, name));
+    }
+
     /// The writes the admission check refused, oldest first.
     pub fn refused(&self) -> Vec<Write> {
         self.0.lock().unwrap().refused.clone()

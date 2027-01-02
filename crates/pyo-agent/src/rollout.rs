@@ -696,6 +696,7 @@ fn conceal(spec: &mut Value) {
     spec["type"] = json!("ClusterIP");
     if let Some(s) = spec.as_object_mut() {
         s.remove("externalTrafficPolicy");
+        s.remove("externalIPs");
     }
     for p in spec["ports"].as_array_mut().into_iter().flatten() {
         if let Some(p) = p.as_object_mut() {
@@ -783,6 +784,7 @@ fn public_patch(svc: &Service, on: bool, node_ports: bool) -> Option<Value> {
     let mut s = json!({ "type": "ClusterIP", "ports": ports });
     conceal(&mut s);
     s["externalTrafficPolicy"] = Value::Null;
+    s["externalIPs"] = Value::Null;
     Some(json!({
         "metadata": { "annotations": { PUBLIC_ANNOTATION: serde_json::to_string(&published).unwrap_or_default() } },
         "spec": s,
@@ -832,6 +834,23 @@ pub async fn set_public_ports(client: &kube::Client, on: bool) -> anyhow::Result
             changed.push(ns);
         }
     }
+    // Ports with rules follow the servers: their addresses, and the pod
+    // network's.
+    let named = |s: &&Service| ranges_of(s).is_some() || to_name(s, &[]).is_some();
+    let servers = if list.items.iter().any(|s| named(&s)) {
+        crate::visitors::servers(client).await?
+    } else {
+        Default::default()
+    };
+    crate::visitors::direct(!servers.ips.is_empty());
+    static LAST_PODS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+    let moved = LAST_PODS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() != Some(&servers.pods);
+    for svc in list.items.iter().filter(named) {
+        let ns = svc.namespace().unwrap_or_default();
+        if (moved || to_name(svc, &servers.ips).is_some()) && !changed.contains(&ns) {
+            changed.push(ns);
+        }
+    }
     // The namespaces' policies follow their public Services.
     for ns in changed {
         let isolated = match Api::<NetworkPolicy>::namespaced(client.clone(), &ns)
@@ -851,6 +870,7 @@ pub async fn set_public_ports(client: &kube::Client, on: bool) -> anyhow::Result
     if !failed.is_empty() {
         anyhow::bail!("{}", failed.join(". "));
     }
+    *LAST_PODS.lock().unwrap_or_else(|e| e.into_inner()) = Some(servers.pods);
     Ok(())
 }
 
@@ -1213,46 +1233,83 @@ where
 /// policy then allows only those, isolated or not; in an open namespace it
 /// also lets everything else in as before (the cluster's own pods, and its
 /// other ports from anywhere), since the policy now selects the pods.
+///
+/// A rule only holds for a visitor whose address arrives. ServiceLB's pods
+/// and other servers pass visitors on with an address of the pod network, so
+/// no policy lets those reach a port with rules, and its Service names the
+/// servers' own addresses, which skip ServiceLB (visitors.rs).
 pub async fn set_isolation(
     client: &kube::Client,
     ns: &str,
     isolate: bool,
 ) -> anyhow::Result<String> {
     let api = Api::<NetworkPolicy>::namespaced(client.clone(), ns);
-    let mut wanted: Vec<(String, Value)> = Vec::new();
+    let mut team_id = None;
     if isolate {
         let team = Api::<Namespace>::all(client.clone())
             .get_opt(ns)
             .await?
             .and_then(|n| n.labels().get(pyo_proto::TEAM_LABEL).cloned())
             .unwrap_or_default();
-        wanted.push((
-            pyo_proto::ISOLATION_POLICY.to_owned(),
-            isolation_spec(&team),
-        ));
+        team_id = Some(team);
     }
     let all = Api::<Service>::namespaced(client.clone(), ns)
         .list(&ListParams::default())
         .await?
         .items;
+    let ruled: Vec<&Service> = all.iter().filter(|s| ranges_of(s).is_some()).collect();
+    let servers = if ruled.is_empty() {
+        Default::default()
+    } else {
+        crate::visitors::servers(client).await?
+    };
+    // Named before the policies refuse ServiceLB's pods.
+    for svc in &ruled {
+        name_addresses(client, svc, &servers.ips).await?;
+    }
     let target = |p: &k8s_openapi::api::core::v1::ServicePort| json!({ "port": p.target_port.clone().map(|t| serde_json::to_value(t).unwrap_or(Value::Null)).unwrap_or(json!(p.port)), "protocol": p.protocol.clone().unwrap_or_else(|| "TCP".into()) });
+    let mut wanted: Vec<(String, Value)> = Vec::new();
+    if let Some(team) = &team_id {
+        wanted.push((
+            pyo_proto::ISOLATION_POLICY.to_owned(),
+            isolation_spec(team, !ruled.is_empty()),
+        ));
+    }
     for svc in &all {
         let Some(spec) = &svc.spec else { continue };
-        if !matches!(spec.type_.as_deref(), Some("NodePort" | "LoadBalancer")) {
+        if !published(svc) {
             continue;
         }
-        let blocks: Option<Vec<(String, Vec<String>)>> = svc
-            .annotations()
-            .get(crate::gateway::FIREWALL_ANNOTATION)
-            .filter(|a| !a.is_empty())
-            .and_then(|a| serde_json::from_str(a).ok());
+        let blocks = ranges_of(svc);
         if !isolate && blocks.is_none() {
             continue;
         }
-        let ports: Vec<Value> = spec.ports.iter().flatten().map(target).collect();
+        let mut ports: Vec<Value> = spec.ports.iter().flatten().map(target).collect();
         let from = match &blocks {
-            Some(b) => crate::firewall::from_blocks(b),
-            None => crate::firewall::anywhere(),
+            Some(b) => {
+                let mut from = crate::firewall::from_blocks(&pyo_proto::firewall::ip_blocks_without(b, &servers.pods));
+                // The cluster's own pods, if the rules let their addresses in.
+                if isolate && pyo_proto::firewall::ip_blocks_have(b, &servers.pods) {
+                    from.push(crate::firewall::cluster_pods());
+                }
+                from
+            }
+            None => {
+                // A service's server ports are in one Service with all its
+                // ports: those with rules are left to their own policy.
+                let theirs: Vec<Value> = ruled
+                    .iter()
+                    .filter_map(|r| r.spec.as_ref())
+                    .filter(|r| r.selector == spec.selector)
+                    .flat_map(|r| r.ports.iter().flatten().map(target))
+                    .collect();
+                ports.retain(|p| !theirs.contains(p));
+                // No ports in a policy means all of them.
+                if ports.is_empty() {
+                    continue;
+                }
+                crate::firewall::anywhere()
+            }
         };
         let mut ingress = vec![];
         if !from.is_empty() {
@@ -1260,7 +1317,7 @@ pub async fn set_isolation(
         }
         if !isolate {
             // Open namespace: the rest as before, now that a policy selects the pods.
-            ingress.push(json!({ "from": [{ "namespaceSelector": {} }] }));
+            ingress.push(json!({ "from": [crate::firewall::cluster_pods()] }));
             let selector = spec.selector.clone().unwrap_or_default();
             let others: Vec<Value> = all
                 .iter()
@@ -1303,6 +1360,9 @@ pub async fn set_isolation(
             delete_if_exists(&api, &name).await?;
         }
     }
+    for svc in all.iter().filter(|s| ranges_of(s).is_none()) {
+        name_addresses(client, svc, &[]).await?;
+    }
     Ok(if isolate {
         format!("{ns} is isolated")
     } else {
@@ -1310,13 +1370,56 @@ pub async fn set_isolation(
     })
 }
 
+fn published(svc: &Service) -> bool {
+    matches!(
+        svc.spec.as_ref().and_then(|s| s.type_.as_deref()),
+        Some("NodePort" | "LoadBalancer")
+    )
+}
+
+/// The ranges a published Service's ports let in. None: no rules.
+fn ranges_of(svc: &Service) -> Option<crate::firewall::Blocks> {
+    svc.annotations()
+        .get(crate::gateway::FIREWALL_ANNOTATION)
+        .filter(|a| !a.is_empty() && published(svc))
+        .and_then(|a| serde_json::from_str(a).ok())
+}
+
+/// The addresses a Service past the gateway names, unless it has `ips`
+/// already. None for any other Service.
+fn to_name<'a>(svc: &Service, ips: &'a [String]) -> Option<&'a [String]> {
+    let ours = svc.annotations().contains_key(crate::gateway::FIREWALL_ANNOTATION);
+    let ips = if ranges_of(svc).is_some() { ips } else { &[] };
+    let has = svc.spec.as_ref().and_then(|s| s.external_ips.as_deref()).unwrap_or_default();
+    (ours && has != ips).then_some(ips)
+}
+
+async fn name_addresses(client: &kube::Client, svc: &Service, ips: &[String]) -> anyhow::Result<()> {
+    let Some(ips) = to_name(svc, ips) else {
+        return Ok(());
+    };
+    let (ns, name) = (svc.namespace().unwrap_or_default(), svc.name_any());
+    let ips = if ips.is_empty() { Value::Null } else { json!(ips) };
+    Api::<Service>::namespaced(client.clone(), &ns)
+        .patch(&name, &PatchParams::default(), &Patch::Merge(&json!({ "spec": { "externalIPs": ips } })))
+        .await?;
+    tracing::info!(namespace = %ns, service = %name, %ips, "these addresses lead straight to the service");
+    Ok(())
+}
+
 /// An isolated project's own policy (see `set_isolation`). Its team's
 /// imports come in too: only their pods (pyo-proto's `dbimport`), from the
 /// team's databases namespace, so the databases themselves don't.
-pub fn isolation_spec(team_id: &str) -> Value {
+/// `ruled`: a port in it has rules, so ServiceLB's pods only come in where
+/// another policy lets anyone in.
+pub fn isolation_spec(team_id: &str, ruled: bool) -> Value {
+    let mut system = json!({ "namespaceSelector": { "matchLabels": { "kubernetes.io/metadata.name": "kube-system" } } });
+    if ruled {
+        system["podSelector"] = crate::firewall::not_servicelb();
+    }
     let mut from = vec![
         json!({ "podSelector": {} }),
-        json!({ "namespaceSelector": { "matchLabels": { "kubernetes.io/metadata.name": "kube-system" } } }),
+        system,
         // The gateway.
         json!({ "namespaceSelector": { "matchLabels": { "kubernetes.io/metadata.name": pyo_proto::system::GATEWAY_NS } } }),
     ];
@@ -1623,9 +1726,10 @@ async fn apply_objects(
     if direct.is_empty() {
         delete_if_exists(&services, &public).await?;
     } else {
-        // Local: the servers hand connections to a replica on themselves
-        // without rewriting the source, so the service sees the visitor's
-        // own address (a server without a replica doesn't answer).
+        // Local: a server with a replica hands it the connection without
+        // rewriting the source, so the service sees the visitor's own
+        // address. Elsewhere ServiceLB passes it on with its pod's address,
+        // and ports with rules don't answer (set_isolation).
         let mut svc = service_manifest(
             &public,
             "LoadBalancer",
@@ -2906,7 +3010,7 @@ mod gpu_tests {
 
     #[test]
     fn isolated_projects_let_in_their_teams_imports_only() {
-        let spec = super::isolation_spec("team_example123");
+        let spec = super::isolation_spec("team_example123", false);
         let from = spec["ingress"][0]["from"].as_array().unwrap();
         assert_eq!(from.len(), 5);
         let databases = json!({ "kubernetes.io/metadata.name": "pyo-db-example123", "pyo/team-id": "team_example123" });
@@ -2933,12 +3037,187 @@ mod gpu_tests {
         );
         // Without a team: as before.
         assert_eq!(
-            super::isolation_spec("")["ingress"][0]["from"]
+            super::isolation_spec("", false)["ingress"][0]["from"]
                 .as_array()
                 .unwrap()
                 .len(),
             3
         );
+    }
+
+    /// Whether the namespace's policies, added up, let this address reach a
+    /// service's port. `pod`: the address is a pod's, in this namespace and
+    /// with these labels.
+    fn lets_in(kube: &crate::fakekube::FakeKube, ip: &str, pod: Option<(&str, Value)>, service: &str, port: &str) -> bool {
+        let own = [ip.to_owned() + "/32"];
+        let from = |f: &Value| {
+            if let Some(cidr) = f["ipBlock"]["cidr"].as_str() {
+                let except = serde_json::from_value(f["ipBlock"]["except"].clone()).unwrap_or_default();
+                return pyo_proto::firewall::ip_blocks_have(&[(cidr.to_owned(), except)], &own);
+            }
+            let Some((ns, labels)) = &pod else { return false };
+            let in_ns = match &f["namespaceSelector"] {
+                Value::Null => *ns == "shop",
+                s => s["matchLabels"].as_object().into_iter().flatten().all(|(k, v)| k == "kubernetes.io/metadata.name" && v == ns),
+            };
+            let selector = &f["podSelector"];
+            in_ns
+                && selector["matchLabels"].as_object().into_iter().flatten().all(|(k, v)| &labels[k] == v)
+                && selector["matchExpressions"].as_array().into_iter().flatten().all(|e| {
+                    assert_eq!(e["operator"], "DoesNotExist");
+                    labels.get(e["key"].as_str().unwrap()).is_none()
+                })
+        };
+        let policies: Vec<Value> = kube
+            .all("networkpolicies")
+            .into_iter()
+            .filter(|p| p["spec"]["podSelector"]["matchLabels"].as_object().into_iter().flatten().all(|(_, v)| v == service))
+            .collect();
+        policies.is_empty()
+            || policies.iter().flat_map(|p| p["spec"]["ingress"].as_array().cloned().unwrap_or_default()).any(|rule| {
+                rule["ports"].as_array().is_none_or(|ports| ports.iter().any(|p| p["port"] == port))
+                    && rule["from"].as_array().unwrap().iter().any(from)
+            })
+    }
+
+    const DIRECT: &str = "api/v1/namespaces/shop/services/pyo-public-game";
+
+    /// A cluster whose ServiceLB publishes on two servers, with a service
+    /// `game` (public port `t` with these rules, server port `n`) and a
+    /// service `plain` (public port `t` without rules).
+    async fn with_rules(rules: Value) -> (crate::fakekube::FakeKube, kube::Client) {
+        let (kube, client) = crate::fakekube::FakeKube::start().await;
+        server(&kube, "a", "10.0.0.1", "203.0.113.7", 0);
+        server(&kube, "b", "10.0.0.2", "", 1);
+        let service = |name: &str, of: &str, kind: &str, ports: &[&str], firewall: Option<String>| {
+            let mut annotations = json!({});
+            if let Some(f) = firewall {
+                annotations[crate::gateway::FIREWALL_ANNOTATION] = json!(f);
+            }
+            let mut s = json!({ "apiVersion": "v1", "kind": "Service",
+                "metadata": { "labels": { "app.kubernetes.io/managed-by": MANAGER, SERVICE_LABEL: of }, "annotations": annotations },
+                "spec": { "type": kind, "selector": { SERVICE_LABEL: of }, "ports": ports.iter().map(|p| json!({ "name": p, "port": 7000, "targetPort": p, "protocol": "TCP" })).collect::<Vec<_>>() } });
+            publish(&mut s, true, &Default::default());
+            kube.put(&format!("api/v1/namespaces/shop/services/{name}"), s);
+        };
+        let layers: pyo_proto::firewall::Firewall = serde_json::from_value(json!({ "rules": rules })).unwrap();
+        service("game", "game", "NodePort", &["t", "n"], None);
+        service("pyo-public-game", "game", "LoadBalancer", &["t"], Some(crate::gateway::ip_blocks_json(&[layers])));
+        service("plain", "plain", "ClusterIP", &["t"], None);
+        service("pyo-public-plain", "plain", "LoadBalancer", &["t"], Some(String::new()));
+        (kube, client)
+    }
+
+    fn server(kube: &crate::fakekube::FakeKube, name: &str, internal: &str, own: &str, net: u8) {
+        kube.put(
+            &format!("api/v1/nodes/{name}"),
+            json!({ "apiVersion": "v1", "kind": "Node", "metadata": { "annotations": { pyo_proto::OWN_IPV4_ANNOTATION: own } },
+                "spec": { "podCIDRs": [format!("10.42.{net}.0/24")] },
+                "status": { "addresses": [{ "type": "InternalIP", "address": internal }] } }),
+        );
+        kube.put(
+            &format!("api/v1/namespaces/kube-system/pods/svclb-{name}"),
+            json!({ "apiVersion": "v1", "kind": "Pod", "metadata": { "labels": { crate::observe::SVCLB_NS_LABEL: "shop" } },
+                "spec": { "nodeName": name, "containers": [] }, "status": { "podIP": format!("10.42.{net}.5") } }),
+        );
+    }
+
+    /// A port with rules refuses what ServiceLB or another server passes on
+    /// without the visitor's address, whichever policy would let it in. The
+    /// same service's other ports, and services without rules, stay open.
+    #[tokio::test]
+    async fn rules_hold_for_visitors_without_their_address() {
+        let block = json!([{ "id": "fw_1", "action": "block", "sources": ["203.0.113.0/24"] }]);
+        let allow = json!([{ "id": "fw_1", "action": "allow", "sources": ["198.51.100.0/24", "10.0.0.0/8"] }, { "id": "fw_2", "action": "block", "sources": ["0.0.0.0/0", "::/0"] }]);
+        let servicelb = || Some(("kube-system", json!({ crate::observe::SVCLB_NS_LABEL: "shop" })));
+        for (isolated, rules) in [(false, &block), (true, &block), (false, &allow), (true, &allow)] {
+            let (kube, client) = with_rules(rules.clone()).await;
+            set_isolation(&client, "shop", isolated).await.unwrap();
+            let case = format!("isolated {isolated}, {rules}");
+            let game = |ip: &str, pod, port: &str| lets_in(&kube, ip, pod, "game", port);
+            assert!(game("198.51.100.9", None, "t"), "{case}");
+            assert!(!game("203.0.113.9", None, "t"), "{case}");
+            assert!(!game("10.42.1.5", servicelb(), "t"), "through ServiceLB, {case}");
+            assert!(!game("10.42.1.0", None, "t"), "through another server's port, {case}");
+            // Its server port, and a service without rules: everyone.
+            for ip in ["203.0.113.9", "10.42.1.0"] {
+                assert!(game(ip, None, "n"), "{ip}, {case}");
+            }
+            assert!(lets_in(&kube, "10.42.1.5", servicelb(), "plain", "t"), "{case}");
+            assert!(lets_in(&kube, "203.0.113.9", None, "plain", "t"), "{case}");
+            // The cluster's own pods, by their labels and not their address.
+            for ns in ["shop", "kube-system", "other"] {
+                assert!(game("10.42.1.9", Some((ns, json!({}))), "t"), "{ns}, {case}");
+            }
+            assert_eq!(kube.get(DIRECT).unwrap()["spec"]["externalIPs"], json!(["10.0.0.1", "10.0.0.2", "203.0.113.7"]), "{case}");
+            assert!(kube.get("api/v1/namespaces/shop/services/pyo-public-plain").unwrap()["spec"].get("externalIPs").is_none());
+        }
+        // Other projects' pods only where the rules let their address in.
+        let only = json!([{ "id": "fw_1", "action": "allow", "sources": ["198.51.100.0/24"] }, { "id": "fw_2", "action": "block", "sources": ["0.0.0.0/0", "::/0"] }]);
+        let (kube, client) = with_rules(only).await;
+        set_isolation(&client, "shop", true).await.unwrap();
+        assert!(!lets_in(&kube, "10.42.1.9", Some(("other", json!({}))), "game", "t"));
+    }
+
+    /// Nothing changes in a namespace whose ports have no rules.
+    #[tokio::test]
+    async fn ports_without_rules_are_as_before() {
+        let (kube, client) = with_rules(json!([])).await;
+        set_isolation(&client, "shop", false).await.unwrap();
+        assert!(kube.all("networkpolicies").is_empty());
+        set_isolation(&client, "shop", true).await.unwrap();
+        let policy = kube.get(&format!("apis/networking.k8s.io/v1/namespaces/shop/networkpolicies/{}", pyo_proto::ISOLATION_POLICY)).unwrap();
+        assert_eq!(policy["spec"], isolation_spec("", false));
+        assert!(kube.get(DIRECT).unwrap()["spec"].get("externalIPs").is_none());
+        set_public_ports(&client, true).await.unwrap();
+        assert!(kube.get(DIRECT).unwrap()["spec"].get("externalIPs").is_none());
+    }
+
+    /// The addresses follow the servers, the rules and public traffic at the
+    /// next heartbeat, and are never named where ServiceLB doesn't run.
+    #[tokio::test]
+    async fn named_addresses_follow() {
+        let block = json!([{ "id": "fw_1", "action": "block", "sources": ["203.0.113.0/24"] }]);
+        let (kube, client) = with_rules(block).await;
+        let named = || kube.get(DIRECT).unwrap()["spec"]["externalIPs"].clone();
+        set_public_ports(&client, true).await.unwrap();
+        assert_eq!(named(), json!(["10.0.0.1", "10.0.0.2", "203.0.113.7"]));
+        assert!(crate::visitors::in_use(), "new addresses are looked for often");
+        // A server joins, and its pods' range is kept out.
+        server(&kube, "c", "10.0.0.3", "", 2);
+        set_public_ports(&client, true).await.unwrap();
+        assert_eq!(named(), json!(["10.0.0.1", "10.0.0.2", "10.0.0.3", "203.0.113.7"]));
+        assert!(!lets_in(&kube, "10.42.2.0", None, "game", "t"));
+        // One leaves, another has a new address.
+        kube.remove("api/v1/nodes/b");
+        server(&kube, "a", "10.0.0.1", "203.0.113.8", 0);
+        set_public_ports(&client, true).await.unwrap();
+        assert_eq!(named(), json!(["10.0.0.1", "10.0.0.3", "203.0.113.8"]));
+        // Public traffic off, then on.
+        set_public_ports(&client, false).await.unwrap();
+        assert_eq!(named(), Value::Null);
+        set_public_ports(&client, true).await.unwrap();
+        assert_eq!(named(), json!(["10.0.0.1", "10.0.0.3", "203.0.113.8"]));
+        // Left named by an older agent that turned public traffic off.
+        let mut left = kube.get(DIRECT).unwrap();
+        left["spec"]["type"] = json!("ClusterIP");
+        kube.put(DIRECT, left);
+        set_public_ports(&client, false).await.unwrap();
+        assert_eq!(named(), Value::Null);
+        // The rules go.
+        set_public_ports(&client, true).await.unwrap();
+        let mut open = kube.get(DIRECT).unwrap();
+        open["metadata"]["annotations"][crate::gateway::FIREWALL_ANNOTATION] = json!("");
+        kube.put(DIRECT, open);
+        set_public_ports(&client, true).await.unwrap();
+        assert_eq!(named(), Value::Null);
+
+        let (kube, client) = with_rules(json!([{ "id": "fw_1", "action": "block", "sources": ["203.0.113.0/24"] }])).await;
+        for s in ["a", "b"] {
+            kube.remove(&format!("api/v1/namespaces/kube-system/pods/svclb-{s}"));
+        }
+        set_public_ports(&client, true).await.unwrap();
+        assert!(kube.get(DIRECT).unwrap()["spec"].get("externalIPs").is_none());
     }
 
     #[test]

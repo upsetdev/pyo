@@ -39,12 +39,46 @@ static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static PUBLIC: Flag = Flag::new();
 /// The Service had the servers' own addresses at the last look.
 static IN_USE: Flag = Flag::new();
+/// A public port with rules past the gateway names them too.
+static DIRECT: Flag = Flag::new();
 /// The cluster's install refused the servers' own addresses.
 static REFUSED: Flag = Flag::new();
 
 /// Whether the servers' addresses are worth looking at often (locate.rs).
 pub fn in_use() -> bool {
-    IN_USE.load(Ordering::Relaxed)
+    IN_USE.load(Ordering::Relaxed) || DIRECT.load(Ordering::Relaxed)
+}
+
+pub fn direct(on: bool) {
+    DIRECT.store(on, Ordering::Relaxed);
+}
+
+/// What ports with rules past the gateway go by (rollout.rs).
+#[derive(Default)]
+pub struct Servers {
+    /// The addresses ServiceLB publishes on. None where it doesn't run.
+    pub ips: Vec<String>,
+    /// The pod network: each server's range, and ServiceLB's own pods,
+    /// which some network plugins put outside it.
+    pub pods: Vec<String>,
+}
+
+pub async fn servers(client: &Client) -> kube::Result<Servers> {
+    let nodes = Api::<Node>::all(client.clone()).list(&ListParams::default()).await?.items;
+    let servicelb = Api::<Pod>::namespaced(client.clone(), "kube-system")
+        .list(&ListParams::default().labels(observe::SVCLB_NS_LABEL))
+        .await?
+        .items;
+    let ips = if servicelb.is_empty() { vec![] } else { ips_of(&nodes, |_| true) };
+    let pods: BTreeSet<String> = nodes
+        .iter()
+        .flat_map(crate::outbound::pod_networks)
+        .chain(servicelb.iter().filter_map(|p| {
+            let ip = p.status.as_ref()?.pod_ip.as_ref()?;
+            Some(format!("{ip}/{}", if ip.contains(':') { 128 } else { 32 }))
+        }))
+        .collect();
+    Ok(Servers { ips, pods: pods.into_iter().collect() })
 }
 
 /// Whether the cluster's install is too old for the Service: reported as
@@ -207,17 +241,19 @@ fn own_ips(nodes: &[Node], proxies: &[Pod], ports_taken: &[String]) -> Vec<Strin
     if servers.is_empty() {
         servers = on(false);
     }
+    // And not where another program has the gateway's ports.
+    ips_of(nodes, |name| servers.contains(name) && !ports_taken.iter().any(|t| t == name))
+}
+
+/// The own addresses of the servers ServiceLB publishes on, among those
+/// `on` picks by name. Sorted, once each.
+fn ips_of(nodes: &[Node], on: impl Fn(&str) -> bool) -> Vec<String> {
     let has = |n: &Node, label: &str| n.labels().get(label).map(String::as_str) == Some("true");
     let chosen = nodes.iter().any(|n| has(n, SERVICELB_NODE_LABEL));
     let ips: BTreeSet<String> = nodes
         .iter()
         .filter(|n| {
-            let name = n.name_any();
-            servers.contains(name.as_str())
-                && !has(n, BUILDER_NODE_LABEL)
-                && (!chosen || has(n, SERVICELB_NODE_LABEL))
-                // Another program has the gateway's ports there.
-                && !ports_taken.contains(&name)
+            on(&n.name_any()) && !has(n, BUILDER_NODE_LABEL) && (!chosen || has(n, SERVICELB_NODE_LABEL))
         })
         .flat_map(|n| {
             let found = n.annotations().get(OWN_IPV4_ANNOTATION).cloned().unwrap_or_default();

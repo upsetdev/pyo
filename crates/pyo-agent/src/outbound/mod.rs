@@ -516,7 +516,7 @@ pub fn supported(nodes: &[Node]) -> bool {
         })
 }
 
-fn pod_networks(n: &Node) -> Vec<String> {
+pub fn pod_networks(n: &Node) -> Vec<String> {
     let spec = n.spec.as_ref();
     let all = spec.and_then(|s| s.pod_cidrs.clone()).unwrap_or_default();
     if all.is_empty() {

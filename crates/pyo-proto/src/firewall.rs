@@ -913,8 +913,35 @@ pub fn ip_blocks(layers: &[&Firewall]) -> Option<Vec<(String, Vec<String>)>> {
     if allowed == Addrs::all() {
         return None;
     }
-    // Per family: its ranges, or everything but what's refused, whichever
-    // is shorter.
+    Some(blocks_of(&allowed))
+}
+
+/// Ranges as `ip_blocks` gives them, without the addresses in `out`.
+pub fn ip_blocks_without(
+    blocks: &[(String, Vec<String>)],
+    out: &[String],
+) -> Vec<(String, Vec<String>)> {
+    blocks_of(&addrs_of(blocks).minus(&Addrs::of(&strs(out))))
+}
+
+/// Whether ranges as `ip_blocks` gives them have every address in `all`.
+pub fn ip_blocks_have(blocks: &[(String, Vec<String>)], all: &[String]) -> bool {
+    Addrs::of(&strs(all)).minus(&addrs_of(blocks)).is_empty()
+}
+
+fn strs(cidrs: &[String]) -> Vec<&str> {
+    cidrs.iter().map(String::as_str).collect()
+}
+
+fn addrs_of(blocks: &[(String, Vec<String>)]) -> Addrs {
+    blocks.iter().fold(Addrs::default(), |all, (cidr, except)| {
+        all.union(&Addrs::of(&[cidr]).minus(&Addrs::of(&strs(except))))
+    })
+}
+
+/// Per family: its ranges, or everything but what's refused, whichever is
+/// shorter.
+fn blocks_of(allowed: &Addrs) -> Vec<(String, Vec<String>)> {
     let mut out = vec![];
     for (v6, all) in [(false, "0.0.0.0/0"), (true, "::/0")] {
         let mine = allowed.family(v6);
@@ -929,7 +956,7 @@ pub fn ip_blocks(layers: &[&Firewall]) -> Option<Vec<(String, Vec<String>)>> {
             out.extend(listed.into_iter().map(|c| (c, vec![])));
         }
     }
-    Some(out)
+    out
 }
 
 // ── Rate limits ──────────────────────────────────────────────────────────────

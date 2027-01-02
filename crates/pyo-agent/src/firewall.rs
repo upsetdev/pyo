@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// Address ranges a port lets in: (range, except).
-type Blocks = Vec<(String, Vec<String>)>;
+pub type Blocks = Vec<(String, Vec<String>)>;
 
 /// The network policy on the proxy's pods.
 pub const PROXY_POLICY: &str = pyo_proto::system::FIREWALL_POLICY;
@@ -45,6 +45,16 @@ pub fn anywhere() -> Vec<Value> {
         json!({ "ipBlock": { "cidr": "0.0.0.0/0" } }),
         json!({ "ipBlock": { "cidr": "::/0" } }),
     ]
+}
+
+/// Every pod in the cluster but ServiceLB's. Those pass on what anyone
+/// sends to a server, with their own address in place of the visitor's.
+pub fn cluster_pods() -> Value {
+    json!({ "namespaceSelector": {}, "podSelector": not_servicelb() })
+}
+
+pub fn not_servicelb() -> Value {
+    json!({ "matchExpressions": [{ "key": crate::observe::SVCLB_NS_LABEL, "operator": "DoesNotExist" }] })
 }
 
 /// Lets nobody in: a port whose rules block everyone. Not an empty list, as
