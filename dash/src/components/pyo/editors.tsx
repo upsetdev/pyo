@@ -521,7 +521,7 @@ function PortProxyOptions({
         description={
           on
             ? "Adds analytics, IP rules and limits."
-            : "Your service sees visitors' addresses directly. No analytics or rules."
+            : "Your service sees visitors' addresses directly. No analytics, IP rule or limits. Firewall rules still apply, and with one, only servers that run the service answer on this port."
         }
       />
       {on ? (
