@@ -130,6 +130,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: scripts/install-railpack.sh
       - run: cargo test --locked --workspace
+      # The tests that need Postgres, in groups. They're all pyo-api's, but
+      # `-p pyo-api` would compile it and its dependencies again: the
+      # other crates turn on more of the dependencies' features. That
+      # pyo-api builds on its own too, the sandbox job checks.
+      #
       # Row security and teams against a real Postgres: what a person's
       # requests may see and change, signing up, creating and joining teams,
       # where admins may sign in from, signing in with Google or GitHub,
@@ -141,21 +146,21 @@ jobs:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
           PYO_SECRET_KEY=$(openssl rand -hex 32) \
-            cargo test --locked -p pyo-api --lib -- --ignored rls::tests teams_rls_tests teamsec_tests teamobs_tests auth::key_tests auth::invite_tests cloudflare::http_tests admin_sign_in_tests vault::tests social::tests bundles::tests
+            cargo test --locked --workspace --lib -- --ignored rls::tests teams_rls_tests teamsec_tests teamobs_tests auth::key_tests auth::invite_tests cloudflare::http_tests admin_sign_in_tests vault::tests social::tests bundles::tests
       # What a Compose sync writes. A run of its own, without a secret key:
       # one test syncs in a database of its own, and the process's one vault
       # keeps its data keys in whichever test's database came first.
       - name: Compose sync (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored compose_sync::db_tests
+        run: cargo test --locked --workspace --lib -- --ignored compose_sync::db_tests
       # Tailscale through each team's holder: routing, join keys, the move
       # from clusters' own clients, and removed clusters leaving the
       # tailnet, with a stand-in agent. A run of its own, as above.
       - name: Tailscale (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored tailscale::tests
+        run: cargo test --locked --workspace --lib -- --ignored tailscale::tests
       # Sandbox servers on the outbound channel, on a hosted Pyo and
       # self-hosted: join codes, the join, the servers' keys and their
       # command channel, Pyo's own signer, the installation's servers, and
@@ -166,14 +171,14 @@ jobs:
       - name: Outbound sandbox servers (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored sandbox::outbound::tests sandbox::outbound::self_hosted_tests sandbox::relay::tests
+        run: cargo test --locked --workspace --lib -- --ignored sandbox::outbound::tests sandbox::outbound::self_hosted_tests sandbox::relay::tests
       # Volumes kept, attached, moved and deleted, which agents are due an
       # update, and which registry login a service's image is labeled with,
       # in the database.
       - name: Volumes and updates (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored volumes::tests updates::hosted_tests registry::tests outbound_server::tests
+        run: cargo test --locked --workspace --lib -- --ignored volumes::tests updates::hosted_tests registry::tests outbound_server::tests
       # Agents and builders: commands sent again to a restarted agent,
       # servers' names, what an ended team's clusters get, the keys agents
       # sign with, builds and their logs, and the terminal across replicas.
@@ -181,7 +186,7 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
-          cargo test --locked -p pyo-api --lib -- --ignored agent:: agent_auth:: builders:: terminal:: jobs::
+          cargo test --locked --workspace --lib -- --ignored agent:: agent_auth:: builders:: terminal:: jobs::
       # Services: a Compose import, the WAF engine following its services,
       # deleting services, removing servers and clusters, domains and
       # routes, firewall changes during a deployment, folders uploaded for
@@ -190,25 +195,25 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
-          cargo test --locked -p pyo-api --lib -- --ignored ops:: routes:: firewall:: source_uploads:: registrydoor::
+          cargo test --locked --workspace --lib -- --ignored ops:: routes:: firewall:: source_uploads:: registrydoor::
       # Databases deleted and cleaned up, and dumps uploaded in parts to a
       # fake store. A run of its own: the upload sets the store's address
       # for the whole process.
       - name: Databases (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored databases::tests database_imports::tests
+        run: cargo test --locked --workspace --lib -- --ignored databases::tests database_imports::tests
       # Team backups without a store, volume backups' status and the
       # export. A run of its own, without a store's address.
       - name: Backups (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored teambackup::tests backup::tests::export_real_db
+        run: cargo test --locked --workspace --lib -- --ignored teambackup::tests backup::tests::export_real_db
       # Imports from other platforms and pull request previews.
       - name: Imports and previews (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored platform_import::tests previews::tests splits::tests
+        run: cargo test --locked --workspace --lib -- --ignored platform_import::tests previews::tests splits::tests
       # Signing in and setting up: rate limits and lockouts, two-factor
       # codes, the CLI's sign-in, GitHub installations, the first install
       # and connect tokens, a hosted Pyo's bootstrap codes, and assistants'
@@ -217,19 +222,19 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
         run: |
-          cargo test --locked -p pyo-api --lib -- --ignored ratelimit::tests twofactor::tests cli::tests github::tests install:: cloud::bootstrap::tests oauth::tests
+          cargo test --locked --workspace --lib -- --ignored ratelimit::tests twofactor::tests cli::tests github::tests install:: cloud::bootstrap::tests oauth::tests
       # Sandboxes: names, shared servers and templates, the signing key, the
       # base template and who sets a team's limits (each in a database of its
       # own).
       - name: Sandboxes (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored sandbox::tests sandbox::keys::tests sandbox::base::tests sandbox::limits::tests
+        run: cargo test --locked --workspace --lib -- --ignored sandbox::tests sandbox::keys::tests sandbox::base::tests sandbox::limits::tests
       # Every migration on a new database of its own.
       - name: Migrations (Postgres)
         env:
           DATABASE_URL: postgres://postgres:pyo@localhost:5432/pyo
-        run: cargo test --locked -p pyo-api --lib -- --ignored migrate::tests
+        run: cargo test --locked --workspace --lib -- --ignored migrate::tests
 
   # Known CVEs in the locked dependencies: Cargo.lock, bun.lock (with the
   # dashboard's dev dependencies) and the WAF's go.mod. A CRITICAL one
