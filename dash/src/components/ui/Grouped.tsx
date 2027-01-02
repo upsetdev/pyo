@@ -256,7 +256,7 @@ export function Footnotes({ items }: { items: { icon: Icon; text: ReactNode }[] 
       {items.map((n, i) => (
         <li key={i} className="flex items-start gap-2 text-[12px] text-muted-foreground">
           <n.icon size={13} className="mt-[2px] shrink-0" />
-          <span>{n.text}</span>
+          <span className="min-w-0 break-words">{n.text}</span>
         </li>
       ))}
     </ul>
