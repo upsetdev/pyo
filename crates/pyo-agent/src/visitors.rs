@@ -4,8 +4,9 @@
 //! cluster's own requests to the public IPs behind a cloud's NAT there.
 //!
 //! The own addresses only where k3s's ServiceLB publishes the gateway: a
-//! cloud's load balancer has its own, and with public traffic off or in
-//! tunnel mode nothing is published. They name nothing ServiceLB doesn't
+//! cloud's load balancer has its own, and with public traffic off nothing is
+//! published (in tunnel mode only the TCP and UDP ports that stay public,
+//! never websites). They name nothing ServiceLB doesn't
 //! already publish, so an address or a port that's missing here still
 //! answers, as it did before.
 
@@ -35,8 +36,11 @@ const SERVICELB_NODE_LABEL: &str = "svccontroller.k3s.cattle.io/enablelb";
 /// at once, the one that read first could write last and drop the other's
 /// port.
 static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// The cluster takes public traffic, as the API last said.
+/// The cluster takes public traffic, or its TCP and UDP ports do, as the
+/// API last said.
 static PUBLIC: Flag = Flag::new();
+/// Only those ports: websites come through the tunnel.
+static PORTS_ONLY: Flag = Flag::new();
 /// The Service had the servers' own addresses at the last look.
 static IN_USE: Flag = Flag::new();
 /// A public port with rules past the gateway names them too.
@@ -87,10 +91,11 @@ pub fn refused() -> bool {
     REFUSED.load(Ordering::Relaxed)
 }
 
-/// The cluster takes public traffic or not, from each heartbeat's reply:
-/// the Service follows.
-pub async fn set_public(client: &Client, on: bool) {
-    PUBLIC.store(on, Ordering::Relaxed);
+/// The cluster takes public traffic or not (`ports`: its TCP and UDP ports
+/// do), from each heartbeat's reply: the Service follows.
+pub async fn set_public(client: &Client, on: bool, ports: bool) {
+    PUBLIC.store(on || ports, Ordering::Relaxed);
+    PORTS_ONLY.store(!on, Ordering::Relaxed);
     said(update(client, true).await);
 }
 
@@ -185,11 +190,12 @@ fn same(current: &Service, want: &Value) -> bool {
 /// with only the public IPs behind a cloud's NAT (None without any).
 async fn wanted(client: &Client) -> anyhow::Result<(Option<Value>, Option<Value>)> {
     let all = ListParams::default();
+    let websites = !PORTS_ONLY.load(Ordering::Relaxed);
     let nodes = Api::<Node>::all(client.clone()).list(&all).await?.items;
-    let nat = gateway::public_nat_ips(&nodes);
+    let nat = if websites { gateway::public_nat_ips(&nodes) } else { vec![] };
     let only_nat = (!nat.is_empty()).then(|| system::public_nat_service(&nat));
     // ServiceLB has a DaemonSet per Service it publishes. Tunnel mode's own
-    // (public TCP and UDP ports) isn't the gateway's.
+    // has only the public TCP and UDP ports.
     let published = Api::<DaemonSet>::namespaced(client.clone(), "kube-system")
         .list(&all.clone().labels(&format!("{}={GATEWAY_NS}", observe::SVCLB_NS_LABEL)))
         .await?
@@ -198,7 +204,7 @@ async fn wanted(client: &Client) -> anyhow::Result<(Option<Value>, Option<Value>
         .any(|d| {
             d.labels()
                 .get(observe::SVCLB_NAME_LABEL)
-                .is_some_and(|name| name != system::PUBLIC_PORTS_SERVICE)
+                .is_some_and(|name| !websites || name != system::PUBLIC_PORTS_SERVICE)
         });
     if !published {
         return Ok((None, only_nat));
@@ -215,9 +221,11 @@ async fn wanted(client: &Client) -> anyhow::Result<(Option<Value>, Option<Value>
     ips.sort();
     ips.dedup();
     let mut ports = gateway::l4_ports(&gateway::api_of_kind(client, "Gateway").list(&all).await?.items);
-    ports.extend([("TCP".to_owned(), 80), ("TCP".to_owned(), 443)]);
-    if gateway::web_settings(client).await?.http3 {
-        ports.push(("UDP".to_owned(), 443));
+    if websites {
+        ports.extend([("TCP".to_owned(), 80), ("TCP".to_owned(), 443)]);
+        if gateway::web_settings(client).await?.http3 {
+            ports.push(("UDP".to_owned(), 443));
+        }
     }
     Ok((system::visitor_service(&ips, &ports), only_nat))
 }
@@ -444,7 +452,7 @@ mod tests {
     async fn the_service_has_the_gateways_ports() {
         let (kube, client) = cluster().await;
         listeners(&kube, "game", &[("UDP", 27015), ("TCP", 25)]);
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         let s = kube.get(SERVICE).unwrap();
         assert_eq!(s["spec"]["externalIPs"], json!(["192.168.1.5", "203.0.113.7"]));
         assert_eq!(s["spec"]["externalTrafficPolicy"], "Local");
@@ -460,7 +468,7 @@ mod tests {
             "apis/gateway.envoyproxy.io/v1alpha1/namespaces/pyo-gateway/clienttrafficpolicies/pyo-https",
             json!({ "apiVersion": "gateway.envoyproxy.io/v1alpha1", "kind": "ClientTrafficPolicy", "spec": { "http3": {} } }),
         );
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert!(ports(&kube).contains(&"UDP/443>10443".to_owned()));
     }
 
@@ -469,7 +477,7 @@ mod tests {
     #[tokio::test]
     async fn a_deploy_changes_the_ports_at_once() {
         let (kube, client) = cluster().await;
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
         gateway::apply(&client, &pyo, &proxied("a", &[("TCP", 5353), ("UDP", 5353)])).await.unwrap();
         assert_eq!(ports(&kube), ["TCP/80>10080", "TCP/443>10443", "TCP/5353>5353", "UDP/5353>5353"]);
@@ -485,7 +493,7 @@ mod tests {
     #[tokio::test]
     async fn changes_take_turns() {
         let (kube, client) = cluster().await;
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         let first = CHANGE.lock().await;
         let mut second = Box::pin(follow(&client));
         assert!(tokio::time::timeout(std::time::Duration::from_millis(300), &mut second).await.is_err());
@@ -501,9 +509,9 @@ mod tests {
     #[tokio::test]
     async fn nothing_stays_where_the_gateway_isnt_published() {
         let (kube, client) = cluster().await;
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert!(kube.get(SERVICE).is_some());
-        set_public(&client, false).await;
+        set_public(&client, false, false).await;
         assert!(kube.get(SERVICE).is_none() && !in_use());
         // A deploy after that doesn't bring it back.
         follow(&client).await;
@@ -512,11 +520,42 @@ mod tests {
         let (kube, client) = FakeKube::start().await;
         kube.put("api/v1/nodes/a", node("a", json!({}), "203.0.113.7", "10.0.0.1"));
         kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-a", proxy("a", true));
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert!(kube.get(SERVICE).is_none());
         servicelb(&kube, system::PUBLIC_PORTS_SERVICE);
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert!(kube.get(SERVICE).is_none() && !in_use());
+    }
+
+    /// Tunnel mode with its public TCP and UDP ports kept: those stay on the
+    /// servers' own addresses, so their rules hold, and websites don't.
+    #[tokio::test]
+    async fn tunnel_mode_keeps_only_the_ports() {
+        let (kube, client) = cluster().await;
+        let mut cloud = node("b", json!({}), "", "10.0.0.2");
+        cloud["metadata"]["annotations"] = json!({ "pyo/cloud-public-ipv4": "3.120.1.2" });
+        kube.put("api/v1/nodes/b", cloud);
+        listeners(&kube, "game", &[("UDP", 27015), ("TCP", 25)]);
+        set_public(&client, true, true).await;
+        assert!(ports(&kube).contains(&"TCP/443>10443".to_owned()));
+        // Switching: the gateway's own ServiceLB is still there.
+        set_public(&client, false, true).await;
+        assert_eq!(ports(&kube), ["TCP/25>10025", "UDP/27015>27015"]);
+        kube.remove("apis/apps/v1/namespaces/kube-system/daemonsets/svclb-envoy-pyo");
+        servicelb(&kube, system::PUBLIC_PORTS_SERVICE);
+        set_public(&client, false, true).await;
+        assert_eq!(ports(&kube), ["TCP/25>10025", "UDP/27015>27015"]);
+        assert_eq!(kube.get(SERVICE).unwrap()["spec"]["externalIPs"], json!(["192.168.1.5", "203.0.113.7"]));
+        assert!(in_use());
+        // The last port goes, or public ports do.
+        kube.remove(&format!("{GATEWAYS}/game-ports"));
+        follow(&client).await;
+        assert!(kube.get(SERVICE).is_none());
+        listeners(&kube, "game", &[("TCP", 25)]);
+        follow(&client).await;
+        assert!(kube.get(SERVICE).is_some());
+        set_public(&client, false, false).await;
+        assert!(kube.get(SERVICE).is_none());
     }
 
     /// An agent that just started, or can't read something, leaves the
@@ -524,14 +563,14 @@ mod tests {
     #[tokio::test]
     async fn a_failed_look_changes_nothing() {
         let (kube, client) = cluster().await;
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         let before = kube.get(SERVICE).unwrap()["spec"].clone();
         PUBLIC.store(false, Ordering::Relaxed);
         follow(&client).await;
         assert_eq!(kube.get(SERVICE).unwrap()["spec"], before);
         for plural in ["nodes", "pods", "daemonsets", "gateways"] {
             kube.forbid(plural);
-            set_public(&client, true).await;
+            set_public(&client, true, true).await;
             assert_eq!(kube.get(SERVICE).unwrap()["spec"], before, "{plural}");
         }
     }
@@ -545,7 +584,7 @@ mod tests {
         kube.admit(|w| {
             (w.name == PUBLIC_NAT_SERVICE && w.body["spec"]["ports"].as_array().is_some_and(|p| p.len() > 2)).then(|| (422, "ValidatingAdmissionPolicy 'pyo-agent' with binding 'pyo-agent' denied request".to_owned()))
         });
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         let pyo = crate::api::PyoApi::new("http://127.0.0.1:9", "t").unwrap();
         let notes = gateway::apply(&client, &pyo, &proxied("a", &[("TCP", 5353)])).await.unwrap();
         assert!(notes.is_empty(), "{notes:?}");
@@ -555,10 +594,10 @@ mod tests {
         let mut cloud = node("b", json!({}), "", "10.0.0.2");
         cloud["metadata"]["annotations"] = json!({ "pyo/cloud-public-ipv4": "3.120.1.2" });
         kube.put("api/v1/nodes/b", cloud);
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert_eq!(kube.get(SERVICE).unwrap()["spec"], system::public_nat_service(&["3.120.1.2".to_owned()])["spec"]);
         kube.admit(|_| None);
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert!(ports(&kube).contains(&"TCP/5353>5353".to_owned()));
         assert!(!gateway::gateway_kept());
     }
@@ -576,7 +615,7 @@ mod tests {
         kube.put("api/v1/nodes/a", a);
         kube.put("api/v1/nodes/b", b.clone());
         kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-b", proxy("b", true));
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert_eq!(
             kube.get(SERVICE).unwrap()["spec"]["externalIPs"],
             json!(["10.0.0.1", "10.0.0.2", "3.120.1.2", "43.156.1.2"])
@@ -586,10 +625,10 @@ mod tests {
         let (kube, client) = FakeKube::start().await;
         kube.put("api/v1/nodes/b", b);
         kube.put("api/v1/namespaces/pyo-gateway/pods/envoy-b", proxy("b", true));
-        set_public(&client, true).await;
+        set_public(&client, true, true).await;
         assert_eq!(kube.get(SERVICE).unwrap()["spec"], system::public_nat_service(&["43.156.1.2".to_owned()])["spec"]);
         assert!(!in_use());
-        set_public(&client, false).await;
+        set_public(&client, false, false).await;
         assert!(kube.get(SERVICE).is_none());
     }
 

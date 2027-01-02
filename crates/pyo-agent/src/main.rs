@@ -321,11 +321,11 @@ async fn heartbeat_loop(agent: Agent) {
                         gpu::apply_policies(&agent.kube, &reply.gpu_policies).await;
                         if let Some(on) = reply.public_traffic {
                             gateway::set_public_traffic(&agent.kube, on).await;
-                            visitors::set_public(&agent.kube, on).await;
                             // TCP and UDP ports: with public traffic, or kept
                             // in tunnel mode (then the gateway's go through a
                             // Service of their own).
                             let ports = reply.public_ports.unwrap_or(on);
+                            visitors::set_public(&agent.kube, on, ports).await;
                             if let Err(e) = rollout::set_public_ports(&agent.kube, ports).await {
                                 tracing::warn!(error = %format!("{e:#}"), "couldn't change public ports");
                             }
