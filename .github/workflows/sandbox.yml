@@ -13,9 +13,8 @@ on:
   workflow_call:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
+# The kernel job has the permissions of the job that calls this workflow:
+# a release's may push and sign the kernel, dev-build.yml's only read.
 jobs:
   # The guest kernel (crates/pyo-sandbox/scripts/guest-kernel.sh), built
   # only when the script or the Firecracker release changes. Its tag is a
@@ -33,10 +32,6 @@ jobs:
     name: Guest kernel ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write # Reading the kept kernel, and keeping it (a release only).
-      id-token: write # Signing it, as this workflow at the release's tag.
     env:
       KERNELS: ghcr.io/upsetdev/pyo-build/sandbox-kernel
       SIGNER: ^https://github\.com/upsetdev/pyo/\.github/workflows/sandbox\.yml@refs/tags/v
@@ -144,6 +139,8 @@ jobs:
     name: pyo-sandbox-linux-${{ matrix.arch }}
     needs: kernel
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:

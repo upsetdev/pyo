@@ -1,0 +1,96 @@
+name: Dev build
+
+# What dev-images.yml publishes that takes long to build: the Rust images,
+# pyo-server and the sandbox server files. CI (ci.yml) runs it on a push to
+# dev beside the tests, before anyone knows whether they pass. So it only
+# reads the repository: it can't push an image or sign anything. What it
+# builds stays in the run's artifacts, and dev-images.yml publishes that
+# once every test passed. Run by hand, dev-images.yml calls it itself.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The Rust images (pyo.Dockerfile, a target each), from one build of the
+  # binaries: each target after the first takes the `rust` stage from this
+  # builder's cache. Each is an OCI layout in images/<image>, with the
+  # digest it's published under.
+  rust:
+    name: Rust images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUST_IMAGES: pyo agent builder flows db-controller kv static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        run: |
+          set -euo pipefail
+          for image in $RUST_IMAGES; do
+            echo "::group::$image"
+            docker buildx build . --file deploy/images/pyo.Dockerfile --target "$image" --platform linux/amd64 \
+              --build-arg CARGO_PROFILE=dev-release --build-arg PYO_DEV_COMMIT="$GITHUB_SHA" \
+              --label org.opencontainers.image.source=https://github.com/upsetdev/pyo \
+              --label org.opencontainers.image.revision="$GITHUB_SHA" \
+              --provenance=false --sbom=false --output "type=oci,tar=false,dest=images/$image"
+            echo "::endgroup::"
+          done
+      # pyo-server for Linux x86-64, from the same build of the binaries.
+      - name: Build pyo-server
+        run: |
+          docker buildx build . --file deploy/images/pyo.Dockerfile --target server --platform linux/amd64 \
+            --build-arg CARGO_PROFILE=dev-release --build-arg PYO_DEV_COMMIT="$GITHUB_SHA" --output type=local,dest=server
+          mv server/pyo-server server/pyo-server-linux-x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-images
+          path: images/
+          if-no-files-found: error
+          compression-level: 0 # The layers are compressed already.
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-linux-x86_64
+          path: server/
+          if-no-files-found: error
+          retention-days: 1
+
+  # pyo-server for Linux on Arm, on an Arm runner, as a release builds it,
+  # with the dev-release profile and PYO_DEV_COMMIT set.
+  server:
+    name: pyo-server (Linux on Arm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          PYO_DEV_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --profile dev-release --locked -p pyo-server --target aarch64-unknown-linux-musl
+          mkdir out
+          cp target/aarch64-unknown-linux-musl/dev-release/pyo-server out/pyo-server-linux-aarch64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-linux-aarch64
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  # A sandbox server's files for each architecture, as a release has them.
+  # It takes the guest kernel a release kept, and keeps nothing itself.
+  sandbox:
+    name: Sandbox
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox.yml

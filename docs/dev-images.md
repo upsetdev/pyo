@@ -16,9 +16,14 @@ Pull them without logging in once the packages are public. GitHub makes each new
 
 ## When they're built
 
-`.github/workflows/dev-images.yml` runs as the last job of CI (`ci.yml`, **Dev images**) on a push to `dev`, once every other job passed. Commits that change only docs don't run CI, so they get no dev images.
+On a push to `dev`, CI (`ci.yml`) builds while the tests run and publishes after they pass:
 
-Run by hand on another branch (Actions › Dev images › Run workflow), it publishes that commit's images and files under the commit's tag only. The `:dev` tags stay where they are. GitHub runs a workflow by hand only when the workflow is on `main` too.
+- **Dev build** (`.github/workflows/dev-build.yml`) starts with the tests. It builds the Rust images, `pyo-server` and the sandbox server files. It can only read the repository, and keeps what it built in the run's artifacts.
+- **Dev images** (`.github/workflows/dev-images.yml`) starts once every other job passed, **Dev build** too. It pushes and signs those images, builds or tags the other ones, and publishes the commit's files.
+
+When a test or a build fails, or a newer push cancels the run before they're done, nothing of that commit is published. The Rust images and `pyo-server` stay in the run's artifacts for one day. After that, running only the failed jobs again can't publish them. Run all the jobs again instead. Commits that change only docs don't run CI, so they get no dev images.
+
+Run by hand on another branch (Actions › Dev images › Run workflow), **Dev images** runs the build itself, without CI's tests. It publishes that commit's images and files under the commit's tag only. The `:dev` tags stay where they are. GitHub runs a workflow by hand only when the workflow is on `main` too.
 
 ## Signing
 

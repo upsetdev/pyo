@@ -725,7 +725,7 @@ After the bootstrap, nothing on the machine uses cosign. `pyo-server` checks `re
 
 A development build has `PYO_DEV_COMMIT` set at compile time (`docs/dev-images.md`). Its release is not published, so pyo.dev has nothing for it.
 
-- `.github/workflows/dev-images.yml` builds `pyo-server` for both processors and adds them to the OCI artifact `ghcr.io/upsetdev/pyo-dev/release:<commit>`, beside the sandbox tarballs. The commit's `release.json` lists their sums under `server`.
+- `.github/workflows/dev-build.yml` builds `pyo-server` for both processors, and `dev-images.yml` adds them to the OCI artifact `ghcr.io/upsetdev/pyo-dev/release:<commit>`, beside the sandbox tarballs. The commit's `release.json` lists their sums under `server`.
 - A development build's commands fetch the bootstrap from `raw.githubusercontent.com/upsetdev/pyo/<commit>/deploy/server.sh` and pass `--dev-commit <commit>`. This is `SandboxFiles::script_base` and `SandboxFiles::arg`, for every command instead of only the sandbox one.
 - The bootstrap does what `sandbox.sh`'s `dev_release_json` does: an anonymous token from ghcr.io, the manifest, `release.json` and its bundle, cosign with the exact identity `DEV_SIGNER`, the commit check, then the binary as a blob by its sum.
 - A local build (`scripts/pyo-up.sh`) takes the files CI published for the commit `pyo-up.sh` picks, as the sandbox files do today. Local changes to `pyo-server` are not in them. `--bin FILE --dev` on the bootstrap runs a binary built by hand, unchecked, as `sandbox.sh --bundle FILE --dev` does.
