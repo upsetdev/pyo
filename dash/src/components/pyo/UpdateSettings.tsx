@@ -30,7 +30,7 @@ import { Footnotes, Group, Row, SaveBar, Section } from "~/components/ui/Grouped
 import { StatGrid, StatTile } from "~/components/ui/Stat";
 import { StatusNote } from "~/components/ui/StatusNote";
 import { dateTime, timeAgo } from "~/lib/pyo/format";
-import { Markdown, withoutBeforeYouUpdate } from "~/lib/pyo/markdown";
+import { Linked, Markdown, withoutBeforeYouUpdate } from "~/lib/pyo/markdown";
 import { api, usePyo } from "~/lib/pyo/store";
 import { toast } from "~/lib/pyo/toast";
 import { dialogView, notUpdated } from "~/lib/pyo/updateRuns";
@@ -570,7 +570,9 @@ export function UpdateDialog({
           </p>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-foreground/90">
             {notices.map((n) => (
-              <li key={n}>{n}</li>
+              <li key={n} className="break-words">
+                <Linked text={n} />
+              </li>
             ))}
           </ul>
         </section>

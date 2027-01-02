@@ -39,6 +39,23 @@ export function safeHref(raw: string): string | null {
   }
 }
 
+/** Plain text with its https:// addresses as links. Nothing else is markup. */
+export function linkify(s: string): Inline[] {
+  const out: Inline[] = [];
+  let from = 0;
+  for (const m of s.matchAll(/\bhttps:\/\/[^\s<>"]+/gi)) {
+    // The sentence's own punctuation isn't part of the address.
+    const url = m[0].replace(/[.,;:!?'")\]]+$/, "");
+    const href = safeHref(url);
+    if (!href) continue;
+    pushText(out, s.slice(from, m.index));
+    out.push({ t: "link", href, c: [{ t: "text", v: url }] });
+    from = m.index + url.length;
+  }
+  pushText(out, s.slice(from));
+  return out;
+}
+
 function pushText(out: Inline[], v: string) {
   if (!v) return;
   const last = out[out.length - 1];
@@ -391,6 +408,11 @@ function render(b: Block, i: number): ReactNode {
     case "rule":
       return <hr key={i} className="my-3 border-border" />;
   }
+}
+
+/** Plain text, with its https:// addresses as links ([`linkify`]). */
+export function Linked({ text }: { text: string }) {
+  return <Inlines nodes={linkify(text)} />;
 }
 
 /** Release notes as React elements. */

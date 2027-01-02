@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown, parseInline, parseMarkdown, safeHref, withoutBeforeYouUpdate } from "../src/lib/pyo/markdown";
+import { Linked, Markdown, parseInline, parseMarkdown, safeHref, withoutBeforeYouUpdate } from "../src/lib/pyo/markdown";
 
 const html = (source: string) => renderToStaticMarkup(createElement(Markdown, { source }));
 const NOTES = readFileSync(new URL("./fixtures/release-notes-0.52.0.md", import.meta.url), "utf8");
@@ -197,4 +197,19 @@ test("the notes' own Before you update section can be left out", () => {
   const out = withoutBeforeYouUpdate(NOTES);
   expect(out).not.toContain("Before you update");
   expect(out).toContain("### ");
+});
+
+test("a notice is plain text, and only its https addresses are links", () => {
+  const notice = (text: string) => renderToStaticMarkup(createElement(Linked, { text }));
+  const link = (url: string) =>
+    `<a href="${url}" target="_blank" rel="noreferrer noopener" class="font-medium text-primary hover:text-primary/80">${url}</a>`;
+  const docs = "https://pyo.dev/docs/securing-pyo#replacing-the-install-key-and-agent-token";
+  expect(notice(`Run install.sh. Steps: ${docs}`)).toBe(`Run install.sh. Steps: ${link(docs)}`);
+  expect(notice(`See (${docs}), then ${docs}.`)).toBe(`See (${link(docs)}), then ${link(docs)}.`);
+  for (const text of ["http://example.com", "javascript:alert(1)", "ftp://example.com", "https://", "**bold** `code` # x"])
+    expect(notice(text)).toBe(text);
+  // Markdown and HTML stay as they're written.
+  expect(notice("[here](http://example.com)")).toBe("[here](http://example.com)");
+  expect(notice("<b>x</b> <img src=x>")).toBe("&lt;b&gt;x&lt;/b&gt; &lt;img src=x&gt;");
+  expect(notice('https://example.com/"onclick=x')).toBe(`${link("https://example.com/")}&quot;onclick=x`);
 });
